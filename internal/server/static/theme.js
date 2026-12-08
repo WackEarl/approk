@@ -2,6 +2,10 @@
 // defer in <head>, so it must not touch the body.
 "use strict";
 (() => {
+  // Marks that JavaScript runs, before the first paint: on narrow screens the
+  // header then shows the menu button instead of the wrapped navigation.
+  document.documentElement.classList.add("js");
+
   const KEY = "approk-theme";
   const THEMES = ["system", "light", "dark"];
 

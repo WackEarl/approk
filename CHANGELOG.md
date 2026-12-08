@@ -5,6 +5,17 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Dark mode: the logo in the header is an inline SVG coloured by CSS instead of an inverted image, so "ok" keeps the brand green and "appr" turns light. This applies to the system dark preference and to the explicit dark theme, on every page including sign-in.
+
+### Changed
+
+- Narrow screens (up to 40rem): the header is one row with the logo, the inbox count and a menu button. Navigation and the theme switch open below it. The menu button is a disclosure with `aria-expanded` and `aria-controls`, works with the keyboard (Enter, Space, Escape) and has touch targets of at least 44 px. Without JavaScript the header keeps the previous wrapped layout. On the sign-in page the theme switch stays in the row. Wide screens are unchanged.
+- The service worker cache is `approk-ui-v7`, so installed clients load the new stylesheet and scripts.
+
 ## [1.0.0-rc1] - 2026-12-08
 
 First release candidate: version 1.0.0, stage 1 of the specification.

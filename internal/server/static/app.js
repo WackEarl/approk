@@ -26,3 +26,36 @@ if (live && window.EventSource) {
   });
   es.addEventListener("end", () => { es.close(); window.location.reload(); });
 }
+
+// Narrow screens: the header menu button shows and hides navigation and theme switch.
+(() => {
+  const toggle = document.getElementById("menu-toggle");
+  const menu = document.getElementById("site-menu");
+  if (!toggle || !menu) return;
+  const narrow = window.matchMedia("(max-width: 40rem)");
+
+  function setOpen(open) {
+    toggle.setAttribute("aria-expanded", String(open));
+    menu.classList.toggle("is-open", open);
+  }
+
+  toggle.addEventListener("click", () => {
+    setOpen(toggle.getAttribute("aria-expanded") !== "true");
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && toggle.getAttribute("aria-expanded") === "true" && narrow.matches) {
+      setOpen(false);
+      toggle.focus();
+    }
+  });
+
+  // Close when a click lands outside the header.
+  document.addEventListener("click", (e) => {
+    if (toggle.getAttribute("aria-expanded") === "true" && !e.target.closest(".topbar")) {
+      setOpen(false);
+    }
+  });
+
+  narrow.addEventListener("change", () => setOpen(false));
+})();
