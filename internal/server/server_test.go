@@ -767,7 +767,11 @@ func TestSafeNext(t *testing.T) {
 
 func TestThemeSwitchControl(t *testing.T) {
 	en := newEnv(t)
-	for _, who := range []*caller{en.bearer(""), en.session("admin")} { // signed out (login page) and signed in
+	anon, admin := en.bearer(""), en.session("admin")
+	if st, login := anon.page("/"); st != 200 || !strings.Contains(login, `action="/login"`) {
+		t.Fatalf("anonymous / is not the login page: %d", st)
+	}
+	for _, who := range []*caller{anon, admin} { // signed out and signed in
 		st, body := who.page("/")
 		if st != 200 {
 			t.Fatalf("status %d", st)
@@ -803,6 +807,12 @@ func TestThemeSwitchControl(t *testing.T) {
 		if !strings.Contains(string(css), want) {
 			t.Errorf("style.css lacks %s", want)
 		}
+	}
+	// The service worker caches the shell cache-first: a new cache name makes
+	// installed clients drop the old stylesheet and script.
+	sw, _ := os.ReadFile("static/sw.js")
+	if !strings.Contains(string(sw), `"/static/theme.js"`) || strings.Contains(string(sw), `"approk-ui-v1"`) {
+		t.Error("sw.js must cache theme.js and use a new cache name")
 	}
 	js, _ := os.ReadFile("static/theme.js")
 	if !strings.Contains(string(js), `"approk-theme"`) || !strings.Contains(string(js), "dataset.theme") {

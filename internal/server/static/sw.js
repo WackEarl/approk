@@ -1,6 +1,6 @@
 // Caches the UI shell only. Pages and API responses always come from the network.
-const CACHE = "approk-ui-v1";
-const SHELL = ["/static/style.css", "/static/app.js", "/static/logo.svg", "/static/icon.svg", "/manifest.webmanifest"];
+const CACHE = "approk-ui-v2";
+const SHELL = ["/static/style.css", "/static/theme.js", "/static/app.js", "/static/logo.svg", "/static/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));
