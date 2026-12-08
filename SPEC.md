@@ -434,7 +434,7 @@ The dry run is a separate mode: every part with `dry_run: true` runs with `APPRO
 - Sent as `Authorization: Bearer <token>` (REST and MCP).
 - Every client has its own permissions (9.4) and its own callback URL (section 15).
 
-**Not in stage 1:** passkeys (WebAuthn) and OIDC (stage 2). A reverse proxy or OIDC in front is optional and does not change the built-in accounts. No dependency on an external authentication proxy.
+**Not in stage 1:** passkeys (WebAuthn) and OIDC (later versions, after stage 3 at the earliest). A reverse proxy or OIDC in front is optional and does not change the built-in accounts. No dependency on an external authentication proxy.
 
 ### 9.4 Permissions, rate limit, cooldown
 
@@ -715,7 +715,7 @@ auth: { password_hash: argon2id, session_ttl: <DURATION> }
 - One static Go binary, one minimal container image (the developer chooses the base and tools such as `bash`, `openssh-client`, optionally `shellcheck`, `ruff`).
 - Volumes: data directory, actions directory, archive directory, SSH keys and `known_hosts` (read only). Ports and paths are placeholders (`<PORT>`, `<APPDATA>`). No `docker.sock` in the container.
 - Environment variables: configuration path, key for encrypting TOTP and callback secrets (`APPROK_SECRET_KEY`, Proposal), optional bootstrap credentials.
-- Health endpoint `/healthz`. TLS: **Decided (2026-12-08):** approk speaks HTTP and runs behind a reverse proxy; no certificate in the service. Passkeys (stage 2) require HTTPS and a fixed domain.
+- Health endpoint `/healthz`. TLS: **Decided (2026-12-08):** approk speaks HTTP and runs behind a reverse proxy; no certificate in the service. Passkeys (later versions) require HTTPS and a fixed domain.
 - Backup: data directory (SQLite) and actions directory, e.g. with the host backup. For SQLite a consistent dump or `VACUUM INTO` is created first (Proposal).
 
 ### 14.3 Repository and project structure (Proposal)
@@ -798,7 +798,6 @@ A callback failure never changes the result of the run. Retries with backoff (Pr
 - Executors `docker` and `http`
 - Live status next to fixed actions
 - PWA polish
-- OIDC and passkeys
 - Button "Start remaining revert" (7.2)
 
 **Stage 2 or 3:** push notifications to the phone, goal a dedicated app, browser notifications only as an interim solution.
@@ -808,6 +807,7 @@ External executor processes come only if needed, in a later stage (section 10).
 **Later versions (outlook, not planned):**
 - **Webhook triggers for fixed actions:** one endpoint per fixed action accepts calls from outside; the sender identifies itself by signature (HMAC) or by a secret in the URL. Parameters come from the body through a JSON path mapping; the body can be passed to the action as a file. With `approval: none` the parameters stay restricted (4.6).
 - **File share:** simple upload and download with share links with expiry date, size limits and sign-in, building on the document view (3.2).
+- **OIDC and passkeys (WebAuthn):** after stage 3 at the earliest (decided 2026-12-08).
 
 ## 18. Decisions on the open points
 

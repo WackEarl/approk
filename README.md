@@ -324,13 +324,13 @@ Details: [SPEC.md, section 16](SPEC.md#16-security).
 - Executors `docker` and `http`
 - Live status next to fixed actions
 - PWA polish
-- OIDC and passkeys
 - Button "Start remaining revert" after a halted run
 
 **Later (outlook):**
 - **Webhook triggers for fixed actions:** one signed endpoint per fixed action that accepts calls from outside.
 - **File sharing:** upload and download with expiring share links, size limits and sign-in, building on the document view.
 - Push notifications to the phone.
+- OIDC sign-in and passkeys (WebAuthn).
 
 ## 🧑‍💻 Development
 
