@@ -44,7 +44,7 @@ Fixes for the known findings of the stage 2 review:
 - Internal: `executor.ContainerUser.TouchedContainers` (was `Containers`) says what it returns: the containers the code of a part touches, not the containers an executor offers.
 - The GitHub Actions in CI are pinned to full commit SHAs of their latest stable releases (with the version as a comment), and the base images of the `Dockerfile` and the test images in CI (`busybox`, `docker-socket-proxy`) are pinned by digest. The build image is `golang:1.27.5-alpine3.25`.
 - The status text of a `stale` run is shorter and says the state once: "sandbox configuration changed since the request, request the run again".
-- The UI cache version is raised from `approk-ui-v11` to `approk-ui-v15`, so installed clients load the new scripts and stylesheets. `/sw.js` and `/manifest.webmanifest` are always revalidated.
+- The UI cache version is raised from `approk-ui-v11` to `approk-ui-v16`, so installed clients load the new scripts and stylesheets. `/sw.js` and `/manifest.webmanifest` are always revalidated.
 - http executor: reordering `expect.status` no longer counts as a change of the executor configuration (open approvals stay valid).
 
 ### Added
