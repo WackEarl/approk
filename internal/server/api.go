@@ -519,15 +519,23 @@ type approvalDetail struct {
 	Approval *store.Approval `json:"approval"`
 	Run      *store.Run      `json:"run"`
 	Action   *action.Action  `json:"action"`
+	// Blocked is set while the approval is still pending in the database but
+	// cannot be decided: its isolation changed and closing it as stale failed.
+	// Every attempt to decide it is refused until that is resolved.
+	Blocked string `json:"blocked,omitempty"`
 }
 
 func (s *Server) approvalDetail(id string) (*approvalDetail, error) {
 	// Closes a pending approval as stale if its isolation changed. Closing
 	// it as stale is the normal outcome and is not logged; other failures
 	// are. The approval itself is still shown and approving rechecks.
-	if err := s.e.CheckApproval(id); err != nil &&
-		!errors.Is(err, engine.ErrConflict) && !errors.Is(err, engine.ErrNotFound) && !errors.Is(err, store.ErrNotFound) {
-		s.log.Warn("approval check failed", "approval", id, "error", err)
+	blocked := ""
+	if err := s.e.CheckApproval(id); err != nil {
+		if errors.Is(err, engine.ErrConflict) {
+			blocked = strings.TrimPrefix(err.Error(), engine.ErrConflict.Error()+": ")
+		} else if !errors.Is(err, engine.ErrNotFound) && !errors.Is(err, store.ErrNotFound) {
+			s.log.Warn("approval check failed", "approval", id, "error", err)
+		}
 	}
 	ap, err := s.st.GetApproval(id)
 	if err != nil {
@@ -541,7 +549,10 @@ func (s *Server) approvalDetail(id string) (*approvalDetail, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &approvalDetail{Approval: ap, Run: run, Action: a}, nil
+	if ap.State != "pending" {
+		blocked = "" // closed (for example as stale): the page shows its state
+	}
+	return &approvalDetail{Approval: ap, Run: run, Action: a, Blocked: blocked}, nil
 }
 
 func (s *Server) apiApproval(w http.ResponseWriter, r *http.Request, _ *principal) error {

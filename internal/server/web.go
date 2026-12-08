@@ -535,7 +535,7 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 	s.render(w, r, p, 200, "approval", "Approval", map[string]any{
 		"D": d, "Parts": parts, "Risk": overallRisk(parts, string(d.Action.Category())), "Requester": s.requesterName(d.Run.ClientID, d.Run.UserID),
 		"HasBackup": hasBackup(d.Action), "DryRunLog": dryLog, "CodeHash": d.Run.CodeHash,
-		"Pending": d.Approval.State == "pending",
+		"Pending": d.Approval.State == "pending", "Blocked": d.Blocked,
 	})
 	return nil
 }
