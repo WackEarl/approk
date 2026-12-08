@@ -3,10 +3,17 @@ package executor
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -221,7 +228,7 @@ func TestHTTPSecretSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ex.(*HTTP).secrets["Authorization"]; got != "Token "+testToken {
+	if got, err := ex.(*HTTP).secrets.get("Authorization"); err != nil || got != "Token "+testToken {
 		t.Fatalf("secret from file %q", got)
 	}
 	c.Headers["Authorization"] = config.HTTPHeader{File: filepath.Join(dir, "missing")}
@@ -650,5 +657,206 @@ func TestHTTPIsolationIgnoresStatusOrder(t *testing.T) {
 	}
 	if len(ra.Expect.Status) != 2 || ra.Expect.Status[0] != 200 || rb.Expect.Status[0] != 204 {
 		t.Error("the configuration was modified")
+	}
+}
+
+// Review nit: a secret in a file is read again when the file changes, so
+// rotating a token needs no restart. The value is never logged, the old one
+// stays masked, and a file that can no longer be read is not used from memory.
+func TestHTTPSecretFileIsReadAgainWhenItChanges(t *testing.T) {
+	ht := newHTTPTarget(t, false)
+	f := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(f, []byte("old-token-value-1\n"), 0o600)
+	c := httpConfig(ht.URL)
+	c.Headers["Authorization"] = config.HTTPHeader{File: f, Prefix: "Bearer "}
+	t.Setenv("APPROK_TEST_HTTP_TOKEN", testToken)
+	ex, err := New("api", c, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := ex.(*HTTP)
+	auth := func() string {
+		rs := ht.requests()
+		return rs[len(rs)-1].Header.Get("Authorization")
+	}
+	if _, _, err := httpExec(t, h, ModeRun, "call status", params("server", "wiki"), 5*time.Second); err != nil || auth() != "Bearer old-token-value-1" {
+		t.Fatalf("first request: %v %q", err, auth())
+	}
+
+	// Rotation: the next request uses the new value, without a restart.
+	os.WriteFile(f, []byte("new-token-value-22\n"), 0o600)
+	future := time.Now().Add(2 * time.Second)
+	os.Chtimes(f, future, future) // a coarse file system clock must not hide the change
+	if _, _, err := httpExec(t, h, ModeRun, "call status", params("server", "wiki"), 5*time.Second); err != nil || auth() != "Bearer new-token-value-22" {
+		t.Fatalf("after rotation: %v %q", err, auth())
+	}
+	// An unchanged file is not read again (same value, no error).
+	if _, _, err := httpExec(t, h, ModeRun, "call status", params("server", "wiki"), 5*time.Second); err != nil || auth() != "Bearer new-token-value-22" {
+		t.Fatalf("unchanged: %v %q", err, auth())
+	}
+
+	// Both the new and the earlier value are masked in the log, even if a server echoes them.
+	ht.setHandler(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"ok":true,"server":{"name":%q,"state":"x"},"items":[{"id":7}]}`, r.Header.Get("Authorization")+" old-token-value-1")
+	})
+	_, log, err := httpExec(t, h, ModeRun, "call unlock", params("server", "wiki", "minutes", "1"), 5*time.Second)
+	if err != nil || strings.Contains(log, "new-token-value-22") || strings.Contains(log, "old-token-value-1") || !strings.Contains(log, "[secret]") {
+		t.Fatalf("log %v %s", err, log)
+	}
+
+	// A file that is gone or empty fails the request (naming the file, no value) instead of using the old token.
+	os.WriteFile(f, nil, 0o600)
+	later := future.Add(2 * time.Second)
+	os.Chtimes(f, later, later)
+	before := len(ht.requests())
+	_, _, err = httpExec(t, h, ModeRun, "call status", params("server", "wiki"), 5*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "is empty") || strings.Contains(err.Error(), "token-value") || len(ht.requests()) != before {
+		t.Fatalf("empty file: %v (requests %d -> %d)", err, before, len(ht.requests()))
+	}
+	os.Remove(f)
+	_, _, err = httpExec(t, h, ModeRun, "call status", params("server", "wiki"), 5*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "cannot read file "+f) || len(ht.requests()) != before {
+		t.Fatalf("removed file: %v", err)
+	}
+	// Writing it back brings it back.
+	os.WriteFile(f, []byte("third-token-value-333\n"), 0o600)
+	if _, _, err := httpExec(t, h, ModeRun, "call status", params("server", "wiki"), 5*time.Second); err != nil || auth() != "Bearer third-token-value-333" {
+		t.Fatalf("restored: %v %q", err, auth())
+	}
+}
+
+// A secret from the environment stays what it was at startup.
+func TestHTTPEnvSecretIsFixedAtStartup(t *testing.T) {
+	ht := newHTTPTarget(t, false)
+	h := newHTTPExec(t, httpConfig(ht.URL))
+	t.Setenv("APPROK_TEST_HTTP_TOKEN", "changed-after-start")
+	if _, _, err := httpExec(t, h, ModeRun, "call status", params("server", "wiki"), 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got := ht.requests()[0].Header.Get("Authorization"); got != "Bearer "+testToken {
+		t.Fatalf("Authorization %q", got)
+	}
+}
+
+// clientCertServer is a TLS server that asks for a client certificate and
+// records how many certificates each request brought.
+func clientCertServer(t *testing.T, h http.Handler) (srv *httptest.Server, certs func() []int) {
+	t.Helper()
+	var mu sync.Mutex
+	var seen []int
+	srv = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, len(r.TLS.PeerCertificates))
+		mu.Unlock()
+		h.ServeHTTP(w, r)
+	}))
+	srv.TLS = &tls.Config{ClientAuth: tls.RequestClientCert}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return srv, func() []int { mu.Lock(); defer mu.Unlock(); return append([]int(nil), seen...) }
+}
+
+// writeClientCert writes a self-signed client certificate and key.
+func writeClientCert(t *testing.T) (certFile, keyFile string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "approk-test"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kb, _ := x509.MarshalECPrivateKey(key)
+	dir := t.TempDir()
+	certFile, keyFile = filepath.Join(dir, "client.pem"), filepath.Join(dir, "client.key")
+	os.WriteFile(certFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600)
+	os.WriteFile(keyFile, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0o600)
+	return certFile, keyFile
+}
+
+// Review nit: the TLS client certificate identifies approk to the base_url
+// host only. A redirect to a host in redirect_hosts is a different service
+// and does not get it (the connection to it is still verified with the CA).
+func TestHTTPClientCertGoesOnlyToTheBaseHost(t *testing.T) {
+	other, otherCerts := clientCertServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"ok":true}`)
+	}))
+	base, baseCerts := clientCertServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/away" {
+			http.Redirect(w, r, other.URL+"/landing", http.StatusFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"ok":true}`)
+	}))
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: base.Certificate().Raw}), 0o600)
+	c := httpConfig(base.URL)
+	c.TLS = config.DockerTLS{CAFile: ca}
+	c.TLS.CertFile, c.TLS.KeyFile = writeClientCert(t)
+	c.FollowRedirects = true
+	c.RedirectHosts = []string{strings.TrimPrefix(other.URL, "https://")}
+	c.Requests["away"] = config.HTTPRequest{Method: "GET", Path: "/away", ReadOnly: true}
+	c.Requests["same"] = config.HTTPRequest{Method: "GET", Path: "/same", ReadOnly: true}
+	h := newHTTPExec(t, c)
+
+	if res, log, err := httpExec(t, h, ModeRun, "call same", nil, 5*time.Second); err != nil || !res.OK() {
+		t.Fatalf("base: %+v %v %s", res, err, log)
+	}
+	if got := baseCerts(); len(got) != 1 || got[0] != 1 {
+		t.Fatalf("the base host should get the client certificate, saw %v", got)
+	}
+	if res, log, err := httpExec(t, h, ModeRun, "call away", nil, 5*time.Second); err != nil || !res.OK() {
+		t.Fatalf("redirect: %+v %v %s", res, err, log)
+	}
+	if got := otherCerts(); len(got) != 1 || got[0] != 0 {
+		t.Fatalf("the redirect host must not get the client certificate, saw %v", got)
+	}
+	// The base host keeps getting it, also after the redirect.
+	if _, _, err := httpExec(t, h, ModeRun, "call same", nil, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got := baseCerts(); got[len(got)-1] != 1 {
+		t.Fatalf("base host lost the certificate: %v", got)
+	}
+}
+
+// A secret file that is replaced right after it was read, with a value of the same length and the
+// same modification time (a coarse file system clock, or two writes in one clock tick), must not
+// leave the old value in use until the file changes again.
+func TestSecretFileChangeInTheSameClockTickIsNotMissed(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(f, []byte("token-value-aaaa\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newSecretSet()
+	if err := s.add("Authorization", config.HTTPHeader{File: f}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.get("Authorization"); err != nil || got != "token-value-aaaa" {
+		t.Fatalf("first read: %q %v", got, err)
+	}
+	if err := os.WriteFile(f, []byte("token-value-bbbb\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(f, fi.ModTime(), fi.ModTime()); err != nil { // the same tick as the first version
+		t.Fatal(err)
+	}
+	if got, err := s.get("Authorization"); err != nil || got != "token-value-bbbb" {
+		t.Fatalf("after the change: %q %v (the old value is still in use)", got, err)
+	}
+	if got := s.Replace("x token-value-aaaa y token-value-bbbb"); strings.Contains(got, "token-value") {
+		t.Fatalf("a value is not masked: %q", got)
 	}
 }

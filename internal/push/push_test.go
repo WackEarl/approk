@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -295,6 +296,29 @@ func TestRunEventsFollowThePreferences(t *testing.T) {
 	en.fake.ExpectNone(t)
 }
 
+// A run that ended "halted, rest reverted" still needs a human (an irreversible part stays changed), so
+// it counts as halted for the preferences, with a title that says what happened.
+func TestHaltedRevertedRunNotifiesLikeAHaltedRun(t *testing.T) {
+	en := newEnv(t)
+	_, _ = en.subscribe(t, "ua", "/push/alice")
+	en.run(t, "hr", "act", store.StateHaltedReverted, false)
+	fin := func() { en.svc.Notify(engine.Event{Name: engine.EventRunFinished, RunID: "hr"}) }
+	fin()
+	en.fake.ExpectNone(t) // off by default
+	if err := en.st.SetPushPrefs("ua", store.PushPrefs{OnFailed: true}); err != nil {
+		t.Fatal(err)
+	}
+	fin()
+	en.fake.ExpectNone(t)
+	if err := en.st.SetPushPrefs("ua", store.PushPrefs{OnHalted: true}); err != nil {
+		t.Fatal(err)
+	}
+	fin()
+	if got := wait(t, en.fake); got.msg.Title != "Run halted, the rest was reverted" || got.msg.Kind != "halted" || got.msg.URL != "/runs/hr" {
+		t.Fatalf("%+v", got.msg)
+	}
+}
+
 func TestNoNotificationForAnApprovalThatIsAlreadyDecided(t *testing.T) {
 	en := newEnv(t)
 	en.subscribe(t, "ua", "/push/p")
@@ -423,8 +447,10 @@ func TestDeadSubscriptionsAreRemoved(t *testing.T) {
 
 func TestSendTest(t *testing.T) {
 	en := newEnv(t)
-	now := time.Unix(1_800_000_000, 0)
-	en.svc.Now = func() time.Time { return now }
+	// A delivery goroutine reads the clock while the test moves it forward.
+	var clock atomic.Int64
+	clock.Store(time.Unix(1_800_000_000, 0).UnixNano())
+	en.svc.Now = func() time.Time { return time.Unix(0, clock.Load()) }
 	if _, err := en.svc.SendTest("ua", ""); !errors.Is(err, ErrNoDevice) {
 		t.Fatalf("no device: %v", err)
 	}
@@ -451,7 +477,7 @@ func TestSendTest(t *testing.T) {
 		t.Fatalf("second test within the interval: %v", err)
 	}
 	en.fake.ExpectNone(t)
-	now = now.Add(testInterval)
+	clock.Add(int64(testInterval))
 	if n, err := en.svc.SendTest("ua", ""); err != nil || n != 2 {
 		t.Fatalf("all devices: %d %v", n, err)
 	}
@@ -513,6 +539,45 @@ func TestSlowPushServiceDoesNotStallOtherDevices(t *testing.T) {
 	en.svc.Notify(engine.Event{Name: engine.EventApprovalRequested, RunID: "r1"})
 	if got := wait(t, en.fake); got.path != "/push/fast" {
 		t.Fatalf("delivered to %s", got.path)
+	}
+}
+
+// Review nit: a push service that hangs must not delay later events, not
+// even when more of its devices hang than the delivery pool is wide. The
+// events after it still reach the devices of other push services at once.
+func TestHangingPushServiceDoesNotDelayLaterEvents(t *testing.T) {
+	en := newEnv(t)
+	other := pushtest.NewServer(t)
+	pool := x509.NewCertPool()
+	pool.AddCert(en.fake.Certificate())
+	pool.AddCert(other.Certificate())
+	en.svc.o.Client = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
+
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	en.fake.Status = func(string, int) (int, string) {
+		<-release
+		return http.StatusServiceUnavailable, ""
+	}
+	for i := range 9 { // more than the delivery pool is wide
+		en.subscribe(t, "ua", fmt.Sprintf("/push/hang%d", i))
+	}
+	en.run(t, "r1", "act", store.StatePendingApproval, true)
+	en.svc.Notify(engine.Event{Name: engine.EventApprovalRequested, RunID: "r1"})
+	for en.fake.Hits.Load() < 4 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond) // the delivery loop has handed everything on
+
+	d, ep := other.Add("/push/fast")
+	if _, _, err := en.st.SavePushSubscription("ua", ep, d.P256dh(), d.Auth(), "fast"); err != nil {
+		t.Fatal(err)
+	}
+	en.run(t, "r2", "act2", store.StatePendingApproval, true)
+	en.svc.Notify(engine.Event{Name: engine.EventApprovalRequested, RunID: "r2"})
+	got := other.Wait(t)
+	if got.Path != "/push/fast" || !strings.Contains(string(got.Raw), "act2") {
+		t.Fatalf("delivered %s %s", got.Path, got.Raw)
 	}
 }
 
@@ -739,5 +804,50 @@ func TestParseRetryAfter(t *testing.T) {
 		if got := parseRetryAfter(in, now); got != want {
 			t.Errorf("%q: %v, want %v", in, got, want)
 		}
+	}
+}
+
+// A device whose browser replaced its subscription (pushsubscriptionchange) keeps its entry. A
+// notification that is already on its way to the old endpoint, and gets "gone" from the push
+// service, must not remove the entry that now holds the new endpoint.
+func TestGoneAnswerForAReplacedEndpointKeepsTheDevice(t *testing.T) {
+	en := newEnv(t)
+	_, dev := en.subscribe(t, "ua", "/push/old")
+	newDev, newEndpoint := en.fake.Add("/push/new")
+	entered, release := make(chan struct{}), make(chan struct{})
+	en.fake.Status = func(path string, _ int) (int, string) {
+		if path == "/push/old" {
+			close(entered)
+			<-release
+			return http.StatusGone, ""
+		}
+		return http.StatusCreated, ""
+	}
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	en.run(t, "r1", "act", store.StatePendingApproval, true)
+	en.svc.Notify(engine.Event{Name: engine.EventApprovalRequested, RunID: "r1"})
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the delivery to the old endpoint did not start")
+	}
+	// The browser re-subscribes while the request is in flight.
+	if _, err := en.st.ReplacePushEndpoint("ua", dev.Endpoint, newEndpoint, newDev.P256dh(), newDev.Auth()); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	time.Sleep(300 * time.Millisecond) // the delivery has seen the answer
+	got, err := en.st.PushSubscriptionByID("ua", dev.ID)
+	if err != nil || got.Endpoint != newEndpoint {
+		t.Fatalf("the device with the new endpoint was removed: %+v %v", got, err)
+	}
+	if es, _ := en.st.SearchAudit(store.AuditFilter{Event: "push_device_removed", Limit: 5}); len(es) != 0 {
+		t.Fatalf("audit: %+v", es)
 	}
 }

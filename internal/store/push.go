@@ -140,6 +140,20 @@ func (s *Store) DeletePushSubscription(userID, id string) (bool, error) {
 	return n > 0, nil
 }
 
+// DeleteGonePushSubscription removes a device because the push service said
+// that its endpoint is gone. It matches the endpoint that was asked as well
+// as the ID: when the browser has replaced the subscription since (the
+// entry now holds a new endpoint), the entry stays. It reports whether a
+// device was removed.
+func (s *Store) DeleteGonePushSubscription(id, endpoint string) (bool, error) {
+	res, err := s.db.Exec(`DELETE FROM push_subscriptions WHERE id = ? AND endpoint = ?`, id, endpoint)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
 // TouchPushSubscription records a successful delivery.
 func (s *Store) TouchPushSubscription(id string) error {
 	_, err := s.db.Exec(`UPDATE push_subscriptions SET last_success_at = ? WHERE id = ?`, ts(now()), id)
@@ -197,4 +211,33 @@ func (s *Store) PushTargets() ([]PushTarget, error) {
 		out = append(out, PushTarget{Sub: &p, Prefs: PushPrefs{OnHalted: h == 1, OnFailed: f == 1}})
 	}
 	return out, rows.Err()
+}
+
+// ReplacePushEndpoint swaps the endpoint and keys of one device of a user
+// for the ones of a new subscription of the same browser (the browser
+// replaced its subscription). The device keeps its ID, label and age. A
+// device that already has the new endpoint (a second registration of it)
+// is merged into this one. It returns ErrNotFound when the user has no
+// device with the old endpoint, for example because the user removed it.
+func (s *Store) ReplacePushEndpoint(userID, oldEndpoint, endpoint, p256dh, auth string) (*PushSubscription, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	cur, err := scanPush(tx.QueryRow(`SELECT `+pushCols+` FROM push_subscriptions WHERE user_id = ? AND endpoint = ?`, userID, oldEndpoint))
+	if err != nil {
+		return nil, err
+	}
+	if endpoint != oldEndpoint {
+		if _, err := tx.Exec(`DELETE FROM push_subscriptions WHERE endpoint = ? AND id <> ?`, endpoint, cur.ID); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := tx.Exec(`UPDATE push_subscriptions SET endpoint = ?, p256dh = ?, auth = ?, last_success_at = '' WHERE id = ?`,
+		endpoint, p256dh, auth, cur.ID); err != nil {
+		return nil, err
+	}
+	cur.Endpoint, cur.P256dh, cur.Auth, cur.LastSuccessAt = endpoint, p256dh, auth, time.Time{}
+	return cur, tx.Commit()
 }

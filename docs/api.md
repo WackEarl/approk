@@ -20,7 +20,7 @@ approve.
 | `POST /auth/login`, `POST /auth/logout` | user | sign in and out |
 | `GET /me` | any | current user or client |
 | `POST /me/totp`, `POST /me/totp/confirm`, `DELETE /me/totp` | user | set up TOTP (returns secret and QR code), confirm with `{code}` (returns 10 recovery codes once), turn off with `{password, code}` |
-| `GET /me/push`, `POST /me/push/subscriptions`, `POST /me/push/status`, `DELETE /me/push/subscriptions/{id}`, `POST /me/push/unsubscribe`, `POST /me/push/test`, `PUT /me/push/prefs` | user | Web Push devices and choices of the signed-in user (see [Push notifications](push.md)) |
+| `GET /me/push`, `POST /me/push/subscriptions`, `POST /me/push/status`, `POST /me/push/resubscribe`, `DELETE /me/push/subscriptions/{id}`, `POST /me/push/unsubscribe`, `POST /me/push/test`, `PUT /me/push/prefs` | user | Web Push devices and choices of the signed-in user (see [Push notifications](push.md)) |
 | `GET /actions`, `GET /actions/{id}` | any | fixed actions (clients only see allowed ones) |
 | `POST /actions/{id}/runs` | client, approver | request a run `{params, reason, ticket, dry_run}` |
 | `POST /actions/{id}/disable`, `/enable`, `DELETE /actions/{id}` | approver | manage saved actions |
@@ -70,7 +70,7 @@ When a run ends as `halted` (the way back stopped at an irreversible part, or a 
 
 `POST /runs/{id}/revert` with `{"plan": "<plan>", "confirm": true}` starts it and answers `202`. It needs a **user session of an approver or admin** (with the CSRF token); API tokens of clients are refused. The `plan` must be the one that `GET` reported, so a confirmation never applies to a run that changed in between (`409`). A second call while it runs, or after it ended, also answers `409`: it never starts twice. In the web UI the run page has the button "Start remaining revert"; it first shows the parts and asks for the confirmation.
 
-The revert runs the revert and the revert test of every listed part, one after the other, with the outputs of the earlier parts. It takes the locks of the run like any run (and waits for them). If a revert does not pass, it stops there and leaves the parts after it as they are; the button is offered again. The run ends as `reverted` when nothing is left and no irreversible part changed something, otherwise as `halted` again. Start, refusal and end are in the audit log (`revert_started`, `revert_refused`, `run_finished`).
+The revert runs the revert and the revert test of every listed part, one after the other, with the outputs of the earlier parts. It takes the locks of the run like any run (and waits for them). If a revert does not pass, it stops there and leaves the parts after it as they are; the button is offered again. The run ends as `reverted` when nothing is left and no irreversible part changed something, otherwise, when no revert failed, as `halted_reverted` ("halted, rest reverted": everything that can be reverted is reverted, and only the irreversible parts stay changed, so a human still has to look at it). If a revert did not pass, the run is `halted` again and the button comes back. Start, refusal and end are in the audit log (`revert_started`, `revert_refused`, `run_finished`).
 
 `GET /runs/{id}/stream` sends the combined run log as Server-Sent Events:
 

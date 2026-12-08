@@ -83,15 +83,23 @@ Each probe appears with its label and one of four states, always in words:
 The action page also shows the detail line (for example `ok: container web is
 running (image nginx:1, health healthy)`), the time of the check, and a
 **Check again** button. The pages are rendered with the last known result
-and never wait for a target. A small script then asks for each probe
-separately, so one slow target does not delay the others, and repeats the
-check every 30 seconds while the page is visible. Without JavaScript the
+and never wait for a target. A small script then asks once per executor
+alias (not once per probe) and repeats the check every 30 seconds while the
+page is visible. Without JavaScript the
 last known result stays (or `checking…` if there is none).
 
 The status is for people who are signed in. `GET /probes/<alias>/<probe>`
 returns it as JSON (`key`, `title`, `state`, `detail`, `checked_at`,
 `cached`) for the probes that actions list (never cached by browsers); it takes no parameters except
 `refresh=1`.
+
+`GET /probes/<alias>` returns all listed probes of one executor alias in a
+single response: `{"alias": "...", "probes": [...]}`, each entry like the
+single answer, sorted by key. The probes run side by side, share the cache
+and the limits below with the single endpoint, and a probe that cannot be
+run is an `unknown` entry instead of an error for the whole answer. An
+alias without a listed probe is `404`. The pages use this endpoint; one slow
+probe of an alias delays the answer for that alias, not for other aliases.
 
 ## Load on the targets
 

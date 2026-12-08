@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -168,7 +169,7 @@ func TestMCPSecretSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ex.(*MCP).secrets["Authorization"]; got != "Bearer "+mcpToken {
+	if got, err := ex.(*MCP).secrets.get("Authorization"); err != nil || got != "Bearer "+mcpToken {
 		t.Fatalf("secret from file %q", got)
 	}
 }
@@ -479,14 +480,53 @@ func TestMCPDryRunCallsOnlyReadOnlyTools(t *testing.T) {
 	}
 }
 
-func TestMCPNotesToolsTheServerDoesNotMarkReadOnly(t *testing.T) {
+// Review nit: read_only is enforced as far as the protocol allows. A call
+// configured read_only is refused, before anything is called, when the
+// server does not mark its tool read-only (annotation absent or false).
+func TestMCPRefusesReadOnlyCallsOnToolsThatAreNotMarkedReadOnly(t *testing.T) {
 	s := newMCPFake(t, mcpfake.Options{})
 	c := mcpConfig(s.URL)
 	c.Calls["resume-ro"] = config.MCPCall{Tool: "resume_backups", ReadOnly: true}
 	m := newMCPExec(t, c)
-	_, log, err := mcpExec(t, m, ModeRun, "call status\ncall resume-ro", nil, 5*time.Second)
-	if err != nil || strings.Contains(log, "tool backup_status as read-only") || !strings.Contains(log, "note: the server does not mark tool resume_backups as read-only") {
-		t.Fatalf("%v %s", err, log)
+	want := "call resume-ro is configured read_only, but the server does not mark tool resume_backups as read-only (readOnlyHint); nothing called"
+	for _, mode := range []Mode{ModeRun, ModeDryRun, ModeTest} {
+		res, _, err := mcpExec(t, m, mode, "call status\ncall resume-ro", nil, 5*time.Second)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("mode %v: %+v %v", mode, res, err)
+		}
+	}
+	if got := toolCalls(s); len(got) != 0 {
+		t.Fatalf("a refused script called %q (the check comes before the first call)", got)
+	}
+	// A call that is not configured read_only may use any tool, and a tool that is marked works.
+	if _, _, err := mcpExec(t, m, ModeRun, "call status\ncall resume", nil, 5*time.Second); err != nil {
+		t.Fatalf("allowed calls refused: %v", err)
+	}
+	// The request-time check says the same, with the server reachable.
+	_, err := m.CheckCalls(context.Background(), "call resume-ro", nil)
+	if err == nil || !strings.Contains(err.Error(), "executor ops: call resume-ro is configured read_only, but the server does not mark tool resume_backups as read-only") {
+		t.Fatalf("CheckCalls: %v", err)
+	}
+}
+
+// A tool whose annotations say readOnlyHint false is refused like one
+// without annotations.
+func TestMCPReadOnlyHintFalseIsRefused(t *testing.T) {
+	m := newMCPExec(t, mcpConfig("https://ops.internal"))
+	m.calls["resume-ro"] = config.MCPCall{Tool: "resume_backups", ReadOnly: true}
+	for name, tool := range map[string]*mcpsdk.Tool{
+		"no annotations": {Name: "resume_backups"},
+		"hint false":     {Name: "resume_backups", Annotations: &mcpsdk.ToolAnnotations{ReadOnlyHint: false}},
+	} {
+		if err := m.checkReadOnly("resume-ro", tool); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	if err := m.checkReadOnly("resume-ro", &mcpsdk.Tool{Name: "resume_backups", Annotations: &mcpsdk.ToolAnnotations{ReadOnlyHint: true}}); err != nil {
+		t.Errorf("marked tool refused: %v", err)
+	}
+	if err := m.checkReadOnly("resume", &mcpsdk.Tool{Name: "resume_backups"}); err != nil {
+		t.Errorf("a call that is not read_only needs no hint: %v", err)
 	}
 }
 
@@ -719,5 +759,165 @@ func TestMCPUncheckableSchemas(t *testing.T) {
 	args, err := m.arguments("pause", env, &mcpsdk.Tool{Name: "pause_backups", InputSchema: ok})
 	if err != nil || args["hours"] != float64(2) || args["reason"] != "r" {
 		t.Errorf("plain schema: %#v %v", args, err)
+	}
+}
+
+// hangingServer accepts connections and never answers them.
+func hangingServer(t *testing.T) (url string, accepted func() int) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var n atomic.Int32
+	var conns []net.Conn
+	var mu sync.Mutex
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			n.Add(1)
+			mu.Lock()
+			conns = append(conns, c)
+			mu.Unlock()
+		}
+	}()
+	t.Cleanup(func() {
+		ln.Close()
+		mu.Lock()
+		defer mu.Unlock()
+		for _, c := range conns {
+			c.Close()
+		}
+	})
+	return "http://" + ln.Addr().String(), func() int { return int(n.Load()) }
+}
+
+// Review nit: a server that is down or hangs must not hold up a request for
+// the whole check budget. The check stops after its own short timeout, and
+// the next requests skip it for a while. The check before each call stays.
+func TestMCPRequestCheckIsShortAndSkippedWhileTheServerIsDown(t *testing.T) {
+	base, accepted := hangingServer(t)
+	m := newMCPExec(t, mcpConfig(base))
+	if m.checkTimeout > 5*time.Second || m.checkTimeout <= 0 {
+		t.Fatalf("the default check timeout is %v, want a few seconds at most", m.checkTimeout)
+	}
+	m.checkTimeout, m.downFor = 300*time.Millisecond, time.Hour
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	w, err := m.CheckCalls(ctx, "call status", nil)
+	if err != nil || !strings.Contains(w, "executor ops: tool schemas not checked") {
+		t.Fatalf("hanging server: %q %v", w, err)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("the check took %v although its timeout is 300ms", d)
+	}
+	first := accepted()
+	if first == 0 {
+		t.Fatal("the first check did not try the server")
+	}
+
+	// While the server counts as down, the next requests do not connect at all.
+	start = time.Now()
+	w, err = m.CheckCalls(ctx, "call status", nil)
+	if err != nil || !strings.Contains(w, "tool schemas not checked") || !strings.Contains(w, "checked before each call") {
+		t.Fatalf("skipped check: %q %v", w, err)
+	}
+	if d := time.Since(start); d > 100*time.Millisecond || accepted() != first {
+		t.Fatalf("the skipped check took %v and made %d new connections", d, accepted()-first)
+	}
+	// The warning never carries a secret.
+	if strings.Contains(w, mcpToken) {
+		t.Fatalf("warning: %q", w)
+	}
+	// Code that does not parse is still refused while the server is down.
+	if _, err := m.CheckCalls(ctx, "call nope", nil); err == nil || !strings.Contains(err.Error(), "not configured") {
+		t.Fatalf("bad code while down: %v", err)
+	}
+
+	// When the pause is over and the server answers again, the check works at once.
+	s := newMCPFake(t, mcpfake.Options{})
+	m2 := newMCPExec(t, mcpConfig(s.URL))
+	m2.downUntil = time.Now().Add(-time.Second)
+	if w, err := m2.CheckCalls(ctx, "call status", nil); err != nil || w != "" {
+		t.Fatalf("after the pause: %q %v", w, err)
+	}
+	m2.mu.Lock()
+	cleared := m2.downUntil.IsZero()
+	m2.mu.Unlock()
+	if !cleared {
+		t.Fatal("a successful check must end the pause")
+	}
+}
+
+// Review nit: the token file of an MCP alias is read again when it changes.
+func TestMCPSecretFileIsReadAgainWhenItChanges(t *testing.T) {
+	s := newMCPFake(t, mcpfake.Options{})
+	f := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(f, []byte(mcpToken+"\n"), 0o600)
+	c := mcpConfig(s.URL)
+	c.Headers["Authorization"] = config.HTTPHeader{File: f, Prefix: "Bearer "}
+	m := newMCPExec(t, c)
+	if _, log, err := mcpExec(t, m, ModeRun, "call status", nil, 5*time.Second); err != nil {
+		t.Fatalf("first: %v %s", err, log)
+	}
+
+	// The server now wants another token. Before the file changes, the old one is refused.
+	s.SetToken("rotated-mcp-token-9")
+	if _, _, err := mcpExec(t, m, ModeRun, "call status", nil, 5*time.Second); err == nil {
+		t.Fatal("the server accepted the old token")
+	}
+	os.WriteFile(f, []byte("rotated-mcp-token-9\n"), 0o600)
+	future := time.Now().Add(2 * time.Second)
+	os.Chtimes(f, future, future)
+	if _, log, err := mcpExec(t, m, ModeRun, "call status\ncall whoami", nil, 5*time.Second); err != nil || strings.Contains(log, "rotated-mcp-token-9") || !strings.Contains(log, "[secret]") {
+		t.Fatalf("after rotation: %v %s", err, log)
+	}
+	// The request-time check uses the new token as well.
+	if w, err := m.CheckCalls(context.Background(), "call status", nil); err != nil || w != "" {
+		t.Fatalf("CheckCalls: %q %v", w, err)
+	}
+	// The earlier token stays masked.
+	os.WriteFile(f, []byte("rotated-again-mcp-token-10\n"), 0o600)
+	later := future.Add(2 * time.Second)
+	os.Chtimes(f, later, later)
+	s.SetToken("rotated-again-mcp-token-10")
+	if _, log, err := mcpExec(t, m, ModeRun, "call whoami", nil, 5*time.Second); err != nil || strings.Contains(log, "rotated-again-mcp-token-10") || strings.Contains(log, mcpToken) {
+		t.Fatalf("second rotation: %v %s", err, log)
+	}
+	// An unreadable file fails the call without the old token being used.
+	os.Remove(f)
+	if _, _, err := mcpExec(t, m, ModeRun, "call status", nil, 5*time.Second); err == nil || !strings.Contains(err.Error(), "cannot read file") {
+		t.Fatalf("removed file: %v", err)
+	}
+}
+
+// The pause after a failed request check only skips that advisory check. The check before every
+// call does not know about it: a run that starts while the pause is on still refuses what the
+// request check would have refused, before anything is called.
+func TestMCPRunStillChecksEverythingWhileTheRequestCheckIsPaused(t *testing.T) {
+	s := newMCPFake(t, mcpfake.Options{})
+	c := mcpConfig(s.URL)
+	c.Calls["resume-ro"] = config.MCPCall{Tool: "resume_backups", ReadOnly: true}
+	m := newMCPExec(t, c)
+	m.mu.Lock()
+	m.downUntil = time.Now().Add(time.Hour)
+	m.mu.Unlock()
+
+	w, err := m.CheckCalls(context.Background(), "call resume-ro", nil)
+	if err != nil || !strings.Contains(w, "tool schemas not checked") {
+		t.Fatalf("the paused request check should only warn: %q %v", w, err)
+	}
+	for _, mode := range []Mode{ModeRun, ModeDryRun, ModeTest} {
+		if _, _, err := mcpExec(t, m, mode, "call status\ncall resume-ro", nil, 5*time.Second); err == nil || !strings.Contains(err.Error(), "nothing called") {
+			t.Fatalf("mode %v: a read_only call on an unmarked tool was not refused: %v", mode, err)
+		}
+	}
+	if got := toolCalls(s); len(got) != 0 {
+		t.Fatalf("a refused script called %q", got)
 	}
 }

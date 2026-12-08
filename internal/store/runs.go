@@ -20,8 +20,12 @@ const (
 	StateSucceeded       = "succeeded"
 	StateReverted        = "reverted"
 	StateHalted          = "halted"
-	StateDenied          = "denied"
-	StateExpired         = "expired"
+	// StateHaltedReverted: a halted run whose remaining revert reverted
+	// everything that can be reverted; irreversible parts stay changed, so a
+	// human still has to look at it.
+	StateHaltedReverted = "halted_reverted"
+	StateDenied         = "denied"
+	StateExpired        = "expired"
 	// StateStale: an open approval was closed because the configured
 	// isolation of a part changed before the decision.
 	StateStale         = "stale"
@@ -33,7 +37,7 @@ const (
 // Final reports whether a run state is terminal.
 func Final(state string) bool {
 	switch state {
-	case StateSucceeded, StateReverted, StateHalted, StateDenied, StateExpired, StateStale, StateQueuedTimeout, StateInterrupted, StateCancelled:
+	case StateSucceeded, StateReverted, StateHalted, StateHaltedReverted, StateDenied, StateExpired, StateStale, StateQueuedTimeout, StateInterrupted, StateCancelled:
 		return true
 	}
 	return false

@@ -68,12 +68,11 @@ type HTTP struct {
 	client    *http.Client
 	headers   map[string]config.HTTPHeader
 	requests  map[string]config.HTTPRequest
-	secrets   map[string]string // header key ("name" or "request/name") -> value
+	secrets   *secretSet // header key ("name" or "request/name") -> value; files are re-read when they change
 	maxResp   int
 	redirects []string
 	follow    bool
 	isolation string
-	mask      *strings.Replacer
 }
 
 func newHTTP(alias string, c config.Executor, _ Options) (Executor, error) {
@@ -120,24 +119,16 @@ func newHTTP(alias string, c config.Executor, _ Options) (Executor, error) {
 	h := &HTTP{
 		alias: alias, base: base, headers: c.Headers, requests: c.Requests,
 		maxResp: c.MaxResponseBytes, follow: c.FollowRedirects, redirects: c.RedirectHosts,
-		secrets: map[string]string{},
+		secrets: newSecretSet(),
 	}
 	if h.maxResp == 0 {
 		h.maxResp = httpDefaultMaxResponse
 	}
-	// Secrets are read once at startup; errors name the source, never a value.
-	var values []string
+	// Secrets are read at startup (an unreadable source stops the start) and
+	// again when a file changes; errors name the source, never a value.
 	load := func(key string, hd config.HTTPHeader) error {
-		if !hd.Secret() {
-			return nil
-		}
-		v, err := readSecret(hd)
-		if err != nil {
+		if err := h.secrets.add(key, hd); err != nil {
 			return fmt.Errorf("executor %s: header %s: %w", alias, key, err)
-		}
-		h.secrets[key] = v
-		if len(v) >= 4 {
-			values = append(values, v, "[secret]")
 		}
 		return nil
 	}
@@ -153,7 +144,6 @@ func newHTTP(alias string, c config.Executor, _ Options) (Executor, error) {
 			}
 		}
 	}
-	h.mask = strings.NewReplacer(values...)
 	timeout := c.ConnectTimeout.D()
 	if timeout == 0 {
 		timeout = 10 * time.Second
@@ -167,14 +157,26 @@ func newHTTP(alias string, c config.Executor, _ Options) (Executor, error) {
 		MaxIdleConnsPerHost:    2,
 		MaxResponseHeaderBytes: httpMaxHeaderBytes,
 	}
+	var rt http.RoundTripper = tr
 	if base.Scheme == "https" {
 		tc, err := dockerTLS(c.TLS)
 		if err != nil {
 			return nil, fmt.Errorf("executor %s: tls: %w", alias, err)
 		}
 		tr.TLSClientConfig = tc
+		if len(tc.Certificates) > 0 {
+			// The client certificate identifies approk to the base_url host.
+			// A redirect_hosts target is another service: it gets its own
+			// transport, which verifies with the same CA but has no client
+			// certificate.
+			plain := tr.Clone()
+			pc := tc.Clone()
+			pc.Certificates = nil
+			plain.TLSClientConfig = pc
+			rt = &hostTransport{base: hostPort(base), withCert: tr, plain: plain}
+		}
 	}
-	h.client = &http.Client{Transport: tr, CheckRedirect: h.checkRedirect}
+	h.client = &http.Client{Transport: rt, CheckRedirect: h.checkRedirect}
 	h.isolation = h.describeConfig(c)
 	var pp []string
 	for _, name := range slices.Sorted(maps.Keys(c.Probes)) {
@@ -379,27 +381,40 @@ func walkJSON(v any, f func(string)) {
 	}
 }
 
-func readSecret(hd config.HTTPHeader) (string, error) {
+// readSecret reads the value of one secret source. For a file it also
+// returns the file's information as it was before the content was read, taken
+// from the same open file: a change after that point shows up as a different
+// modification time or size at the next use.
+func readSecret(hd config.HTTPHeader) (string, os.FileInfo, error) {
 	var v string
+	var fi os.FileInfo
 	if hd.Env != "" {
 		v = os.Getenv(hd.Env)
 		if v == "" {
-			return "", fmt.Errorf("environment variable %s is empty or not set", hd.Env)
+			return "", nil, fmt.Errorf("environment variable %s is empty or not set", hd.Env)
 		}
 	} else {
-		b, err := os.ReadFile(hd.File)
+		f, err := os.Open(hd.File)
 		if err != nil {
-			return "", fmt.Errorf("cannot read file %s", hd.File)
+			return "", nil, fmt.Errorf("cannot read file %s", hd.File)
+		}
+		defer f.Close()
+		if fi, err = f.Stat(); err != nil {
+			return "", nil, fmt.Errorf("cannot read file %s", hd.File)
+		}
+		b, err := io.ReadAll(f)
+		if err != nil {
+			return "", nil, fmt.Errorf("cannot read file %s", hd.File)
 		}
 		v = strings.TrimRight(string(b), "\r\n")
 		if v == "" {
-			return "", fmt.Errorf("file %s is empty", hd.File)
+			return "", nil, fmt.Errorf("file %s is empty", hd.File)
 		}
 	}
 	if strings.ContainsAny(v, "\r\n\x00") {
-		return "", errors.New("the secret contains a line break")
+		return "", nil, errors.New("the secret contains a line break")
 	}
-	return hd.Prefix + v, nil
+	return hd.Prefix + v, fi, nil
 }
 
 // describeConfig summarizes everything in the alias configuration that
@@ -638,6 +653,21 @@ func (h *HTTP) checkRedirect(req *http.Request, via []*http.Request) error {
 	return fmt.Errorf("redirect to %s refused (not the base origin and not in redirect_hosts)", hp)
 }
 
+// hostTransport sends requests to the base_url host through the transport
+// that holds the client certificate and everything else through one that
+// does not.
+type hostTransport struct {
+	base            string // host:port of base_url
+	withCert, plain *http.Transport
+}
+
+func (t *hostTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if strings.EqualFold(hostPort(req.URL), t.base) {
+		return t.withCert.RoundTrip(req)
+	}
+	return t.plain.RoundTrip(req)
+}
+
 type httpSession struct{ h *HTTP }
 
 func (*httpSession) Workdir() string { return "" }
@@ -674,7 +704,7 @@ func (s *httpSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) 
 	if err != nil {
 		return res, err
 	}
-	log = &maskWriter{w: log, m: h.mask}
+	log = &maskWriter{w: log, m: h.secrets}
 	tctx, cancel := ctx, context.CancelFunc(func() {})
 	if req.Timeout > 0 {
 		tctx, cancel = context.WithTimeout(ctx, req.Timeout)
@@ -705,7 +735,7 @@ func (s *httpSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) 
 
 type maskWriter struct {
 	w io.Writer
-	m *strings.Replacer
+	m interface{ Replace(string) string }
 }
 
 func (m *maskWriter) Write(p []byte) (int, error) {
@@ -843,18 +873,26 @@ func (h *HTTP) build(ctx context.Context, name string, env map[string]string) (*
 	if ctype != "" {
 		hr.Header.Set("Content-Type", ctype)
 	}
-	set := func(key, k string, hd config.HTTPHeader) {
+	set := func(key, k string, hd config.HTTPHeader) error {
 		v := hd.Value
 		if hd.Secret() {
-			v = h.secrets[key]
+			var err error
+			if v, err = h.secrets.get(key); err != nil {
+				return fmt.Errorf("request %s: %w", name, err)
+			}
 		}
 		hr.Header.Set(k, v)
+		return nil
 	}
 	for k, hd := range h.headers {
-		set(k, k, hd)
+		if err := set(k, k, hd); err != nil {
+			return nil, err
+		}
 	}
 	for k, hd := range r.Headers {
-		set(name+"/"+k, k, hd)
+		if err := set(name+"/"+k, k, hd); err != nil {
+			return nil, err
+		}
 	}
 	return hr, nil
 }

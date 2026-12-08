@@ -6,7 +6,7 @@ const assert = require("node:assert/strict");
 
 const src = fs.readFileSync(process.argv[2], "utf8");
 
-function scope(fetchImpl) {
+function scope(fetchImpl, pushManager) {
   const handlers = {};
   const stores = new Map(); // cache name -> Map(path -> response)
   const log = { put: 0, skipWaiting: 0, claim: 0, deleted: [], opened: [], added: [], shown: [], openWindow: [], fetches: 0 };
@@ -38,10 +38,10 @@ function scope(fetchImpl) {
       async matchAll(o) { log.matchAll = o; return windows; },
       async openWindow(u) { log.openWindow.push(u); },
     },
-    registration: { async showNotification(title, options) { log.shown.push({ title, options }); } },
+    registration: { async showNotification(title, options) { log.shown.push({ title, options }); }, pushManager },
   };
   const counted = async (...a) => { log.fetches++; return fetchImpl(...a); };
-  const ctx = vm.createContext({ self, caches, fetch: counted, URL, Promise });
+  const ctx = vm.createContext({ self, caches, fetch: counted, URL, Promise, atob, Uint8Array });
   vm.runInContext(src, ctx);
   return { handlers, stores, log, ctx, windows };
 }
@@ -153,15 +153,119 @@ async function pushTests() {
   s = scope(offline);
   await dispatch(s.handlers, "notificationclick", { notification: { close() {}, data: null } });
   assert.deepEqual(s.log.openWindow, ["https://approk.example/"]);
-  assert.doesNotMatch(src, /method:\s*["']POST|pushsubscriptionchange/, "the worker neither posts nor handles subscription changes");
+  await subscriptionChangeTests();
+}
+
+// ---- pushsubscriptionchange ----
+// The server key is the bytes 1..5; its URL-safe base64 is "AQIDBAU".
+const SERVER_KEY = "AQIDBAU";
+const keyBuf = (arr) => Uint8Array.from(arr).buffer;
+const goodKey = keyBuf([1, 2, 3, 4, 5]);
+const sub = (endpoint, key = goodKey) => {
+  const o = { endpoint, options: { applicationServerKey: key }, unsubscribed: 0,
+    toJSON() { return { endpoint, expirationTime: null, keys: { p256dh: "P-" + endpoint, auth: "A-" + endpoint } }; },
+    async unsubscribe() { o.unsubscribed++; return true; } };
+  return o;
+};
+const json = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+
+// A fake server and push manager that record what the worker does.
+function changeEnv({ me = json(200, { csrf_token: "CSRF1" }), state = json(200, { enabled: true, public_key: SERVER_KEY }), resub = json(200, { id: "d1" }), permission = "granted", subscribed } = {}) {
+  const calls = [];
+  const fetchImpl = async (path, init = {}) => {
+    calls.push({ path, method: init.method || "GET", headers: init.headers || {}, body: init.body ? JSON.parse(init.body) : undefined, credentials: init.credentials });
+    if (path === "/api/v1/me") return me;
+    if (path === "/api/v1/me/push") return state;
+    if (path === "/api/v1/me/push/resubscribe") return resub;
+    throw new Error("unexpected request to " + path);
+  };
+  const pm = { subscribeCalls: [], permissionCalls: 0,
+    async permissionState(o) { pm.permissionCalls++; return permission; },
+    async subscribe(o) { pm.subscribeCalls.push(o); return subscribed || sub("https://push.example/fresh"); } };
+  return { calls, pm, s: scope(fetchImpl, pm) };
+}
+const change = async (env, ev) => { const w = await dispatch(env.s.handlers, "pushsubscriptionchange", ev); await w; };
+
+async function subscriptionChangeTests() {
+  // The browser already made the new subscription (Chrome): it is handed to the server with the CSRF token.
+  let e = changeEnv();
+  const old = sub("https://push.example/old");
+  const fresh = sub("https://push.example/fresh");
+  await change(e, { oldSubscription: old, newSubscription: fresh });
+  assert.deepEqual(e.calls.map((c) => c.method + " " + c.path), ["GET /api/v1/me", "GET /api/v1/me/push", "POST /api/v1/me/push/resubscribe"]);
+  const post = e.calls[2];
+  assert.equal(post.headers["X-CSRF-Token"], "CSRF1");
+  assert.equal(post.credentials, "same-origin", "the session cookie goes along");
+  assert.deepEqual(post.body, { endpoint: "https://push.example/fresh", expirationTime: null, keys: { p256dh: "P-https://push.example/fresh", auth: "A-https://push.example/fresh" }, old_endpoint: "https://push.example/old" });
+  assert.equal(e.pm.subscribeCalls.length, 0, "no second subscription when the browser made one");
+  assert.equal(fresh.unsubscribed, 0);
+
+  // The browser gave only the old subscription (Firefox): the worker subscribes with the server key.
+  e = changeEnv();
+  await change(e, { oldSubscription: sub("https://push.example/old") });
+  assert.equal(e.pm.subscribeCalls.length, 1);
+  assert.equal(e.pm.subscribeCalls[0].userVisibleOnly, true);
+  assert.deepEqual([...e.pm.subscribeCalls[0].applicationServerKey], [1, 2, 3, 4, 5]);
+  assert.equal(e.calls.at(-1).body.endpoint, "https://push.example/fresh");
+  assert.equal(e.calls.at(-1).body.old_endpoint, "https://push.example/old");
+
+  // A new subscription made for another server key is dropped and replaced.
+  e = changeEnv();
+  const wrong = sub("https://push.example/wrong", keyBuf([9, 9, 9]));
+  await change(e, { oldSubscription: old, newSubscription: wrong });
+  assert.equal(wrong.unsubscribed, 1);
+  assert.equal(e.pm.subscribeCalls.length, 1);
+  assert.equal(e.calls.at(-1).body.endpoint, "https://push.example/fresh");
+
+  // Nothing happens without the old subscription (the device is unknown), when the server has push off,
+  // or when the permission is gone. Never a request that changes anything.
+  for (const [name, ev, opts] of [
+    ["no old subscription", { newSubscription: fresh }, {}],
+    ["push off on the server", { oldSubscription: old, newSubscription: fresh }, { state: json(200, { enabled: false }) }],
+    ["no csrf token", { oldSubscription: old, newSubscription: fresh }, { me: json(200, {}) }],
+  ]) {
+    e = changeEnv(opts);
+    await change(e, ev);
+    assert.ok(!e.calls.some((c) => c.method === "POST"), name);
+  }
+  e = changeEnv({ permission: "denied" });
+  await change(e, { oldSubscription: old });
+  assert.equal(e.pm.subscribeCalls.length, 0, "no subscription without permission");
+  assert.ok(!e.calls.some((c) => c.method === "POST"));
+
+  // An expired session ends quietly: the page offers to turn notifications on again.
+  e = changeEnv({ me: json(401, { error: "login required" }) });
+  await change(e, { oldSubscription: old, newSubscription: fresh });
+  assert.deepEqual(e.calls.map((c) => c.path), ["/api/v1/me"]);
+  // So does a network error.
+  e = changeEnv();
+  const s2 = scope(async () => { throw new TypeError("Failed to fetch"); }, e.pm);
+  await change({ s: s2 }, { oldSubscription: old, newSubscription: fresh });
+
+  // The server does not know the old device (removed on purpose): the new subscription is not kept.
+  e = changeEnv({ resub: json(404, { code: "not_registered" }) });
+  const unwanted = sub("https://push.example/unwanted");
+  await change(e, { oldSubscription: old, newSubscription: unwanted });
+  assert.equal(unwanted.unsubscribed, 1);
+
+  // A failure of the server is not hidden by dropping the subscription.
+  e = changeEnv({ resub: json(500, {}) });
+  const kept = sub("https://push.example/kept");
+  await change(e, { oldSubscription: old, newSubscription: kept });
+  assert.equal(kept.unsubscribed, 0);
+
+  // The worker talks only to these three paths, and never approves anything.
+  assert.doesNotMatch(src, /\/approvals\/[^"']*["']\s*,\s*\{[^}]*POST/);
+  const posts = [...src.matchAll(/apiJSON\(\s*"POST"\s*,\s*"([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(posts, ["/api/v1/me/push/resubscribe"]);
 }
 
 (async () => {
   // The cache name and the shell: install stores them and never skips waiting.
   let s = scope(offline);
-  assert.match(src, /const CACHE = "approk-ui-v15"/);
+  assert.match(src, /const CACHE = "approk-ui-v16"/);
   await dispatch(s.handlers, "install", {});
-  assert.deepEqual(s.log.opened, ["approk-ui-v15"]);
+  assert.deepEqual(s.log.opened, ["approk-ui-v16"]);
   for (const p of ["/static/offline.html", "/static/pwa.js", "/static/push.js", "/static/app.js", "/static/style.css", "/static/icon-maskable-512.png", "/manifest.webmanifest"]) {
     assert.ok(s.log.added.includes(p), "precached: " + p);
   }
@@ -178,7 +282,7 @@ async function pushTests() {
   s = scope(offline);
   await s.ctx.caches.open("approk-ui-v13");
   await s.ctx.caches.open("approk-ui-v14");
-  await s.ctx.caches.open("approk-ui-v15");
+  await s.ctx.caches.open("approk-ui-v16");
   await dispatch(s.handlers, "activate", {});
   assert.deepEqual(s.log.deleted, ["approk-ui-v13", "approk-ui-v14"]);
   assert.equal(s.log.claim, 1);
@@ -215,7 +319,7 @@ async function pushTests() {
   await dispatch(s.handlers, "install", {});
   r = await fetchEvent(s.handlers, req("/static/style.css"));
   assert.equal(r.result, "cached:/static/style.css");
-  s.stores.get("approk-ui-v15").delete("/static/style.css");
+  s.stores.get("approk-ui-v16").delete("/static/style.css");
   r = await fetchEvent(s.handlers, req("/static/style.css"));
   assert.equal(r.result.from, "network");
 

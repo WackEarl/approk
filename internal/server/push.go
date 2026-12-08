@@ -25,6 +25,7 @@ func (s *Server) routesPush() {
 	m.HandleFunc("GET /api/v1/me/push", s.api(userOnly, s.apiPushState))
 	m.HandleFunc("POST /api/v1/me/push/status", s.api(userOnly, s.apiPushStatus))
 	m.HandleFunc("POST /api/v1/me/push/subscriptions", s.api(userOnly, s.apiPushSubscribe))
+	m.HandleFunc("POST /api/v1/me/push/resubscribe", s.api(userOnly, s.apiPushResubscribe))
 	m.HandleFunc("DELETE /api/v1/me/push/subscriptions/{id}", s.api(userOnly, s.apiPushDelete))
 	m.HandleFunc("POST /api/v1/me/push/unsubscribe", s.api(userOnly, s.apiPushUnsubscribe))
 	m.HandleFunc("POST /api/v1/me/push/test", s.api(userOnly, s.apiPushTest))
@@ -173,6 +174,36 @@ func (s *Server) apiPushSubscribe(w http.ResponseWriter, r *http.Request, p *pri
 		status = http.StatusCreated
 	}
 	writeJSON(w, status, map[string]any{"id": sub.ID, "label": sub.Label})
+	return nil
+}
+
+// apiPushResubscribe is what the service worker calls when the browser
+// replaced a subscription by itself (pushsubscriptionchange): the device
+// keeps its ID, label and age and gets the new endpoint and keys. A device
+// that is not registered (the user removed it) is not brought back.
+func (s *Server) apiPushResubscribe(w http.ResponseWriter, r *http.Request, p *principal) error {
+	if b := s.pushUnavailable(p); b != nil {
+		return b.err()
+	}
+	var in struct {
+		pushSubscriptionIn
+		OldEndpoint string `json:"old_endpoint"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	p256dh, auth, err := push.ValidateSubscription(in.Endpoint, in.Keys.P256dh, in.Keys.Auth)
+	if err != nil {
+		return errf(http.StatusBadRequest, "bad_subscription", err.Error())
+	}
+	sub, err := s.st.ReplacePushEndpoint(p.user.ID, in.OldEndpoint, in.Endpoint, p256dh, auth)
+	if errors.Is(err, store.ErrNotFound) {
+		return errf(http.StatusNotFound, "not_registered", "the old subscription is not registered for this account")
+	} else if err != nil {
+		return err
+	}
+	s.audit(p.actor(), "push_resubscribed", "", "", "device="+sub.ID+" label="+sub.Label+" host="+push.EndpointHost(in.Endpoint))
+	writeJSON(w, http.StatusOK, map[string]any{"id": sub.ID, "label": sub.Label})
 	return nil
 }
 

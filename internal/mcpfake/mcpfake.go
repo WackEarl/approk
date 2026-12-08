@@ -166,7 +166,7 @@ func New(token string, o Options) *Server {
 		s.mu.Lock()
 		s.requests = append(s.requests, Request{Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone()})
 		s.mu.Unlock()
-		if s.Token != "" && r.Header.Get("Authorization") != "Bearer "+s.Token {
+		if tok := s.token(); tok != "" && r.Header.Get("Authorization") != "Bearer "+tok {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
@@ -185,6 +185,19 @@ func New(token string, o Options) *Server {
 		s.Server = httptest.NewServer(mux)
 	}
 	return s
+}
+
+// SetToken changes the bearer token that the server requires.
+func (s *Server) SetToken(tok string) {
+	s.mu.Lock()
+	s.Token = tok
+	s.mu.Unlock()
+}
+
+func (s *Server) token() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Token
 }
 
 // Close releases blocked calls and stops the server.

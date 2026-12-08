@@ -280,9 +280,10 @@ type CallChecker interface {
 	CheckCalls(ctx context.Context, code string, env map[string]string) (warning string, err error)
 }
 
-// TargetUser is implemented by declarative executors whose code names the
-// things it acts on (for docker: containers). Containers lists them, so
-// validation can check the part's targets (the lock keys) against the code.
-type TargetUser interface {
-	Containers(code string) []string
+// ContainerUser is implemented by declarative executors whose code acts on
+// containers (docker). TouchedContainers lists the containers that the code
+// touches, so validation can check the part's "container:<name>" targets
+// (the lock keys) against the code.
+type ContainerUser interface {
+	TouchedContainers(code string) []string
 }

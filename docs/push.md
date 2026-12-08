@@ -21,7 +21,7 @@ The action name appears on the lock screen like any notification. Hide previews 
 ## Who gets what
 
 - **Always (approvers and admins with a registered device):** a new approval for a run, and a new storage review of an action definition. Notifications for an approval that was already decided are not sent.
-- **Optional per user** (Account → Notifications): a run that **halts** (`halted`), and a run that **fails** (ends `reverted`, `interrupted`, or `queued_timeout`). Both are off by default. Cancelled, denied, expired and successful runs never notify.
+- **Optional per user** (Account → Notifications): a run that **halts** (`halted`, and `halted_reverted` after a remaining revert, with the title `Run halted, the rest was reverted`), and a run that **fails** (ends `reverted`, `interrupted`, or `queued_timeout`). Both are off by default. Cancelled, denied, expired and successful runs never notify.
 - Viewers and disabled users get nothing, whatever they registered.
 
 ## Turn it on
@@ -58,7 +58,7 @@ Every device is switched on by its owner, once, from the page: **Account → Not
 
 ## Delivery
 
-- **Never blocks a request.** Events are queued; a delivery loop sends with at most 8 deliveries at a time. A full queue drops the notification and logs it, it never delays the engine or a page.
+- **Never blocks a request.** Events are queued, and each delivery waits for its own slot: at most 16 requests are in flight, at most 4 to one push service, and a slot is held for one request only (not while a retry waits). A push service that hangs therefore delays only its own devices, never the delivery loop or the events behind it. A full queue (or more than 2000 deliveries waiting) drops the notification and logs it; it never delays the engine or a page.
 - **Retries** on network errors, timeouts, `429` and `5xx` with backoff (2 s, 8 s, 32 s by default; `Retry-After` is honoured up to a minute). Other answers (for example `400` or `403`) are not retried.
 - **Dead devices:** `404` and `410` remove the subscription and write `push_device_removed` to the audit log.
 - **Freshness:** an approval notification is kept by the push service for the approval time to live (`approvals.ttl`), run notifications for 6 hours, a test for a minute. Notifications with the same `tag` replace each other.
@@ -67,12 +67,12 @@ Every device is switched on by its owner, once, from the page: **Account → Not
 ## Data and audit
 
 - A subscription (endpoint and the two keys) is stored in the database per user and device. The endpoint is a capability to send that browser notifications, so treat the database like the other secrets it holds. Removing a device deletes the row.
+- **The browser replaces its subscription.** Push services expire and rotate subscriptions. The service worker handles `pushsubscriptionchange`: it reads the server key, subscribes again when the browser did not, and calls `POST /me/push/resubscribe`, so the device keeps working without anyone opening the page. It needs the signed-in session cookie (the worker reads the CSRF token with `GET /me`). If the session has expired, the device was removed from the list, the permission is gone or the browser does not name the old subscription, nothing changes, and the account page offers to turn notifications on again. The audit log records `push_resubscribed`.
 - The same browser profile is one device: when another user registers it, it moves to that user, so the previous user stops getting these notifications.
 - The audit log records `push_subscribed` and `push_unsubscribed` (user, device, label and the host of the push service, never the endpoint path) and `push_device_removed`.
 
 ## What is not handled
 
-- `pushsubscriptionchange`: a browser that replaces its subscription by itself is not re-registered in the background (the session needs a CSRF token). The page offers to enable it again, and a dead subscription is removed on the next send.
 - Action buttons, images and badges in notifications.
 
 ## REST (user session only, CSRF token like every state change)
@@ -82,6 +82,7 @@ Every device is switched on by its owner, once, from the page: **Account → Not
 | `GET /me/push` | `{enabled, reason, public_key, devices[], prefs}`; never the endpoints or keys |
 | `POST /me/push/subscriptions` | register the browser's `PushSubscription` (`endpoint`, `keys.p256dh`, `keys.auth`); 201 new, 200 known |
 | `POST /me/push/status` | `{endpoint}` → `{registered, id}` |
+| `POST /me/push/resubscribe` | `{old_endpoint, endpoint, keys}` → `{id, label}`: the browser replaced its subscription; the device keeps its ID, label and age (404 `not_registered` when the old one is unknown) |
 | `DELETE /me/push/subscriptions/{id}`, `POST /me/push/unsubscribe` | remove a device by ID, or by endpoint |
 | `POST /me/push/test` | `{endpoint?}` → 202 `{queued}` |
 | `PUT /me/push/prefs` | `{on_halted, on_failed}` |
@@ -96,4 +97,4 @@ Every device is switched on by its owner, once, from the page: **Account → Not
 
 - Tests use a fake push service (`internal/push/pushtest`) that decrypts what it gets with its own implementation of the receiving side of RFC 8291, and checks the VAPID token, TTL, urgency, retries, dead devices and the payload content. The service worker's `push` and `notificationclick` handlers and the settings page script run in fake browsers in the Node tests (`internal/server/testdata`).
 - The sender is [`github.com/SherClockHolmes/webpush-go`](https://github.com/SherClockHolmes/webpush-go); its HTTP client is replaced by the guarded one in `internal/netguard`.
-- The cache name in `internal/server/static/sw.js` was raised to `approk-ui-v15`.
+- The cache name in `internal/server/static/sw.js` was raised to `approk-ui-v16`.

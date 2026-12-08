@@ -95,7 +95,7 @@ func TestRemainingRevertWebNeedsConfirmationAndStartsOnce(t *testing.T) {
 	if st != 200 {
 		t.Fatalf("step 1: %d %s", st, body)
 	}
-	for _, want := range []string{"Confirm the remaining revert", `<code>a</code>`, `name="confirm" value="revert"`, `class="danger big revert-start">Yes, revert now</button>`, "run ends as halted again"} {
+	for _, want := range []string{"Confirm the remaining revert", `<code>a</code>`, `name="confirm" value="revert"`, `class="danger big revert-start">Yes, revert now</button>`, "run then ends as halted, rest reverted"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("confirmation page lacks %q", want)
 		}
@@ -140,7 +140,7 @@ func TestRemainingRevertWebNeedsConfirmationAndStartsOnce(t *testing.T) {
 	}
 	en.e.Wait()
 	r := en.waitRun(id)
-	if r.State != store.StateHalted || partState(t, en, id, "a") != "reverted" {
+	if r.State != store.StateHaltedReverted || partState(t, en, id, "a") != "reverted" {
 		t.Fatalf("after the revert: %s, part a %s (%s)", r.State, partState(t, en, id, "a"), r.Message)
 	}
 	_, page = alice.page("/runs/" + id)

@@ -1,7 +1,7 @@
 // Caches the UI shell and the offline page only. Pages and API responses always
 // come from the network and are never stored. It also shows Web Push
 // notifications and opens the page they name.
-const CACHE = "approk-ui-v15";
+const CACHE = "approk-ui-v16";
 const OFFLINE = "/static/offline.html";
 const SHELL = [
   "/static/style.css", "/static/theme.js", "/static/app.js", "/static/pwa.js", "/static/push.js", "/static/offline.js",
@@ -100,4 +100,69 @@ self.addEventListener("notificationclick", (e) => {
       return open ? open.focus() : self.clients.openWindow(target);
     }),
   );
+});
+
+// ---- A browser that replaces its subscription ----
+// Push services expire or rotate subscriptions. The browser then fires
+// pushsubscriptionchange, and without a reaction the device would silently stop
+// getting notifications. The worker asks the server for its key, subscribes
+// again if the browser did not, and hands the new subscription to the server,
+// which keeps the device (same entry, label and age). It works only while the
+// session cookie is still valid: with an expired session, or after the device
+// was removed in the list, nothing is changed, and the account page offers to
+// turn notifications on again.
+
+const b64urlBytes = (v) => {
+  const raw = atob((v + "=".repeat((4 - (v.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0));
+};
+
+const sameBytes = (buf, bytes) => {
+  if (!buf) return false;
+  const a = new Uint8Array(buf);
+  return a.length === bytes.length && a.every((x, i) => x === bytes[i]);
+};
+
+async function apiJSON(method, path, csrf, body) {
+  const headers = {};
+  if (csrf) headers["X-CSRF-Token"] = csrf;
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const res = await fetch(path, { method, credentials: "same-origin", headers, body: body === undefined ? undefined : JSON.stringify(body) });
+  if (!res.ok) {
+    const err = new Error("HTTP " + res.status);
+    err.status = res.status;
+    throw err;
+  }
+  return res.json();
+}
+
+async function resubscribe(e) {
+  // Without the old subscription there is no way to tell which device this was.
+  const old = e.oldSubscription;
+  if (!old || !old.endpoint) return;
+  const me = await apiJSON("GET", "/api/v1/me");
+  const state = await apiJSON("GET", "/api/v1/me/push");
+  if (!state.enabled || !state.public_key || !me.csrf_token) return;
+  const key = b64urlBytes(state.public_key);
+  const pm = self.registration.pushManager;
+  let sub = e.newSubscription || null;
+  if (sub && !sameBytes(sub.options && sub.options.applicationServerKey, key)) {
+    await sub.unsubscribe();
+    sub = null;
+  }
+  if (!sub) {
+    if ((await pm.permissionState({ userVisibleOnly: true, applicationServerKey: key })) !== "granted") return;
+    sub = await pm.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+  }
+  try {
+    await apiJSON("POST", "/api/v1/me/push/resubscribe", me.csrf_token, { ...sub.toJSON(), old_endpoint: old.endpoint });
+  } catch (err) {
+    // The server does not know the old device (it was removed on purpose): do not keep a subscription it will not use.
+    if (err && err.status === 404) await sub.unsubscribe();
+    throw err;
+  }
+}
+
+self.addEventListener("pushsubscriptionchange", (e) => {
+  e.waitUntil(resubscribe(e).catch(() => {}));
 });

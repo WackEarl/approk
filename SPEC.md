@@ -314,7 +314,7 @@ For every run the service creates a working directory on the target (through the
 | `APPROK_DRY_RUN` | `1` in a dry run, otherwise `0` |
 | `APPROK_RUN_ID`, `APPROK_PART` | run ID and part ID |
 
-The service only passes on declared values (Proposal: at most 64 KiB per value). `revert` and `backup` of a part additionally receive all `outputs` of their part and of earlier parts as `APPROK_IN_<NAME>`. The working directory is deleted after the run, except for `reverted`, `halted` and `interrupted` (there after 7 days, configurable, so that one can inspect it; **Decided (2026-12-08)**).
+The service only passes on declared values (Proposal: at most 64 KiB per value). `revert` and `backup` of a part additionally receive all `outputs` of their part and of earlier parts as `APPROK_IN_<NAME>`. The working directory is deleted after the run, except for `reverted`, `halted`, `halted_reverted` and `interrupted` (there after 7 days, configurable, so that one can inspect it; **Decided (2026-12-08)**).
 
 ### 6.5 Lint
 
@@ -343,10 +343,12 @@ stateDiagram-v2
     reverting --> reverted: nothing changed (only safe parts)
     reverting --> halted: irreversible part or revert failed
     halted --> reverting: button remaining revert (7.2)
+    reverting --> halted_reverted: remaining revert done, irreversible parts stay
     running --> interrupted: service restarted
     succeeded --> [*]
     reverted --> [*]
     halted --> [*]
+    halted_reverted --> [*]
     denied --> [*]
     expired --> [*]
     invalid --> [*]
@@ -356,7 +358,7 @@ stateDiagram-v2
 
 If the dry run fails, the run still proceeds to approval or to the queue; the error is shown in the plan in the approval view (Proposal).
 
-Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted` (run failed, way back stopped, a human must intervene), `denied`, `expired`, `invalid`, `stale` (open approval closed because the configured isolation changed; a human can request it again, 12.2), `queued_timeout` (lock not free in time), `interrupted`.
+Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted` (run failed, way back stopped, a human must intervene), `halted_reverted` ("halted, rest reverted": the remaining revert reverted everything that can be reverted, only irreversible parts stay changed, a human still has to look), `denied`, `expired`, `invalid`, `stale` (open approval closed because the configured isolation changed; a human can request it again, 12.2), `queued_timeout` (lock not free in time), `interrupted`.
 
 ### 7.1 Flow of a part
 
@@ -375,7 +377,7 @@ Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted
 - **Button "Start remaining revert" (stage 2):** on the run page of a `halted` run that has parts which changed something and were not reverted (`not_reverted`, or `revert_failed` after a revert that did not pass). It reverts exactly those reversible parts, backwards, each with its revert test and the outputs of the earlier parts. Irreversible parts are never touched; they stay as they are. If a revert does not pass, the run stops there and the parts after it stay as they are; the button is then offered again.
   - **Approval:** the human who presses it is the approval. Only a signed-in user with the approver or admin role can start it (user session with CSRF token; API tokens of clients cannot), and only after a **second confirmation** that shows the exact parts, in order, and the irreversible parts that stay. The confirmation carries a plan identifier; if the remaining parts changed in between, it is refused (409).
   - **Safety:** the state changes atomically from `halted` to `reverting`, so it can never run twice at once, and a repeated request answers 409 (the web UI shows "already running"). It takes the locks of the run like any run and waits `locks.wait_timeout`; if they stay taken the run is `halted` as before and the button comes back. Before it starts, the binding of the run (code, parameters, targets, isolation, categories) is checked against the current configuration; if it changed, or the work directory was cleaned up, or an executor is gone, it is refused and the page says why (**stale handling**). Start, refusal and end are in the audit log (`revert_started`, `revert_refused`, `run_finished`).
-  - **End state:** `reverted` when nothing is left and no irreversible part changed something; otherwise `halted` again with a message that names what was reverted, what was not and which irreversible parts stay.
+  - **End state:** `reverted` when nothing is left and no irreversible part changed something; `halted_reverted` when no revert failed but irreversible parts stay changed; `halted` again when a revert did not pass. The message names what was reverted, what was not and which irreversible parts stay.
   - **Not covered:** `interrupted` runs (the process on the target may still be running) and clients; reverting those stays a new ad-hoc script with approval.
 - Cancellation by a user or an authorized client: the running process receives SIGTERM, after 10 s SIGKILL, and is then treated like a failure (**Decided (2026-12-08)**). With SSH the **whole process group on the target** is terminated, not only the local SSH client. A run waiting in `queued` for a lock can also be cancelled.
 - After a restart of the service, runs in `running` or `reverting` are marked `interrupted` and not continued automatically. The human sees the state per part and can trigger the revert (**Proposal**). **Decided (2026-12-08):** The wrapper on the target writes a PID file into the working directory. For `interrupted` runs approk uses it to check whether the process on the target is still running and shows this in the UI.
@@ -598,7 +600,7 @@ Fixed actions from YAML files show the current state of their target next to the
 - **Read-only:** the code of a probe may only contain checks: for `docker` `status`, `running`, `healthy`; for `http` `call` of requests with `read_only: true` that use no parameters; for `mcp` `call` of tool calls with `read_only: true` that use no parameters. This is checked when the executor is created and before every run. A probe needs no approval, uses no run, archive or audit entry, and never changes a target.
 - **States:** `ok` (all checks passed), `failed` (shown as "not ok": a check said no), `unknown` (error, time limit, shutdown; with the reason). Detail text is the check's log without the request, connection and tool call lines, cleaned of control characters and cut at 300 characters; secrets of the `http` and `mcp` executors never appear in it.
 - **Load limits:** one run per probe at a time, shared by all callers; a result (also a failed one) is reused for `cache`; a refresh request replaces results only older than 5 s; at most 4 probes run at once.
-- **UI:** the pages show the last known result at once and never wait for a target. A script asks `GET /probes/<alias>/<probe>` (signed-in users, only probes that actions list, JSON, no store) once per probe, repeats every 30 s while the page is visible, and the action page has a "Check again" button (44 px touch target). States are always words, with a mark, never colour alone.
+- **UI:** the pages show the last known result at once and never wait for a target. A script asks `GET /probes/<alias>` (signed-in users, all probes of that alias that actions list, `{alias, probes: [...]}`, JSON, no store) once per alias, and `GET /probes/<alias>/<probe>` returns one probe; the script repeats every 30 s while the page is visible, and the action page has a "Check again" button (44 px touch target). States are always words, with a mark, never colour alone.
 
 
 ## 11. Storage, archive and audit
@@ -676,7 +678,7 @@ Approvers get a notification on their devices when an approval is waiting. Stand
 - **Opt-in per device:** Account → Notifications has **Enable notifications** (the permission prompt follows the tap, 44 px target), **Turn off on this device**, **Send test notification** (rate limited) and the device list with **Remove**. One user can register 10 devices; a browser profile is one device and moves to the user who registered it last. iOS and iPadOS 16.4 or later deliver only to a web app on the Home Screen; in a Safari tab the page says so and shows the steps.
 - **Who and what:** admins and approvers with a device get **a new approval** and **a new storage review** (always) and, per user and off by default, **a halted run** and **a failed run** (`reverted`, `interrupted`, `queued_timeout`). Viewers and disabled users get nothing. An approval that is already decided is not announced.
 - **Payload:** `{title, body (the action name), url (a local path), tag, kind, ts}`. No parameters, reasons, tickets, code, logs or secrets. The worker always shows a notification (browsers require it) and the click opens the page; it has no action buttons, fetches nothing and **never approves**: approving needs the signed-in page (9.1).
-- **Delivery:** queued, never blocks a request or the engine; at most 8 deliveries at a time; retries on network errors, timeouts, 429 and 5xx with backoff (Retry-After honoured up to a minute); 404 and 410 remove the device; other answers are not retried. Outgoing requests: `https://` and public addresses only (checked at every connection), no proxy, no redirects.
+- **Delivery:** queued, never blocks a request or the engine; each delivery waits for its own slot (at most 16 requests in flight, 4 per push service, held for one request only), so a hanging push service delays only its own devices; retries on network errors, timeouts, 429 and 5xx with backoff (Retry-After honoured up to a minute); 404 and 410 remove the device; other answers are not retried. Outgoing requests: `https://` and public addresses only (checked at every connection), no proxy, no redirects.
 - **Audit:** `push_subscribed`, `push_unsubscribed` (user, device, label, push service host; never the endpoint) and `push_device_removed`.
 - **Not part of it:** a native app, action buttons in notifications, background re-subscription after `pushsubscriptionchange` (the page offers to enable again).
 
@@ -714,7 +716,7 @@ JSON, bearer token or session cookie. Errors as JSON `{error, code, details}`.
 |---|---|
 | `POST /auth/login`, `POST /auth/logout` | sign in (password, TOTP) and sign out |
 | `POST /me/totp`, `DELETE /me/totp` | set up or remove TOTP |
-| `GET /me/push`, `POST /me/push/subscriptions`, `POST /me/push/status`, `DELETE /me/push/subscriptions/{id}`, `POST /me/push/unsubscribe`, `POST /me/push/test`, `PUT /me/push/prefs` | Web Push devices and choices (user session only, 12.3) |
+| `GET /me/push`, `POST /me/push/subscriptions`, `POST /me/push/status`, `POST /me/push/resubscribe`, `DELETE /me/push/subscriptions/{id}`, `POST /me/push/unsubscribe`, `POST /me/push/test`, `PUT /me/push/prefs` | Web Push devices and choices (user session only, 12.3) |
 | `GET /actions`, `GET /actions/{id}` | actions and details |
 | `POST /actions/{id}/runs` | request a run `{params, reason, ticket, dry_run}` |
 | `POST /action-submissions` | submit an action definition for storage (permission `submit_action`) |
@@ -847,7 +849,7 @@ Repository `WackEarl/approk`, MIT license, `SPEC.md` in the root. Layout: `cmd/a
 
 Every client has its own **callback URL** (webhook). approk sends a `POST` with JSON when a run reaches a state the client needs to know about.
 
-Events (Proposal): `approval_requested`, `approved`, `denied`, `expired`, `action_submission_approved`, `action_submission_denied`, `action_submission_expired`, `run_finished` (`succeeded`, `reverted`, `halted`, `denied`, `expired`, `stale`, `queued_timeout`, `interrupted`, `cancelled`).
+Events (Proposal): `approval_requested`, `approved`, `denied`, `expired`, `action_submission_approved`, `action_submission_denied`, `action_submission_expired`, `run_finished` (`succeeded`, `reverted`, `halted`, `halted_reverted`, `denied`, `expired`, `stale`, `queued_timeout`, `interrupted`, `cancelled`).
 
 Content, **without script contents, without parameter values and without secrets**:
 

@@ -278,6 +278,7 @@ func (s *Server) routesWeb() {
 
 	m.HandleFunc("GET /actions", s.web(userOnly, s.webActions))
 	m.HandleFunc("GET /actions/{id}", s.web(userOnly, s.webAction))
+	m.HandleFunc("GET /probes/{alias}", s.web(userOnly, s.webProbes))
 	m.HandleFunc("GET /probes/{alias}/{name}", s.web(userOnly, s.webProbe))
 	m.HandleFunc("POST /actions/{id}/run", s.web(approverReq, s.webRunAction))
 	m.HandleFunc("POST /actions/{id}/state", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
@@ -722,7 +723,7 @@ func (s *Server) webRuns(w http.ResponseWriter, r *http.Request, p *principal) e
 	}
 	s.render(w, r, p, 200, "runs", "Runs", map[string]any{"Runs": runs, "Q": r.URL.Query(), "States": []string{
 		store.StatePendingApproval, store.StateQueued, store.StateRunning, store.StateReverting, store.StateSucceeded,
-		store.StateReverted, store.StateHalted, store.StateDenied, store.StateExpired, store.StateQueuedTimeout,
+		store.StateReverted, store.StateHalted, store.StateHaltedReverted, store.StateDenied, store.StateExpired, store.StateQueuedTimeout,
 		store.StateInterrupted, store.StateCancelled}})
 	return nil
 }

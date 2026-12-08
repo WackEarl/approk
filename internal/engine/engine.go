@@ -108,8 +108,8 @@ func New(cfg *config.Config, st *store.Store, execs map[string]executor.Executor
 			if pu, ok := ex.(executor.ParamUser); ok {
 				info.Params = pu.Params
 			}
-			if tu, ok := ex.(executor.TargetUser); ok {
-				info.Containers = tu.Containers
+			if cu, ok := ex.(executor.ContainerUser); ok {
+				info.TouchedContainers = cu.TouchedContainers
 			}
 			e.opts.Executors[alias] = info
 		}
@@ -558,7 +558,7 @@ func (e *Engine) create(req Requester, a *action.Action, params map[string]strin
 }
 
 // callCheckTimeout bounds the checks of executor.CallChecker per request.
-const callCheckTimeout = 15 * time.Second
+const callCheckTimeout = 10 * time.Second
 
 // checkCalls lets executors that implement executor.CallChecker check the
 // scripts of each part against their target (mcp: tools and input

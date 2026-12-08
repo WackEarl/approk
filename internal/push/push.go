@@ -46,6 +46,9 @@ const (
 
 const (
 	maxActionRunes = 100
+	maxInFlight    = 16   // requests to push services at the same time
+	maxPerHost     = 4    // ... to one push service
+	maxPending     = 2000 // deliveries waiting for a slot or a retry; more are dropped
 	maxRetryAfter  = time.Minute
 	testInterval   = 10 * time.Second
 	runEventTTL    = 6 * time.Hour
@@ -88,13 +91,15 @@ type Service struct {
 	o   Options
 
 	queue chan func()
-	sem   chan struct{}
 	ctx   context.Context
 	stop  context.CancelFunc
 	wg    sync.WaitGroup
 
 	mu       sync.Mutex
 	lastTest map[string]time.Time
+	global   chan struct{} // slots for requests in flight
+	hosts    map[string]*hostSlots
+	pending  int
 
 	// Sleep waits between attempts and Now tells the time; tests replace them.
 	Sleep func(ctx context.Context, d time.Duration) error
@@ -126,9 +131,9 @@ func New(st *store.Store, log *slog.Logger, o Options) (*Service, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{st: st, log: log, o: o,
-		queue: make(chan func(), 1000), sem: make(chan struct{}, 8), ctx: ctx, stop: cancel,
-		lastTest: map[string]time.Time{},
-		Now:      time.Now,
+		queue: make(chan func(), 1000), ctx: ctx, stop: cancel,
+		lastTest: map[string]time.Time{}, global: make(chan struct{}, maxInFlight), hosts: map[string]*hostSlots{},
+		Now: time.Now,
 		Sleep: func(ctx context.Context, d time.Duration) error {
 			t := time.NewTimer(d)
 			defer t.Stop()
@@ -230,6 +235,8 @@ func (s *Service) message(ev engine.Event) (*Message, time.Duration) {
 		switch r.State {
 		case store.StateHalted:
 			kind, title = KindHalted, "Run halted"
+		case store.StateHaltedReverted:
+			kind, title = KindHalted, "Run halted, the rest was reverted"
 		case store.StateReverted, store.StateInterrupted, store.StateQueuedTimeout:
 			kind, title = KindFailed, "Run failed"
 		default:
@@ -270,23 +277,76 @@ func (s *Service) handle(ev engine.Event) {
 	}
 }
 
-// dispatch hands one delivery to the worker pool. It waits for a free slot
-// only on the delivery loop, never on a request.
+// dispatch starts one delivery. It never waits: the delivery waits for its
+// own slot, so a push service that hangs holds up only its own devices and
+// never the delivery loop or the events behind it.
 func (s *Service) dispatch(sub *store.PushSubscription, msg *Message, ttl time.Duration, urgency webpush.Urgency) {
 	body, err := json.Marshal(msg)
 	if err != nil {
 		s.log.Error("push: encode message", "error", err)
 		return
 	}
-	select {
-	case s.sem <- struct{}{}:
-	case <-s.ctx.Done():
+	s.mu.Lock()
+	if s.pending >= maxPending {
+		s.mu.Unlock()
+		s.log.Error("push: too many deliveries waiting, notification dropped", "device", sub.ID, "host", EndpointHost(sub.Endpoint))
 		return
 	}
+	s.pending++
+	s.mu.Unlock()
 	s.wg.Go(func() {
-		defer func() { <-s.sem }()
+		defer func() {
+			s.mu.Lock()
+			s.pending--
+			s.mu.Unlock()
+		}()
 		s.deliver(sub, body, ttl, urgency)
 	})
+}
+
+// hostSlots limits the requests to one push service.
+type hostSlots struct {
+	slots chan struct{}
+	refs  int
+}
+
+// acquire waits for a request slot for the host (and a global one) and
+// returns the function that frees them. It fails when the service stops.
+// A slot is held for one request only, never while waiting to retry.
+func (s *Service) acquire(host string) (func(), error) {
+	s.mu.Lock()
+	h := s.hosts[host]
+	if h == nil {
+		h = &hostSlots{slots: make(chan struct{}, maxPerHost)}
+		s.hosts[host] = h
+	}
+	h.refs++
+	s.mu.Unlock()
+	forget := func() {
+		s.mu.Lock()
+		if h.refs--; h.refs == 0 {
+			delete(s.hosts, host)
+		}
+		s.mu.Unlock()
+	}
+	select {
+	case h.slots <- struct{}{}:
+	case <-s.ctx.Done():
+		forget()
+		return nil, s.ctx.Err()
+	}
+	select {
+	case s.global <- struct{}{}:
+	case <-s.ctx.Done():
+		<-h.slots
+		forget()
+		return nil, s.ctx.Err()
+	}
+	return func() {
+		<-s.global
+		<-h.slots
+		forget()
+	}, nil
 }
 
 // SendTest queues a test notification to one device of the user (endpoint
@@ -340,7 +400,7 @@ func (s *Service) deliver(sub *store.PushSubscription, body []byte, ttl time.Dur
 	delay := s.o.Backoff
 	var last string
 	for attempt := 1; attempt <= s.o.Attempts; attempt++ {
-		status, retryAfter, err := s.send(sub, body, ttl, urgency)
+		status, retryAfter, err := s.attempt(sub, body, ttl, urgency, host)
 		switch {
 		case err != nil:
 			last = err.Error()
@@ -350,7 +410,7 @@ func (s *Service) deliver(sub *store.PushSubscription, body []byte, ttl time.Dur
 			}
 			return
 		case status == http.StatusNotFound || status == http.StatusGone:
-			if ok, err := s.st.DeletePushSubscription("", sub.ID); err != nil {
+			if ok, err := s.st.DeleteGonePushSubscription(sub.ID, sub.Endpoint); err != nil {
 				s.log.Error("push: remove dead device", "error", err)
 			} else if ok {
 				s.audit("push_device_removed", fmt.Sprintf("device=%s user=%s host=%s reason=HTTP %d", sub.ID, sub.UserID, host, status))
@@ -375,6 +435,16 @@ func (s *Service) deliver(sub *store.PushSubscription, body []byte, ttl time.Dur
 		}
 	}
 	s.log.Warn("push: delivery failed", "device", sub.ID, "host", host, "error", last)
+}
+
+// attempt makes one request while it holds the slots of its push service.
+func (s *Service) attempt(sub *store.PushSubscription, body []byte, ttl time.Duration, urgency webpush.Urgency, host string) (int, time.Duration, error) {
+	release, err := s.acquire(host)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer release()
+	return s.send(sub, body, ttl, urgency)
 }
 
 func retryable(status int) bool {
