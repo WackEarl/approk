@@ -727,3 +727,26 @@ func TestDockerPlanQuotesWorkDir(t *testing.T) {
 		}
 	}
 }
+
+// A failed lookup after a successful start, stop or restart is reported as a
+// warning in the part output instead of being swallowed; the part still
+// succeeds.
+func TestDockerWarnsWhenInspectAfterActionFails(t *testing.T) {
+	f, d := newDockerFake(t)
+	f.InspectStatus = func(n int) int {
+		if n == 2 { // the lookup after the restart
+			return http.StatusBadGateway
+		}
+		return 0
+	}
+	res, log, err := dockerExec(t, d, ModeRun, "restart web", nil, 5*time.Second)
+	if err != nil || !res.OK() {
+		t.Fatalf("res %+v, err %v, log %s", res, err, log)
+	}
+	if !strings.Contains(log, "warning: restart was sent, but the state of container web afterwards could not be read") || !strings.Contains(log, "502") {
+		t.Fatalf("missing warning in log: %q", log)
+	}
+	if strings.Contains(log, "done: container web") {
+		t.Fatalf("state reported although the lookup failed: %q", log)
+	}
+}

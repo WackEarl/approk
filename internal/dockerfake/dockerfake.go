@@ -52,6 +52,11 @@ type Server struct {
 	// before the handler returns, while the mutex is held. Tests use it to
 	// replace a container between the lookup and the following action.
 	AfterInspect func()
+	// InspectStatus, if set, is called for every container inspect with its
+	// 1-based number and returns a status to force (0 answers normally).
+	InspectStatus func(n int) int
+
+	inspects int
 
 	requests  []string
 	execs     map[string]execInstance
@@ -234,6 +239,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer s.mu.Unlock()
 	switch r.Method + " " + verb {
 	case "GET json":
+		s.inspects++
+		if s.InspectStatus != nil {
+			if code := s.InspectStatus(s.inspects); code != 0 {
+				msg(w, code, "inspect refused by the test proxy")
+				return
+			}
+		}
 		st := map[string]any{"Status": map[bool]string{true: "running", false: "exited"}[c.Running], "Running": c.Running}
 		if c.Health != "" {
 			st["Health"] = map[string]string{"Status": c.Health}

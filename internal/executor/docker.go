@@ -415,8 +415,12 @@ func (s *dockerSession) step(ctx context.Context, st dockerStep, dry bool, log i
 		fmt.Fprintf(log, "nothing to do: container %s was already %s\n", container, map[string]string{"start": "running", "stop": "stopped"}[st.verb])
 		return 0, nil
 	}
+	// The action already succeeded; a failed lookup afterwards only means
+	// the resulting state is unknown, so it is reported as a warning.
 	if after, err := api.inspectID(ctx, c.ID, container); err == nil {
 		fmt.Fprintf(log, "done: container %s is %s (image %s, health %s)\n", container, after.State.Status, after.Config.Image, after.health())
+	} else {
+		fmt.Fprintf(log, "warning: %s was sent, but the state of container %s afterwards could not be read: %v\n", st.verb, container, err)
 	}
 	return 0, nil
 }
