@@ -895,3 +895,29 @@ func TestMCPSecretFileIsReadAgainWhenItChanges(t *testing.T) {
 		t.Fatalf("removed file: %v", err)
 	}
 }
+
+// The pause after a failed request check only skips that advisory check. The check before every
+// call does not know about it: a run that starts while the pause is on still refuses what the
+// request check would have refused, before anything is called.
+func TestMCPRunStillChecksEverythingWhileTheRequestCheckIsPaused(t *testing.T) {
+	s := newMCPFake(t, mcpfake.Options{})
+	c := mcpConfig(s.URL)
+	c.Calls["resume-ro"] = config.MCPCall{Tool: "resume_backups", ReadOnly: true}
+	m := newMCPExec(t, c)
+	m.mu.Lock()
+	m.downUntil = time.Now().Add(time.Hour)
+	m.mu.Unlock()
+
+	w, err := m.CheckCalls(context.Background(), "call resume-ro", nil)
+	if err != nil || !strings.Contains(w, "tool schemas not checked") {
+		t.Fatalf("the paused request check should only warn: %q %v", w, err)
+	}
+	for _, mode := range []Mode{ModeRun, ModeDryRun, ModeTest} {
+		if _, _, err := mcpExec(t, m, mode, "call status\ncall resume-ro", nil, 5*time.Second); err == nil || !strings.Contains(err.Error(), "nothing called") {
+			t.Fatalf("mode %v: a read_only call on an unmarked tool was not refused: %v", mode, err)
+		}
+	}
+	if got := toolCalls(s); len(got) != 0 {
+		t.Fatalf("a refused script called %q", got)
+	}
+}
