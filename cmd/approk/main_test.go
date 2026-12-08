@@ -1,0 +1,132 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+)
+
+func writeConfig(t *testing.T, listen string) (string, string) {
+	t.Helper()
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.yaml")
+	body := "server:\n  listen: \"" + listen + "\"\npaths:\n  data: " + dir + "/data\n  actions: " + dir + "/actions\n  archive: " + dir + "/archive\n" +
+		"executors:\n  local: { type: script, work_dir: " + dir + "/work }\n"
+	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	os.MkdirAll(dir+"/actions", 0o700)
+	return cfg, dir
+}
+
+func cli(t *testing.T, stdin string, args ...string) (int, string, string) {
+	t.Helper()
+	var out, errb bytes.Buffer
+	code := run(args, strings.NewReader(stdin), &out, &errb)
+	return code, out.String(), errb.String()
+}
+
+func TestCLI(t *testing.T) {
+	cfg, dir := writeConfig(t, "127.0.0.1:0")
+	if code, out, _ := cli(t, "", "version"); code != 0 || out != "dev\n" {
+		t.Fatal(code, out)
+	}
+	if code, _, _ := cli(t, "", "bogus"); code != 2 {
+		t.Fatal(code)
+	}
+	if code, out, e := cli(t, "a long enough password\n", "-config", cfg, "user", "add", "root", "admin"); code != 0 || !strings.Contains(out, "user created") {
+		t.Fatal(code, out, e)
+	}
+	if code, _, e := cli(t, "short\n", "-config", cfg, "user", "reset-password", "root"); code != 1 || !strings.Contains(e, "at least") {
+		t.Fatal(code, e)
+	}
+	code, out, _ := cli(t, "", "-config", cfg, "client", "add", "bot", "--actions", "a,b", "--submit-adhoc")
+	tok := strings.TrimSpace(out)
+	if code != 0 || !regexp.MustCompile(`^apk_[0-9a-f]{8}_[0-9a-f]{48}$`).MatchString(tok) {
+		t.Fatal(code, out)
+	}
+	if code, out, _ := cli(t, "", "-config", cfg, "client", "list"); code != 0 || !strings.Contains(out, "bot") || strings.Contains(out, tok) {
+		t.Fatal(code, out)
+	}
+	if code, out, _ := cli(t, "", "-config", cfg, "client", "rotate", "bot"); code != 0 || strings.TrimSpace(out) == tok {
+		t.Fatal(code, out)
+	}
+	if code, _, _ := cli(t, "", "-config", cfg, "client", "revoke", "bot"); code != 0 {
+		t.Fatal(code)
+	}
+	if code, _, _ := cli(t, "", "-config", cfg, "backup", filepath.Join(dir, "copy.db")); code != 0 {
+		t.Fatal(code)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "copy.db")); err != nil {
+		t.Fatal(err)
+	}
+
+	// validate: one good, one broken action file.
+	good, _ := os.ReadFile("../../examples/actions/set-log-level.yaml")
+	good = bytes.ReplaceAll(good, []byte("executor: "), []byte("executor: local #"))
+	os.WriteFile(filepath.Join(dir, "actions", "good.yaml"), good, 0o600)
+	if code, out, e := cli(t, "", "-config", cfg, "validate"); code != 0 || !strings.Contains(out, "ok   good.yaml") {
+		t.Fatal(code, out, e)
+	}
+	os.WriteFile(filepath.Join(dir, "actions", "bad.yaml"), []byte("id: bad\nparts: []\n"), 0o600)
+	if code, out, _ := cli(t, "", "-config", cfg, "validate"); code != 1 || !strings.Contains(out, "FAIL bad.yaml") {
+		t.Fatal(code, out)
+	}
+}
+
+func freePort(t *testing.T) string {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	return l.Addr().String()
+}
+
+func TestServeBootstrapAndShutdown(t *testing.T) {
+	addr := freePort(t)
+	cfg, _ := writeConfig(t, addr)
+	t.Setenv("APPROK_BOOTSTRAP_USER", "boot")
+	t.Setenv("APPROK_BOOTSTRAP_PASSWORD", "bootstrap password 1")
+	done := make(chan int, 1)
+	var errb bytes.Buffer
+	go func() { done <- run([]string{"-config", cfg, "serve"}, strings.NewReader(""), io.Discard, &errb) }()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	for {
+		resp, err := http.Get("http://" + addr + "/healthz")
+		if err == nil {
+			resp.Body.Close()
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("server did not start: ", errb.String())
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+	body := strings.NewReader(`{"username":"boot","password":"bootstrap password 1"}`)
+	resp, err := http.Post("http://"+addr+"/api/v1/auth/login", "application/json", body)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatal("bootstrap login failed", err)
+	}
+	resp.Body.Close()
+	syscall.Kill(os.Getpid(), syscall.SIGTERM)
+	select {
+	case code := <-done:
+		if code != 0 {
+			t.Fatal(code, errb.String())
+		}
+	case <-time.After(20 * time.Second):
+		t.Fatal("no graceful shutdown")
+	}
+}

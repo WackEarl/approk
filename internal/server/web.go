@@ -1,0 +1,653 @@
+package server
+
+import (
+	"context"
+	"embed"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/admin"
+	"github.com/WackEarl/approk/internal/engine"
+	"github.com/WackEarl/approk/internal/store"
+)
+
+//go:embed templates/*.html
+var templateFS embed.FS
+
+//go:embed static
+var staticFS embed.FS
+
+type pages struct{ t map[string]*template.Template }
+
+var funcs = template.FuncMap{
+	"when": func(t time.Time) string {
+		if t.IsZero() {
+			return "–"
+		}
+		return t.Local().Format("2006-01-02 15:04:05 MST")
+	},
+	"short": func(s string) string {
+		if len(s) > 12 {
+			return s[:12]
+		}
+		return s
+	},
+	"join": strings.Join,
+	"str":  func(v any) string { return fmt.Sprint(v) },
+	"deref": func(v any) string {
+		switch x := v.(type) {
+		case *int:
+			if x != nil {
+				return strconv.Itoa(*x)
+			}
+		case *bool:
+			if x != nil {
+				return strconv.FormatBool(*x)
+			}
+		case *float64:
+			if x != nil {
+				return strconv.FormatFloat(*x, 'f', -1, 64)
+			}
+		}
+		return ""
+	},
+	"categories": func() []string {
+		return []string{string(action.Safe), string(action.Reversible), string(action.Irreversible)}
+	},
+	"final": store.Final,
+}
+
+func loadPages() (*pages, error) {
+	p := &pages{t: map[string]*template.Template{}}
+	names, err := fs.Glob(templateFS, "templates/*.html")
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range names {
+		base := strings.TrimSuffix(strings.TrimPrefix(n, "templates/"), ".html")
+		if base == "layout" {
+			continue
+		}
+		t, err := template.New("layout.html").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", n)
+		if err != nil {
+			return nil, err
+		}
+		p.t[base] = t
+	}
+	return p, nil
+}
+
+// view is the data passed to every page.
+type view struct {
+	Title   string
+	User    *store.User
+	CSRF    string
+	Admin   bool
+	Approve bool
+	Inbox   int
+	Flash   string
+	Error   string
+	Data    any
+}
+
+func (s *Server) render(w http.ResponseWriter, r *http.Request, p *principal, status int, page, title string, data any) {
+	v := view{Title: title, Data: data, Flash: r.URL.Query().Get("msg")}
+	if p != nil && p.user != nil {
+		v.User, v.CSRF, v.Admin, v.Approve = p.user, p.session.CSRF, p.isAdmin(), p.canApprove()
+		if items, err := s.inbox(); err == nil {
+			v.Inbox = len(items)
+		}
+	}
+	if e, ok := data.(error); ok {
+		v.Error, v.Data = e.Error(), nil
+	}
+	t := s.pages.t[page]
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	if err := t.Execute(w, v); err != nil {
+		s.log.Error("render", "page", page, "err", err)
+	}
+}
+
+type webHandler func(w http.ResponseWriter, r *http.Request, p *principal) error
+
+// web wraps a UI handler: login required, CSRF check on POST, error page.
+func (s *Server) web(level int, h webHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p := s.identify(r)
+		if p == nil || p.user == nil {
+			if r.Method == http.MethodGet {
+				http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
+			} else {
+				http.Redirect(w, r, "/login", http.StatusSeeOther)
+			}
+			return
+		}
+		if !csrfOK(r, p) {
+			s.render(w, r, p, http.StatusForbidden, "error", "Error", errors.New("the form expired, please reload the page"))
+			return
+		}
+		if (level == approverReq && !p.canApprove()) || (level == adminReq && !p.isAdmin()) {
+			s.render(w, r, p, http.StatusForbidden, "error", "Error", errors.New("your role does not allow this"))
+			return
+		}
+		if err := h(w, r, p); err != nil {
+			ae := s.toAPIError(err)
+			msg := ae.msg
+			if list, ok := ae.details.([]string); ok {
+				msg += ": " + strings.Join(list, "; ")
+			}
+			s.render(w, r, p, ae.status, "error", "Error", errors.New(msg))
+		}
+	}
+}
+
+func redirect(w http.ResponseWriter, r *http.Request, to, msg string) {
+	if msg != "" {
+		sep := "?"
+		if strings.Contains(to, "?") {
+			sep = "&"
+		}
+		to += sep + "msg=" + url.QueryEscape(msg)
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+func (s *Server) routesWeb() {
+	m := s.mux
+	static, _ := fs.Sub(staticFS, "static")
+	fileServer := http.FileServerFS(static)
+	m.Handle("GET /static/", http.StripPrefix("/static/", fileServer))
+	m.HandleFunc("GET /manifest.webmanifest", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/manifest+json")
+		http.ServeFileFS(w, r, static, "manifest.webmanifest")
+	})
+	m.HandleFunc("GET /sw.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Service-Worker-Allowed", "/")
+		http.ServeFileFS(w, r, static, "sw.js")
+	})
+
+	m.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
+		s.render(w, r, nil, 200, "login", "Sign in", map[string]string{"Next": safeNext(r.URL.Query().Get("next"))})
+	})
+	m.HandleFunc("POST /login", s.webLogin)
+	m.HandleFunc("POST /logout", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		s.logout(w, p)
+		redirect(w, r, "/login", "")
+		return nil
+	}))
+
+	m.HandleFunc("GET /{$}", s.web(userOnly, s.webInbox))
+	m.HandleFunc("GET /approvals/{id}", s.web(userOnly, s.webApproval))
+	m.HandleFunc("POST /approvals/{id}/approve", s.web(approverReq, s.webApprove))
+	m.HandleFunc("POST /approvals/{id}/deny", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		if err := s.e.Deny(r.PathValue("id"), p.user, r.PostFormValue("reason")); err != nil {
+			return err
+		}
+		redirect(w, r, "/", "Denied.")
+		return nil
+	}))
+	m.HandleFunc("GET /submissions/{id}", s.web(userOnly, s.webSubmission))
+	m.HandleFunc("POST /submissions/{id}/approve", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		if err := s.e.ApproveSubmission(r.PathValue("id"), p.user); err != nil {
+			return err
+		}
+		redirect(w, r, "/", "Action saved.")
+		return nil
+	}))
+	m.HandleFunc("POST /submissions/{id}/deny", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		if err := s.e.DenySubmission(r.PathValue("id"), p.user, r.PostFormValue("reason")); err != nil {
+			return err
+		}
+		redirect(w, r, "/", "Submission denied.")
+		return nil
+	}))
+
+	m.HandleFunc("GET /actions", s.web(userOnly, s.webActions))
+	m.HandleFunc("GET /actions/{id}", s.web(userOnly, s.webAction))
+	m.HandleFunc("POST /actions/{id}/run", s.web(approverReq, s.webRunAction))
+	m.HandleFunc("POST /actions/{id}/state", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		state := r.PostFormValue("state")
+		switch state {
+		case store.SavedActive, store.SavedDisabled, store.SavedDeleted:
+		default:
+			return &action.ValidationError{Problems: []string{"unknown state"}}
+		}
+		if err := s.e.SetSavedState(r.PathValue("id"), state, p.user); err != nil {
+			return err
+		}
+		if state == store.SavedDeleted {
+			redirect(w, r, "/actions", "Action deleted.")
+		} else {
+			redirect(w, r, "/actions/"+r.PathValue("id"), "Action "+state+".")
+		}
+		return nil
+	}))
+
+	m.HandleFunc("GET /runs", s.web(userOnly, s.webRuns))
+	m.HandleFunc("GET /runs/{id}", s.web(userOnly, s.webRun))
+	m.HandleFunc("POST /runs/{id}/cancel", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		if err := s.e.Cancel(r.PathValue("id"), p.actor()); err != nil {
+			return err
+		}
+		redirect(w, r, "/runs/"+r.PathValue("id"), "Cancel requested.")
+		return nil
+	}))
+	m.HandleFunc("POST /runs/{id}/dry-run", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		if err := s.e.StartDryRun(r.PathValue("id"), p.user); err != nil {
+			return err
+		}
+		ap, err := s.st.ApprovalByRun(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		redirect(w, r, "/approvals/"+ap.ID, "Dry run started.")
+		return nil
+	}))
+	m.HandleFunc("POST /runs/{id}/release-locks", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		if err := s.e.ReleaseLocks(r.PathValue("id"), p.user); err != nil {
+			return err
+		}
+		redirect(w, r, "/runs/"+r.PathValue("id"), "Locks released.")
+		return nil
+	}))
+
+	m.HandleFunc("GET /audit", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		es, err := s.st.SearchAudit(auditFilter(r))
+		if err != nil {
+			return err
+		}
+		s.render(w, r, p, 200, "audit", "Audit", map[string]any{"Entries": es, "Q": r.URL.Query()})
+		return nil
+	}))
+
+	m.HandleFunc("GET /admin", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		return s.renderAdmin(w, r, p, "")
+	}))
+	m.HandleFunc("POST /admin/users", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		if _, err := admin.CreateUser(s.st, p.actor(), r.PostFormValue("username"), r.PostFormValue("password"), r.PostFormValue("role")); err != nil {
+			return err
+		}
+		redirect(w, r, "/admin", "User created.")
+		return nil
+	}))
+	m.HandleFunc("POST /admin/users/{id}/disabled", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		disable := r.PostFormValue("disabled") == "true"
+		if disable && r.PathValue("id") == p.user.ID {
+			return &action.ValidationError{Problems: []string{"you cannot disable yourself"}}
+		}
+		if err := admin.SetUserDisabled(s.st, p.actor(), r.PathValue("id"), disable); err != nil {
+			return err
+		}
+		redirect(w, r, "/admin", "User updated.")
+		return nil
+	}))
+	m.HandleFunc("POST /admin/clients", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		perms := store.Permissions{
+			SubmitAdhoc: r.PostFormValue("submit_adhoc") != "", SubmitAction: r.PostFormValue("submit_action") != "",
+			ReadAllRuns: r.PostFormValue("read_all_runs") != "", ReadAudit: r.PostFormValue("read_audit") != "",
+			Cancel: r.PostFormValue("cancel") != "",
+		}
+		for _, a := range strings.FieldsFunc(r.PostFormValue("actions"), func(c rune) bool { return c == ',' || c == ' ' || c == '\n' }) {
+			perms.Actions = append(perms.Actions, a)
+		}
+		c, tok, err := admin.CreateClient(s.st, p.actor(), r.PostFormValue("name"), perms)
+		if err != nil {
+			return err
+		}
+		return s.renderAdmin(w, r, p, "Token for "+c.Name+" (shown once): "+tok)
+	}))
+	m.HandleFunc("POST /admin/clients/{id}/rotate", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		tok, err := admin.RotateClient(s.st, p.actor(), r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		return s.renderAdmin(w, r, p, "New token (shown once): "+tok)
+	}))
+	m.HandleFunc("POST /admin/clients/{id}/revoke", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		if err := admin.RevokeClient(s.st, p.actor(), r.PathValue("id")); err != nil {
+			return err
+		}
+		redirect(w, r, "/admin", "Client revoked.")
+		return nil
+	}))
+	m.HandleFunc("POST /admin/reload", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		if _, err := s.e.Reload(); err != nil {
+			return err
+		}
+		s.st.Audit(p.actor(), "config_reloaded", "", "", "")
+		redirect(w, r, "/admin", "Actions reloaded.")
+		return nil
+	}))
+}
+
+// safeNext only allows local redirect targets.
+func safeNext(n string) string {
+	if !strings.HasPrefix(n, "/") || strings.HasPrefix(n, "//") || strings.HasPrefix(n, "/\\") {
+		return "/"
+	}
+	return n
+}
+
+func (s *Server) webLogin(w http.ResponseWriter, r *http.Request) {
+	next := safeNext(r.PostFormValue("next"))
+	_, _, err := s.login(w, r, r.PostFormValue("username"), r.PostFormValue("password"))
+	if err != nil {
+		status := http.StatusUnauthorized
+		if errors.Is(err, errThrottled) {
+			status = http.StatusTooManyRequests
+		} else if !errors.Is(err, errBadLogin) {
+			status, err = http.StatusInternalServerError, errors.New("login failed")
+		}
+		s.render(w, r, nil, status, "login", "Sign in", map[string]string{"Next": next, "Error": err.Error()})
+		return
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
+}
+
+func (s *Server) webInbox(w http.ResponseWriter, r *http.Request, p *principal) error {
+	items, err := s.inbox()
+	if err != nil {
+		return err
+	}
+	active, err := s.st.ListRuns(store.RunFilter{States: []string{store.StateQueued, store.StateRunning, store.StateReverting}, Limit: 50})
+	if err != nil {
+		return err
+	}
+	s.render(w, r, p, 200, "inbox", "Inbox", map[string]any{"Items": items, "Active": active})
+	return nil
+}
+
+// partView pairs an archived part with its run state.
+type partView struct {
+	action.Part
+	Run *store.RunPart
+}
+
+func partViews(a *action.Action, r *store.Run) []partView {
+	var out []partView
+	for i, p := range a.Parts {
+		pv := partView{Part: p}
+		for _, rp := range r.Parts {
+			if rp.Idx == i {
+				pv.Run = rp
+			}
+		}
+		out = append(out, pv)
+	}
+	return out
+}
+
+func hasIrreversible(a *action.Action) bool {
+	for _, p := range a.Parts {
+		if p.Category == action.Irreversible {
+			return true
+		}
+	}
+	return false
+}
+
+func hasBackup(a *action.Action) bool {
+	for _, p := range a.Parts {
+		if p.Backup != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principal) error {
+	d, err := s.approvalDetail(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	dryLog, _, _ := readLog(d.Run, d.Action, "", 300, true)
+	s.render(w, r, p, 200, "approval", "Approval", map[string]any{
+		"D": d, "Parts": partViews(d.Action, d.Run), "Requester": s.requesterName(d.Run.ClientID, d.Run.UserID),
+		"HasBackup": hasBackup(d.Action), "DryRunLog": dryLog, "CodeHash": d.Run.CodeHash,
+		"Pending": d.Approval.State == "pending",
+	})
+	return nil
+}
+
+func approvalInput(r *http.Request, a *action.Action) engine.ApprovalInput {
+	in := engine.ApprovalInput{Categories: map[string]action.Category{}, BackupEnabled: r.PostFormValue("backup") == "on"}
+	for _, p := range a.Parts {
+		if v := r.PostFormValue("cat_" + p.ID); v != "" {
+			in.Categories[p.ID] = action.Category(v)
+		}
+	}
+	return in
+}
+
+// webApprove approves; irreversible runs need a second confirmation step.
+func (s *Server) webApprove(w http.ResponseWriter, r *http.Request, p *principal) error {
+	d, err := s.approvalDetail(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	in := approvalInput(r, d.Action)
+	preview := in
+	preview.DoubleConfirm = true
+	dec, binding, notes, err := s.e.Decide(d.Run, d.Action, preview)
+	if err != nil {
+		return err
+	}
+	irreversible := false
+	for _, c := range dec.Categories {
+		irreversible = irreversible || c == action.Irreversible
+	}
+	if irreversible && r.PostFormValue("confirm") != "irreversible" {
+		var ids []string
+		for id, c := range dec.Categories {
+			if c == action.Irreversible {
+				ids = append(ids, id)
+			}
+		}
+		sort.Strings(ids)
+		s.render(w, r, p, 200, "confirm", "Confirm", map[string]any{"D": d, "In": in, "Binding": binding,
+			"Notes": notes, "Irreversible": ids, "Backup": dec.BackupEnabled})
+		return nil
+	}
+	in.DoubleConfirm = irreversible
+	if err := s.e.Approve(d.Approval.ID, p.user, in); err != nil {
+		return err
+	}
+	redirect(w, r, "/runs/"+d.Run.ID, "Approved.")
+	return nil
+}
+
+func (s *Server) webSubmission(w http.ResponseWriter, r *http.Request, p *principal) error {
+	v, err := s.st.SavedVersionByID(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	a, err := engine.SubmissionAction(v)
+	if err != nil {
+		return err
+	}
+	var active *action.Action
+	if cur := s.e.Catalog().Actions[v.ActionID]; cur != nil && cur.Source == action.SourceSaved {
+		active = cur
+	}
+	s.render(w, r, p, 200, "submission", "Storage review", map[string]any{
+		"V": v, "A": a, "Active": active, "Requester": s.requesterName(v.ClientID, ""),
+		"Pending": v.State == store.VersionPending, "NoApproval": a.Approval == action.ApprovalNone,
+		"Irreversible": hasIrreversible(a),
+	})
+	return nil
+}
+
+func (s *Server) webActions(w http.ResponseWriter, r *http.Request, p *principal) error {
+	c := s.e.Catalog()
+	type group struct {
+		Name    string
+		Actions []actionSummary
+	}
+	var groups []*group
+	idx := map[string]*group{}
+	for _, a := range visibleActions(p, c) {
+		g := idx[a.Group]
+		if g == nil {
+			g = &group{Name: a.Group}
+			idx[a.Group] = g
+			groups = append(groups, g)
+		}
+		g.Actions = append(g.Actions, summarize(a, c))
+	}
+	var broken int
+	for _, l := range c.Loaded {
+		if l.Err != nil {
+			broken++
+		}
+	}
+	s.render(w, r, p, 200, "actions", "Actions", map[string]any{"Groups": groups, "Broken": broken})
+	return nil
+}
+
+func (s *Server) webAction(w http.ResponseWriter, r *http.Request, p *principal) error {
+	id := r.PathValue("id")
+	c := s.e.Catalog()
+	a, ok := c.Actions[id]
+	data := map[string]any{"ID": id}
+	if ok {
+		data["A"], data["S"], data["CodeHash"] = a, summarize(a, c), action.CodeHash(a)
+		data["DryRunnable"] = anyDryRun(a)
+	} else {
+		sa, err := s.st.SavedActionByID(id)
+		if err != nil || sa.State == store.SavedDeleted {
+			return engine.ErrNotFound
+		}
+		data["Saved"] = sa
+	}
+	if info := c.Saved[id]; info != nil || data["Saved"] != nil {
+		versions, _ := s.st.SavedVersionsOf(id)
+		data["Versions"] = versions
+	}
+	s.render(w, r, p, 200, "action", "Action", data)
+	return nil
+}
+
+func anyDryRun(a *action.Action) bool {
+	for _, p := range a.Parts {
+		if p.DryRun != nil && *p.DryRun {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) webRunAction(w http.ResponseWriter, r *http.Request, p *principal) error {
+	a, ok := s.e.Catalog().Actions[r.PathValue("id")]
+	if !ok {
+		return engine.ErrNotFound
+	}
+	raw := map[string]any{}
+	for _, d := range a.Params {
+		v := r.PostFormValue("p_" + d.Name)
+		switch d.Type {
+		case "bool":
+			raw[d.Name] = v == "on" || v == "true"
+		case "int", "number":
+			if v == "" {
+				continue
+			}
+			if f, err := strconv.ParseFloat(v, 64); err == nil {
+				raw[d.Name] = f
+			} else {
+				raw[d.Name] = v
+			}
+		default:
+			if v == "" && !d.Required {
+				continue
+			}
+			raw[d.Name] = v
+		}
+	}
+	c, err := s.e.RequestFixed(p.requester(), a.ID, raw, r.PostFormValue("reason"), r.PostFormValue("ticket"), r.PostFormValue("dry_run") == "on")
+	if err != nil {
+		return err
+	}
+	if ap, err := s.st.ApprovalByRun(c.Run.ID); err == nil {
+		redirect(w, r, "/approvals/"+ap.ID, "Run requested.")
+	} else {
+		redirect(w, r, "/runs/"+c.Run.ID, "Run started.")
+	}
+	return nil
+}
+
+func (s *Server) webRuns(w http.ResponseWriter, r *http.Request, p *principal) error {
+	f := store.RunFilter{ActionID: r.URL.Query().Get("action"), Limit: atoi(r.URL.Query().Get("limit"), 100)}
+	if st := r.URL.Query().Get("state"); st != "" {
+		f.States = []string{st}
+	}
+	runs, err := s.st.ListRuns(f)
+	if err != nil {
+		return err
+	}
+	s.render(w, r, p, 200, "runs", "Runs", map[string]any{"Runs": runs, "Q": r.URL.Query(), "States": []string{
+		store.StatePendingApproval, store.StateQueued, store.StateRunning, store.StateReverting, store.StateSucceeded,
+		store.StateReverted, store.StateHalted, store.StateDenied, store.StateExpired, store.StateQueuedTimeout,
+		store.StateInterrupted, store.StateCancelled}})
+	return nil
+}
+
+func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) error {
+	run, err := s.st.GetRun(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	a, aerr := engine.LoadArchivedAction(run)
+	data := map[string]any{"R": run, "Requester": s.requesterName(run.ClientID, run.UserID)}
+	if aerr != nil {
+		data["ArchiveError"] = aerr.Error()
+	} else {
+		data["Parts"] = partViews(a, run)
+		part := r.URL.Query().Get("part")
+		log, truncated, err := readLog(run, a, part, 1000, false)
+		if err == nil {
+			data["Log"], data["Truncated"], data["Part"] = log, truncated, part
+		}
+	}
+	if ap, err := s.st.ApprovalByRun(run.ID); err == nil {
+		data["Approval"] = ap
+	}
+	if locks, err := s.st.LocksOf(run.ID); err == nil {
+		data["Locks"] = locks
+	}
+	if r.URL.Query().Get("status") == "1" {
+		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+		defer cancel()
+		st, err := s.e.TargetStatus(ctx, run.ID)
+		if err != nil {
+			data["StatusError"] = err.Error()
+		}
+		data["Status"] = st
+	}
+	s.render(w, r, p, 200, "run", "Run", data)
+	return nil
+}
+
+func (s *Server) renderAdmin(w http.ResponseWriter, r *http.Request, p *principal, token string) error {
+	us, err := s.st.Users()
+	if err != nil {
+		return err
+	}
+	cs, err := s.st.Clients()
+	if err != nil {
+		return err
+	}
+	s.render(w, r, p, 200, "admin", "Admin", map[string]any{"Users": us, "Clients": cs, "Token": token,
+		"Validation": validationReport(s.e.Catalog())})
+	return nil
+}

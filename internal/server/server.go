@@ -1,0 +1,261 @@
+// Package server serves the REST API (/api/v1) and the web UI.
+package server
+
+import (
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/auth"
+	"github.com/WackEarl/approk/internal/config"
+	"github.com/WackEarl/approk/internal/engine"
+	"github.com/WackEarl/approk/internal/store"
+)
+
+const (
+	sessionCookie = "approk_session"
+	maxBodyBytes  = 4 << 20
+)
+
+// Server is the HTTP front end of approk.
+type Server struct {
+	e       *engine.Engine
+	st      *store.Store
+	cfg     *config.Config
+	log     *slog.Logger
+	limiter *auth.Limiter // per username
+	ipLimit *auth.Limiter // per client address; looser, a proxy may hide many users
+	version string
+	mux     *http.ServeMux
+	pages   *pages
+}
+
+// New builds the HTTP handler.
+func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
+	s := &Server{
+		e: e, st: e.Store(), cfg: e.Config(), log: log, version: version,
+		limiter: auth.NewLimiter(5, 15*time.Minute),
+		ipLimit: auth.NewLimiter(50, 15*time.Minute),
+		mux:     http.NewServeMux(),
+	}
+	p, err := loadPages()
+	if err != nil {
+		return nil, err
+	}
+	s.pages = p
+	s.routesAPI()
+	s.routesWeb()
+	return s, nil
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "+
+		"connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Frame-Options", "DENY")
+	if s.cfg.SecureCookies() {
+		h.Set("Strict-Transport-Security", "max-age=31536000")
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+	s.mux.ServeHTTP(w, r)
+}
+
+// principal is the authenticated caller: a web user or an API client.
+type principal struct {
+	user    *store.User
+	session *store.Session
+	client  *store.Client
+}
+
+func (p *principal) actor() string {
+	if p.client != nil {
+		return "client:" + p.client.Name
+	}
+	return "user:" + p.user.Username
+}
+
+func (p *principal) requester() engine.Requester {
+	if p.client != nil {
+		return engine.Requester{ClientID: p.client.ID, Actor: p.actor()}
+	}
+	return engine.Requester{UserID: p.user.ID, Actor: p.actor()}
+}
+
+func (p *principal) canApprove() bool {
+	return p.user != nil && auth.CanApprove(p.user.Role)
+}
+
+func (p *principal) isAdmin() bool { return p.user != nil && p.user.Role == auth.RoleAdmin }
+
+// identify resolves the caller from a bearer token or the session cookie.
+func (s *Server) identify(r *http.Request) *principal {
+	if h := r.Header.Get("Authorization"); h != "" {
+		tok, ok := strings.CutPrefix(h, "Bearer ")
+		if !ok {
+			return nil
+		}
+		prefix, err := auth.TokenPrefix(tok)
+		if err != nil {
+			return nil
+		}
+		c, err := s.st.ClientByPrefix(prefix)
+		if err != nil || !c.RevokedAt.IsZero() || !auth.TokenMatches(tok, c.TokenHash) {
+			return nil
+		}
+		s.st.TouchClient(c.ID)
+		return &principal{client: c}
+	}
+	ck, err := r.Cookie(sessionCookie)
+	if err != nil || ck.Value == "" {
+		return nil
+	}
+	se, u, err := s.st.SessionByHash(auth.SHA256(ck.Value))
+	if err != nil {
+		return nil
+	}
+	return &principal{user: u, session: se}
+}
+
+// csrfOK checks the CSRF token of state-changing requests that use the
+// session cookie. Bearer requests carry no ambient credentials.
+func csrfOK(r *http.Request, p *principal) bool {
+	if p.session == nil {
+		return true
+	}
+	switch r.Method {
+	case http.MethodGet, http.MethodHead, http.MethodOptions:
+		return true
+	}
+	got := r.Header.Get("X-CSRF-Token")
+	if got == "" {
+		got = r.PostFormValue("csrf")
+	}
+	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(p.session.CSRF)) == 1
+}
+
+// clientIP is used only as a key for login throttling.
+func clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
+
+// login checks credentials with throttling and creates a session.
+func (s *Server) login(w http.ResponseWriter, r *http.Request, username, password string) (*store.User, string, error) {
+	keyUser, keyIP := "user:"+strings.ToLower(username), "ip:"+clientIP(r)
+	if !s.limiter.Allowed(keyUser) || !s.ipLimit.Allowed(keyIP) {
+		s.st.Audit("user:"+username, "login_throttled", "", "", "")
+		return nil, "", errThrottled
+	}
+	u, err := s.st.UserByName(username)
+	if err != nil || u.Disabled {
+		auth.DummyCheck(password)
+		s.limiter.Fail(keyUser)
+		s.ipLimit.Fail(keyIP)
+		s.st.Audit("user:"+username, "login_failed", "", "", "")
+		return nil, "", errBadLogin
+	}
+	if !auth.CheckPassword(u.PasswordHash, password) {
+		s.limiter.Fail(keyUser)
+		s.ipLimit.Fail(keyIP)
+		s.st.Audit("user:"+username, "login_failed", "", "", "")
+		return nil, "", errBadLogin
+	}
+	s.limiter.Reset(keyUser)
+	tok, csrf := auth.NewSessionToken()
+	exp := time.Now().Add(s.cfg.Auth.SessionTTL.D())
+	if err := s.st.CreateSession(&store.Session{TokenHash: auth.SHA256(tok), UserID: u.ID, CSRF: csrf, ExpiresAt: exp}); err != nil {
+		return nil, "", err
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", Expires: exp,
+		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteStrictMode})
+	s.st.Audit("user:"+u.Username, "login", "", "", "")
+	return u, csrf, nil
+}
+
+func (s *Server) logout(w http.ResponseWriter, p *principal) {
+	if p != nil && p.session != nil {
+		s.st.DeleteSession(p.session.TokenHash)
+		s.st.Audit(p.actor(), "logout", "", "", "")
+	}
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteStrictMode})
+}
+
+var (
+	errBadLogin  = errors.New("invalid username or password")
+	errThrottled = errors.New("too many failed logins, try again later")
+)
+
+// ---- JSON helpers ----
+
+type apiError struct {
+	status  int
+	code    string
+	msg     string
+	details any
+}
+
+func (e *apiError) Error() string { return e.msg }
+
+func errf(status int, code, msg string) *apiError {
+	return &apiError{status: status, code: code, msg: msg}
+}
+
+// toAPIError maps engine errors to HTTP errors.
+func (s *Server) toAPIError(err error) *apiError {
+	var ae *apiError
+	var ve *action.ValidationError
+	switch {
+	case errors.As(err, &ae):
+		return ae
+	case errors.As(err, &ve):
+		return &apiError{status: http.StatusBadRequest, code: "validation_failed", msg: "validation failed", details: ve.Problems}
+	case errors.Is(err, engine.ErrNotFound), errors.Is(err, store.ErrNotFound):
+		return errf(http.StatusNotFound, "not_found", "not found")
+	case errors.Is(err, engine.ErrForbidden):
+		return errf(http.StatusForbidden, "forbidden", err.Error())
+	case errors.Is(err, engine.ErrRateLimited):
+		return errf(http.StatusTooManyRequests, "rate_limited", err.Error())
+	case errors.Is(err, engine.ErrConflict):
+		return errf(http.StatusConflict, "conflict", err.Error())
+	}
+	s.log.Error("request failed", "err", err)
+	return errf(http.StatusInternalServerError, "internal", "internal error")
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	enc.Encode(v)
+}
+
+func writeError(w http.ResponseWriter, e *apiError) {
+	body := map[string]any{"error": e.msg, "code": e.code}
+	if e.details != nil {
+		body["details"] = e.details
+	}
+	writeJSON(w, e.status, body)
+}
+
+func decodeJSON(r *http.Request, v any) error {
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return &apiError{status: http.StatusBadRequest, code: "bad_request", msg: "invalid JSON body", details: err.Error()}
+	}
+	return nil
+}

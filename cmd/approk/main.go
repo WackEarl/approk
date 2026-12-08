@@ -1,0 +1,422 @@
+// Command approk runs the approk service and its admin commands.
+package main
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/WackEarl/approk/internal/admin"
+	"github.com/WackEarl/approk/internal/auth"
+	"github.com/WackEarl/approk/internal/config"
+	"github.com/WackEarl/approk/internal/engine"
+	"github.com/WackEarl/approk/internal/executor"
+	"github.com/WackEarl/approk/internal/lint"
+	"github.com/WackEarl/approk/internal/secretbox"
+	"github.com/WackEarl/approk/internal/server"
+	"github.com/WackEarl/approk/internal/store"
+)
+
+// version is set at build time with -ldflags "-X main.version=...".
+var version = "dev"
+
+const usage = `approk – action service with human approval
+
+Usage:
+  approk serve                          run the service
+  approk validate                       check the configuration and all action files
+  approk user add <name> <role>         add a user (role: admin, approver, viewer); password from stdin
+  approk user reset-password <name>     set a new password, read from stdin
+  approk user disable|enable <name>
+  approk client add <name> [flags]      add an API client and print its token once
+      --actions a,b,group:x  --submit-adhoc  --submit-action  --read-all-runs  --read-audit  --cancel
+  approk client list
+  approk client rotate <name|id>        print a new token, the old one stops working
+  approk client revoke <name|id>
+  approk backup <file>                  write a consistent copy of the database
+  approk version
+
+Global flag:
+  -config <path>   configuration file (default: $APPROK_CONFIG or ./config.yaml)
+`
+
+func main() {
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+}
+
+type app struct {
+	cfgPath string
+	stdin   io.Reader
+	out     io.Writer
+	errOut  io.Writer
+	log     *slog.Logger
+}
+
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("approk", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	def := os.Getenv("APPROK_CONFIG")
+	if def == "" {
+		def = "config.yaml"
+	}
+	cfgPath := fs.String("config", def, "configuration file")
+	fs.Usage = func() { fmt.Fprint(stderr, usage) }
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	a := &app{cfgPath: *cfgPath, stdin: stdin, out: stdout, errOut: stderr,
+		log: slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))}
+	rest := fs.Args()
+	if len(rest) == 0 {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	var err error
+	switch rest[0] {
+	case "serve":
+		err = a.serve()
+	case "validate":
+		err = a.validate()
+	case "user":
+		err = a.user(rest[1:])
+	case "client":
+		err = a.client(rest[1:])
+	case "backup":
+		if len(rest) != 2 {
+			err = errUsage
+		} else {
+			err = a.withStore(func(_ *config.Config, st *store.Store) error { return st.Backup(rest[1]) })
+		}
+	case "version":
+		fmt.Fprintln(stdout, version)
+	case "help", "-h", "--help":
+		fmt.Fprint(stdout, usage)
+	default:
+		err = errUsage
+	}
+	if errors.Is(err, errUsage) {
+		fmt.Fprint(stderr, usage)
+		return 2
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "error:", err)
+		return 1
+	}
+	return 0
+}
+
+var errUsage = errors.New("usage")
+
+func (a *app) config() (*config.Config, error) {
+	return config.Load(a.cfgPath)
+}
+
+func openStore(cfg *config.Config) (*store.Store, error) {
+	if err := os.MkdirAll(cfg.Paths.Data, 0o700); err != nil {
+		return nil, err
+	}
+	return store.Open(filepath.Join(cfg.Paths.Data, "approk.db"))
+}
+
+func (a *app) withStore(f func(*config.Config, *store.Store) error) error {
+	cfg, err := a.config()
+	if err != nil {
+		return err
+	}
+	st, err := openStore(cfg)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	return f(cfg, st)
+}
+
+func secretKey() (string, error) {
+	if k := os.Getenv("APPROK_SECRET_KEY"); k != "" {
+		return k, nil
+	}
+	if f := os.Getenv("APPROK_SECRET_KEY_FILE"); f != "" {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return "", fmt.Errorf("APPROK_SECRET_KEY_FILE: %w", err)
+		}
+		return strings.TrimSpace(string(b)), nil
+	}
+	return "", nil
+}
+
+func buildEngine(cfg *config.Config, st *store.Store, log *slog.Logger) (*engine.Engine, error) {
+	execs := map[string]executor.Executor{}
+	for alias, ec := range cfg.Executors {
+		ex, err := executor.New(alias, ec, executor.Options{DataDir: cfg.Paths.Data, KillGrace: cfg.Limits.KillGrace.D()})
+		if err != nil {
+			return nil, err
+		}
+		execs[alias] = ex
+	}
+	key, err := secretKey()
+	if err != nil {
+		return nil, err
+	}
+	if key == "" {
+		log.Warn("APPROK_SECRET_KEY is not set: actions with secret parameters are refused")
+	}
+	linter := lint.Local{UseShellcheck: cfg.Lint.Shellcheck == nil || *cfg.Lint.Shellcheck}
+	return engine.New(cfg, st, execs, linter, secretbox.New(key), log), nil
+}
+
+// bootstrap creates the first admin from environment variables when the
+// database has no users yet.
+func bootstrap(st *store.Store, log *slog.Logger) error {
+	n, err := st.CountUsers()
+	if err != nil || n > 0 {
+		return err
+	}
+	user, pw := os.Getenv("APPROK_BOOTSTRAP_USER"), os.Getenv("APPROK_BOOTSTRAP_PASSWORD")
+	if f := os.Getenv("APPROK_BOOTSTRAP_PASSWORD_FILE"); pw == "" && f != "" {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			return fmt.Errorf("APPROK_BOOTSTRAP_PASSWORD_FILE: %w", err)
+		}
+		pw = strings.TrimSpace(string(b))
+	}
+	if user == "" || pw == "" {
+		log.Warn("no users yet: create one with 'approk user add <name> admin' or set APPROK_BOOTSTRAP_USER and APPROK_BOOTSTRAP_PASSWORD")
+		return nil
+	}
+	if _, err := admin.CreateUser(st, "system", user, pw, auth.RoleAdmin); err != nil {
+		return fmt.Errorf("bootstrap user: %w", err)
+	}
+	log.Info("bootstrap admin created", "user", user)
+	return nil
+}
+
+func (a *app) serve() error {
+	cfg, err := a.config()
+	if err != nil {
+		return err
+	}
+	for _, d := range []string{cfg.Paths.Actions, cfg.Paths.Archive} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+	}
+	st, err := openStore(cfg)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	if err := bootstrap(st, a.log); err != nil {
+		return err
+	}
+	e, err := buildEngine(cfg, st, a.log)
+	if err != nil {
+		return err
+	}
+	if err := e.Start(); err != nil {
+		return err
+	}
+	h, err := server.New(e, version, a.log)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Addr: cfg.Server.Listen, Handler: h, ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: time.Minute, WriteTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	errc := make(chan error, 1)
+	go func() {
+		a.log.Info("approk listening", "addr", cfg.Server.Listen, "version", version)
+		errc <- srv.ListenAndServe()
+	}()
+	select {
+	case err := <-errc:
+		e.Shutdown(30 * time.Second)
+		return err
+	case <-ctx.Done():
+	}
+	a.log.Info("shutting down")
+	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	srv.Shutdown(sctx)
+	e.Shutdown(30 * time.Second)
+	return nil
+}
+
+func (a *app) validate() error {
+	cfg, err := a.config()
+	if err != nil {
+		return err
+	}
+	dir, err := os.MkdirTemp("", "approk-validate-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	// Validate against an empty scratch database so saved actions never interfere.
+	st, err := store.Open(filepath.Join(dir, "v.db"))
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	e, err := buildEngine(cfg, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		return err
+	}
+	c, err := e.Reload()
+	if err != nil {
+		return err
+	}
+	bad := 0
+	for _, l := range c.Loaded {
+		if l.Err != nil {
+			bad++
+			fmt.Fprintf(a.out, "FAIL %s: %v\n", l.Path, l.Err)
+			continue
+		}
+		fmt.Fprintf(a.out, "ok   %s (%s)\n", l.Path, l.Action.ID)
+		if l.Result != nil {
+			for _, w := range l.Result.Warnings {
+				fmt.Fprintf(a.out, "     warning: %s\n", w)
+			}
+		}
+	}
+	if bad > 0 {
+		return fmt.Errorf("%d action file(s) failed validation", bad)
+	}
+	return nil
+}
+
+func (a *app) readPassword() (string, error) {
+	fmt.Fprint(a.errOut, "Password: ")
+	line, err := bufio.NewReader(a.stdin).ReadString('\n')
+	if err != nil && line == "" {
+		return "", errors.New("no password on stdin")
+	}
+	fmt.Fprintln(a.errOut)
+	return strings.TrimRight(line, "\r\n"), nil
+}
+
+func (a *app) user(args []string) error {
+	if len(args) < 2 {
+		return errUsage
+	}
+	return a.withStore(func(_ *config.Config, st *store.Store) error {
+		switch {
+		case args[0] == "add" && len(args) == 3:
+			pw, err := a.readPassword()
+			if err != nil {
+				return err
+			}
+			if _, err := admin.CreateUser(st, "cli", args[1], pw, args[2]); err != nil {
+				return err
+			}
+			fmt.Fprintln(a.out, "user created:", args[1])
+		case args[0] == "reset-password" && len(args) == 2:
+			pw, err := a.readPassword()
+			if err != nil {
+				return err
+			}
+			if err := admin.ResetPassword(st, "cli", args[1], pw); err != nil {
+				return err
+			}
+			fmt.Fprintln(a.out, "password changed:", args[1])
+		case (args[0] == "disable" || args[0] == "enable") && len(args) == 2:
+			u, err := st.UserByName(args[1])
+			if err != nil {
+				return err
+			}
+			if err := admin.SetUserDisabled(st, "cli", u.ID, args[0] == "disable"); err != nil {
+				return err
+			}
+			fmt.Fprintf(a.out, "user %sd: %s\n", args[0], args[1])
+		default:
+			return errUsage
+		}
+		return nil
+	})
+}
+
+func (a *app) client(args []string) error {
+	if len(args) == 0 {
+		return errUsage
+	}
+	return a.withStore(func(_ *config.Config, st *store.Store) error {
+		switch args[0] {
+		case "add":
+			fs := flag.NewFlagSet("client add", flag.ContinueOnError)
+			fs.SetOutput(a.errOut)
+			actions := fs.String("actions", "", "allowed actions")
+			var p store.Permissions
+			fs.BoolVar(&p.SubmitAdhoc, "submit-adhoc", false, "")
+			fs.BoolVar(&p.SubmitAction, "submit-action", false, "")
+			fs.BoolVar(&p.ReadAllRuns, "read-all-runs", false, "")
+			fs.BoolVar(&p.ReadAudit, "read-audit", false, "")
+			fs.BoolVar(&p.Cancel, "cancel", false, "")
+			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
+				return errUsage
+			}
+			if err := fs.Parse(args[2:]); err != nil || fs.NArg() > 0 {
+				return errUsage
+			}
+			for _, s := range strings.Split(*actions, ",") {
+				if s = strings.TrimSpace(s); s != "" {
+					p.Actions = append(p.Actions, s)
+				}
+			}
+			_, tok, err := admin.CreateClient(st, "cli", args[1], p)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(a.out, tok)
+			fmt.Fprintln(a.errOut, "The token is shown only once.")
+		case "list":
+			cs, err := st.Clients()
+			if err != nil {
+				return err
+			}
+			for _, c := range cs {
+				state := "active"
+				if !c.RevokedAt.IsZero() {
+					state = "revoked"
+				}
+				fmt.Fprintf(a.out, "%s\t%s\tapk_%s_…\t%s\t%v\n", c.ID, c.Name, c.TokenPrefix, state, c.Permissions)
+			}
+		case "rotate", "revoke":
+			if len(args) != 2 {
+				return errUsage
+			}
+			c, err := admin.FindClient(st, args[1])
+			if err != nil {
+				return fmt.Errorf("client %s: %w", args[1], err)
+			}
+			if args[0] == "revoke" {
+				if err := admin.RevokeClient(st, "cli", c.ID); err != nil {
+					return err
+				}
+				fmt.Fprintln(a.out, "revoked:", c.Name)
+				return nil
+			}
+			tok, err := admin.RotateClient(st, "cli", c.ID)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintln(a.out, tok)
+			fmt.Fprintln(a.errOut, "The token is shown only once.")
+		default:
+			return errUsage
+		}
+		return nil
+	})
+}

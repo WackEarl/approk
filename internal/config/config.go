@@ -1,0 +1,216 @@
+// Package config loads the server configuration file.
+package config
+
+import (
+	"bytes"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/WackEarl/approk/internal/action"
+	"gopkg.in/yaml.v3"
+)
+
+// Duration aliases action.Duration for YAML.
+type Duration = action.Duration
+
+// Config is the server configuration.
+type Config struct {
+	Server struct {
+		Listen  string `yaml:"listen"`
+		BaseURL string `yaml:"base_url"`
+	} `yaml:"server"`
+	Paths struct {
+		Data    string `yaml:"data"`
+		Actions string `yaml:"actions"`
+		Archive string `yaml:"archive"`
+	} `yaml:"paths"`
+	Limits struct {
+		Parts struct {
+			MaxCount       int `yaml:"max_count"`
+			SoftLimitChars int `yaml:"soft_limit_chars"`
+			HardLimitChars int `yaml:"hard_limit_chars"`
+		} `yaml:"parts"`
+		MaxFileBytes        int      `yaml:"max_file_bytes"`
+		MaxValueBytes       int      `yaml:"max_value_bytes"`
+		MaxLogBytes         int      `yaml:"max_log_bytes"`
+		PartTimeoutDefault  Duration `yaml:"part_timeout_default"`
+		PartTimeoutMax      Duration `yaml:"part_timeout_max"`
+		RunTimeoutMax       Duration `yaml:"run_timeout_max"`
+		MaxParallelRuns     int      `yaml:"max_parallel_runs"`
+		MaxPendingPerClient int      `yaml:"max_pending_per_client"`
+		KillGrace           Duration `yaml:"kill_grace"`
+	} `yaml:"limits"`
+	Approvals struct {
+		TTL Duration `yaml:"ttl"`
+	} `yaml:"approvals"`
+	Locks struct {
+		WaitTimeout Duration `yaml:"wait_timeout"`
+	} `yaml:"locks"`
+	Retention struct {
+		Archive Duration `yaml:"archive"`
+		Audit   Duration `yaml:"audit"`
+		Workdir Duration `yaml:"workdir"`
+	} `yaml:"retention"`
+	UI struct {
+		WarnPaths    []string `yaml:"warn_paths"`
+		SafePatterns []string `yaml:"safe_patterns"`
+	} `yaml:"ui"`
+	Lint struct {
+		Shellcheck *bool `yaml:"shellcheck"`
+	} `yaml:"lint"`
+	Auth struct {
+		SessionTTL Duration `yaml:"session_ttl"`
+	} `yaml:"auth"`
+	Executors map[string]Executor `yaml:"executors"`
+
+	// SafeRegexps is compiled from UI.SafePatterns.
+	SafeRegexps []*regexp.Regexp `yaml:"-"`
+}
+
+// Executor configures one executor alias. Fields are type specific.
+type Executor struct {
+	Type       string `yaml:"type"`
+	AllowAdhoc bool   `yaml:"allow_adhoc"`
+	// script
+	WorkDir string `yaml:"work_dir"`
+	// ssh
+	Host           string   `yaml:"host"`
+	Port           int      `yaml:"port"`
+	User           string   `yaml:"user"`
+	KeyFile        string   `yaml:"key_file"`
+	KnownHosts     string   `yaml:"known_hosts"`
+	Wrapper        string   `yaml:"wrapper"`
+	ConnectTimeout Duration `yaml:"connect_timeout"`
+}
+
+// DefaultSafePatterns are hints for safe parts that look like they change
+// something.
+var DefaultSafePatterns = []string{
+	`\brm\s`, `\bmv\s`, `\bdd\s`, `sed\s+-i`, `docker\s+rm\b`, `[^0-9&2]>\s*[^&/ ]`, `>>`,
+}
+
+// Load reads and checks a configuration file.
+func Load(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	return Parse(data)
+}
+
+// Parse parses configuration YAML and applies defaults.
+func Parse(data []byte) (*Config, error) {
+	var c Config
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(&c); err != nil && err.Error() != "EOF" {
+		return nil, fmt.Errorf("config: %w", err)
+	}
+	c.defaults()
+	return &c, c.check()
+}
+
+func dflt[T comparable](v *T, d T) {
+	var zero T
+	if *v == zero {
+		*v = d
+	}
+}
+
+func (c *Config) defaults() {
+	dflt(&c.Server.Listen, ":8080")
+	dflt(&c.Server.BaseURL, "http://localhost:8080")
+	c.Server.BaseURL = strings.TrimRight(c.Server.BaseURL, "/")
+	dflt(&c.Paths.Data, "/data")
+	dflt(&c.Paths.Actions, "/actions")
+	dflt(&c.Paths.Archive, "/archive")
+	l := &c.Limits
+	dflt(&l.Parts.MaxCount, 5)
+	dflt(&l.Parts.SoftLimitChars, 6000)
+	dflt(&l.Parts.HardLimitChars, 10000)
+	dflt(&l.MaxFileBytes, 1<<20)
+	dflt(&l.MaxValueBytes, 64<<10)
+	dflt(&l.MaxLogBytes, 1<<20)
+	dflt(&l.PartTimeoutDefault, Duration(5*time.Minute))
+	dflt(&l.PartTimeoutMax, Duration(time.Hour))
+	dflt(&l.RunTimeoutMax, Duration(3*time.Hour))
+	dflt(&l.MaxParallelRuns, 4)
+	dflt(&l.MaxPendingPerClient, 20)
+	dflt(&l.KillGrace, Duration(10*time.Second))
+	dflt(&c.Approvals.TTL, Duration(24*time.Hour))
+	dflt(&c.Locks.WaitTimeout, Duration(10*time.Minute))
+	dflt(&c.Retention.Archive, Duration(180*24*time.Hour))
+	dflt(&c.Retention.Audit, Duration(365*24*time.Hour))
+	dflt(&c.Retention.Workdir, Duration(7*24*time.Hour))
+	dflt(&c.Auth.SessionTTL, Duration(12*time.Hour))
+	if c.UI.SafePatterns == nil {
+		c.UI.SafePatterns = DefaultSafePatterns
+	}
+	if c.Executors == nil {
+		c.Executors = map[string]Executor{}
+	}
+}
+
+var aliasRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+func (c *Config) check() error {
+	var problems []string
+	for _, p := range c.UI.SafePatterns {
+		re, err := regexp.Compile(p)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("ui.safe_patterns: invalid regexp %q", p))
+			continue
+		}
+		c.SafeRegexps = append(c.SafeRegexps, re)
+	}
+	if c.Limits.Parts.MaxCount < 1 || c.Limits.Parts.MaxCount > 100 {
+		problems = append(problems, "limits.parts.max_count must be between 1 and 100")
+	}
+	if c.Limits.Parts.SoftLimitChars > c.Limits.Parts.HardLimitChars {
+		problems = append(problems, "limits.parts.soft_limit_chars must not exceed hard_limit_chars")
+	}
+	if c.Limits.PartTimeoutDefault > c.Limits.PartTimeoutMax {
+		problems = append(problems, "limits.part_timeout_default must not exceed part_timeout_max")
+	}
+	for name, e := range c.Executors {
+		if !aliasRE.MatchString(name) {
+			problems = append(problems, fmt.Sprintf("executors: invalid alias %q", name))
+		}
+		if e.Type == "" {
+			problems = append(problems, fmt.Sprintf("executors.%s: type is required", name))
+		}
+	}
+	if !strings.HasPrefix(c.Server.BaseURL, "http://") && !strings.HasPrefix(c.Server.BaseURL, "https://") {
+		problems = append(problems, "server.base_url must start with http:// or https://")
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("config: %s", strings.Join(problems, "; "))
+	}
+	return nil
+}
+
+// SecureCookies reports whether cookies get the Secure flag.
+func (c *Config) SecureCookies() bool { return strings.HasPrefix(c.Server.BaseURL, "https://") }
+
+// ValidateOptions returns action validation options for this config.
+func (c *Config) ValidateOptions(linter action.Linter) action.Options {
+	ex := map[string]action.ExecutorInfo{}
+	for name, e := range c.Executors {
+		ex[name] = action.ExecutorInfo{AllowAdhoc: e.AllowAdhoc}
+	}
+	return action.Options{
+		MaxParts:           c.Limits.Parts.MaxCount,
+		SoftLimitChars:     c.Limits.Parts.SoftLimitChars,
+		HardLimitChars:     c.Limits.Parts.HardLimitChars,
+		MaxFileBytes:       c.Limits.MaxFileBytes,
+		PartTimeoutDefault: c.Limits.PartTimeoutDefault.D(),
+		PartTimeoutMax:     c.Limits.PartTimeoutMax.D(),
+		Executors:          ex,
+		Linter:             linter,
+		SafePatterns:       c.SafeRegexps,
+		WarnPaths:          c.UI.WarnPaths,
+	}
+}

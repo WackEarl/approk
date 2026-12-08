@@ -1,0 +1,724 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/executor"
+	"github.com/WackEarl/approk/internal/store"
+)
+
+// Part states.
+const (
+	PartPending      = "pending"
+	PartSkipped      = "skipped"
+	PartBackup       = "backup"
+	PartRunning      = "running"
+	PartTesting      = "testing"
+	PartOK           = "ok"
+	PartFailed       = "failed"
+	PartTimeout      = "timeout"
+	PartReverting    = "reverting"
+	PartReverted     = "reverted"
+	PartRevertFailed = "revert_failed"
+	PartNotReverted  = "not_reverted"
+)
+
+func (e *Engine) goExecute(runID string) {
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		e.execute(runID)
+	}()
+}
+
+func (e *Engine) goDryRun(runID string, automatic bool) {
+	e.wg.Add(1)
+	go func() {
+		defer e.wg.Done()
+		e.dryRun(runID)
+		if automatic {
+			e.afterDryRun(runID)
+		}
+	}()
+}
+
+// afterDryRun moves a run out of the dry_run state.
+func (e *Engine) afterDryRun(runID string) {
+	r, err := e.store.GetRun(runID)
+	if err != nil || r.State != store.StateDryRun {
+		return
+	}
+	if _, err := e.store.ApprovalByRun(runID); err == nil {
+		_, _ = e.store.SetRunState(runID, []string{store.StateDryRun}, store.StatePendingApproval, "")
+		return
+	}
+	if ok, _ := e.store.SetRunState(runID, []string{store.StateDryRun}, store.StateQueued, ""); ok {
+		e.goExecute(runID)
+	}
+}
+
+// runCtx is the state of one execution.
+type runCtx struct {
+	e        *Engine
+	run      *store.Run
+	act      *action.Action
+	params   map[string]string
+	targets  map[string][]string
+	cats     map[string]action.Category
+	backup   bool
+	sessions map[string]executor.Session
+	outputs  map[string][]byte
+	runLog   *syncWriter
+	runFile  *os.File
+	masker   *strings.Replacer
+	approval *store.Approval
+	dryRun   bool
+}
+
+func (rc *runCtx) partDir(i int) string { return partDir(rc.run.ArchivePath, i, rc.act.Parts[i]) }
+
+func (rc *runCtx) session(ctx context.Context, alias string) (executor.Session, error) {
+	if s, ok := rc.sessions[alias]; ok {
+		return s, nil
+	}
+	ex, ok := rc.e.execs[alias]
+	if !ok {
+		return nil, fmt.Errorf("executor %q is not configured", alias)
+	}
+	wid := rc.run.ID
+	if rc.dryRun {
+		wid += "-dryrun"
+	}
+	s, err := ex.Prepare(ctx, wid)
+	if err != nil {
+		return nil, err
+	}
+	rc.sessions[alias] = s
+	for _, f := range rc.act.Files {
+		data, _ := action.FileData(f)
+		if err := s.Put(ctx, "files/"+f.Name, data); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
+}
+
+func (rc *runCtx) closeSessions(remove bool) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for alias, s := range rc.sessions {
+		if err := s.Close(ctx, remove); err != nil {
+			rc.e.log.Warn("closing session failed", "run", rc.run.ID, "executor", alias, "error", err)
+		}
+	}
+}
+
+// baseEnv is the environment shared by every script of a part.
+func (rc *runCtx) baseEnv(p action.Part) map[string]string {
+	env := map[string]string{}
+	for k, v := range rc.act.Env {
+		env[k] = v
+	}
+	for k, v := range rc.params {
+		env[action.ParamEnvName(k)] = v
+	}
+	env["APPROK_RUN_ID"] = rc.run.ID
+	env["APPROK_PART"] = p.ID
+	env["APPROK_DRY_RUN"] = "0"
+	if rc.dryRun {
+		env["APPROK_DRY_RUN"] = "1"
+	}
+	return env
+}
+
+// withInputs copies the named values into the session and adds
+// APPROK_IN_<NAME> for each.
+func (rc *runCtx) withInputs(ctx context.Context, s executor.Session, env map[string]string, names []string) (map[string]string, error) {
+	out := map[string]string{}
+	for k, v := range env {
+		out[k] = v
+	}
+	for _, n := range names {
+		v, ok := rc.outputs[n]
+		if !ok {
+			continue
+		}
+		if err := s.Put(ctx, "in/"+n, v); err != nil {
+			return nil, err
+		}
+		out["APPROK_IN_"+strings.ToUpper(n)] = s.Workdir() + "/in/" + n
+	}
+	return out, nil
+}
+
+// collectOutputs reads declared outputs of a part after it ran.
+func (rc *runCtx) collectOutputs(ctx context.Context, s executor.Session, p action.Part, lw *logWriter) {
+	for _, n := range p.Outputs {
+		v, err := s.Get(ctx, "out/"+n, rc.e.cfg.Limits.MaxValueBytes)
+		if err != nil {
+			lw.Note("output %s not available: %v", n, err)
+			continue
+		}
+		rc.outputs[n] = v
+	}
+}
+
+func (rc *runCtx) logFor(i int, name string) (*logWriter, error) {
+	p := rc.act.Parts[i]
+	return newLogWriter(filepath.Join(rc.partDir(i), name+".log"), rc.runLog, "["+p.ID+"/"+name+"]", rc.masker, rc.e.cfg.Limits.MaxLogBytes)
+}
+
+func (rc *runCtx) exec(ctx context.Context, s executor.Session, p action.Part, mode executor.Mode, step, code string, env map[string]string, timeout time.Duration, lw *logWriter) executor.ExecResult {
+	res, err := s.Exec(ctx, executor.ExecRequest{Mode: mode, Part: p.ID, Step: step, Language: p.Language, Code: code, Env: env, Timeout: timeout}, lw)
+	if err != nil {
+		lw.Note("%s could not run: %v", step, err)
+		return executor.ExecResult{ExitCode: -1}
+	}
+	switch {
+	case res.TimedOut:
+		lw.Note("%s timed out after %s", step, timeout)
+	case res.Canceled:
+		lw.Note("%s cancelled", step)
+	default:
+		lw.Note("%s exited with %d", step, res.ExitCode)
+	}
+	return res
+}
+
+// runTest runs a test script with retries within its total timeout.
+func (rc *runCtx) runTest(ctx context.Context, s executor.Session, p action.Part, step string, t *action.Script, env map[string]string, lw *logWriter) (bool, int) {
+	deadline := time.Now().Add(t.Timeout.D())
+	attempts := 0
+	for attempts < t.Retries {
+		remaining := time.Until(deadline)
+		if remaining <= 0 || ctx.Err() != nil {
+			break
+		}
+		attempts++
+		res := rc.exec(ctx, s, p, executor.ModeTest, step, t.Run, env, remaining, lw)
+		if res.OK() {
+			return true, attempts
+		}
+		if attempts < t.Retries {
+			select {
+			case <-ctx.Done():
+				return false, attempts
+			case <-time.After(min(t.Interval.D(), max(time.Until(deadline), 0))):
+			}
+		}
+	}
+	return false, attempts
+}
+
+// verify checks code and binding hashes before a part runs.
+func (rc *runCtx) verify() error {
+	a, err := LoadArchivedAction(rc.run)
+	if err != nil {
+		return err
+	}
+	expected := rc.run.BindingHash
+	if rc.approval != nil {
+		if rc.approval.BindingHash != expected {
+			return errors.New("binding hash of run and approval differ")
+		}
+	}
+	got := action.BindingHash(rc.run.CodeHash, a, rc.params, rc.targets, action.Decision{Categories: rc.cats, BackupEnabled: rc.backup})
+	if got != expected {
+		return fmt.Errorf("binding hash mismatch (%s != %s)", got[:12], expected[:12])
+	}
+	return nil
+}
+
+func (rc *runCtx) setPart(rp *store.RunPart) {
+	if err := rc.e.store.UpdatePart(rc.run.ID, rp); err != nil {
+		rc.e.log.Error("update part", "run", rc.run.ID, "error", err)
+	}
+}
+
+func intp(v int) *int    { return &v }
+func boolp(v bool) *bool { return &v }
+
+// prepareRun loads everything needed to execute or dry-run a run.
+func (e *Engine) prepareRun(r *store.Run, dry bool) (*runCtx, error) {
+	a, err := LoadArchivedAction(r)
+	if err != nil {
+		return nil, err
+	}
+	params, err := e.runParams(r)
+	if err != nil {
+		return nil, err
+	}
+	targets, _, err := e.resolveTargets(a, params)
+	if err != nil {
+		return nil, err
+	}
+	var secrets []string
+	for k := range a.SecretParams() {
+		if v := params[k]; v != "" {
+			secrets = append(secrets, v, "***")
+		}
+	}
+	var masker *strings.Replacer
+	if len(secrets) > 0 {
+		masker = strings.NewReplacer(secrets...)
+	}
+	rc := &runCtx{e: e, run: r, act: a, params: params, targets: targets, cats: map[string]action.Category{},
+		sessions: map[string]executor.Session{}, outputs: map[string][]byte{}, masker: masker, dryRun: dry,
+		backup: r.BackupEnabled}
+	for _, p := range r.Parts {
+		rc.cats[p.PartID] = action.Category(p.Category)
+	}
+	if ap, err := e.store.ApprovalByRun(r.ID); err == nil {
+		rc.approval = ap
+	}
+	name := "run.log"
+	if dry {
+		name = "dryrun.log"
+	}
+	f, err := os.OpenFile(filepath.Join(r.ArchivePath, name), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	rc.runFile = f
+	rc.runLog = &syncWriter{w: f}
+	return rc, nil
+}
+
+// dryRun executes every part with dry_run enabled in dry-run mode. It
+// never runs backup, revert or test scripts.
+func (e *Engine) dryRun(runID string) {
+	r, err := e.store.GetRun(runID)
+	if err != nil {
+		return
+	}
+	rc, err := e.prepareRun(r, true)
+	if err != nil {
+		_ = e.store.SetDryRun(runID, "failed", "dry run could not start: "+err.Error())
+		return
+	}
+	defer rc.runFile.Close()
+	ctx, cancel := context.WithTimeout(e.ctx, e.cfg.Limits.RunTimeoutMax.D())
+	defer cancel()
+	var plan strings.Builder
+	state := "done"
+	for i, p := range rc.act.Parts {
+		if !p.DryRunEnabled() {
+			fmt.Fprintf(&plan, "== %s: not executed in dry run (dry_run: false)\n", p.ID)
+			continue
+		}
+		lw, err := rc.logFor(i, "dryrun")
+		if err != nil {
+			state = "failed"
+			break
+		}
+		s, err := rc.session(ctx, p.Executor)
+		var res executor.ExecResult
+		if err == nil {
+			var env map[string]string
+			env, err = rc.withInputs(ctx, s, rc.baseEnv(p), inputNames(p.Inputs))
+			if err == nil {
+				res = rc.exec(ctx, s, p, executor.ModeDryRun, "dryrun", p.Code, env, p.Timeout.D(), lw)
+				rc.collectOutputs(ctx, s, p, lw)
+			}
+		}
+		if err != nil {
+			lw.Note("dry run failed: %v", err)
+			res.ExitCode = -1
+		}
+		lw.Close()
+		fmt.Fprintf(&plan, "== %s: exit %d\n%s", p.ID, res.ExitCode, lw.Tail())
+		if !res.OK() {
+			state = "failed"
+		}
+	}
+	rc.closeSessions(true)
+	_ = e.store.SetDryRun(runID, state, plan.String())
+	e.audit("system", "dry_run", runID, r.ActionID, state)
+}
+
+// outputsUpTo lists the outputs of parts 0..i (for revert and backup).
+func (rc *runCtx) outputsUpTo(i int) []string {
+	var names []string
+	for j := 0; j <= i; j++ {
+		names = append(names, rc.act.Parts[j].Outputs...)
+	}
+	return names
+}
+
+func inputNames(in []string) []string {
+	out := make([]string, len(in))
+	for i, n := range in {
+		out[i] = action.InputName(n)
+	}
+	return out
+}
+
+// execute runs an approved (or approval-free) queued run to its end.
+func (e *Engine) execute(runID string) {
+	// Runs are not tied to the engine context: a shutdown stops waiting
+	// runs (they stay queued) but never kills a running part. After a
+	// restart such runs are marked interrupted.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.mu.Lock()
+	e.active[runID] = cancel
+	e.mu.Unlock()
+	defer func() {
+		e.mu.Lock()
+		delete(e.active, runID)
+		e.mu.Unlock()
+	}()
+
+	r, err := e.store.GetRun(runID)
+	if err != nil || r.State != store.StateQueued {
+		return
+	}
+	finish := func(state, msg string) {
+		if ok, _ := e.store.SetRunState(runID, []string{store.StateQueued, store.StateRunning, store.StateReverting}, state, msg); ok {
+			e.audit("system", "run_finished", runID, r.ActionID, state+": "+msg)
+		}
+		e.writeRunJSON(runID)
+	}
+
+	// Wait for a slot.
+	select {
+	case e.sem <- struct{}{}:
+		defer func() { <-e.sem }()
+	case <-ctx.Done():
+		finish(store.StateCancelled, "cancelled while queued")
+		return
+	case <-e.ctx.Done():
+		return
+	}
+	rc, err := e.prepareRun(r, false)
+	if err != nil {
+		finish(store.StateHalted, "could not start: "+err.Error())
+		return
+	}
+	defer rc.runFile.Close()
+	if rc.act.Source == action.SourceSaved {
+		if err := e.checkSavedPin(rc.act.ID, rc.act.VersionNo, r.CodeHash, r.ActionVersion, false); err != nil {
+			e.audit("system", "hash_mismatch", runID, r.ActionID, err.Error())
+			finish(store.StateHalted, "not started: "+err.Error())
+			return
+		}
+	}
+
+	// Take all locks in sorted order, waiting up to locks.wait_timeout.
+	_, all, _ := e.resolveTargets(rc.act, rc.params)
+	waitUntil := time.Now().Add(e.cfg.Locks.WaitTimeout.D())
+	for {
+		holder, err := e.store.TryLock(runID, all)
+		if err != nil {
+			finish(store.StateHalted, "lock error: "+err.Error())
+			return
+		}
+		if holder == "" {
+			break
+		}
+		if time.Now().After(waitUntil) {
+			finish(store.StateQueuedTimeout, "lock held by run "+holder)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			finish(store.StateCancelled, "cancelled while waiting for locks")
+			return
+		case <-e.ctx.Done():
+			return
+		case <-time.After(e.LockPoll):
+		}
+	}
+	if ok, _ := e.store.SetRunState(runID, []string{store.StateQueued}, store.StateRunning, ""); !ok {
+		_ = e.store.Unlock(runID)
+		return
+	}
+	e.audit("system", "run_started", runID, r.ActionID, "")
+	runCtxT, cancelT := context.WithTimeout(ctx, e.cfg.Limits.RunTimeoutMax.D())
+	defer cancelT()
+
+	state, msg := rc.runParts(runCtxT)
+	keep := state == store.StateReverted || state == store.StateHalted || state == store.StateInterrupted
+	rc.closeSessions(!keep)
+	if keep {
+		_ = e.store.SetWorkdirCleanup(runID, time.Now().Add(e.cfg.Retention.Workdir.D()))
+	}
+	_ = e.store.Unlock(runID)
+	finish(state, msg)
+}
+
+// partResult tracks what happened to a part for the revert path.
+type partResult struct {
+	rp      *store.RunPart
+	changed bool // code started (the target may have changed)
+	skipped bool
+}
+
+// runParts executes the parts in order and, on failure, walks back.
+func (rc *runCtx) runParts(ctx context.Context) (string, string) {
+	results := make([]*partResult, len(rc.act.Parts))
+	for i := range rc.act.Parts {
+		results[i] = &partResult{rp: rc.run.Parts[i]}
+	}
+	failedAt, forceHalt, haltNote := -1, false, ""
+	for i, p := range rc.act.Parts {
+		if err := rc.verify(); err != nil {
+			rc.runLog.Write([]byte("[approk] approval no longer valid: " + err.Error() + "\n"))
+			failedAt, forceHalt, haltNote = i, true, "approval no longer valid: "+err.Error()
+			results[i].rp.Message = haltNote
+			break
+		}
+		ok, halt, note := rc.runPart(ctx, i, p, results[i])
+		if !ok {
+			failedAt = i
+			if halt {
+				forceHalt, haltNote = true, note
+			}
+			break
+		}
+	}
+	if failedAt < 0 {
+		return store.StateSucceeded, "all parts ok"
+	}
+	_, _ = rc.e.store.SetRunState(rc.run.ID, []string{store.StateRunning}, store.StateReverting, "")
+	state, msg := rc.revertPath(failedAt, results)
+	if forceHalt {
+		state = store.StateHalted
+		msg = haltNote + "; " + msg
+	}
+	return state, msg
+}
+
+// runPart runs precheck, backup, code and test of one part.
+func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partResult) (ok, halt bool, note string) {
+	rp := res.rp
+	cat := rc.cats[p.ID]
+	rp.StartedAt = time.Now()
+	rp.State = PartRunning
+	rc.setPart(rp)
+	defer func() {
+		rp.FinishedAt = time.Now()
+		rc.setPart(rp)
+	}()
+	fail := func(state, msg string) (bool, bool, string) {
+		rp.State, rp.Message = state, msg
+		return false, false, ""
+	}
+
+	s, err := rc.session(ctx, p.Executor)
+	if err != nil {
+		return fail(PartFailed, "executor: "+err.Error())
+	}
+	env, err := rc.withInputs(ctx, s, rc.baseEnv(p), inputNames(p.Inputs))
+	if err != nil {
+		return fail(PartFailed, "inputs: "+err.Error())
+	}
+
+	// 1. precheck
+	if p.Precheck != "" {
+		lw, err := rc.logFor(i, "precheck")
+		if err != nil {
+			return fail(PartFailed, err.Error())
+		}
+		r := rc.exec(ctx, s, p, executor.ModePrecheck, "precheck", p.Precheck, env, p.Timeout.D(), lw)
+		lw.Close()
+		if r.OK() {
+			res.skipped = true
+			rp.State = PartSkipped
+			rc.setPart(rp)
+			if p.Test == nil {
+				rp.Message = "precheck: target already reached"
+				return true, false, ""
+			}
+			tl, err := rc.logFor(i, "test")
+			if err != nil {
+				return fail(PartFailed, err.Error())
+			}
+			passed, attempts := rc.runTest(ctx, s, p, "test", p.Test, env, tl)
+			tl.Close()
+			rp.TestPassed, rp.TestAttempts = boolp(passed), attempts
+			if passed {
+				rp.Message = "precheck: target already reached"
+				return true, false, ""
+			}
+			rp.Message = "precheck reported the target as reached, but the test did not confirm it"
+			return false, true, "part " + p.ID + ": " + rp.Message
+		}
+	}
+
+	// 2. backup (irreversible only, if enabled) before the first change.
+	if cat == action.Irreversible && rc.backup && p.Backup != nil {
+		rp.State = PartBackup
+		rc.setPart(rp)
+		lw, err := rc.logFor(i, "backup")
+		if err != nil {
+			return fail(PartFailed, err.Error())
+		}
+		benv, err := rc.withInputs(ctx, s, env, rc.outputsUpTo(i))
+		if err != nil {
+			lw.Close()
+			return fail(PartFailed, "inputs: "+err.Error())
+		}
+		r := rc.exec(ctx, s, p, executor.ModeBackup, "backup", p.Backup.Run, benv, p.Backup.Timeout.D(), lw)
+		passed := false
+		if r.OK() {
+			passed, _ = rc.runTest(ctx, s, p, "backup-test", p.Backup.Test, benv, lw)
+		}
+		rc.collectOutputs(ctx, s, p, lw)
+		lw.Close()
+		if !passed {
+			return fail(PartFailed, "backup failed, part not started")
+		}
+	}
+
+	// 3. code
+	rp.State = PartRunning
+	rc.setPart(rp)
+	lw, err := rc.logFor(i, "run")
+	if err != nil {
+		return fail(PartFailed, err.Error())
+	}
+	res.changed = true
+	r := rc.exec(ctx, s, p, executor.ModeRun, "run", p.Code, env, p.Timeout.D(), lw)
+	rc.collectOutputs(ctx, s, p, lw)
+	lw.Close()
+	rp.ExitCode = intp(r.ExitCode)
+	switch {
+	case r.TimedOut:
+		return fail(PartTimeout, "code timed out")
+	case r.Canceled:
+		return fail(PartFailed, "cancelled")
+	case r.ExitCode != 0:
+		return fail(PartFailed, fmt.Sprintf("code exited with %d", r.ExitCode))
+	}
+
+	// 4. test (safe parts without a test: the exit code is the result)
+	if p.Test != nil {
+		rp.State = PartTesting
+		rc.setPart(rp)
+		tl, err := rc.logFor(i, "test")
+		if err != nil {
+			return fail(PartFailed, err.Error())
+		}
+		passed, attempts := rc.runTest(ctx, s, p, "test", p.Test, env, tl)
+		tl.Close()
+		rp.TestPassed, rp.TestAttempts = boolp(passed), attempts
+		if !passed {
+			msg := "test failed"
+			if ctx.Err() != nil {
+				msg = "cancelled during test"
+			}
+			return fail(PartFailed, msg)
+		}
+	}
+	rp.State = PartOK
+	return true, false, ""
+}
+
+// revertPath walks back from the failed part. It reverts reversible parts
+// that changed something, skips safe and skipped parts, and stops at the
+// first irreversible part that changed something (halted).
+func (rc *runCtx) revertPath(failedAt int, results []*partResult) (string, string) {
+	var reverted, notReverted []string
+	halted, haltMsg := false, ""
+	for i := failedAt; i >= 0; i-- {
+		p := rc.act.Parts[i]
+		res := results[i]
+		cat := rc.cats[p.ID]
+		if halted {
+			if res.changed && cat == action.Reversible {
+				res.rp.State = PartNotReverted
+				rc.setPart(res.rp)
+				notReverted = append(notReverted, p.ID)
+			}
+			continue
+		}
+		if !res.changed || res.skipped || cat == action.Safe {
+			continue
+		}
+		if cat == action.Irreversible {
+			halted = true
+			haltMsg = fmt.Sprintf("stopped at irreversible part %s", p.ID)
+			if rc.backup && p.Backup != nil {
+				if s, ok := rc.sessions[p.Executor]; ok {
+					haltMsg += fmt.Sprintf(" (backup ran in work directory %s on %s)", s.Workdir(), p.Executor)
+				}
+			}
+			notReverted = append(notReverted, p.ID)
+			continue
+		}
+		// reversible
+		if ok := rc.revertPart(i, p, res); ok {
+			reverted = append(reverted, p.ID)
+		} else {
+			halted = true
+			haltMsg = fmt.Sprintf("revert of part %s failed", p.ID)
+			notReverted = append(notReverted, p.ID)
+		}
+	}
+	sort.Strings(reverted)
+	summary := fmt.Sprintf("part %s failed; reverted: %s; not reverted: %s", rc.act.Parts[failedAt].ID, list(reverted), list(notReverted))
+	if halted {
+		return store.StateHalted, haltMsg + "; " + summary
+	}
+	return store.StateReverted, summary
+}
+
+func list(s []string) string {
+	if len(s) == 0 {
+		return "none"
+	}
+	return strings.Join(s, ", ")
+}
+
+// revertPart runs the revert and its test. It uses its own context: a
+// cancelled run must still be able to walk back.
+func (rc *runCtx) revertPart(i int, p action.Part, res *partResult) bool {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	rp := res.rp
+	rp.State = PartReverting
+	rc.setPart(rp)
+	lw, err := rc.logFor(i, "revert")
+	if err != nil {
+		rp.State = PartRevertFailed
+		rc.setPart(rp)
+		return false
+	}
+	defer lw.Close()
+	s, err := rc.session(ctx, p.Executor)
+	if err != nil {
+		lw.Note("executor: %v", err)
+		rp.State = PartRevertFailed
+		rc.setPart(rp)
+		return false
+	}
+	// Revert gets the outputs of its own part and all earlier parts.
+	env, err := rc.withInputs(ctx, s, rc.baseEnv(p), rc.outputsUpTo(i))
+	if err != nil {
+		lw.Note("inputs: %v", err)
+		rp.State = PartRevertFailed
+		rc.setPart(rp)
+		return false
+	}
+	r := rc.exec(ctx, s, p, executor.ModeRevert, "revert", p.Revert.Run, env, p.Revert.Timeout.D(), lw)
+	passed := false
+	if r.OK() {
+		passed, _ = rc.runTest(ctx, s, p, "revert-test", p.Revert.Test, env, lw)
+	}
+	if passed {
+		rp.State, rp.Reverted = PartReverted, true
+	} else {
+		rp.State = PartRevertFailed
+	}
+	rc.setPart(rp)
+	return passed
+}

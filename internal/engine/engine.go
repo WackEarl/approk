@@ -1,0 +1,833 @@
+// Package engine runs the life cycle of runs: request, dry run, approval,
+// locking, execution with tests, revert and backup, and archiving.
+package engine
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/auth"
+	"github.com/WackEarl/approk/internal/config"
+	"github.com/WackEarl/approk/internal/executor"
+	"github.com/WackEarl/approk/internal/secretbox"
+	"github.com/WackEarl/approk/internal/store"
+	"github.com/WackEarl/approk/internal/ulid"
+)
+
+// Errors returned to API callers.
+var (
+	ErrNotFound    = errors.New("not found")
+	ErrForbidden   = errors.New("forbidden")
+	ErrRateLimited = errors.New("rate limit exceeded")
+	ErrConflict    = errors.New("conflict")
+)
+
+// Requester identifies who asks for a run.
+type Requester struct {
+	ClientID string // API client, or
+	UserID   string // web user
+	Actor    string // "client:<name>" or "user:<name>", for the audit log
+}
+
+// Catalog is the current set of fixed actions from both sources.
+type Catalog struct {
+	Actions map[string]*action.Action
+	Loaded  []action.Loaded // YAML files and saved actions (Path "saved:<id>")
+	Saved   map[string]*SavedInfo
+	At      time.Time
+}
+
+// SavedInfo is the state of a saved action.
+type SavedInfo struct {
+	State   string              // active or disabled
+	Pending *store.SavedVersion // open review of a new version, if any
+}
+
+// Engine is the core service.
+type Engine struct {
+	cfg    *config.Config
+	store  *store.Store
+	execs  map[string]executor.Executor
+	opts   action.Options
+	box    *secretbox.Box
+	log    *slog.Logger
+	cat    atomic.Pointer[Catalog]
+	sem    chan struct{}
+	ctx    context.Context
+	stop   context.CancelFunc
+	wg     sync.WaitGroup // runs and dry runs
+	bg     sync.WaitGroup // background loop
+	mu     sync.Mutex
+	active map[string]context.CancelFunc
+	dirSig string
+	yaml   []action.Loaded // last YAML load, before merging saved actions
+	catMu  sync.Mutex
+
+	// Tunables (tests shorten them).
+	LockPoll      time.Duration
+	SweepInterval time.Duration
+	ReloadPoll    time.Duration
+}
+
+// New creates an engine. execs maps executor aliases to executors.
+func New(cfg *config.Config, st *store.Store, execs map[string]executor.Executor, linter action.Linter, box *secretbox.Box, log *slog.Logger) *Engine {
+	if log == nil {
+		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	e := &Engine{
+		cfg: cfg, store: st, execs: execs, opts: cfg.ValidateOptions(linter), box: box, log: log,
+		sem: make(chan struct{}, cfg.Limits.MaxParallelRuns), ctx: ctx, stop: stop,
+		active:   map[string]context.CancelFunc{},
+		LockPoll: 500 * time.Millisecond, SweepInterval: 30 * time.Second, ReloadPoll: 5 * time.Second,
+	}
+	e.cat.Store(&Catalog{Actions: map[string]*action.Action{}})
+	return e
+}
+
+// Store returns the underlying store.
+func (e *Engine) Store() *store.Store { return e.store }
+
+// Config returns the configuration.
+func (e *Engine) Config() *config.Config { return e.cfg }
+
+// Catalog returns the current fixed actions.
+func (e *Engine) Catalog() *Catalog { return e.cat.Load() }
+
+// Reload loads and validates the action directory. Broken files are
+// reported but never block the others.
+func (e *Engine) Reload() (*Catalog, error) {
+	if err := os.MkdirAll(e.cfg.Paths.Actions, 0o755); err != nil {
+		return nil, err
+	}
+	sig := dirSignature(e.cfg.Paths.Actions)
+	loaded, err := action.LoadDir(e.cfg.Paths.Actions, e.opts)
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range loaded {
+		if l.Err == nil {
+			l.Action.Source = action.SourceYAML
+		}
+	}
+	e.catMu.Lock()
+	e.yaml = loaded
+	e.dirSig = sig
+	e.catMu.Unlock()
+	return e.rebuildCatalog()
+}
+
+func dirSignature(dir string) string {
+	h := sha256.New()
+	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return nil
+		}
+		if fi, err := d.Info(); err == nil {
+			fmt.Fprintf(h, "%s|%d|%d\n", p, fi.Size(), fi.ModTime().UnixNano())
+		}
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// Start recovers state after a restart and starts background jobs.
+func (e *Engine) Start() error {
+	if _, err := e.Reload(); err != nil {
+		return err
+	}
+	ids, err := e.store.MarkInterrupted()
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		e.audit("system", "interrupted", id, "", "approk restarted while the run was active; locks kept until released")
+	}
+	// Runs that were waiting for a dry run or for locks continue.
+	open, err := e.store.ListRuns(store.RunFilter{States: []string{store.StateDryRun, store.StateQueued}, Limit: 1000})
+	if err != nil {
+		return err
+	}
+	for _, r := range open {
+		if r.State == store.StateQueued {
+			e.goExecute(r.ID)
+			continue
+		}
+		_ = e.store.SetDryRun(r.ID, "failed", "dry run interrupted by a restart")
+		e.afterDryRun(r.ID)
+	}
+	e.bg.Add(1)
+	go e.background()
+	return nil
+}
+
+// Shutdown stops background jobs, dry runs and runs that wait for a slot
+// or locks. It waits up to timeout for active runs to finish.
+func (e *Engine) Shutdown(timeout time.Duration) {
+	e.stop()
+	e.bg.Wait()
+	done := make(chan struct{})
+	go func() { e.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		e.log.Warn("shutdown: runs still active, they will be marked interrupted on the next start")
+	}
+}
+
+// Wait blocks until no run or dry run is active (used by tests and CLI).
+func (e *Engine) Wait() { e.wg.Wait() }
+
+func (e *Engine) background() {
+	defer e.bg.Done()
+	sweep := time.NewTicker(e.SweepInterval)
+	reload := time.NewTicker(e.ReloadPoll)
+	defer sweep.Stop()
+	defer reload.Stop()
+	lastJanitor := time.Time{}
+	for {
+		select {
+		case <-e.ctx.Done():
+			return
+		case <-sweep.C:
+			e.ExpireApprovals()
+			if time.Since(lastJanitor) > time.Hour {
+				e.Janitor()
+				lastJanitor = time.Now()
+			}
+		case <-reload.C:
+			if dirSignature(e.cfg.Paths.Actions) != e.dirSig {
+				if _, err := e.Reload(); err != nil {
+					e.log.Error("reload failed", "error", err)
+				} else {
+					e.log.Info("actions reloaded")
+				}
+			}
+		}
+	}
+}
+
+func (e *Engine) audit(actor, event, runID, actionID, details string) {
+	if err := e.store.Audit(actor, event, runID, actionID, details); err != nil {
+		e.log.Error("audit write failed", "error", err)
+	}
+}
+
+// ---- requests ----
+
+// Created is the result of a request.
+type Created struct {
+	Run      *store.Run
+	Warnings []string
+	Deduped  bool
+}
+
+// RequestFixed requests a run of a fixed action.
+func (e *Engine) RequestFixed(req Requester, actionID string, raw map[string]any, reason, ticket string, dryRun bool) (*Created, error) {
+	c := e.Catalog()
+	a, ok := c.Actions[actionID]
+	if !ok {
+		return nil, ErrNotFound
+	}
+	if a.Approval == action.ApprovalDisabled {
+		return nil, fmt.Errorf("%w: action %s is disabled", ErrForbidden, a.ID)
+	}
+	if a.Source == action.SourceSaved {
+		if info := c.Saved[a.ID]; info == nil || info.State != store.SavedActive {
+			return nil, fmt.Errorf("%w: action %s is disabled", ErrForbidden, a.ID)
+		}
+		if err := e.checkSavedPin(a.ID, a.VersionNo, action.CodeHash(a), a.Version, true); err != nil {
+			e.audit(req.Actor, "hash_mismatch", "", a.ID, err.Error())
+			return nil, fmt.Errorf("%w: %v", ErrConflict, err)
+		}
+	}
+	params, err := action.ResolveParams(a.Params, raw)
+	if err != nil {
+		e.audit(req.Actor, "validation_failed", "", a.ID, err.Error())
+		return nil, err
+	}
+	return e.create(req, a, params, reason, ticket, nil, dryRun)
+}
+
+// SubmitAdhoc validates and records an ad-hoc submission.
+func (e *Engine) SubmitAdhoc(req Requester, sub *action.Submission) (*Created, error) {
+	id := "adhoc-" + ulid.New()
+	a := sub.ToAction(id)
+	res, err := action.Validate(a, e.opts)
+	if err != nil {
+		e.audit(req.Actor, "validation_failed", "", "adhoc", err.Error())
+		return nil, err
+	}
+	raw := map[string]any{}
+	for k, v := range sub.Params {
+		raw[k] = v
+	}
+	params, err := action.ResolveParams(a.Params, raw)
+	if err != nil {
+		return nil, err
+	}
+	// Ad-hoc code never runs before a human has seen it: no automatic dry run.
+	return e.create(req, a, params, sub.Reason, sub.Ticket, res, false)
+}
+
+func paramsHash(p map[string]string) string {
+	b, _ := json.Marshal(p)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
+}
+
+func (e *Engine) resolveTargets(a *action.Action, params map[string]string) (map[string][]string, []string, error) {
+	byPart := map[string][]string{}
+	set := map[string]bool{}
+	for _, p := range a.Parts {
+		ts, err := action.ResolveTargets(p.Targets, params, a.Env)
+		if err != nil {
+			return nil, nil, &action.ValidationError{Problems: []string{err.Error()}}
+		}
+		byPart[p.ID] = ts
+		for _, t := range ts {
+			set[t] = true
+		}
+	}
+	all := make([]string, 0, len(set))
+	for t := range set {
+		all = append(all, t)
+	}
+	sort.Strings(all)
+	return byPart, all, nil
+}
+
+func (e *Engine) checkRate(req Requester, a *action.Action) error {
+	t := time.Now()
+	if a.RateLimit != nil {
+		for _, client := range []string{req.ClientID, ""} {
+			n, err := e.store.CountRunsSince(a.ID, client, t.Add(-a.RateLimit.Per.D()))
+			if err != nil {
+				return err
+			}
+			if n >= a.RateLimit.Max {
+				return fmt.Errorf("%w: at most %d runs per %s", ErrRateLimited, a.RateLimit.Max, a.RateLimit.Per)
+			}
+			if req.ClientID == "" {
+				break
+			}
+		}
+	}
+	if a.Cooldown > 0 {
+		for _, client := range []string{req.ClientID, ""} {
+			n, err := e.store.CountRunsSince(a.ID, client, t.Add(-a.Cooldown.D()))
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				return fmt.Errorf("%w: cooldown of %s", ErrRateLimited, a.Cooldown)
+			}
+			if req.ClientID == "" {
+				break
+			}
+		}
+	}
+	return nil
+}
+
+func (e *Engine) create(req Requester, a *action.Action, params map[string]string, reason, ticket string, res *action.Result, dryRun bool) (*Created, error) {
+	if res == nil {
+		res = &action.Result{}
+		// Fixed actions were validated on load; collect their warnings again.
+		for _, l := range e.Catalog().Loaded {
+			if l.Action == a && l.Result != nil {
+				res = l.Result
+			}
+		}
+	}
+	if len(reason) > 2000 || len(ticket) > 2000 {
+		return nil, &action.ValidationError{Problems: []string{"reason and ticket are limited to 2000 characters"}}
+	}
+	secret := a.SecretParams()
+	codeHash := action.CodeHash(a)
+	ph := paramsHash(params)
+
+	dedupKey := a.ID
+	if a.Kind == action.KindAdhoc {
+		dedupKey = ""
+	}
+	if dup, err := e.store.FindPendingDuplicate(dedupKey, req.ClientID, req.UserID, ph, codeHash); err == nil {
+		full, _ := e.store.GetRun(dup.ID)
+		return &Created{Run: full, Warnings: full.Warnings, Deduped: true}, nil
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, err
+	}
+	if a.Kind == action.KindFixed {
+		if err := e.checkRate(req, a); err != nil {
+			e.audit(req.Actor, "rate_limited", "", a.ID, err.Error())
+			return nil, err
+		}
+	}
+	needsApproval := a.Approval != action.ApprovalNone
+	if needsApproval && req.ClientID != "" {
+		n, err := e.store.CountPending(req.ClientID)
+		if err != nil {
+			return nil, err
+		}
+		if n >= e.cfg.Limits.MaxPendingPerClient {
+			e.audit(req.Actor, "rate_limited", "", a.ID, "too many open approvals")
+			return nil, fmt.Errorf("%w: too many open approvals (%d)", ErrRateLimited, n)
+		}
+	}
+	targets, _, err := e.resolveTargets(a, params)
+	if err != nil {
+		return nil, err
+	}
+
+	sealed := ""
+	secretVals := map[string]string{}
+	for k := range secret {
+		if v, ok := params[k]; ok {
+			secretVals[k] = v
+		}
+	}
+	if len(secretVals) > 0 {
+		b, _ := json.Marshal(secretVals)
+		if sealed, err = e.box.Seal(b); err != nil {
+			return nil, fmt.Errorf("secret parameters need APPROK_SECRET_KEY: %w", err)
+		}
+	}
+
+	runID := ulid.New()
+	created := time.Now()
+	dir := e.archiveDir(runID, created)
+	if err := writeArchive(dir, a); err != nil {
+		return nil, fmt.Errorf("archive: %w", err)
+	}
+	r := &store.Run{
+		ID: runID, ActionID: a.ID, Kind: a.Kind, ActionVersion: a.Version, Title: a.Title,
+		Category: string(a.Category()), ClientID: req.ClientID, UserID: req.UserID,
+		Params: action.MaskParams(params, secret), ParamsSealed: sealed, ParamsHash: ph,
+		Reason: reason, Ticket: ticket, CodeHash: codeHash, ArchivePath: dir, Warnings: res.Warnings,
+	}
+	hasBackup := false
+	for i, p := range a.Parts {
+		r.Parts = append(r.Parts, &store.RunPart{Idx: i, PartID: p.ID, Category: string(p.Category), Executor: p.Executor, State: "pending"})
+		hasBackup = hasBackup || (p.Category == action.Irreversible && p.Backup != nil)
+	}
+	autoDryRun := dryRun && a.Kind == action.KindFixed && anyDryRun(a)
+	var ap *store.Approval
+	switch {
+	case needsApproval:
+		r.State = store.StatePendingApproval
+		ap = &store.Approval{ID: ulid.New(), State: "pending", BackupEnabled: hasBackup, ExpiresAt: created.Add(e.cfg.Approvals.TTL.D())}
+	default:
+		r.State = store.StateQueued
+		r.BackupEnabled = hasBackup
+		r.BindingHash = action.BindingHash(codeHash, a, params, targets, action.Decision{BackupEnabled: hasBackup})
+	}
+	if autoDryRun {
+		r.State = store.StateDryRun
+		r.DryRunState = "running"
+	}
+	if err := e.store.CreateRun(r, ap); err != nil {
+		os.RemoveAll(dir)
+		return nil, err
+	}
+	e.audit(req.Actor, "requested", runID, a.ID, fmt.Sprintf("kind=%s category=%s state=%s", a.Kind, r.Category, r.State))
+	for _, p := range res.PathHits {
+		e.audit(req.Actor, "warn_path", runID, a.ID, "mentions protected path "+p)
+	}
+	if ap != nil {
+		e.audit("system", "approval_requested", runID, a.ID, "expires "+ap.ExpiresAt.UTC().Format(time.RFC3339))
+	} else {
+		e.audit("system", "run_without_approval", runID, a.ID, "approval: none, category "+r.Category)
+	}
+	e.writeRunJSON(runID)
+	switch r.State {
+	case store.StateDryRun:
+		e.goDryRun(runID, true)
+	case store.StateQueued:
+		e.goExecute(runID)
+	}
+	full, err := e.store.GetRun(runID)
+	if err != nil {
+		return nil, err
+	}
+	return &Created{Run: full, Warnings: res.Warnings}, nil
+}
+
+func anyDryRun(a *action.Action) bool {
+	for _, p := range a.Parts {
+		if p.DryRunEnabled() {
+			return true
+		}
+	}
+	return false
+}
+
+// runParams returns the real parameter values of a run (secrets unsealed).
+func (e *Engine) runParams(r *store.Run) (map[string]string, error) {
+	out := map[string]string{}
+	for k, v := range r.Params {
+		out[k] = v
+	}
+	if r.ParamsSealed != "" {
+		b, err := e.box.Open(r.ParamsSealed)
+		if err != nil {
+			return nil, fmt.Errorf("secret parameters: %w", err)
+		}
+		var sv map[string]string
+		if err := json.Unmarshal(b, &sv); err != nil {
+			return nil, err
+		}
+		for k, v := range sv {
+			out[k] = v
+		}
+	}
+	return out, nil
+}
+
+// ---- approvals ----
+
+// ApprovalInput is a human decision.
+type ApprovalInput struct {
+	Categories    map[string]action.Category
+	BackupEnabled bool
+	DoubleConfirm bool
+}
+
+// Decide computes the effective categories and the binding hash for an
+// approval input without storing anything (also used for previews).
+func (e *Engine) Decide(r *store.Run, a *action.Action, in ApprovalInput) (action.Decision, string, []string, error) {
+	var notes []string
+	cats := map[string]action.Category{}
+	known := map[string]bool{}
+	irreversible, hasBackup := false, false
+	for _, p := range a.Parts {
+		known[p.ID] = true
+		c := p.Category
+		if v, ok := in.Categories[p.ID]; ok && v != "" {
+			c = v
+		}
+		if err := action.RequiredFieldsFor(p, c); err != nil {
+			return action.Decision{}, "", nil, &action.ValidationError{Problems: []string{err.Error()}}
+		}
+		if c != p.Category {
+			dir := "changed"
+			if catRank(c) < catRank(p.Category) {
+				dir = "downgraded"
+			}
+			notes = append(notes, fmt.Sprintf("part %s %s from %s to %s", p.ID, dir, p.Category, c))
+		}
+		cats[p.ID] = c
+		if c == action.Irreversible {
+			irreversible = true
+			hasBackup = hasBackup || p.Backup != nil
+		}
+	}
+	for id := range in.Categories {
+		if !known[id] {
+			return action.Decision{}, "", nil, &action.ValidationError{Problems: []string{"unknown part " + id}}
+		}
+	}
+	if irreversible && !in.DoubleConfirm {
+		return action.Decision{}, "", nil, &action.ValidationError{Problems: []string{"irreversible parts need the double confirmation"}}
+	}
+	d := action.Decision{Categories: cats, BackupEnabled: in.BackupEnabled && hasBackup}
+	params, err := e.runParams(r)
+	if err != nil {
+		return action.Decision{}, "", nil, err
+	}
+	targets, _, err := e.resolveTargets(a, params)
+	if err != nil {
+		return action.Decision{}, "", nil, err
+	}
+	return d, action.BindingHash(r.CodeHash, a, params, targets, d), notes, nil
+}
+
+func catRank(c action.Category) int {
+	switch c {
+	case action.Reversible:
+		return 1
+	case action.Irreversible:
+		return 2
+	}
+	return 0
+}
+
+// Approve records a human approval and queues the run. Only users with the
+// approver or admin role can approve; API clients never can.
+func (e *Engine) Approve(approvalID string, u *store.User, in ApprovalInput) error {
+	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
+		return ErrForbidden
+	}
+	ap, err := e.store.GetApproval(approvalID)
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	if ap.State != "pending" {
+		return fmt.Errorf("%w: approval is %s", ErrConflict, ap.State)
+	}
+	r, err := e.store.GetRun(ap.RunID)
+	if err != nil {
+		return err
+	}
+	if r.State != store.StatePendingApproval || r.DryRunState == "running" {
+		return fmt.Errorf("%w: run is %s (dry run %s)", ErrConflict, r.State, r.DryRunState)
+	}
+	a, err := LoadArchivedAction(r)
+	if err != nil {
+		return err
+	}
+	d, binding, notes, err := e.Decide(r, a, in)
+	if err != nil {
+		return err
+	}
+	ap.BindingHash, ap.BackupEnabled, ap.DecidedBy = binding, d.BackupEnabled, "user:"+u.Username
+	ap.ConfirmedCategories = map[string]string{}
+	for k, v := range d.Categories {
+		ap.ConfirmedCategories[k] = string(v)
+	}
+	if in.DoubleConfirm {
+		ap.DoubleConfirmedAt = time.Now()
+	}
+	if err := e.store.Approve(ap); err != nil {
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	for _, n := range notes {
+		e.audit("user:"+u.Username, "category_changed", r.ID, r.ActionID, n)
+	}
+	e.audit("user:"+u.Username, "approved", r.ID, r.ActionID, fmt.Sprintf("binding=%s backup=%v", binding[:16], d.BackupEnabled))
+	e.writeRunJSON(r.ID)
+	e.goExecute(r.ID)
+	return nil
+}
+
+// Deny rejects a pending approval.
+func (e *Engine) Deny(approvalID string, u *store.User, reason string) error {
+	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
+		return ErrForbidden
+	}
+	ap, err := e.store.GetApproval(approvalID)
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	if len(reason) > 2000 {
+		reason = reason[:2000]
+	}
+	if err := e.store.CloseApproval(ap.ID, "denied", "user:"+u.Username, reason, store.StateDenied, reason); err != nil {
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	r, _ := e.store.GetRun(ap.RunID)
+	e.audit("user:"+u.Username, "denied", ap.RunID, r.ActionID, reason)
+	e.writeRunJSON(ap.RunID)
+	return nil
+}
+
+// ExpireApprovals ends approvals whose deadline has passed.
+func (e *Engine) ExpireApprovals() {
+	e.expireSubmissions()
+	list, err := e.store.ExpiredApprovals(time.Now())
+	if err != nil {
+		e.log.Error("expire approvals", "error", err)
+		return
+	}
+	for _, ap := range list {
+		if err := e.store.CloseApproval(ap.ID, "expired", "system", "", store.StateExpired, "approval deadline passed"); err != nil {
+			continue
+		}
+		r, _ := e.store.GetRun(ap.RunID)
+		if r != nil {
+			e.audit("system", "expired", r.ID, r.ActionID, "")
+			e.writeRunJSON(r.ID)
+		}
+	}
+}
+
+// ---- cancel, dry run button, locks ----
+
+// Cancel stops a run: pending and queued runs end as cancelled, active
+// runs are terminated and reverted.
+func (e *Engine) Cancel(runID, actor string) error {
+	r, err := e.store.GetRun(runID)
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	switch r.State {
+	case store.StatePendingApproval, store.StateDryRun:
+		ap, err := e.store.ApprovalByRun(runID)
+		if err == nil {
+			err = e.store.CloseApproval(ap.ID, "denied", actor, "cancelled by "+actor, store.StateCancelled, "cancelled by "+actor)
+		} else {
+			_, err = e.store.SetRunState(runID, []string{r.State}, store.StateCancelled, "cancelled by "+actor)
+		}
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrConflict, err)
+		}
+	case store.StateQueued, store.StateRunning, store.StateReverting:
+		e.mu.Lock()
+		cancel := e.active[runID]
+		e.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		} else if ok, _ := e.store.SetRunState(runID, []string{store.StateQueued}, store.StateCancelled, "cancelled by "+actor); !ok {
+			return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
+		}
+	default:
+		return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
+	}
+	e.audit(actor, "cancel", runID, r.ActionID, "")
+	return nil
+}
+
+// StartDryRun starts a dry run of a pending run after a human has seen
+// the code (the "Start dry run" button). It never runs automatically for
+// ad-hoc code.
+func (e *Engine) StartDryRun(runID string, u *store.User) error {
+	if u == nil || !auth.CanApprove(u.Role) {
+		return ErrForbidden
+	}
+	r, err := e.store.GetRun(runID)
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	if r.State != store.StatePendingApproval || r.DryRunState == "running" {
+		return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
+	}
+	if err := e.store.SetDryRun(runID, "running", ""); err != nil {
+		return err
+	}
+	e.audit("user:"+u.Username, "dry_run_started", runID, r.ActionID, "")
+	e.goDryRun(runID, false)
+	return nil
+}
+
+// TargetStatus asks every executor used by a run whether processes are
+// still alive (based on the wrapper's PID files).
+func (e *Engine) TargetStatus(ctx context.Context, runID string) (map[string]string, error) {
+	r, err := e.store.GetRun(runID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, p := range r.Parts {
+		if _, done := out[p.Executor]; done {
+			continue
+		}
+		ex, ok := e.execs[p.Executor]
+		if !ok {
+			out[p.Executor] = "executor not configured"
+			continue
+		}
+		_, detail, err := ex.Status(ctx, runID)
+		if err != nil {
+			detail = "status unknown: " + err.Error()
+		}
+		out[p.Executor] = detail
+	}
+	return out, nil
+}
+
+// ReleaseLocks frees the locks of a finished (e.g. interrupted) run.
+func (e *Engine) ReleaseLocks(runID string, u *store.User) error {
+	if u == nil || !auth.CanApprove(u.Role) {
+		return ErrForbidden
+	}
+	r, err := e.store.GetRun(runID)
+	if err != nil {
+		return ErrNotFound
+	}
+	if !store.Final(r.State) {
+		return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
+	}
+	if err := e.store.Unlock(runID); err != nil {
+		return err
+	}
+	e.audit("user:"+u.Username, "locks_released", runID, r.ActionID, "")
+	return nil
+}
+
+// ---- retention ----
+
+// Janitor applies retention: archive, audit and kept work directories.
+func (e *Engine) Janitor() {
+	cutoff := time.Now().Add(-e.cfg.Retention.Archive.D())
+	years, _ := os.ReadDir(e.cfg.Paths.Archive)
+	for _, y := range years {
+		runs, _ := os.ReadDir(filepath.Join(e.cfg.Paths.Archive, y.Name()))
+		for _, rd := range runs {
+			p := filepath.Join(e.cfg.Paths.Archive, y.Name(), rd.Name())
+			r, err := e.store.GetRun(rd.Name())
+			if err != nil || !store.Final(r.State) || r.FinishedAt.IsZero() || r.FinishedAt.After(cutoff) {
+				continue
+			}
+			_ = os.RemoveAll(p)
+		}
+	}
+	if _, err := e.store.PurgeAudit(time.Now().Add(-e.cfg.Retention.Audit.D())); err != nil {
+		e.log.Error("audit retention", "error", err)
+	}
+	due, _ := e.store.RunsWithWorkdirDue(time.Now())
+	for _, r := range due {
+		seen := map[string]bool{}
+		ok := true
+		for _, p := range r.Parts {
+			if seen[p.Executor] {
+				continue
+			}
+			seen[p.Executor] = true
+			ex := e.execs[p.Executor]
+			if ex == nil {
+				continue
+			}
+			ctx, cancel := context.WithTimeout(e.ctx, time.Minute)
+			s, err := ex.Prepare(ctx, r.ID)
+			if err == nil {
+				err = s.Close(ctx, true)
+			}
+			cancel()
+			if err != nil {
+				ok = false
+				e.log.Warn("work directory cleanup failed", "run", r.ID, "error", err)
+			}
+		}
+		if ok {
+			_ = e.store.SetWorkdirCleanup(r.ID, time.Time{})
+		}
+	}
+}
+
+// AllowedAction reports whether a client permission list allows an action.
+// Entries are action IDs or "group:<name>", both with path.Match patterns.
+func AllowedAction(patterns []string, a *action.Action) bool {
+	for _, p := range patterns {
+		if g, ok := strings.CutPrefix(p, "group:"); ok {
+			if m, _ := path.Match(g, a.Group); m && a.Group != "" {
+				return true
+			}
+			continue
+		}
+		if m, _ := path.Match(p, a.ID); m {
+			return true
+		}
+	}
+	return false
+}

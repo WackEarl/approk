@@ -1,0 +1,148 @@
+package engine
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/WackEarl/approk/internal/executor"
+)
+
+// fakeExec is a scripted executor. Each line of a script is a command:
+//
+//	exit N | sleep DUR | echo TEXT | out NAME VALUE | failfirst N |
+//	expectenv NAME VALUE | readin NAME
+//
+// It records every call as "<key>" (part.step) in order.
+type fakeExec struct {
+	mu      sync.Mutex
+	calls   []string
+	counts  map[string]int
+	files   map[string][]byte // workdir/name -> data
+	envs    map[string]map[string]string
+	running map[string]bool
+}
+
+func newFake() *fakeExec {
+	return &fakeExec{counts: map[string]int{}, files: map[string][]byte{}, envs: map[string]map[string]string{}, running: map[string]bool{}}
+}
+
+func (f *fakeExec) Calls() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
+func (f *fakeExec) Env(key string) map[string]string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.envs[key]
+}
+
+func (f *fakeExec) Prepare(_ context.Context, runID string) (executor.Session, error) {
+	return &fakeSession{f: f, wd: "/fake/" + runID}, nil
+}
+
+func (f *fakeExec) Status(_ context.Context, runID string) (bool, string, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.running[runID] {
+		return true, "running: fake", nil
+	}
+	return false, "no process running", nil
+}
+
+type fakeSession struct {
+	f  *fakeExec
+	wd string
+}
+
+func (s *fakeSession) Workdir() string { return s.wd }
+
+func (s *fakeSession) Exec(ctx context.Context, req executor.ExecRequest, log io.Writer) (executor.ExecResult, error) {
+	f := s.f
+	key := req.Key()
+	f.mu.Lock()
+	f.calls = append(f.calls, key)
+	f.counts[key]++
+	n := f.counts[key]
+	env := map[string]string{}
+	for k, v := range req.Env {
+		env[k] = v
+	}
+	f.envs[key] = env
+	f.mu.Unlock()
+
+	var timeout <-chan time.Time
+	if req.Timeout > 0 {
+		t := time.NewTimer(req.Timeout)
+		defer t.Stop()
+		timeout = t.C
+	}
+	for _, line := range strings.Split(req.Code, "\n") {
+		cmd, arg, _ := strings.Cut(strings.TrimSpace(line), " ")
+		switch cmd {
+		case "exit":
+			code, _ := strconv.Atoi(arg)
+			return executor.ExecResult{ExitCode: code}, nil
+		case "echo":
+			fmt.Fprintln(log, arg)
+		case "echoenv":
+			fmt.Fprintln(log, env[arg])
+		case "out":
+			name, val, _ := strings.Cut(arg, " ")
+			f.mu.Lock()
+			f.files[s.wd+"/out/"+name] = []byte(val)
+			f.mu.Unlock()
+		case "readin":
+			f.mu.Lock()
+			data := f.files[s.wd+"/in/"+arg]
+			f.mu.Unlock()
+			fmt.Fprintf(log, "in %s=%s\n", arg, data)
+		case "failfirst":
+			k, _ := strconv.Atoi(arg)
+			if n <= k {
+				return executor.ExecResult{ExitCode: 1}, nil
+			}
+		case "expectenv":
+			name, val, _ := strings.Cut(arg, " ")
+			if env[name] != val {
+				fmt.Fprintf(log, "env %s=%q, want %q\n", name, env[name], val)
+				return executor.ExecResult{ExitCode: 99}, nil
+			}
+		case "sleep":
+			d, _ := time.ParseDuration(arg)
+			select {
+			case <-time.After(d):
+			case <-timeout:
+				return executor.ExecResult{ExitCode: -1, TimedOut: true}, nil
+			case <-ctx.Done():
+				return executor.ExecResult{ExitCode: -1, Canceled: true}, nil
+			}
+		}
+	}
+	return executor.ExecResult{}, nil
+}
+
+func (s *fakeSession) Put(_ context.Context, name string, data []byte) error {
+	s.f.mu.Lock()
+	defer s.f.mu.Unlock()
+	s.f.files[s.wd+"/"+name] = data
+	return nil
+}
+
+func (s *fakeSession) Get(_ context.Context, name string, max int) ([]byte, error) {
+	s.f.mu.Lock()
+	defer s.f.mu.Unlock()
+	d, ok := s.f.files[s.wd+"/"+name]
+	if !ok {
+		return nil, fmt.Errorf("missing %s", name)
+	}
+	return d, nil
+}
+
+func (s *fakeSession) Close(context.Context, bool) error { return nil }

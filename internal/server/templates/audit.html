@@ -1,0 +1,18 @@
+{{define "content"}}
+<h1>Audit</h1>
+<form method="get" class="filters">
+  <input name="q" placeholder="search" value="{{.Data.Q.Get "q"}}">
+  <input name="actor" placeholder="actor" value="{{.Data.Q.Get "actor"}}">
+  <input name="event" placeholder="event" value="{{.Data.Q.Get "event"}}">
+  <input name="action" placeholder="action id" value="{{.Data.Q.Get "action"}}">
+  <label>From <input type="date" name="from" value="{{.Data.Q.Get "from"}}"></label>
+  <label>To <input type="date" name="to" value="{{.Data.Q.Get "to"}}"></label>
+  <button>Search</button>
+</form>
+<table class="audit">
+<tr><th>Time</th><th>Actor</th><th>Event</th><th>Run / action</th><th>Details</th></tr>
+{{range .Data.Entries}}
+<tr><td>{{when .At}}</td><td>{{.Actor}}</td><td>{{.Event}}</td><td>{{with .RunID}}<a href="/runs/{{.}}">{{short .}}</a>{{end}} {{.ActionID}}</td><td>{{.Details}}</td></tr>
+{{else}}<tr><td colspan="5" class="muted">No entries.</td></tr>{{end}}
+</table>
+{{end}}

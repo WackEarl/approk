@@ -1,0 +1,78 @@
+id: set-log-level
+title: Set the log level of a service and restart it
+description: Sets log_level in the configuration file and restarts the container.
+group: maintenance
+approval: required
+rate_limit: { max: 6, per: 1h }
+cooldown: 2m
+mcp: { expose: true }
+
+params:
+  - name: container
+    type: string
+    pattern: '^[a-z0-9][a-z0-9_.-]{0,62}$'
+    description: Container name
+    required: true
+  - name: log_level
+    type: choice
+    values: [debug, info, warn, error]
+    required: true
+
+env:                                  # fixed configuration value, not a secret
+  CONFIG_FILE: "/srv/example/app.conf"
+
+parts:
+  - id: set-value
+    title: Remember and set the configuration value
+    purpose: Change log_level in the configuration file
+    category: reversible
+    executor: host-ssh
+    language: bash
+    targets: ["file:${CONFIG_FILE}"]
+    outputs: [old_log_level]
+    timeout: 30s
+    code: |
+      # --- Remember old value ---
+      grep -m1 '^log_level=' "$CONFIG_FILE" | cut -d= -f2 > "$APPROK_OUT/old_log_level"
+      # --- Set new value ---
+      if [ "$APPROK_DRY_RUN" = 1 ]; then
+        echo "would set log_level=${APPROK_PARAM_LOG_LEVEL} in $CONFIG_FILE"
+        exit 0
+      fi
+      sed -i "s/^log_level=.*/log_level=${APPROK_PARAM_LOG_LEVEL}/" "$CONFIG_FILE"
+    precheck: |
+      grep -qx "log_level=${APPROK_PARAM_LOG_LEVEL}" "$CONFIG_FILE"
+    test:
+      run: |
+        grep -qx "log_level=${APPROK_PARAM_LOG_LEVEL}" "$CONFIG_FILE"
+      retries: 1
+      interval: 1s
+      timeout: 10s
+    revert:
+      run: |
+        sed -i "s/^log_level=.*/log_level=$(cat "$APPROK_IN_OLD_LOG_LEVEL")/" "$CONFIG_FILE"
+      test:
+        run: |
+          grep -qx "log_level=$(cat "$APPROK_IN_OLD_LOG_LEVEL")" "$CONFIG_FILE"
+        retries: 1
+        interval: 1s
+        timeout: 10s
+
+  - id: restart
+    title: Restart the container and wait until it is healthy
+    purpose: Start the service with the new configuration
+    category: safe
+    executor: host-ssh
+    language: bash
+    targets: ["container:${container}"]
+    timeout: 60s
+    dry_run: false
+    code: |
+      # --- Restart ---
+      docker restart "$APPROK_PARAM_CONTAINER"
+    test:                              # optional for safe parts
+      run: |
+        [ "$(docker inspect -f '{{.State.Health.Status}}' "$APPROK_PARAM_CONTAINER")" = healthy ]
+      retries: 12
+      interval: 5s
+      timeout: 90s

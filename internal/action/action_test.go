@@ -1,0 +1,396 @@
+package action
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/WackEarl/approk/internal/lint"
+)
+
+func opts() Options {
+	return Options{
+		SoftLimitChars:     60,
+		HardLimitChars:     10000,
+		PartTimeoutDefault: 30 * time.Second,
+		PartTimeoutMax:     10 * time.Minute,
+		Executors:          map[string]ExecutorInfo{"host-ssh": {AllowAdhoc: true}, "local": {}},
+		Linter:             lint.Local{},
+		SafePatterns:       []*regexp.Regexp{regexp.MustCompile(`\bdocker rm\b`), regexp.MustCompile(`\brm\b`)},
+		WarnPaths:          []string{"/protected"},
+	}
+}
+
+func loadExample(t *testing.T) *Action {
+	t.Helper()
+	data, err := os.ReadFile("../../examples/actions/set-log-level.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := ParseYAML(data, "../../examples/actions")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+func loadAdhoc(t *testing.T) (*Submission, *Action) {
+	t.Helper()
+	data, err := os.ReadFile("../../examples/adhoc.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s Submission
+	if err := json.Unmarshal(data, &s); err != nil {
+		t.Fatal(err)
+	}
+	return &s, s.ToAction("adhoc-01JZ0000000000000000000000")
+}
+
+func TestExamplesAreValid(t *testing.T) {
+	a := loadExample(t)
+	res, err := Validate(a, opts())
+	if err != nil {
+		t.Fatalf("fixed example: %v", err)
+	}
+	if a.Version == "" || a.Category() != Reversible {
+		t.Fatalf("version %q category %s", a.Version, a.Category())
+	}
+	if a.Parts[0].Test.Retries != 1 || a.Parts[1].DryRunEnabled() {
+		t.Fatal("defaults or dry_run not applied")
+	}
+	_ = res
+	_, ad := loadAdhoc(t)
+	if _, err := Validate(ad, opts()); err != nil {
+		t.Fatalf("adhoc example: %v", err)
+	}
+	if ad.Approval != ApprovalRequired {
+		t.Fatal("adhoc must always require approval")
+	}
+}
+
+func TestValidationProblems(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(a *Action)
+		want   string
+	}{
+		{"too many parts", func(a *Action) {
+			for len(a.Parts) < 6 {
+				p := a.Parts[1]
+				p.ID = p.ID + "x"
+				a.Parts = append(a.Parts, p)
+			}
+		}, "1 to 5 parts"},
+		{"no parts", func(a *Action) { a.Parts = nil }, "1 to 5 parts"},
+		{"bad id", func(a *Action) { a.ID = "Bad_ID" }, "id \"Bad_ID\""},
+		{"unknown category", func(a *Action) { a.Parts[0].Category = "maybe" }, "category must be"},
+		{"unknown executor", func(a *Action) { a.Parts[0].Executor = "nope" }, "unknown executor"},
+		{"reversible without revert", func(a *Action) { a.Parts[0].Revert = nil }, "needs a revert"},
+		{"reversible without test", func(a *Action) { a.Parts[0].Test = nil }, "needs a test"},
+		{"revert on safe", func(a *Action) { a.Parts[1].Revert = a.Parts[0].Revert }, "revert is only allowed"},
+		{"backup on reversible", func(a *Action) { a.Parts[0].Backup = &Step{Run: "true", Test: &Script{Run: "true"}} }, "backup is only allowed"},
+		{"revert without test", func(a *Action) { a.Parts[0].Revert.Test = nil }, "needs its own test"},
+		{"hard limit", func(a *Action) { a.Parts[0].Code = strings.Repeat("ä", 10001) }, "hard limit"},
+		{"hard limit test", func(a *Action) { a.Parts[0].Test.Run = strings.Repeat("#", 10001) }, "hard limit"},
+		{"syntax error", func(a *Action) { a.Parts[0].Code = "# --- x ---\nif then(\n" }, "syntax error"},
+		{"own output as input", func(a *Action) { a.Parts[0].Inputs = []string{"old_log_level"} }, "not an output of an earlier part"},
+		{"later output as input", func(a *Action) {
+			a.Parts[0].Inputs = []string{"later"}
+			a.Parts[1].Outputs = []string{"later"}
+		}, "not an output of an earlier part"},
+		{"wrong owner", func(a *Action) { a.Parts[1].Inputs = []string{"restart.old_log_level"} }, "belongs to part set-value"},
+		{"duplicate output", func(a *Action) { a.Parts[1].Outputs = []string{"old_log_level"} }, "already declared"},
+		{"unknown target ref", func(a *Action) { a.Parts[1].Targets = []string{"container:${nope}"} }, "unknown parameter or env"},
+		{"param env style target", func(a *Action) { a.Parts[1].Targets = []string{"container:APPROK_PARAM_CONTAINER"} }, "use ${name}"},
+		{"approval none with free text param", func(a *Action) { a.Approval = ApprovalNone; a.Params[0].Pattern = "" }, "free text"},
+		{"bad env name", func(a *Action) { a.Env = map[string]string{"LD_PRELOAD": "x"} }, "not an allowed variable"},
+		{"timeout above max", func(a *Action) { a.Parts[0].Timeout = Duration(time.Hour) }, "exceeds the maximum"},
+		{"bad language", func(a *Action) { a.Parts[0].Language = "ruby" }, "language must be"},
+		{"file too large", func(a *Action) { a.Files = []File{{Name: "big.txt", Content: strings.Repeat("x", 1<<20+1)}} }, "exceeds the limit"},
+		{"bad file name", func(a *Action) { a.Files = []File{{Name: "../x", Content: "x"}} }, "invalid name"},
+		{"bad param type", func(a *Action) { a.Params[0].Type = "list" }, "unknown type"},
+		{"choice without values", func(a *Action) { a.Params[1].Values = nil }, "choice needs values"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			a := loadExample(t)
+			c.mutate(a)
+			_, err := Validate(a, opts())
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("got %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestConfigurableMaxParts(t *testing.T) {
+	grow := func(a *Action, n int) {
+		for len(a.Parts) < n {
+			p := a.Parts[1]
+			p.ID = fmt.Sprintf("extra-%d", len(a.Parts))
+			a.Parts = append(a.Parts, p)
+		}
+	}
+	o := opts()
+	o.MaxParts = 7
+	a := loadExample(t)
+	grow(a, 7)
+	if _, err := Validate(a, o); err != nil {
+		t.Fatalf("7 parts with max 7: %v", err)
+	}
+	grow(a, 8)
+	if _, err := Validate(a, o); err == nil || !strings.Contains(err.Error(), "1 to 7 parts") {
+		t.Fatalf("8 parts with max 7: %v", err)
+	}
+	o.MaxParts = 1
+	if _, err := Validate(loadExample(t), o); err == nil {
+		t.Fatal("2 parts accepted with max 1")
+	}
+	_, ad := loadAdhoc(t)
+	grow2 := ad.Parts[0]
+	grow2.ID = "second"
+	ad.Parts = append(ad.Parts, grow2)
+	if _, err := Validate(ad, o); err == nil || !strings.Contains(err.Error(), "1 to 1 parts") {
+		t.Fatalf("ad-hoc with max 1: %v", err)
+	}
+}
+
+func TestAdhocExecutorMustAllowAdhoc(t *testing.T) {
+	_, a := loadAdhoc(t)
+	a.Parts[0].Executor = "local"
+	if _, err := Validate(a, opts()); err == nil || !strings.Contains(err.Error(), "does not allow ad-hoc") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestApprovalNoneAllowedForAllCategoriesWithRestrictedParams(t *testing.T) {
+	a := loadExample(t) // reversible, params: anchored pattern + choice
+	a.Approval = ApprovalNone
+	if _, err := Validate(a, opts()); err != nil {
+		t.Fatalf("reversible with restricted params: %v", err)
+	}
+	b := loadExample(t)
+	b.Approval = ApprovalNone
+	b.Parts[0].Category = Irreversible
+	b.Parts[0].Revert = nil
+	if _, err := Validate(b, opts()); err != nil {
+		t.Fatalf("irreversible with restricted params: %v", err)
+	}
+	c := loadExample(t)
+	c.Approval = ApprovalNone
+	c.Params = nil
+	c.Parts[1].Targets = nil
+	if _, err := Validate(c, opts()); err != nil {
+		t.Fatalf("no params: %v", err)
+	}
+}
+
+func TestUnrestrictedParams(t *testing.T) {
+	one, ten := 1.0, 10.0
+	cases := []struct {
+		p    Param
+		free bool
+	}{
+		{Param{Name: "a", Type: "choice", Values: []string{"x"}}, false},
+		{Param{Name: "a", Type: "bool"}, false},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z0-9-]{1,32}$"}, false},
+		{Param{Name: "a", Type: "int", Min: &one, Max: &ten}, false},
+		{Param{Name: "a", Type: "string"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "[a-z]+"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z]+"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^.*$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^.+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: `^[\s\S]*$`}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^(?s).*$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: `^[a-z]+\$`}, true},
+		{Param{Name: "a", Type: "int", Min: &one}, true},
+		{Param{Name: "a", Type: "number"}, true},
+	}
+	for _, c := range cases {
+		got := len(UnrestrictedParams([]Param{c.p})) > 0
+		if got != c.free {
+			t.Errorf("%+v: unrestricted=%v, want %v", c.p, got, c.free)
+		}
+	}
+}
+
+func TestAdhocNeverApprovalNone(t *testing.T) {
+	s, _ := loadAdhoc(t)
+	a := s.ToAction("adhoc-01JZ0000000000000000000000")
+	a.Approval = ApprovalNone
+	if _, err := Validate(a, opts()); err != nil {
+		t.Fatal(err)
+	}
+	if a.Approval != ApprovalRequired {
+		t.Fatal("ad-hoc approval must be forced to required")
+	}
+}
+
+func TestWarnings(t *testing.T) {
+	a := loadExample(t)
+	a.Parts[1].Code = "docker rm -f x /protected/y\n"
+	res, err := Validate(a, opts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	joined := strings.Join(res.Warnings, "\n")
+	for _, want := range []string{"soft limit", "no block heading", "safe part contains", "protected path"} {
+		if !strings.Contains(joined, want) {
+			t.Errorf("missing warning %q in:\n%s", want, joined)
+		}
+	}
+	if len(res.PathHits) == 0 {
+		t.Error("path hit not reported")
+	}
+}
+
+func TestUnknownYAMLFieldRejected(t *testing.T) {
+	_, err := ParseYAML([]byte("id: x\ntitle: y\nunknown: 1\nparts: []\n"), ".")
+	if err == nil {
+		t.Fatal("unknown field accepted")
+	}
+}
+
+func TestLoadDirIsolatesBrokenFiles(t *testing.T) {
+	dir := t.TempDir()
+	good, _ := os.ReadFile("../../examples/actions/set-log-level.yaml")
+	os.WriteFile(dir+"/a.yaml", good, 0o600)
+	os.Mkdir(dir+"/sub", 0o700)
+	os.WriteFile(dir+"/sub/broken.yaml", []byte("id: broken\ntitle: x\nparts: []\n"), 0o600)
+	os.WriteFile(dir+"/z.yml", good, 0o600) // duplicate id
+	os.WriteFile(dir+"/f.txt", []byte("hello"), 0o600)
+	os.WriteFile(dir+"/withfile.yaml", []byte(strings.Replace(string(good), "id: set-log-level", "id: with-file\nfiles:\n  - name: tpl.txt\n    path: f.txt", 1)), 0o600)
+	os.WriteFile(dir+"/escape.yaml", []byte(strings.Replace(string(good), "id: set-log-level", "id: escape\nfiles:\n  - name: x\n    path: ../x", 1)), 0o600)
+	ls, err := LoadDir(dir, opts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := map[string]bool{}
+	for _, l := range ls {
+		status[l.Path] = l.Err == nil
+	}
+	want := map[string]bool{"a.yaml": true, "sub/broken.yaml": false, "z.yml": false, "withfile.yaml": true, "escape.yaml": false}
+	for p, ok := range want {
+		if status[p] != ok {
+			t.Errorf("%s: ok=%v want %v", p, status[p], ok)
+		}
+	}
+}
+
+func TestResolveParams(t *testing.T) {
+	min1, max5 := 1.0, 5.0
+	defs := []Param{
+		{Name: "s", Type: "string", Required: true, Pattern: "^[a-z]+$"},
+		{Name: "n", Type: "int", Min: &min1, Max: &max5, Default: 2},
+		{Name: "b", Type: "bool"},
+		{Name: "c", Type: "choice", Values: []string{"x", "y"}},
+	}
+	got, err := ResolveParams(defs, map[string]any{"s": "abc", "b": true, "c": "y"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["n"] != "2" || got["b"] != "true" || got["s"] != "abc" {
+		t.Fatalf("got %v", got)
+	}
+	bad := []map[string]any{
+		{},
+		{"s": "ABC"},
+		{"s": "a", "n": 9.0},
+		{"s": "a", "n": 1.5},
+		{"s": "a", "c": "z"},
+		{"s": "a", "b": "yes"},
+		{"s": "a", "zzz": "1"},
+		{"s": 5.0},
+	}
+	for _, raw := range bad {
+		if _, err := ResolveParams(defs, raw); err == nil {
+			t.Errorf("accepted %v", raw)
+		}
+	}
+}
+
+func TestResolveTargets(t *testing.T) {
+	got, err := ResolveTargets([]string{"file:${CONFIG}", "container:${name}"}, map[string]string{"name": "web"}, map[string]string{"CONFIG": "/a"})
+	if err != nil || got[0] != "file:/a" || got[1] != "container:web" {
+		t.Fatalf("%v %v", got, err)
+	}
+	if _, err := ResolveTargets([]string{"x:${missing}"}, nil, nil); err == nil {
+		t.Fatal("missing reference accepted")
+	}
+}
+
+func TestHashes(t *testing.T) {
+	a := loadExample(t)
+	if _, err := Validate(a, opts()); err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]string{"container": "web", "log_level": "info"}
+	targets := map[string][]string{"set-value": {"file:/srv/example/app.conf"}, "restart": {"container:web"}}
+	ch := CodeHash(a)
+	base := BindingHash(ch, a, params, targets, Decision{BackupEnabled: true})
+
+	t.Run("code hash covers every script and files", func(t *testing.T) {
+		mut := []func(b *Action){
+			func(b *Action) { b.Parts[0].Code += " " },
+			func(b *Action) { b.Parts[0].Precheck += " " },
+			func(b *Action) { b.Parts[0].Test.Run += " " },
+			func(b *Action) { b.Parts[0].Revert.Run += " " },
+			func(b *Action) { b.Parts[0].Revert.Test.Run += " " },
+			func(b *Action) { b.Files = []File{{Name: "f", Content: "x"}} },
+		}
+		for i, m := range mut {
+			b := loadExample(t)
+			m(b)
+			if CodeHash(b) == ch {
+				t.Errorf("mutation %d did not change code hash", i)
+			}
+		}
+		b := loadExample(t)
+		b.Title = "other"
+		if CodeHash(b) != ch {
+			t.Error("title must not change the code hash")
+		}
+	})
+	t.Run("binding hash covers decisions", func(t *testing.T) {
+		cases := map[string]string{
+			"category downgrade": BindingHash(ch, a, params, targets, Decision{BackupEnabled: true, Categories: map[string]Category{"set-value": Safe}}),
+			"backup off":         BindingHash(ch, a, params, targets, Decision{BackupEnabled: false}),
+			"param":              BindingHash(ch, a, map[string]string{"container": "db", "log_level": "info"}, targets, Decision{BackupEnabled: true}),
+			"target":             BindingHash(ch, a, params, map[string][]string{"restart": {"container:db"}}, Decision{BackupEnabled: true}),
+			"code hash":          BindingHash("x", a, params, targets, Decision{BackupEnabled: true}),
+		}
+		for name, h := range cases {
+			if h == base {
+				t.Errorf("%s did not change the binding hash", name)
+			}
+		}
+		same := BindingHash(ch, a, params, targets, Decision{BackupEnabled: true, Categories: map[string]Category{"set-value": Reversible}})
+		if same != base {
+			t.Error("confirming the proposed category must keep the hash")
+		}
+		b := *a
+		b.Parts = append([]Part(nil), a.Parts...)
+		b.Parts[0].Timeout = Duration(time.Minute)
+		if BindingHash(ch, &b, params, targets, Decision{BackupEnabled: true}) == base {
+			t.Error("timeout change did not change the binding hash")
+		}
+	})
+}
+
+func TestRequiredFieldsFor(t *testing.T) {
+	a := loadExample(t)
+	if err := RequiredFieldsFor(a.Parts[1], Reversible); err == nil {
+		t.Error("safe part without revert upgraded to reversible")
+	}
+	if err := RequiredFieldsFor(a.Parts[0], Safe); err != nil {
+		t.Error(err)
+	}
+	if err := RequiredFieldsFor(a.Parts[1], Irreversible); err != nil {
+		t.Error(err)
+	}
+}

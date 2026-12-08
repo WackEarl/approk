@@ -1,0 +1,51 @@
+{{define "content"}}{{$d := .Data.D}}{{$csrf := .CSRF}}{{$approve := .Approve}}{{$pending := .Data.Pending}}
+<h1>{{$d.Run.Title}}</h1>
+<dl class="kv">
+  <dt>Requested by</dt><dd>{{.Data.Requester}}</dd>
+  <dt>Action</dt><dd>{{$d.Run.ActionID}} ({{$d.Run.Kind}}{{with $d.Action.VersionNo}}, version {{.}}{{end}})</dd>
+  {{with $d.Run.Reason}}<dt>Reason</dt><dd>{{.}}</dd>{{end}}
+  {{with $d.Run.Ticket}}<dt>Ticket</dt><dd>{{.}}</dd>{{end}}
+  <dt>State</dt><dd><span class="state {{$d.Run.State}}">{{$d.Run.State}}</span> · approval {{$d.Approval.State}}</dd>
+  <dt>Requested</dt><dd>{{when $d.Approval.CreatedAt}}</dd>
+  <dt>Expires</dt><dd>{{when $d.Approval.ExpiresAt}}</dd>
+  <dt>Code hash</dt><dd><code>{{.Data.CodeHash}}</code></dd>
+  {{with $d.Approval.BindingHash}}<dt>Binding hash</dt><dd><code>{{.}}</code></dd>{{end}}
+</dl>
+{{template "warnings" $d.Run.Warnings}}
+{{template "params" $d.Run.Params}}
+{{with $d.Run.DryRunState}}
+<h3>Dry run: {{.}}</h3>
+{{with $d.Run.DryRunResult}}<p>{{.}}</p>{{end}}
+{{with $.Data.DryRunLog}}<pre class="log">{{.}}</pre>{{end}}
+{{end}}
+{{if and $pending $approve (ne $d.Run.DryRunState "running")}}
+<form method="post" action="/runs/{{$d.Run.ID}}/dry-run" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><button>Start dry run</button></form>
+{{end}}
+<form method="post" action="/approvals/{{$d.Approval.ID}}/approve" id="approve">
+<input type="hidden" name="csrf" value="{{$csrf}}">
+{{range $i, $p := .Data.Parts}}
+<section class="card part">
+  <div class="row"><h2>{{$p.Title}} <small class="muted">{{$p.ID}}</small></h2>{{template "chip" (str $p.Category)}}</div>
+  {{if and $pending $approve}}
+  <label>Category
+    <select name="cat_{{$p.ID}}">{{range categories}}<option value="{{.}}"{{if eq . (str $p.Category)}} selected{{end}}>{{.}}</option>{{end}}</select>
+  </label>
+  {{end}}
+  {{template "part" $p.Part}}
+</section>
+{{end}}
+{{template "files" $d.Action.Files}}
+{{if and $pending $approve}}
+{{if .Data.HasBackup}}<label class="check"><input type="checkbox" name="backup" checked> Run the backup before irreversible parts</label>{{end}}
+<button class="primary big">Approve</button>
+{{end}}
+</form>
+{{if and $pending $approve}}
+<form method="post" action="/approvals/{{$d.Approval.ID}}/deny" class="card">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <label>Reason for denying <input name="reason" maxlength="2000"></label>
+  <button class="danger big">Deny</button>
+</form>
+{{end}}
+<p><a href="/runs/{{$d.Run.ID}}">Run details</a></p>
+{{end}}

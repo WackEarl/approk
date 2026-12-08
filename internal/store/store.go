@@ -1,0 +1,429 @@
+// Package store persists users, clients, runs, approvals, locks and the
+// audit log in SQLite (modernc.org/sqlite, no CGO).
+package store
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	_ "modernc.org/sqlite" // driver
+)
+
+// ErrNotFound is returned when a row does not exist.
+var ErrNotFound = errors.New("not found")
+
+// Store wraps the database.
+type Store struct{ db *sql.DB }
+
+var now = func() time.Time { return time.Now().UTC() }
+
+func ts(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	// Fixed width so that string comparison in SQL orders correctly.
+	return t.UTC().Format(timeFormat)
+}
+
+const timeFormat = "2006-01-02T15:04:05.000000000Z"
+
+func pt(s string) time.Time {
+	if s == "" {
+		return time.Time{}
+	}
+	t, _ := time.Parse(time.RFC3339Nano, s)
+	return t
+}
+
+// Open opens (and migrates) the database at path. Use ":memory:" in tests.
+func Open(path string) (*Store, error) {
+	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+	if path == ":memory:" {
+		dsn = "file::memory:?_pragma=foreign_keys(1)"
+	}
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, err
+	}
+	// One connection serializes writes and keeps lock handling simple.
+	db.SetMaxOpenConns(1)
+	if err := migrate(db, migrationFS); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{db: db}, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+// Backup writes a consistent copy of the database to path (VACUUM INTO).
+func (s *Store) Backup(path string) error {
+	_, err := s.db.Exec(`VACUUM INTO ?`, path)
+	return err
+}
+
+func b2i(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+// ---- users and sessions ----
+
+// User is a human with a web login.
+type User struct {
+	ID           string    `json:"id"`
+	Username     string    `json:"username"`
+	PasswordHash string    `json:"-"`
+	Role         string    `json:"role"`
+	Disabled     bool      `json:"disabled"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+const userCols = `id, username, password_hash, role, disabled, created_at`
+
+func scanUser(r interface{ Scan(...any) error }) (*User, error) {
+	var u User
+	var created string
+	var disabled int
+	if err := r.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &created); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	u.Disabled, u.CreatedAt = disabled == 1, pt(created)
+	return &u, nil
+}
+
+// CreateUser inserts a user.
+func (s *Store) CreateUser(u *User) error {
+	u.CreatedAt = now()
+	_, err := s.db.Exec(`INSERT INTO users (`+userCols+`) VALUES (?, ?, ?, ?, ?, ?)`,
+		u.ID, u.Username, u.PasswordHash, u.Role, b2i(u.Disabled), ts(u.CreatedAt))
+	return err
+}
+
+// UserByName returns a user by username.
+func (s *Store) UserByName(name string) (*User, error) {
+	return scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE username = ?`, name))
+}
+
+// UserByID returns a user by ID.
+func (s *Store) UserByID(id string) (*User, error) {
+	return scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE id = ?`, id))
+}
+
+// Users lists all users.
+func (s *Store) Users() ([]*User, error) {
+	rows, err := s.db.Query(`SELECT ` + userCols + ` FROM users ORDER BY username`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*User
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// CountUsers returns the number of users.
+func (s *Store) CountUsers() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
+	return n, err
+}
+
+// SetPassword replaces a password hash and ends all sessions of the user.
+func (s *Store) SetPassword(id, hash string) error {
+	res, err := s.db.Exec(`UPDATE users SET password_hash = ? WHERE id = ?`, hash, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	_, err = s.db.Exec(`DELETE FROM sessions WHERE user_id = ?`, id)
+	return err
+}
+
+// SetUserDisabled enables or disables a user; disabling ends its sessions.
+func (s *Store) SetUserDisabled(id string, disabled bool) error {
+	res, err := s.db.Exec(`UPDATE users SET disabled = ? WHERE id = ?`, b2i(disabled), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	if disabled {
+		_, err = s.db.Exec(`DELETE FROM sessions WHERE user_id = ?`, id)
+	}
+	return err
+}
+
+// Session is a web login session.
+type Session struct {
+	TokenHash string
+	UserID    string
+	CSRF      string
+	ExpiresAt time.Time
+}
+
+// CreateSession stores a session.
+func (s *Store) CreateSession(se *Session) error {
+	_, err := s.db.Exec(`INSERT INTO sessions (token_hash, user_id, csrf, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
+		se.TokenHash, se.UserID, se.CSRF, ts(now()), ts(se.ExpiresAt))
+	return err
+}
+
+// SessionByHash returns a valid session and its (enabled) user.
+func (s *Store) SessionByHash(hash string) (*Session, *User, error) {
+	var se Session
+	var exp string
+	err := s.db.QueryRow(`SELECT token_hash, user_id, csrf, expires_at FROM sessions WHERE token_hash = ?`, hash).
+		Scan(&se.TokenHash, &se.UserID, &se.CSRF, &exp)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, ErrNotFound
+	} else if err != nil {
+		return nil, nil, err
+	}
+	se.ExpiresAt = pt(exp)
+	if now().After(se.ExpiresAt) {
+		return nil, nil, ErrNotFound
+	}
+	u, err := s.UserByID(se.UserID)
+	if err != nil || u.Disabled {
+		return nil, nil, ErrNotFound
+	}
+	return &se, u, nil
+}
+
+// DeleteSession removes a session.
+func (s *Store) DeleteSession(hash string) error {
+	_, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash = ?`, hash)
+	return err
+}
+
+// ---- clients ----
+
+// Permissions are the rights of an API client.
+type Permissions struct {
+	Actions      []string `json:"actions"`
+	SubmitAdhoc  bool     `json:"submit_adhoc"`
+	SubmitAction bool     `json:"submit_action"`
+	ReadAllRuns  bool     `json:"read_all_runs"`
+	ReadAudit    bool     `json:"read_audit"`
+	Cancel       bool     `json:"cancel"`
+}
+
+// Client is a bot, script or service with an API token.
+type Client struct {
+	ID          string      `json:"id"`
+	Name        string      `json:"name"`
+	TokenPrefix string      `json:"token_prefix"`
+	TokenHash   string      `json:"-"`
+	Permissions Permissions `json:"permissions"`
+	CreatedAt   time.Time   `json:"created_at"`
+	LastUsedAt  time.Time   `json:"last_used_at"`
+	RevokedAt   time.Time   `json:"revoked_at"`
+}
+
+const clientCols = `id, name, token_prefix, token_hash, permissions, created_at, last_used_at, revoked_at`
+
+func scanClient(r interface{ Scan(...any) error }) (*Client, error) {
+	var c Client
+	var perms, created, used, revoked string
+	if err := r.Scan(&c.ID, &c.Name, &c.TokenPrefix, &c.TokenHash, &perms, &created, &used, &revoked); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(perms), &c.Permissions); err != nil {
+		return nil, err
+	}
+	c.CreatedAt, c.LastUsedAt, c.RevokedAt = pt(created), pt(used), pt(revoked)
+	return &c, nil
+}
+
+// CreateClient inserts a client.
+func (s *Store) CreateClient(c *Client) error {
+	c.CreatedAt = now()
+	perms, _ := json.Marshal(c.Permissions)
+	_, err := s.db.Exec(`INSERT INTO clients (id, name, token_prefix, token_hash, permissions, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		c.ID, c.Name, c.TokenPrefix, c.TokenHash, string(perms), ts(c.CreatedAt))
+	return err
+}
+
+// ClientByPrefix returns a client by token prefix.
+func (s *Store) ClientByPrefix(prefix string) (*Client, error) {
+	return scanClient(s.db.QueryRow(`SELECT `+clientCols+` FROM clients WHERE token_prefix = ?`, prefix))
+}
+
+// ClientByID returns a client by ID.
+func (s *Store) ClientByID(id string) (*Client, error) {
+	return scanClient(s.db.QueryRow(`SELECT `+clientCols+` FROM clients WHERE id = ?`, id))
+}
+
+// Clients lists all clients.
+func (s *Store) Clients() ([]*Client, error) {
+	rows, err := s.db.Query(`SELECT ` + clientCols + ` FROM clients ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Client
+	for rows.Next() {
+		c, err := scanClient(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// UpdateClientToken replaces the token (rotation).
+func (s *Store) UpdateClientToken(id, prefix, hash string) error {
+	res, err := s.db.Exec(`UPDATE clients SET token_prefix = ?, token_hash = ? WHERE id = ? AND revoked_at = ''`, prefix, hash, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// UpdateClientPermissions replaces the permissions of a client.
+func (s *Store) UpdateClientPermissions(id string, p Permissions) error {
+	b, _ := json.Marshal(p)
+	res, err := s.db.Exec(`UPDATE clients SET permissions = ? WHERE id = ?`, string(b), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// RevokeClient revokes a client's token.
+func (s *Store) RevokeClient(id string) error {
+	res, err := s.db.Exec(`UPDATE clients SET revoked_at = ? WHERE id = ? AND revoked_at = ''`, ts(now()), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// TouchClient records the last use of a client.
+func (s *Store) TouchClient(id string) {
+	_, _ = s.db.Exec(`UPDATE clients SET last_used_at = ? WHERE id = ?`, ts(now()), id)
+}
+
+// ---- audit ----
+
+// AuditEntry is one audit line.
+type AuditEntry struct {
+	ID       int64     `json:"id"`
+	At       time.Time `json:"at"`
+	Actor    string    `json:"actor"`
+	Event    string    `json:"event"`
+	RunID    string    `json:"run_id,omitempty"`
+	ActionID string    `json:"action_id,omitempty"`
+	Details  string    `json:"details,omitempty"`
+}
+
+// Audit appends an audit entry. Errors are returned but callers usually
+// only log them.
+func (s *Store) Audit(actor, event, runID, actionID, details string) error {
+	_, err := s.db.Exec(`INSERT INTO audit (at, actor, event, run_id, action_id, details) VALUES (?, ?, ?, ?, ?, ?)`,
+		ts(now()), actor, event, runID, actionID, details)
+	return err
+}
+
+// AuditFilter narrows an audit search.
+type AuditFilter struct {
+	Query    string
+	Actor    string
+	Event    string
+	RunID    string
+	ActionID string
+	From, To time.Time
+	Limit    int
+}
+
+func like(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return "%" + r.Replace(s) + "%"
+}
+
+// SearchAudit returns matching entries, newest first.
+func (s *Store) SearchAudit(f AuditFilter) ([]AuditEntry, error) {
+	q := `SELECT id, at, actor, event, run_id, action_id, details FROM audit WHERE 1=1`
+	var args []any
+	if f.Query != "" {
+		q += ` AND (details LIKE ? ESCAPE '\' OR event LIKE ? ESCAPE '\' OR actor LIKE ? ESCAPE '\' OR action_id LIKE ? ESCAPE '\' OR run_id LIKE ? ESCAPE '\')`
+		l := like(f.Query)
+		args = append(args, l, l, l, l, l)
+	}
+	for col, v := range map[string]string{"actor": f.Actor, "event": f.Event, "run_id": f.RunID, "action_id": f.ActionID} {
+		if v != "" {
+			q += ` AND ` + col + ` = ?`
+			args = append(args, v)
+		}
+	}
+	if !f.From.IsZero() {
+		q += ` AND at >= ?`
+		args = append(args, ts(f.From))
+	}
+	if !f.To.IsZero() {
+		q += ` AND at <= ?`
+		args = append(args, ts(f.To))
+	}
+	if f.Limit <= 0 || f.Limit > 1000 {
+		f.Limit = 200
+	}
+	q += fmt.Sprintf(` ORDER BY id DESC LIMIT %d`, f.Limit)
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AuditEntry
+	for rows.Next() {
+		var e AuditEntry
+		var at string
+		if err := rows.Scan(&e.ID, &at, &e.Actor, &e.Event, &e.RunID, &e.ActionID, &e.Details); err != nil {
+			return nil, err
+		}
+		e.At = pt(at)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// PurgeAudit deletes entries older than before (retention).
+func (s *Store) PurgeAudit(before time.Time) (int64, error) {
+	res, err := s.db.Exec(`DELETE FROM audit WHERE at < ?`, ts(before))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
