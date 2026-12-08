@@ -106,6 +106,16 @@ Ablauf:
 
 **Audit:** Einreichung, Speicher-Freigabe freigegeben, abgelehnt oder abgelaufen, gespeicherte Aktion deaktiviert, aktiviert oder gelöscht, Hash-Abweichung vor einem Lauf. Jeweils mit Client bzw. Benutzer, Aktions-ID, Versionsnummer und `code_hash`.
 
+### 3.2 Ansicht (nur lesen, Stufe 1b)
+
+Ein Client mit dem Recht `share_document` reicht ein Dokument zur Ansicht ein: Markdown (sicher gerendert), Klartext oder ein Bild. Nichts daran ist ausführbar, es gibt keine Freigabe und keinen Lauf.
+
+- Einreichen per MCP (`approk_share_document`) oder REST (`POST /documents`) mit Titel, Format und Inhalt. Antwort mit `document_id` und `view_url`. Größenlimit konfigurierbar (**Vorschlag** 1 MiB pro Dokument), größere Dokumente werden abgelehnt.
+- Jedes Dokument hat eine eigene URL in der UI, sichtbar nur für angemeldete Benutzer. Die UI listet die Dokumente mit Titel, einreichendem Client und Zeit.
+- Speicherung: Metadaten in SQLite, Inhalt im Archivverzeichnis. Aufbewahrung konfigurierbar (**Vorschlag** 180 Tage, wie das Lauf-Archiv).
+- Markdown-Rendering bereinigt HTML: keine Skripte, keine Event-Handler, keine `javascript:`- oder `data:`-Links. Bilder nur, wenn sie mit dem Dokument mitgeliefert sind; externe Bild-URLs werden nicht geladen (**Vorschlag**). Die Seite läuft unter der strikten Content-Security-Policy (Abschnitt 16).
+- Audit: Dokument eingereicht, mit Client, `document_id`, Format und Größe.
+
 ## 4. Datenmodell
 
 Alle Zeiten UTC in der Datenbank, Anzeige in der Zeitzone des Benutzers. IDs sind ULIDs (Vorschlag).
@@ -435,6 +445,7 @@ Rechte pro Client:
 | `actions` | Liste von Aktions-IDs oder Gruppen (Muster erlaubt), die der Client aufrufen darf |
 | `submit_adhoc` | darf Ad-hoc-Skripte einreichen (nur auf erlaubten Executor-Aliasen) |
 | `submit_action` | darf Aktionsdefinitionen zum Speichern als feste Aktion einreichen (3.1) |
+| `share_document` | darf Dokumente zur Ansicht einreichen (3.2, Stufe 1b) |
 | `dry_run_adhoc` | reserviert; löst bei Ad-hoc-Skripten keinen Dry-Run vor der Freigabe aus (9.2, entschieden 08.12.2026) |
 | `read_runs` | eigene Läufe lesen (Standard), `read_all_runs` alle |
 | `read_audit` | Audit durchsuchen |
@@ -542,7 +553,7 @@ Feste Aktionen liegen als YAML im Aktionsverzeichnis (Speicherort konfigurierbar
 
 ### 11.4 Audit
 
-Append-only-Tabelle: Zeit, Akteur (Benutzer oder Client), Ereignis, Lauf, Aktion, Details. Ereignisse u. a.: Anforderung, Validierung, Dry-Run, Freigabe angelegt, freigegeben, abgelehnt, abgelaufen, Teilstart, Teilende, Test, Revert, Abbruch, Login, Fehlversuche, Token erzeugt und widerrufen, Konfiguration geladen, Speicher-Einreichung, Speicher-Freigabe freigegeben, abgelehnt oder abgelaufen, gespeicherte Aktion deaktiviert, aktiviert oder gelöscht, Hash-Abweichung vor einem Lauf, Lauf ohne Freigabe gestartet (`approval: none`). Durchsuchbar (Filter nach Akteur, Aktion, Zeit, Zustand, Volltext über SQLite FTS5, **Vorschlag**) und per API lesbar. **Interne Hintergrundjobs** (Reload, Aufräumen, Statusabfragen) erscheinen nicht im Verlauf, nur im technischen Log von approk. Secrets und `secret`-Parameter stehen nicht im Audit.
+Append-only-Tabelle: Zeit, Akteur (Benutzer oder Client), Ereignis, Lauf, Aktion, Details. Ereignisse u. a.: Anforderung, Validierung, Dry-Run, Freigabe angelegt, freigegeben, abgelehnt, abgelaufen, Teilstart, Teilende, Test, Revert, Abbruch, Login, Fehlversuche, Token erzeugt und widerrufen, Konfiguration geladen, Speicher-Einreichung, Speicher-Freigabe freigegeben, abgelehnt oder abgelaufen, gespeicherte Aktion deaktiviert, aktiviert oder gelöscht, Hash-Abweichung vor einem Lauf, Lauf ohne Freigabe gestartet (`approval: none`), Dokument zur Ansicht eingereicht. Durchsuchbar (Filter nach Akteur, Aktion, Zeit, Zustand, Volltext über SQLite FTS5, **Vorschlag**) und per API lesbar. **Interne Hintergrundjobs** (Reload, Aufräumen, Statusabfragen) erscheinen nicht im Verlauf, nur im technischen Log von approk. Secrets und `secret`-Parameter stehen nicht im Audit.
 
 ### 11.5 Secrets in Logs
 
@@ -562,6 +573,7 @@ Mobile-first, als **PWA** (Manifest, installierbar), große Buttons, Hell/Dunkel
 | Läufe | laufende Läufe mit **Live-Log** (Server-Sent Events), Fortschritt pro Teil, Abbrechen |
 | Verlauf und Archiv | abgeschlossene Läufe, Filter, Detailseite mit Code, Logs pro Teil, Tests, Revert |
 | Audit | Suche und Filter |
+| Ansichten (Stufe 1b) | Liste der eingereichten Dokumente; Dokumentseite unter eigener URL mit sicher gerendertem Markdown, Klartext oder Bild (3.2) |
 | Verwaltung (Admin) | Benutzer, TOTP, Clients und Tokens (erzeugen, widerrufen, Rechte, Callback), Validierungsliste der Aktionen, Server-Konfiguration (lesend) |
 
 Push aufs Handy: **Stufe 2 oder 3**, Ziel ist eine eigene App. Browser-Notifications (Web Push) nur als Zwischenlösung.
@@ -588,6 +600,7 @@ Tools (jedes nur, wenn das Client-Recht es zulässt):
 | `approk_get_approval` | Zustand der Freigabe zu einem Lauf |
 | `approk_cancel_run` | Lauf abbrechen (Recht `cancel`) |
 | `approk_search_audit` | Audit durchsuchen (Recht `read_audit`) |
+| `approk_share_document` | Dokument zur Ansicht einreichen (Recht `share_document`, 3.2, Stufe 1b). Antwort mit `document_id`, `view_url` |
 
 Hinweis (Vorschlag): Bei vielen festen Aktionen belegt ein Tool pro Aktion viel Kontext. Pro Client kann der Admin über `actions` steuern, welche Tools sichtbar sind.
 
@@ -617,6 +630,7 @@ JSON, Bearer-Token oder Sitzungs-Cookie. Fehler als JSON `{error, code, details}
 | `POST /approvals/{id}/approve` | freigeben `{categories, backup, double_confirm}` (nur Benutzer-Sitzung) |
 | `POST /approvals/{id}/deny` | ablehnen `{reason}` (nur Benutzer-Sitzung) |
 | `GET /audit?q=&actor=&from=&to=` | Audit |
+| `POST /documents`, `GET /documents/{id}` | Dokument zur Ansicht einreichen (Recht `share_document`) bzw. lesen (nur Benutzer-Sitzung), Stufe 1b |
 | `GET/POST/DELETE /admin/users` | Benutzer verwalten |
 | `GET/POST/DELETE /admin/clients`, `POST /admin/clients/{id}/rotate` | Clients, Tokens, Rechte, Callback |
 | `POST /admin/reload`, `GET /admin/validation` | Aktionen neu laden, Validierungsfehler |
@@ -751,6 +765,7 @@ Ein Fehler beim Callback ändert nie das Ergebnis des Laufs. Wiederholung mit Ba
 - **Falsche Kategorie:** Ohne Verbotsliste (Entscheidung Owner) fällt ein falsch als `safe` eingestufter Teil erst durch den Menschen oder nach dem Lauf auf. Gegenmittel im ersten Wurf: Hinweis in der Freigabeansicht (Abschnitt 8) und Audit.
 - **Gespeicherte Aktionen:** Ein Bot kann eine Definition einreichen, die nach einmaliger Prüfung dauerhaft als feste Aktion läuft. Gegenmittel: Jede Version braucht eine eigene Speicher-Freigabe mit vollständigem, nie gekürztem Code; die aktive Version ist an `code_hash` und `version` gebunden und wird vor jedem Lauf geprüft; Löschen und Deaktivieren nur durch einen Menschen in der UI; Audit für Einreichung, Entscheidung und Zustandswechsel; Limit offener Freigaben pro Client (3.1).
 - **`approval: none`:** Läufe fester und gespeicherter Aktionen mit `approval: none` laufen ohne Menschen, auch mit `irreversible`-Teilen. Bei YAML-Aktionen sieht den Code nur, wer die Datei pflegt; bei gespeicherten Aktionen prüft der Mensch ihn einmal in der Speicher-Freigabe. Gegenmittel: `none` nur mit eingeschränkten Parametern (feste Werteliste oder striktes, verankertes Muster, 4.6), Prüfung des gepinnten `code_hash` vor jedem Lauf, Kennzeichnung in der UI, Audit-Eintrag für jeden Lauf ohne Freigabe, Ratenlimit und Abklingzeit pro Aktion.
+- **Ansicht:** Eingereichte Dokumente sind nicht ausführbar, können aber schädliches HTML enthalten. Gegenmittel: HTML-Bereinigung beim Rendern, strikte Content-Security-Policy, nur angemeldete Benutzer (3.2).
 - **Dry-Run vor der Freigabe** führt ungeprüften Code aus (9.2): bei Ad-hoc-Skripten deshalb nur per Button nach der Sichtung (18, Punkt 3).
 - **Denial of Service:** Ratenlimit, Limit offener Freigaben pro Client, Obergrenzen für Codegröße, Teilzahl, Logs (Vorschlag: Log-Größe pro Teil begrenzt, danach abgeschnitten mit Hinweis).
 - **Aufbewahrung:** Archivierter Code und Logs können sensible Inhalte enthalten. Zugriff nur für Benutzer und Clients mit Leserecht.
@@ -777,6 +792,7 @@ Ein Fehler beim Callback ändert nie das Ergebnis des Laufs. Wiederholung mit Ba
 - Live-Log per Server-Sent Events
 - Callbacks
 - TOTP
+- Ansicht (nur lesen): Dokumente von Clients mit Recht `share_document`, eigene URL für angemeldete Benutzer (3.2)
 
 **Stufe 2:**
 - Executoren `docker` und `http`
@@ -788,6 +804,10 @@ Ein Fehler beim Callback ändert nie das Ergebnis des Laufs. Wiederholung mit Ba
 **Stufe 2 oder 3:** Push aufs Handy, Ziel eigene App, Browser-Notification nur als Zwischenlösung.
 
 Externe Executor-Prozesse kommen nur bei Bedarf in einer späteren Stufe (Abschnitt 10).
+
+**Spätere Versionen (Ausblick, nicht geplant):**
+- **Webhook-Trigger für feste Aktionen:** Ein Endpunkt pro fester Aktion nimmt Aufrufe von außen an; der Absender weist sich per Signatur (HMAC) oder per Secret in der URL aus. Parameter kommen über ein JSON-Pfad-Mapping aus dem Body, der Body kann als Datei an die Aktion gehen. Bei `approval: none` bleiben die Parameter eingeschränkt (4.6).
+- **Fileshare:** Einfaches Hoch- und Herunterladen mit Freigabe-Links mit Ablaufdatum, Größenlimits und Anmeldung, aufbauend auf der Ansicht (3.2).
 
 ## 18. Entscheidungen zu den offenen Punkten
 
@@ -838,3 +858,4 @@ Abnahmekriterien für Stufe 1 (**Vorschlag**):
 - Jeder Bugfix bekommt einen Regressionstest, der ohne den Fix fehlschlägt und mit dem Fix besteht.
 - **Gespeicherte Aktionen:** Einreichen ohne Recht `submit_action` wird abgelehnt. Eine Einreichung erscheint als Speicher-Freigabe `pending` und ist vorher nicht startbar. Nach der Freigabe ist die Version aktiv und an `code_hash` gebunden. Eine neue Einreichung mit derselben `id` erzeugt eine neue Version mit eigener Speicher-Freigabe, während die alte aktiv bleibt; Ablehnen oder Ablaufen der neuen Version lässt die alte aktiv. Eine `id` einer YAML-Aktion wird beim Einreichen abgelehnt, eine später angelegte YAML-Datei mit der `id` einer gespeicherten Aktion wird deaktiviert. Deaktivieren, Aktivieren und Löschen gehen nur mit Benutzer-Sitzung, nicht mit Client-Token. Eine manipulierte gespeicherte Version (abweichender `code_hash` oder `version`) startet nicht und erzeugt einen Audit-Eintrag. Offene Speicher-Freigaben überleben einen Neustart.
 - **`approval: none`:** Für `safe`, `reversible` und `irreversible` wird `none` angenommen, wenn alle Parameter eingeschränkt sind, und abgelehnt bei freiem `string` ohne `pattern`, bei nicht verankertem oder beliebigem Muster und bei Ad-hoc-Skripten. Ein Lauf mit `approval: none` und `irreversible`-Teil läuft ohne Freigabe und ohne doppelte Bestätigung und bekommt einen Audit-Eintrag.
+- **Ansicht (Stufe 1b):** Einreichen ohne Recht `share_document` wird abgelehnt. Ein Dokument ist über seine URL nur für angemeldete Benutzer sichtbar und steht in der Liste. Markdown mit `<script>`, Event-Handlern oder `javascript:`-Links wird bereinigt, externe Bilder werden nicht geladen. Ein Dokument über dem Größenlimit wird abgelehnt. Es entsteht weder ein Lauf noch eine Freigabe, und es gibt einen Audit-Eintrag.
