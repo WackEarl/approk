@@ -764,3 +764,48 @@ func TestSafeNext(t *testing.T) {
 		}
 	}
 }
+
+func TestThemeSwitchControl(t *testing.T) {
+	en := newEnv(t)
+	for _, who := range []*caller{en.bearer(""), en.session("admin")} { // signed out (login page) and signed in
+		st, body := who.page("/")
+		if st != 200 {
+			t.Fatalf("status %d", st)
+		}
+		for _, want := range []string{
+			`<script src="/static/theme.js"></script>`,
+			`<select id="theme-select"`,
+			`<option value="system">System</option>`,
+			`<option value="light">Light</option>`,
+			`<option value="dark">Dark</option>`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("page lacks %s", want)
+			}
+		}
+		// The theme script must run before the stylesheet, and before the body.
+		script, css := strings.Index(body, "/static/theme.js"), strings.Index(body, "/static/style.css")
+		if script < 0 || css < 0 || script > css || script > strings.Index(body, "<body") {
+			t.Errorf("theme.js (at %d) must precede style.css (at %d) and the body", script, css)
+		}
+		// No inline script: the CSP only allows scripts from this origin.
+		if strings.Contains(body, "<script>") {
+			t.Error("inline script in page")
+		}
+	}
+	for _, p := range []string{"/static/theme.js", "/static/style.css"} {
+		if st, _ := en.bearer("").page(p); st != 200 {
+			t.Errorf("%s: %d", p, st)
+		}
+	}
+	css, _ := os.ReadFile("static/style.css")
+	for _, want := range []string{`@media (prefers-color-scheme: dark)`, `:root:not([data-theme="light"])`, `:root[data-theme="dark"]`, `:root[data-theme="light"]`} {
+		if !strings.Contains(string(css), want) {
+			t.Errorf("style.css lacks %s", want)
+		}
+	}
+	js, _ := os.ReadFile("static/theme.js")
+	if !strings.Contains(string(js), `"approk-theme"`) || !strings.Contains(string(js), "dataset.theme") {
+		t.Error("theme.js does not persist and apply the theme")
+	}
+}

@@ -3,11 +3,17 @@
   --accent: #3a6ea5; --danger: #b3261e; --ok: #2e7d32; --warn: #8a5a00; --warn-bg: #fff4d6;
   color-scheme: light dark;
 }
+/* System (no data-theme) follows the browser; the theme switch sets
+   data-theme="light" or "dark" on <html> and overrides it. */
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #151517; --fg: #ececf0; --muted: #a0a0a8; --card: #222226; --line: #3a3a40;
+  :root:not([data-theme="light"]) { --bg: #151517; --fg: #ececf0; --muted: #a0a0a8; --card: #222226; --line: #3a3a40;
     --accent: #7fb0e6; --danger: #ff7b72; --ok: #7ccf82; --warn: #f3c969; --warn-bg: #3a3017; }
-  .brand img { filter: invert(1) brightness(1.6); }
+  :root:not([data-theme="light"]) .brand img { filter: invert(1) brightness(1.6); }
 }
+:root[data-theme="dark"] { --bg: #151517; --fg: #ececf0; --muted: #a0a0a8; --card: #222226; --line: #3a3a40;
+  --accent: #7fb0e6; --danger: #ff7b72; --ok: #7ccf82; --warn: #f3c969; --warn-bg: #3a3017; color-scheme: dark; }
+:root[data-theme="dark"] .brand img { filter: invert(1) brightness(1.6); }
+:root[data-theme="light"] { color-scheme: light; }
 * { box-sizing: border-box; }
 body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: .6rem 1rem; border-bottom: 1px solid var(--line); }
@@ -70,3 +76,5 @@ details summary { cursor: pointer; }
 .doc pre { overflow-x: auto; }
 .doc-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 form.callback input { width: 14em; max-width: 100%; }
+.theme { display: flex; align-items: center; gap: .4rem; margin-left: auto; font-size: .9rem; }
+.theme select { width: auto; margin: 0; padding: .3rem .4rem; }
