@@ -97,8 +97,12 @@ func (s *Script) Isolation() string {
 		slices.Sort(p)
 		return strings.Join(p, " ")
 	}
+	write := list(s.spec.WritePaths)
+	if s.spec.Profile != sandbox.Workdir {
+		write = "ignored" // only profile workdir grants write_paths
+	}
 	return fmt.Sprintf("profile %s, network %s, run as %s, landlock required %v, read paths %s, write paths %s, limits: %s",
-		s.spec.Profile, s.spec.Network, s.runAs, s.spec.Required, list(s.spec.ReadPaths), list(s.spec.WritePaths), s.spec.Limits)
+		s.spec.Profile, s.spec.Network, s.runAs, s.spec.Required, list(s.spec.ReadPaths), write, s.spec.Limits)
 }
 
 var workSubdirs = []string{"in", "out", "files", "code", "pids", "logs", "tmp"}
@@ -266,7 +270,8 @@ func (ss *scriptSession) Exec(ctx context.Context, req ExecRequest, log io.Write
 		return ExecResult{}, err
 	}
 	pid := cmd.Process.Pid
-	st, stErr := readStatus(statusR)
+	dec := json.NewDecoder(statusR)
+	st, stErr := readStatus(dec, statusR)
 	if stErr != nil || st.Error != "" {
 		// The helper refused or died before the script started.
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
@@ -281,6 +286,15 @@ func (ss *scriptSession) Exec(ctx context.Context, req ExecRequest, log io.Write
 
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
+	// The supervisor reports the exit of the script itself before it stops
+	// leftovers. From then on the part deadline no longer applies.
+	scriptExited := make(chan struct{})
+	go func() {
+		var ex sandbox.ExitReport
+		if err := dec.Decode(&ex); err == nil && ex.Exited {
+			close(scriptExited)
+		}
+	}()
 	var timeout <-chan time.Time
 	if req.Timeout > 0 {
 		t := time.NewTimer(req.Timeout)
@@ -288,14 +302,27 @@ func (ss *scriptSession) Exec(ctx context.Context, req ExecRequest, log io.Write
 		timeout = t.C
 	}
 	res := ExecResult{Sandbox: st.Summary()}
-	select {
-	case err = <-done:
-	case <-timeout:
-		res.TimedOut = true
-		err = ss.kill(pid, done)
-	case <-ctx.Done():
-		res.Canceled = true
-		err = ss.kill(pid, done)
+	ended := false // the script itself has exited
+loop:
+	for {
+		select {
+		case err = <-done:
+			break loop
+		case <-scriptExited:
+			ended, scriptExited, timeout = true, nil, nil
+		case <-timeout:
+			if ended || closed(scriptExited) {
+				ended, timeout = true, nil
+				continue
+			}
+			res.TimedOut = true
+			err = ss.kill(pid, done)
+			break loop
+		case <-ctx.Done():
+			res.Canceled = true
+			err = ss.kill(pid, done)
+			break loop
+		}
 	}
 	_ = ss.root.Remove(pidFile)
 	var ee *exec.ExitError
@@ -317,10 +344,21 @@ func (ss *scriptSession) Exec(ctx context.Context, req ExecRequest, log io.Write
 }
 
 // readStatus reads the helper's report from the status pipe.
-func readStatus(r *os.File) (sandbox.Status, error) {
+func closed(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	default:
+		return false
+	}
+}
+
+func readStatus(dec *json.Decoder, r *os.File) (sandbox.Status, error) {
 	var st sandbox.Status
 	_ = r.SetReadDeadline(time.Now().Add(statusTimeout))
-	if err := json.NewDecoder(r).Decode(&st); err != nil {
+	err := dec.Decode(&st)
+	_ = r.SetReadDeadline(time.Time{})
+	if err != nil {
 		return st, fmt.Errorf("no status report: %w", err)
 	}
 	return st, nil

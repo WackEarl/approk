@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -68,8 +69,21 @@ func supervise(args []string, report func(Status)) int {
 	if err != nil {
 		return fail(err)
 	}
-	if status != nil {
-		status.Close() // the second stage reports; approk sees EOF when it ends
+	// The supervisor keeps the status pipe: after stage 2 reported and
+	// closed its copy, the supervisor reports the exit of the script itself
+	// before it cleans up leftovers, so approk can stop the part deadline.
+	reportExit := func(ws syscall.WaitStatus) {
+		if status == nil {
+			return
+		}
+		code := ExitRefused
+		switch {
+		case ws.Exited():
+			code = ws.ExitStatus()
+		case ws.Signaled():
+			code = 128 + int(ws.Signal())
+		}
+		_ = json.NewEncoder(status).Encode(ExitReport{Exited: true, Code: code})
 	}
 
 	exited := make(chan syscall.WaitStatus, 1)
@@ -78,12 +92,17 @@ func supervise(args []string, report func(Status)) int {
 	var ws syscall.WaitStatus
 	select {
 	case ws = <-exited:
-		terminate(spec.Grace)
+		// The script is done: leftovers get no grace.
+		reportExit(ws)
+		terminate(0)
 	case <-sigs:
 		terminate(spec.Grace)
 		ws = <-exited
 	}
 	close(stop)
+	if status != nil {
+		status.Close()
+	}
 	switch {
 	case ws.Exited():
 		return ws.ExitStatus()

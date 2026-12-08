@@ -44,6 +44,7 @@ func newIsoEnv(t *testing.T) (*env, *isoFake) {
 	en := newEnv(t, nil)
 	iso := &isoFake{fakeExec: en.fake, iso: "profile workdir"}
 	en.e.execs["fake"] = iso
+	en.execs = en.e.execs // survives a simulated restart (en.open)
 	return en, iso
 }
 
@@ -111,5 +112,59 @@ func TestDryRunPlanIsLabelledAsReported(t *testing.T) {
 			t.Fatalf("dry run stuck: %s", r.DryRunState)
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// N1: the isolation shown on an open approval is the one stored when the
+// run was created. If the sandbox configuration changes before the
+// decision, approving must not bind the new configuration unseen.
+func TestIsolationChangeBeforeApprovalInvalidatesIt(t *testing.T) {
+	en, iso := newIsoEnv(t)
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}})
+	r := en.request("act", nil)
+	if r.State != store.StatePendingApproval || r.Parts[0].Isolation != "profile workdir" {
+		t.Fatalf("state %s, isolation %q", r.State, r.Parts[0].Isolation)
+	}
+	iso.set("profile workdir, write paths /srv/wp") // config change and restart
+	err := en.approve(r.ID, ApprovalInput{})
+	if err == nil {
+		t.Error("approval accepted although the isolation changed since the request")
+	}
+	got, _ := en.st.GetRun(r.ID)
+	if got.State == store.StateQueued || got.State == store.StateRunning || got.State == store.StateSucceeded {
+		t.Fatalf("run went on with the new isolation: %s", got.State)
+	}
+	if got.State != store.StateStale {
+		t.Errorf("run state %s, want stale", got.State)
+	}
+	if ap, _ := en.st.ApprovalByRun(r.ID); ap.State != store.StateStale {
+		t.Errorf("approval state %s, want stale", ap.State)
+	}
+	en.e.Wait()
+	if calls := en.fake.Calls(); len(calls) != 0 {
+		t.Fatalf("script ran: %v", calls)
+	}
+}
+
+// N1: a restart with a changed sandbox configuration closes open approvals
+// as stale; without a change they stay open.
+func TestRestartClosesApprovalsWithChangedIsolation(t *testing.T) {
+	for _, change := range []bool{false, true} {
+		en, iso := newIsoEnv(t)
+		en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}})
+		r := en.request("act", nil)
+		en.e.Shutdown(5 * time.Second)
+		en.st.Close()
+		if change {
+			iso.set("profile workdir, limits: processes 7, open files unlimited, file size unlimited")
+		}
+		en.open()
+		want := store.StatePendingApproval
+		if change {
+			want = store.StateStale
+		}
+		if got, _ := en.st.GetRun(r.ID); got.State != want {
+			t.Errorf("changed=%v: run %s, want %s", change, got.State, want)
+		}
 	}
 }

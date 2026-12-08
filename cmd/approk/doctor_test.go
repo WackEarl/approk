@@ -95,3 +95,13 @@ func TestSandboxOptionsResolveLimits(t *testing.T) {
 		t.Fatalf("%+v", l)
 	}
 }
+
+// N3: doctor says when write_paths do not apply.
+func TestSandboxWarnsAboutIgnoredWritePaths(t *testing.T) {
+	so := executor.SandboxOptions{WritePaths: []string{"/srv/wp"}}
+	c, _ := config.Parse([]byte("executors:\n  ro: { type: script, sandbox: readonly }\n  wd: { type: script, sandbox: workdir }\n"))
+	w := strings.Join(sandboxWarnings(c, so, 3), "\n")
+	if !strings.Contains(w, "executor ro: sandbox.write_paths are ignored") || strings.Contains(w, "executor wd: sandbox.write_paths are ignored") {
+		t.Fatal(w)
+	}
+}

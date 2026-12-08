@@ -494,6 +494,9 @@ func approvalInput(r *http.Request, a *action.Action) engine.ApprovalInput {
 
 // webApprove approves; irreversible runs need a second confirmation step.
 func (s *Server) webApprove(w http.ResponseWriter, r *http.Request, p *principal) error {
+	if err := s.e.CheckApproval(r.PathValue("id")); err != nil {
+		return err
+	}
 	d, err := s.approvalDetail(r.PathValue("id"))
 	if err != nil {
 		return err

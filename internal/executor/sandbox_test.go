@@ -383,3 +383,24 @@ func TestIsolationCoversEverySetting(t *testing.T) {
 		t.Errorf("order of paths must not matter: %q vs %q", a, b)
 	}
 }
+
+// N3: profile readonly ignores write_paths, so the configured isolation
+// must not list them as if they applied.
+func TestIsolationMarksIgnoredWritePaths(t *testing.T) {
+	iso := func(profile string) string {
+		ex, err := New("local", config.Executor{Type: "script", Sandbox: profile}, Options{DataDir: t.TempDir(), Sandbox: SandboxOptions{WritePaths: []string{"/srv/wp"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Isolation(ex)
+	}
+	if got := iso("readonly"); !strings.Contains(got, "write paths ignored") || strings.Contains(got, "/srv/wp") {
+		t.Errorf("readonly: %q", got)
+	}
+	if got := iso("none"); !strings.Contains(got, "write paths ignored") || strings.Contains(got, "/srv/wp") {
+		t.Errorf("none: %q", got)
+	}
+	if got := iso("workdir"); !strings.Contains(got, "write paths /srv/wp") {
+		t.Errorf("workdir: %q", got)
+	}
+}

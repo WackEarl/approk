@@ -473,3 +473,22 @@ func TestPartCardShowsSandbox(t *testing.T) {
 		}
 	}
 }
+
+func TestStaleApprovalPageHasNoApproveButton(t *testing.T) {
+	en := newEnv(t, mixedAction())
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	var rr runResponse
+	bot.do("POST", "/api/v1/actions/mixed/runs", map[string]any{"reason": "x"}, &rr)
+	apID := approvalID(t, rr.ApprovalURL)
+	if err := en.st.CloseApproval(apID, store.StateStale, "system", "sandbox configuration changed since the request: approval stale, request the run again", store.StateStale, "sandbox configuration changed since the request: approval stale, request the run again"); err != nil {
+		t.Fatal(err)
+	}
+	alice := webLogin(t, en, "alice")
+	_, page := alice.page("/approvals/" + apID)
+	if !strings.Contains(page, `<span class="state stale">stale</span>`) || !strings.Contains(page, "approval stale, request the run again") {
+		t.Error("stale approval page does not say why")
+	}
+	if strings.Contains(page, `form="approve"`) {
+		t.Error("stale approval still offers Approve")
+	}
+}

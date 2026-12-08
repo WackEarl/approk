@@ -176,6 +176,7 @@ func (e *Engine) Start() error {
 		_ = e.store.SetDryRun(r.ID, "failed", "dry run interrupted by a restart")
 		e.afterDryRun(r.ID)
 	}
+	e.staleApprovals()
 	e.bg.Add(1)
 	go e.background()
 	return nil
@@ -645,6 +646,9 @@ func (e *Engine) Approve(approvalID string, u *store.User, in ApprovalInput) err
 	if err != nil {
 		return err
 	}
+	if r.State == store.StatePendingApproval && e.staleIfIsolationChanged(r) {
+		return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
+	}
 	if r.State != store.StatePendingApproval || r.DryRunState == "running" {
 		return fmt.Errorf("%w: run is %s (dry run %s)", ErrConflict, r.State, r.DryRunState)
 	}
@@ -674,6 +678,27 @@ func (e *Engine) Approve(approvalID string, u *store.User, in ApprovalInput) err
 	e.emit(Event{Name: EventApproved, RunID: r.ID})
 	e.writeRunJSON(r.ID)
 	e.goExecute(r.ID)
+	return nil
+}
+
+// CheckApproval closes a pending approval whose configured isolation
+// changed since the request (state stale) and reports it. Callers use it
+// before they show or record a decision.
+func (e *Engine) CheckApproval(approvalID string) error {
+	ap, err := e.store.GetApproval(approvalID)
+	if err != nil {
+		return err
+	}
+	if ap.State != "pending" {
+		return nil
+	}
+	r, err := e.store.GetRun(ap.RunID)
+	if err != nil {
+		return err
+	}
+	if r.State == store.StatePendingApproval && e.staleIfIsolationChanged(r) {
+		return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
+	}
 	return nil
 }
 
@@ -897,4 +922,53 @@ func AllowedAction(patterns []string, a *action.Action) bool {
 		}
 	}
 	return false
+}
+
+// isolationChanges lists the parts of r whose configured isolation differs
+// from the one stored when the run was created.
+func (e *Engine) isolationChanges(r *store.Run) []string {
+	var out []string
+	for _, p := range r.Parts {
+		if now := e.isolationOf(p.Executor); now != p.Isolation {
+			out = append(out, fmt.Sprintf("part %s: %q when requested, now %q", p.PartID, p.Isolation, now))
+		}
+	}
+	return out
+}
+
+const staleMsg = "sandbox configuration changed since the request: approval stale, request the run again"
+
+// staleIfIsolationChanged closes a pending approval whose stored isolation
+// differs from the current configuration. It reports whether it did.
+func (e *Engine) staleIfIsolationChanged(r *store.Run) bool {
+	changes := e.isolationChanges(r)
+	if len(changes) == 0 {
+		return false
+	}
+	ap, err := e.store.ApprovalByRun(r.ID)
+	if err != nil || ap.State != "pending" {
+		return false
+	}
+	if err := e.store.CloseApproval(ap.ID, store.StateStale, "system", staleMsg, store.StateStale, staleMsg); err != nil {
+		return false
+	}
+	e.audit("system", "approval_stale", r.ID, r.ActionID, strings.Join(changes, "; "))
+	e.emit(Event{Name: EventRunFinished, RunID: r.ID})
+	e.writeRunJSON(r.ID)
+	return true
+}
+
+// staleApprovals closes every open approval whose isolation changed, for
+// example by a configuration change before a restart.
+func (e *Engine) staleApprovals() {
+	list, err := e.store.PendingApprovals()
+	if err != nil {
+		e.log.Error("check open approvals", "error", err)
+		return
+	}
+	for _, ap := range list {
+		if r, err := e.store.GetRun(ap.RunID); err == nil && r.State == store.StatePendingApproval {
+			e.staleIfIsolationChanged(r)
+		}
+	}
 }

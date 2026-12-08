@@ -268,3 +268,10 @@ func lookPath(name string) (string, error) {
 	}
 	return "", fmt.Errorf("%s not found in PATH", name)
 }
+
+// ExitReport is the second message on the status pipe: the supervisor
+// sends it when the script itself has exited, before it stops leftovers.
+type ExitReport struct {
+	Exited bool `json:"exited"`
+	Code   int  `json:"code"`
+}

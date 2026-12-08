@@ -122,8 +122,14 @@ writing `sandbox.write_paths`; `readonly` ignores them. Entries of
 `sandbox.read_paths` and `sandbox.write_paths` may be directories or single
 files; paths that do not exist are skipped and `approk doctor` warns about
 them. Changing a path, the profile, the network setting, the user or the
-limits changes the binding hash of pending approvals, so they must be
-approved again.
+limits changes the isolation of the affected executors. An open approval
+whose stored isolation (the one shown on the approval page, recorded when
+the run was requested) differs from the current configuration is closed as
+`stale`: approk checks this at startup, when the approval page is opened
+and when someone approves. The approver cannot approve it; the client has
+to request the run again. An approval that was already given is checked
+before every part, and the run stops as `halted` if the binding no longer
+matches.
 
 `network: deny` is enforced by Landlock (ABI 4+), so it needs profile
 `workdir` or `readonly`: approk refuses `sandbox: none` together with
@@ -156,7 +162,11 @@ Each script starts under a small supervisor (`approk sandbox-exec`) that is
 a child subreaper: processes that leave the process group (`setsid`,
 double fork) stay its descendants. When the script ends, times out or is
 canceled, the supervisor sends every remaining descendant `SIGTERM` and,
-after `limits.kill_grace`, `SIGKILL`. The supervisor itself is not
+after `limits.kill_grace`, `SIGKILL`. When the script itself has already
+exited, leftovers get no grace: the supervisor reports the script's exit to
+approk and kills them with `SIGKILL` right away. The part deadline only
+counts until the script itself exits, so cleaning up leftovers never turns
+a finished script into a timeout. The supervisor itself is not
 confined by Landlock and not dumpable, so the script cannot trace it.
 
 `sandbox.limits` sets resource limits (soft and hard, so a script cannot

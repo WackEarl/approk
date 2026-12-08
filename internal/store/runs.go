@@ -22,15 +22,18 @@ const (
 	StateHalted          = "halted"
 	StateDenied          = "denied"
 	StateExpired         = "expired"
-	StateQueuedTimeout   = "queued_timeout"
-	StateInterrupted     = "interrupted"
-	StateCancelled       = "cancelled"
+	// StateStale: an open approval was closed because the configured
+	// isolation of a part changed before the decision.
+	StateStale         = "stale"
+	StateQueuedTimeout = "queued_timeout"
+	StateInterrupted   = "interrupted"
+	StateCancelled     = "cancelled"
 )
 
 // Final reports whether a run state is terminal.
 func Final(state string) bool {
 	switch state {
-	case StateSucceeded, StateReverted, StateHalted, StateDenied, StateExpired, StateQueuedTimeout, StateInterrupted, StateCancelled:
+	case StateSucceeded, StateReverted, StateHalted, StateDenied, StateExpired, StateStale, StateQueuedTimeout, StateInterrupted, StateCancelled:
 		return true
 	}
 	return false

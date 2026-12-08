@@ -114,6 +114,13 @@ func sandboxWarnings(cfg *config.Config, so executor.SandboxOptions, abi int) []
 			}
 		}
 	}
+	if len(so.WritePaths) > 0 {
+		for _, alias := range sortedAliases(cfg) {
+			if e := cfg.Executors[alias]; e.Type == "script" && e.Sandbox != string(sandbox.Workdir) {
+				w = append(w, fmt.Sprintf("executor %s: sandbox.write_paths are ignored (profile %s, only workdir grants them)", alias, e.Sandbox))
+			}
+		}
+	}
 	return w
 }
 

@@ -197,7 +197,7 @@ Otherwise validation refuses `approval: none`, when a YAML action is loaded and 
 - `code_hash` = SHA-256 over the canonical form of the submitted code of all parts (code, `precheck`, `test`, `revert`, `backup`, plus `files:` from 6.3). It is immutable from the moment the run is created.
 - `binding_hash` = SHA-256 over `code_hash`, action ID, executor, targets and time limits of the parts, the parameter values, the **confirmed categories**, the **backup choice**, the `dry_run` setting and the **configured isolation** of each part's executor (sandbox profile, network rule, script user, `sandbox.required`, `sandbox.read_paths`, `sandbox.write_paths` and `sandbox.limits`; 10.4). It is computed **at approval**, because the human may change categories and turn off the backup in the approval.
 
-The server only runs the code that it copied into the archive directory when the run was created. Before every part it checks `code_hash` against the archived copy and `binding_hash` against the approved decisions. If anything changed, the approval is invalid and the run ends without starting the part. Weakening the sandbox configuration after an approval therefore stops the run before the next part.
+The server only runs the code that it copied into the archive directory when the run was created. Before every part it checks `code_hash` against the archived copy and `binding_hash` against the approved decisions. If anything changed, the approval is invalid and the run ends without starting the part. Weakening the sandbox configuration after an approval therefore stops the run before the next part. The configured isolation of each part is also stored when the run is created and shown on the approval page. If it differs from the current configuration while the approval is still open, the approval is closed as `stale` (checked at startup, when the approval is viewed and when someone approves), so nobody approves an isolation other than the one shown; the client requests the run again.
 
 ## 5. Action YAML
 
@@ -333,6 +333,7 @@ stateDiagram-v2
     submitted --> queued: approval = none
     pending_approval --> denied: denied
     pending_approval --> expired: deadline passed
+    pending_approval --> stale: sandbox configuration changed before the decision
     pending_approval --> queued: approved
     queued --> running: locks acquired
     queued --> queued_timeout: lock not free in time
@@ -354,7 +355,7 @@ stateDiagram-v2
 
 If the dry run fails, the run still proceeds to approval or to the queue; the error is shown in the plan in the approval view (Proposal).
 
-Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted` (run failed, way back stopped, a human must intervene), `denied`, `expired`, `invalid`, `queued_timeout` (lock not free in time), `interrupted`.
+Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted` (run failed, way back stopped, a human must intervene), `denied`, `expired`, `invalid`, `stale` (open approval closed because the configured isolation changed), `queued_timeout` (lock not free in time), `interrupted`.
 
 ### 7.1 Flow of a part
 
