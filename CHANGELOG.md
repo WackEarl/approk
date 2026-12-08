@@ -19,7 +19,8 @@ Second release candidate: adds the `docker` executor (the first stage 2 feature)
 ### Changed
 
 - Narrow screens (up to 40rem): the header is one row with the logo, the inbox count and a menu button. Navigation and the theme switch open below it. The menu button is a disclosure with `aria-expanded` and `aria-controls`, works with the keyboard (Enter, Space, Escape) and has touch targets of at least 44 px. Without JavaScript the header keeps the previous wrapped layout. On the sign-in page the theme switch stays in the row. Wide screens are unchanged. (#14)
-- The UI cache version is raised, so installed clients load the new stylesheet and scripts. (#10, #14, #15)
+- Approval page: the category of a part is shown once, as the chip in the card header. The "Category" select no longer repeats it in the card body; the control to change the category is now "Change category" in the card's Details. (#17)
+- The UI cache version is raised, so installed clients load the new stylesheet and scripts. (#10, #14, #15, #17)
 
 ### Fixed
 
