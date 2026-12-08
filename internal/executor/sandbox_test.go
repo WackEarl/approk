@@ -206,8 +206,22 @@ func TestLandlockNetwork(t *testing.T) {
 
 func TestSandboxWithoutLandlock(t *testing.T) {
 	t.Setenv(sandbox.TestABIEnv, "0") // pretend the kernel has no Landlock
-	t.Run("not required runs and says so", func(t *testing.T) {
+	t.Run("nothing confines the script: refused unless allowed", func(t *testing.T) {
 		b := newSbox(t, config.Executor{}, SandboxOptions{})
+		marker := filepath.Join(b.root, "marker")
+		res, _, err := b.run(`touch "$MARKER"`, map[string]string{"MARKER": marker})
+		if err == nil || !strings.Contains(err.Error(), "sandbox refused") || !strings.Contains(err.Error(), "sandbox.allow_unconfined") {
+			t.Fatalf("err %v", err)
+		}
+		if _, err := os.Stat(marker); err == nil {
+			t.Fatal("the script ran although nothing confines it")
+		}
+		if !strings.Contains(res.Sandbox, "refused") {
+			t.Fatalf("summary: %q", res.Sandbox)
+		}
+	})
+	t.Run("allow_unconfined runs and says so", func(t *testing.T) {
+		b := newSbox(t, config.Executor{}, SandboxOptions{AllowUnconfined: true})
 		res, out, err := b.run("echo ran", nil)
 		if err != nil || !res.OK() || !strings.Contains(out, "ran") {
 			t.Fatalf("%v %+v %q", err, res, out)
@@ -256,7 +270,7 @@ func TestRunAsSeparateUser(t *testing.T) {
 		{"separate user", sandbox.RunAs{UID: sandbox.DefaultUID, GID: sandbox.DefaultGID, Set: true}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			b := newSbox(t, config.Executor{}, SandboxOptions{RunAs: c.runAs, Helper: helper})
+			b := newSbox(t, config.Executor{}, SandboxOptions{RunAs: c.runAs, AllowUnconfined: !c.runAs.Set, Helper: helper})
 			env := secretFixture(t, b.root)
 			if err := b.s.Put(context.Background(), "in/value", []byte("41")); err != nil {
 				t.Fatal(err)
@@ -416,5 +430,20 @@ func TestFixedEnvironmentWinsOverRequest(t *testing.T) {
 	}
 	if strings.Contains(out, "evil") || !strings.Contains(out, "x=kept") || !strings.Contains(out, "lang=C.UTF-8") {
 		t.Fatalf("request overrode a fixed variable: %q", out)
+	}
+}
+
+// allow_unconfined changes what a script can reach, so it is part of the
+// isolation that open approvals are bound to.
+func TestAllowUnconfinedIsPartOfTheIsolation(t *testing.T) {
+	iso := func(so SandboxOptions) string {
+		ex, err := New("local", config.Executor{Type: "script"}, Options{DataDir: t.TempDir(), Sandbox: so})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ex.(Isolator).Isolation()
+	}
+	if a, b := iso(SandboxOptions{}), iso(SandboxOptions{AllowUnconfined: true}); a == b || !strings.Contains(b, "allow unconfined true") {
+		t.Fatalf("isolation does not change with allow_unconfined:\n%s\n%s", a, b)
 	}
 }

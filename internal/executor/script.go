@@ -53,7 +53,7 @@ func newScript(alias string, cfg config.Executor, o Options) (Executor, error) {
 	}
 	s := &Script{base: base, grace: g, runAs: o.Sandbox.RunAs, helper: o.Sandbox.Helper,
 		spec: sandbox.Spec{Profile: sandbox.Profile(cfg.Sandbox), Network: sandbox.Network(cfg.Network),
-			Required: o.Sandbox.Required, ReadPaths: o.Sandbox.ReadPaths, WritePaths: o.Sandbox.WritePaths,
+			Required: o.Sandbox.Required, AllowUnconfined: o.Sandbox.AllowUnconfined, ReadPaths: o.Sandbox.ReadPaths, WritePaths: o.Sandbox.WritePaths,
 			Limits: o.Sandbox.Limits}}
 	if s.spec.Profile == "" {
 		s.spec.Profile = sandbox.Workdir
@@ -102,8 +102,8 @@ func (s *Script) Isolation() string {
 	if s.spec.Profile != sandbox.Workdir {
 		write = "ignored" // only profile workdir grants write_paths
 	}
-	return fmt.Sprintf("profile %s, network %s, run as %s, landlock required %v, read paths %s, write paths %s, limits: %s",
-		s.spec.Profile, s.spec.Network, s.runAs, s.spec.Required, list(s.spec.ReadPaths), write, s.spec.Limits)
+	return fmt.Sprintf("profile %s, network %s, run as %s, landlock required %v, allow unconfined %v, read paths %s, write paths %s, limits: %s",
+		s.spec.Profile, s.spec.Network, s.runAs, s.spec.Required, s.spec.AllowUnconfined, list(s.spec.ReadPaths), write, s.spec.Limits)
 }
 
 // EnforcedIsolation implements EnforcementPreview. It predicts the sandbox

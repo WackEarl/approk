@@ -73,13 +73,17 @@ var WritableSubdirs = []string{"out", "tmp"}
 
 // Spec describes the confinement of one script execution.
 type Spec struct {
-	Profile    Profile
-	Network    Network
-	Required   bool // refuse to run if Landlock cannot enforce the profile
-	Workdir    string
-	ReadPaths  []string
-	WritePaths []string
-	Limits     Limits
+	Profile  Profile
+	Network  Network
+	Required bool // refuse to run if Landlock cannot enforce the profile
+	// AllowUnconfined lets a script run when nothing confines it: the kernel
+	// has no Landlock and there is no separate script user. Without it that
+	// combination is refused (fail closed).
+	AllowUnconfined bool
+	Workdir         string
+	ReadPaths       []string
+	WritePaths      []string
+	Limits          Limits
 	// RunAs is the user of the script. The supervisor runs as the user that
 	// started the helper (approk's own user) and drops to RunAs only for the
 	// second stage, so the script cannot signal the supervisor at any
@@ -98,6 +102,9 @@ func (s Spec) Args() []string {
 	a := []string{"-profile", string(s.Profile), "-network", string(s.Network), "-workdir", s.Workdir}
 	if s.Required {
 		a = append(a, "-required")
+	}
+	if s.AllowUnconfined {
+		a = append(a, "-allow-unconfined")
 	}
 	for _, p := range s.ReadPaths {
 		a = append(a, "-read", p)
@@ -130,6 +137,7 @@ func ParseArgs(args []string) (Spec, []string, error) {
 	network := fs.String("network", string(NetAllow), "")
 	fs.StringVar(&s.Workdir, "workdir", "", "")
 	fs.BoolVar(&s.Required, "required", false, "")
+	fs.BoolVar(&s.AllowUnconfined, "allow-unconfined", false, "")
 	fs.Var(&read, "read", "")
 	fs.Var(&write, "write", "")
 	fs.DurationVar(&s.Grace, "grace", 5*time.Second, "")

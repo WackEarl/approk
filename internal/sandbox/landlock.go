@@ -44,6 +44,16 @@ func realABI() int {
 // ErrUnavailable means the kernel cannot enforce Landlock rules.
 var ErrUnavailable = errors.New("landlock is not available in this kernel (required by sandbox.required)")
 
+// ErrUnconfined means nothing would confine the script: the kernel has no
+// Landlock and the script has no separate user.
+var ErrUnconfined = errors.New("nothing would confine the script: this kernel has no Landlock and there is no separate script user (run approk as root with sandbox.run_as, or set sandbox.allow_unconfined: true to run scripts unconfined)")
+
+// unconfined reports whether a script with this spec would run with no
+// confinement at all on a kernel with this Landlock ABI.
+func unconfined(spec Spec, abi int) bool {
+	return spec.Profile != None && abi == 0 && !spec.RunAs.Set && !spec.AllowUnconfined
+}
+
 // Enforce applies spec to the calling process and all its future children.
 // It must run in a process that executes the script next (the helper),
 // never in the approk server itself.
@@ -62,6 +72,9 @@ func enforce(spec Spec, abi int) (Status, error) {
 		st.Landlock = "unavailable"
 		if spec.Required {
 			return st, ErrUnavailable
+		}
+		if unconfined(spec, abi) {
+			return st, ErrUnconfined
 		}
 		return st, nil
 	}
@@ -131,6 +144,9 @@ func Expected(spec Spec) Status {
 		switch {
 		case abi == 0:
 			st.Landlock = "unavailable"
+			if unconfined(spec, abi) {
+				st.Error = ErrUnconfined.Error()
+			}
 		case spec.Network == NetDeny && abi < 4 && spec.Required:
 			st.Landlock = "unavailable"
 		default:

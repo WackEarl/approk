@@ -127,6 +127,9 @@ func TestSandboxConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if c.Sandbox.AllowUnconfined {
+		t.Error("allow_unconfined must be off by default")
+	}
 	if c.Sandbox.Required || c.Sandbox.RunAs != "auto" {
 		t.Fatalf("defaults: %+v", c.Sandbox)
 	}
