@@ -70,6 +70,14 @@ type app struct {
 	log     *slog.Logger
 }
 
+// audit records a command line change. A failing audit write is logged and
+// does not fail the command: the change has already been made.
+func (a *app) audit(st *store.Store, event, details string) {
+	if err := st.Audit("cli", event, "", "", details); err != nil {
+		a.log.Error("audit write failed", "event", event, "error", err)
+	}
+}
+
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("approk", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -158,7 +166,7 @@ func secretKey() (string, error) {
 		return k, nil
 	}
 	if f := os.Getenv("APPROK_SECRET_KEY_FILE"); f != "" {
-		b, err := os.ReadFile(f)
+		b, err := os.ReadFile(f) //nolint:gosec // G703: path comes from the operator's environment, not from request data
 		if err != nil {
 			return "", fmt.Errorf("APPROK_SECRET_KEY_FILE: %w", err)
 		}
@@ -212,7 +220,7 @@ func bootstrap(st *store.Store, log *slog.Logger) error {
 	}
 	user, pw := os.Getenv("APPROK_BOOTSTRAP_USER"), os.Getenv("APPROK_BOOTSTRAP_PASSWORD")
 	if f := os.Getenv("APPROK_BOOTSTRAP_PASSWORD_FILE"); pw == "" && f != "" {
-		b, err := os.ReadFile(f)
+		b, err := os.ReadFile(f) //nolint:gosec // G703: path comes from the operator's environment, not from request data
 		if err != nil {
 			return fmt.Errorf("APPROK_BOOTSTRAP_PASSWORD_FILE: %w", err)
 		}
@@ -279,11 +287,11 @@ func (a *app) serve() error {
 	if err != nil {
 		return err
 	}
-	go pruneDocuments(h, a.log)
-	srv := &http.Server{Addr: cfg.Server.Listen, Handler: h, ReadHeaderTimeout: 10 * time.Second,
-		ReadTimeout: time.Minute, WriteTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go pruneDocuments(ctx, h, a.log)
+	srv := &http.Server{Addr: cfg.Server.Listen, Handler: h, ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: time.Minute, WriteTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute}
 	errc := make(chan error, 1)
 	go func() {
 		a.log.Info("approk listening", "addr", cfg.Server.Listen, "version", version)
@@ -298,20 +306,34 @@ func (a *app) serve() error {
 	a.log.Info("shutting down")
 	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	srv.Shutdown(sctx)
+	if err := srv.Shutdown(sctx); err != nil {
+		a.log.Warn("http shutdown", "err", err)
+	}
 	e.Shutdown(30 * time.Second)
 	return nil
 }
 
-// pruneDocuments removes expired shared documents once an hour.
-func pruneDocuments(h *server.Server, log *slog.Logger) {
+// documentPruner removes expired shared documents.
+type documentPruner interface {
+	PruneDocuments() (int, error)
+}
+
+// pruneDocuments removes expired shared documents once an hour until ctx is
+// cancelled.
+func pruneDocuments(ctx context.Context, h documentPruner, log *slog.Logger) {
+	t := time.NewTicker(time.Hour)
+	defer t.Stop()
 	for {
 		if n, err := h.PruneDocuments(); err != nil {
 			log.Error("prune documents", "err", err)
 		} else if n > 0 {
 			log.Info("expired documents removed", "count", n)
 		}
-		time.Sleep(time.Hour)
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
 	}
 }
 
@@ -331,7 +353,7 @@ func (a *app) validate() error {
 		return err
 	}
 	defer st.Close()
-	e, err := buildEngine(cfg, st, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	e, err := buildEngine(cfg, st, slog.New(slog.DiscardHandler))
 	if err != nil {
 		return err
 	}
@@ -410,7 +432,7 @@ func (a *app) user(args []string) error {
 			if err := st.DisableTOTP(u.ID); err != nil {
 				return err
 			}
-			st.Audit("cli", "totp_disabled", "", "", "user="+u.Username)
+			a.audit(st, "totp_disabled", "user="+u.Username)
 			fmt.Fprintln(a.out, "TOTP removed:", u.Username)
 		default:
 			return errUsage
@@ -455,7 +477,7 @@ func (a *app) client(args []string) error {
 			if err := fs.Parse(args[2:]); err != nil || fs.NArg() > 0 {
 				return errUsage
 			}
-			for _, s := range strings.Split(*actions, ",") {
+			for s := range strings.SplitSeq(*actions, ",") {
 				if s = strings.TrimSpace(s); s != "" {
 					p.Actions = append(p.Actions, s)
 				}
@@ -490,7 +512,7 @@ func (a *app) client(args []string) error {
 				if err := st.SetClientCallback(c.ID, "", ""); err != nil {
 					return err
 				}
-				st.Audit("cli", "callback_removed", "", "", "client="+c.Name)
+				a.audit(st, "callback_removed", "client="+c.Name)
 				fmt.Fprintln(a.out, "callback removed:", c.Name)
 				return nil
 			}
@@ -508,7 +530,7 @@ func (a *app) client(args []string) error {
 			if err := st.SetClientCallback(c.ID, args[2], sealed); err != nil {
 				return err
 			}
-			st.Audit("cli", "callback_set", "", "", "client="+c.Name)
+			a.audit(st, "callback_set", "client="+c.Name)
 			fmt.Fprintln(a.out, secret)
 			fmt.Fprintln(a.errOut, "The signing secret is shown only once.")
 		case "rotate", "revoke":

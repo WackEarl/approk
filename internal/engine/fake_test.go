@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"strconv"
 	"strings"
 	"sync"
@@ -71,9 +72,7 @@ func (s *fakeSession) Exec(ctx context.Context, req executor.ExecRequest, log io
 	f.counts[key]++
 	n := f.counts[key]
 	env := map[string]string{}
-	for k, v := range req.Env {
-		env[k] = v
-	}
+	maps.Copy(env, req.Env)
 	f.envs[key] = env
 	f.mu.Unlock()
 
@@ -83,7 +82,7 @@ func (s *fakeSession) Exec(ctx context.Context, req executor.ExecRequest, log io
 		defer t.Stop()
 		timeout = t.C
 	}
-	for _, line := range strings.Split(req.Code, "\n") {
+	for line := range strings.SplitSeq(req.Code, "\n") {
 		cmd, arg, _ := strings.Cut(strings.TrimSpace(line), " ")
 		switch cmd {
 		case "exit":
@@ -135,7 +134,7 @@ func (s *fakeSession) Put(_ context.Context, name string, data []byte) error {
 	return nil
 }
 
-func (s *fakeSession) Get(_ context.Context, name string, max int) ([]byte, error) {
+func (s *fakeSession) Get(_ context.Context, name string, _ int) ([]byte, error) {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
 	d, ok := s.f.files[s.wd+"/"+name]

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 )
 
@@ -194,6 +195,7 @@ func (s *Store) CloseSavedVersion(id, state, by, reason string) error {
 // SavedActions lists saved actions (including disabled, excluding deleted)
 // with their active versions.
 func (s *Store) SavedActions() ([]*SavedAction, []*SavedVersion, error) {
+	//nolint:gosec // G202: only constant column lists are concatenated; values are bound
 	rows, err := s.db.Query(`SELECT a.id, a.state, a.active_version_no, a.created_at, a.updated_at, ` + prefixed("v", versionCols) + `
 		FROM saved_actions a JOIN saved_action_versions v ON v.action_id = a.id AND v.version_no = a.active_version_no
 		WHERE a.state != 'deleted' ORDER BY a.id`)
@@ -221,14 +223,11 @@ func (s *Store) SavedActions() ([]*SavedAction, []*SavedVersion, error) {
 }
 
 func prefixed(p, cols string) string {
-	out := ""
-	for i, c := range splitCols(cols) {
-		if i > 0 {
-			out += ", "
-		}
-		out += p + "." + c
+	parts := splitCols(cols)
+	for i, c := range parts {
+		parts[i] = p + "." + c
 	}
-	return out
+	return strings.Join(parts, ", ")
 }
 
 func splitCols(cols string) []string {

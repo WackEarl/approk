@@ -234,7 +234,7 @@ func (s *Store) ListRuns(f RunFilter) ([]*Run, error) {
 	if f.Limit <= 0 || f.Limit > 1000 {
 		f.Limit = 100
 	}
-	q += fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT %d`, f.Limit)
+	q += fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT %d`, f.Limit) //nolint:gosec // G202: only placeholders and a validated integer are concatenated; values are bound
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err
@@ -298,7 +298,7 @@ func (s *Store) SetRunState(id string, from []string, to, message string) (bool,
 		q += `, finished_at = ?`
 		args = append(args, ts(now()))
 	}
-	q += ` WHERE id = ? AND state IN (?` + strings.Repeat(",?", len(from)-1) + `)`
+	q += ` WHERE id = ? AND state IN (?` + strings.Repeat(",?", len(from)-1) + `)` //nolint:gosec // G202: only placeholders and a validated integer are concatenated; values are bound
 	args = append(args, id)
 	for _, f := range from {
 		args = append(args, f)

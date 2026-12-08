@@ -103,7 +103,7 @@ func contrastRatio(a, b string) float64 {
 }
 
 func selectorMatches(prelude, want string) bool {
-	for _, s := range strings.Split(prelude, ",") {
+	for s := range strings.SplitSeq(prelude, ",") {
 		if strings.TrimSpace(s) == want {
 			return true
 		}
@@ -131,7 +131,7 @@ func TestThemeTextContrastWCAGAA(t *testing.T) {
 		prelude, decls := bl[0], cssDecls(bl[1])
 		inMedia := strings.Contains(prelude, "@media (prefers-color-scheme: dark) > ")
 		sel := strings.TrimPrefix(prelude, "@media (prefers-color-scheme: dark) > ")
-		for _, part := range strings.Split(sel, ",") {
+		for part := range strings.SplitSeq(sel, ",") {
 			rules[strings.TrimSpace(part)] = append(rules[strings.TrimSpace(part)], decls)
 		}
 		if !strings.HasPrefix(sel, ":root") {

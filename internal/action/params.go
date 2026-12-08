@@ -1,9 +1,11 @@
 package action
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,12 +42,13 @@ func ResolveParams(defs []Param, raw map[string]any) (map[string]string, error) 
 	for _, d := range defs {
 		v, ok := raw[d.Name]
 		if !ok || v == nil {
-			if d.Default != nil {
+			switch {
+			case d.Default != nil:
 				v = d.Default
-			} else if d.Required {
+			case d.Required:
 				problems = append(problems, fmt.Sprintf("parameter %q is required", d.Name))
 				continue
-			} else {
+			default:
 				continue
 			}
 		}
@@ -68,10 +71,10 @@ func checkParam(d Param, v any) (string, error) {
 	case "string", "":
 		s, ok := v.(string)
 		if !ok {
-			return "", fmt.Errorf("must be a string")
+			return "", errors.New("must be a string")
 		}
 		if len(s) > MaxParamValueLen {
-			return "", fmt.Errorf("value too long")
+			return "", errors.New("value too long")
 		}
 		n := utf8.RuneCountInString(s)
 		if d.MinLen != nil && n < *d.MinLen {
@@ -83,7 +86,7 @@ func checkParam(d Param, v any) (string, error) {
 		if d.Pattern != "" {
 			re, err := regexp.Compile(d.Pattern)
 			if err != nil {
-				return "", fmt.Errorf("invalid pattern")
+				return "", errors.New("invalid pattern")
 			}
 			if !re.MatchString(s) {
 				return "", fmt.Errorf("does not match %s", d.Pattern)
@@ -96,7 +99,7 @@ func checkParam(d Param, v any) (string, error) {
 			return "", err
 		}
 		if d.Type == "int" && f != math.Trunc(f) {
-			return "", fmt.Errorf("must be an integer")
+			return "", errors.New("must be an integer")
 		}
 		if d.Min != nil && f < *d.Min {
 			return "", fmt.Errorf("less than %v", *d.Min)
@@ -117,13 +120,11 @@ func checkParam(d Param, v any) (string, error) {
 				return b, nil
 			}
 		}
-		return "", fmt.Errorf("must be true or false")
+		return "", errors.New("must be true or false")
 	case "choice":
 		s := fmt.Sprint(v)
-		for _, c := range d.Values {
-			if c == s {
-				return s, nil
-			}
+		if slices.Contains(d.Values, s) {
+			return s, nil
 		}
 		return "", fmt.Errorf("must be one of %s", strings.Join(d.Values, ", "))
 	}
@@ -144,7 +145,7 @@ func toFloat(v any) (float64, error) {
 			return f, nil
 		}
 	}
-	return 0, fmt.Errorf("must be a number")
+	return 0, errors.New("must be a number")
 }
 
 // arbitraryPatterns are anchored patterns that still allow any text.

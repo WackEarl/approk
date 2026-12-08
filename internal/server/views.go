@@ -188,7 +188,7 @@ func readLog(r *store.Run, a *action.Action, part string, maxLines int, dry bool
 	}
 	var b strings.Builder
 	for _, f := range files {
-		data, err := os.ReadFile(f)
+		data, err := os.ReadFile(f) //nolint:gosec // G703: files come from a glob below the run archive; the part ID is checked against the action
 		if err != nil {
 			if os.IsNotExist(err) {
 				continue

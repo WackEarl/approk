@@ -67,9 +67,7 @@ func NewRecoveryCodes(n int) (codes, hashes []string) {
 	enc := base32.StdEncoding.WithPadding(base32.NoPadding)
 	for range n {
 		b := make([]byte, 10)
-		if _, err := rand.Read(b); err != nil {
-			panic(err)
-		}
+		rand.Read(b)                                // never fails since Go 1.24
 		s := strings.ToLower(enc.EncodeToString(b)) // 16 chars
 		code := s[:4] + "-" + s[4:8] + "-" + s[8:12] + "-" + s[12:16]
 		codes = append(codes, code)

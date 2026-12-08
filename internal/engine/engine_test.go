@@ -2,7 +2,6 @@ package engine
 
 import (
 	"errors"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -66,7 +65,7 @@ func (en *env) open() {
 	if en.execs != nil {
 		execs = en.execs
 	}
-	en.e = New(en.cfg, st, execs, nil, secretbox.New("test-key"), slog.New(slog.NewTextHandler(io.Discard, nil)))
+	en.e = New(en.cfg, st, execs, nil, secretbox.New("test-key"), slog.New(slog.DiscardHandler))
 	en.e.LockPoll = 20 * time.Millisecond
 	en.e.SweepInterval = time.Hour
 	en.e.ReloadPoll = time.Hour
@@ -181,8 +180,8 @@ func partStates(r *store.Run) []string {
 func (en *env) auditEvents(runID string) []string {
 	es, _ := en.st.SearchAudit(store.AuditFilter{RunID: runID, Limit: 1000})
 	var out []string
-	for i := len(es) - 1; i >= 0; i-- {
-		out = append(out, es[i].Event)
+	for _, e := range slices.Backward(es) {
+		out = append(out, e.Event)
 	}
 	return out
 }
@@ -736,7 +735,7 @@ func TestSecretParams(t *testing.T) {
 	if b, _ := os.ReadFile(filepath.Join(r.ArchivePath, "parts/01-a/run.log")); !strings.Contains(string(b), "***") {
 		t.Fatalf("masked output missing: %q", b)
 	}
-	filepath.WalkDir(r.ArchivePath, func(p string, d os.DirEntry, err error) error {
+	filepath.WalkDir(r.ArchivePath, func(p string, d os.DirEntry, _ error) error {
 		if d.IsDir() {
 			return nil
 		}
@@ -769,7 +768,7 @@ func TestSecretParamsMultiline(t *testing.T) {
 	}
 	leaks := []string{"QUJDREVGR0hJSktMTU5PUA", "WFlaMDEyMzQ1Njc4OWFiYw", "BEGIN TEST KEY", "END TEST KEY"}
 	n := 0
-	filepath.WalkDir(r.ArchivePath, func(p string, d os.DirEntry, err error) error {
+	filepath.WalkDir(r.ArchivePath, func(p string, d os.DirEntry, _ error) error {
 		if d.IsDir() {
 			return nil
 		}

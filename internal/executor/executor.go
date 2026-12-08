@@ -89,8 +89,8 @@ type Session interface {
 	// Put writes a value or file below the work directory ("in/<name>" or
 	// "files/<name>").
 	Put(ctx context.Context, name string, data []byte) error
-	// Get reads a declared output ("out/<name>"), at most max bytes.
-	Get(ctx context.Context, name string, max int) ([]byte, error)
+	// Get reads a declared output ("out/<name>"), at most limit bytes.
+	Get(ctx context.Context, name string, limit int) ([]byte, error)
 	// Close releases the session; remove deletes the work directory.
 	Close(ctx context.Context, remove bool) error
 }
@@ -179,11 +179,11 @@ func ValidName(s string) bool { return len(s) <= 128 && nameRE.MatchString(s) }
 
 // SplitPath checks "dir/name" for Put/Get. allowed lists permitted dirs.
 func SplitPath(p string, allowed ...string) (dir, name string, err error) {
-	i := strings.IndexByte(p, '/')
-	if i < 0 {
+	before, after, ok0 := strings.Cut(p, "/")
+	if !ok0 {
 		return "", "", fmt.Errorf("invalid path %q", p)
 	}
-	dir, name = p[:i], p[i+1:]
+	dir, name = before, after
 	ok := false
 	for _, a := range allowed {
 		ok = ok || a == dir

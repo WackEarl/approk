@@ -110,7 +110,7 @@ var workSubdirs = []string{"in", "out", "files", "code", "pids", "logs", "tmp"}
 // Prepare implements Executor.
 func (s *Script) Prepare(_ context.Context, runID string) (Session, error) {
 	if !ValidName(runID) {
-		return nil, fmt.Errorf("invalid run id")
+		return nil, errors.New("invalid run id")
 	}
 	wd := filepath.Join(s.base, runID)
 	if err := os.Mkdir(wd, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -167,7 +167,7 @@ func (s *Script) fileMode() os.FileMode {
 // Status implements Executor.
 func (s *Script) Status(_ context.Context, runID string) (bool, string, error) {
 	if !ValidName(runID) {
-		return false, "", fmt.Errorf("invalid run id")
+		return false, "", errors.New("invalid run id")
 	}
 	root, err := os.OpenRoot(filepath.Join(s.base, runID))
 	if errors.Is(err, os.ErrNotExist) {

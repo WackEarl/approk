@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -116,7 +117,7 @@ func (e *Engine) Catalog() *Catalog { return e.cat.Load() }
 // Reload loads and validates the action directory. Broken files are
 // reported but never block the others.
 func (e *Engine) Reload() (*Catalog, error) {
-	if err := os.MkdirAll(e.cfg.Paths.Actions, 0o755); err != nil {
+	if err := os.MkdirAll(e.cfg.Paths.Actions, 0o755); err != nil { //nolint:gosec // G301: mode kept so existing installations are unchanged; the directory holds action definitions only
 		return nil, err
 	}
 	sig := dirSignature(e.cfg.Paths.Actions)
@@ -140,7 +141,7 @@ func dirSignature(dir string) string {
 	h := sha256.New()
 	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
-			return nil
+			return nil //nolint:nilerr // best-effort fingerprint: unreadable entries are skipped, the next poll retries
 		}
 		if fi, err := d.Info(); err == nil {
 			fmt.Fprintf(h, "%s|%d|%d\n", p, fi.Size(), fi.ModTime().UnixNano())
@@ -295,7 +296,7 @@ func (e *Engine) RequestFixed(req Requester, actionID string, raw map[string]any
 		}
 		if err := e.checkSavedPin(a.ID, a.VersionNo, action.CodeHash(a), a.Version, true); err != nil {
 			e.audit(req.Actor, "hash_mismatch", "", a.ID, err.Error())
-			return nil, fmt.Errorf("%w: %v", ErrConflict, err)
+			return nil, fmt.Errorf("%w: %w", ErrConflict, err)
 		}
 	}
 	params, err := action.ResolveParams(a.Params, raw)
@@ -523,9 +524,7 @@ func anyDryRun(a *action.Action) bool {
 // runParams returns the real parameter values of a run (secrets unsealed).
 func (e *Engine) runParams(r *store.Run) (map[string]string, error) {
 	out := map[string]string{}
-	for k, v := range r.Params {
-		out[k] = v
-	}
+	maps.Copy(out, r.Params)
 	if r.ParamsSealed != "" {
 		b, err := e.box.Open(r.ParamsSealed)
 		if err != nil {
@@ -535,9 +534,7 @@ func (e *Engine) runParams(r *store.Run) (map[string]string, error) {
 		if err := json.Unmarshal(b, &sv); err != nil {
 			return nil, err
 		}
-		for k, v := range sv {
-			out[k] = v
-		}
+		maps.Copy(out, sv)
 	}
 	return out, nil
 }
@@ -673,7 +670,7 @@ func (e *Engine) Approve(approvalID string, u *store.User, in ApprovalInput) err
 		ap.DoubleConfirmedAt = time.Now()
 	}
 	if err := e.store.Approve(ap); err != nil {
-		return fmt.Errorf("%w: %v", ErrConflict, err)
+		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
 	for _, n := range notes {
 		e.audit("user:"+u.Username, "category_changed", r.ID, r.ActionID, n)
@@ -725,7 +722,7 @@ func (e *Engine) Deny(approvalID string, u *store.User, reason string) error {
 		reason = reason[:2000]
 	}
 	if err := e.store.CloseApproval(ap.ID, "denied", "user:"+u.Username, reason, store.StateDenied, reason); err != nil {
-		return fmt.Errorf("%w: %v", ErrConflict, err)
+		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
 	r, _ := e.store.GetRun(ap.RunID)
 	e.audit("user:"+u.Username, "denied", ap.RunID, r.ActionID, reason)
@@ -775,7 +772,7 @@ func (e *Engine) Cancel(runID, actor string) error {
 			_, err = e.store.SetRunState(runID, []string{r.State}, store.StateCancelled, "cancelled by "+actor)
 		}
 		if err != nil {
-			return fmt.Errorf("%w: %v", ErrConflict, err)
+			return fmt.Errorf("%w: %w", ErrConflict, err)
 		}
 	case store.StateQueued, store.StateRunning, store.StateReverting:
 		e.mu.Lock()

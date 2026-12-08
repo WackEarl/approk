@@ -67,7 +67,7 @@ executors:
 	if err != nil {
 		t.Fatal(err)
 	}
-	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	log := slog.New(slog.DiscardHandler)
 	e := engine.New(cfg, st, map[string]executor.Executor{"local": ex}, nil, secretbox.New("k"), log)
 	e.SweepInterval, e.ReloadPoll = time.Hour, time.Hour
 	if beforeStart != nil {
@@ -143,6 +143,7 @@ func (c *caller) req(method, path string, body io.Reader, ctype string) *http.Re
 	if err != nil {
 		c.en.t.Fatal(err)
 	}
+	c.en.t.Cleanup(func() { resp.Body.Close() })
 	return resp
 }
 
@@ -225,18 +226,22 @@ func (en *env) waitRun(id string) *store.Run {
 
 func approvalID(t *testing.T, u string) string {
 	t.Helper()
-	i := strings.LastIndex(u, "/approvals/")
-	if i < 0 {
+	_, after, ok := strings.CutLast(u, "/approvals/")
+	if !ok {
 		t.Fatalf("approval url %q", u)
 	}
-	return u[i+len("/approvals/"):]
+	return after
 }
 
 func TestPublicEndpointsAndHeaders(t *testing.T) {
 	en := newEnv(t)
 	resp, err := http.Get(en.srv.URL + "/healthz")
-	if err != nil || resp.StatusCode != 200 {
-		t.Fatal(err, resp.StatusCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatal(resp.StatusCode)
 	}
 	csp := resp.Header.Get("Content-Security-Policy")
 	if !strings.Contains(csp, "script-src 'self'") || strings.Contains(csp, "unsafe-inline") {
@@ -417,7 +422,7 @@ func TestAdhocAndRateLimit(t *testing.T) {
 func TestLoginThrottling(t *testing.T) {
 	en := newEnv(t)
 	c := en.bearer("")
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		if st := c.do("POST", "/api/v1/auth/login", map[string]string{"username": "alice", "password": "wrong password!"}, nil); st != 401 {
 			t.Fatal(st)
 		}
@@ -675,7 +680,7 @@ func TestWebActionsAndSubmissions(t *testing.T) {
 	if st != 303 || !strings.HasPrefix(loc, "/runs/") {
 		t.Fatal(st, loc)
 	}
-	runID := strings.SplitN(strings.TrimPrefix(loc, "/runs/"), "?", 2)[0]
+	runID, _, _ := strings.Cut(strings.TrimPrefix(loc, "/runs/"), "?")
 	if r := en.waitRun(runID); r.State != store.StateSucceeded {
 		t.Fatal(r.State)
 	}

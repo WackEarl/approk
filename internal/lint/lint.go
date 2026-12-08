@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"os/exec"
 	"strings"
 	"time"
@@ -23,7 +22,7 @@ const checkTimeout = 10 * time.Second
 func run(name string, stdin string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), checkTimeout)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, name, args...)
+	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // G204: name and arguments are fixed by the caller (interpreters, shellcheck)
 	cmd.Stdin = strings.NewReader(stdin)
 	var out bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &out
@@ -37,38 +36,36 @@ func available(name string) bool {
 }
 
 // Check implements action.Linter.
-func (l Local) Check(language, code string) (error, []string) {
-	var warnings []string
-	var syntax error
+func (l Local) Check(language, code string) (warnings []string, syntaxErr error) {
 	switch language {
 	case "bash", "sh":
 		if !available(language) {
-			return nil, []string{language + " not available, syntax not checked"}
+			return []string{language + " not available, syntax not checked"}, nil
 		}
 		if out, err := run(language, code, "-n"); err != nil {
-			syntax = errors.New(cleanShell(out))
+			syntaxErr = errors.New(cleanShell(out))
 		}
-		if syntax == nil && l.UseShellcheck && available("shellcheck") {
+		if syntaxErr == nil && l.UseShellcheck && available("shellcheck") {
 			shell := language
 			out, err := run("shellcheck", code, "-s", shell, "-f", "gcc", "-")
 			var ee *exec.ExitError
 			if err != nil && errors.As(err, &ee) && out != "" {
-				for _, line := range strings.Split(out, "\n") {
+				for line := range strings.SplitSeq(out, "\n") {
 					warnings = append(warnings, "shellcheck: "+strings.TrimPrefix(line, "-:"))
 				}
 			}
 		}
 	case "python":
 		if !available("python3") {
-			return nil, []string{"python3 not available, syntax not checked"}
+			return []string{"python3 not available, syntax not checked"}, nil
 		}
 		out, err := run("python3", code, "-c", "import ast,sys; ast.parse(sys.stdin.read(), '<code>')")
 		if err != nil {
 			lines := strings.Split(out, "\n")
-			syntax = fmt.Errorf("%s", lines[len(lines)-1])
+			syntaxErr = errors.New(lines[len(lines)-1])
 		}
 	}
-	return syntax, warnings
+	return warnings, syntaxErr
 }
 
 func cleanShell(out string) string {
