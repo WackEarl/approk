@@ -68,7 +68,7 @@
 {{/* One script of a part. The full code is always one click away and, on pages where a decision is made, open. Plan (optional) lists what declarative code (docker) does, resolved from the executor configuration; it is always visible. */}}
 {{define "script"}}{{with .Plan}}<div class="plan"><p class="muted">{{$.Label}} will:</p><ol>{{range .}}<li>{{.}}</li>{{end}}</ol></div>{{end}}<details class="code"{{if .Open}} open{{end}}><summary>{{.Label}}{{with .Note}} <small class="muted">{{.}}</small>{{end}}</summary>{{template "code" .Code}}</details>{{end}}
 
-{{/* A part as a card. Data: P (the part), N and Total (position), Open (scripts expanded), Select (category selector), Run (result of the part, optional), RunID (for the log link, optional). */}}
+{{/* A part as a card. Data: P (the part), N and Total (position), Open (scripts expanded), Select (category selector, inside Details: the category itself is only shown by the header chip), Run (result of the part, optional), RunID (for the log link, optional). */}}
 {{define "partcard"}}{{$p := .P}}{{$open := .Open}}
 <section class="card part cat-{{str $p.Category}}" id="part-{{$p.ID}}">
   <header class="part-head">
@@ -80,9 +80,6 @@
     {{with $p.Targets}}<p class="targets"><span class="muted">Targets</span> {{range .}}<code>{{.}}</code> {{end}}</p>{{end}}
     {{with .Run}}{{if ne .State "pending"}}<p class="runres"><span class="state {{.State}}">{{.State}}</span> <span class="muted">exit {{deref .ExitCode}} · test {{deref .TestPassed}} ({{count .TestAttempts "attempt" "attempts"}}){{if .Reverted}} · reverted{{end}}{{with .Message}} · {{.}}{{end}}</span>{{with $.RunID}} · <a href="/runs/{{.}}?part={{$p.ID}}#log">log</a>{{end}}</p>{{end}}{{end}}
     {{with .Run}}<p class="muted sandbox">Sandbox: {{if .Sandbox}}{{.Sandbox}}{{else if .Isolation}}configured {{.Isolation}}, not started yet{{else}}none (this executor does not confine scripts){{end}}</p>{{end}}
-    {{if .Select}}<label class="catsel">Category
-      <select name="cat_{{$p.ID}}">{{range categories}}<option value="{{.}}"{{if eq . (str $p.Category)}} selected{{end}}>{{.}}</option>{{end}}</select>
-    </label>{{end}}
     {{template "script" (dict "Label" "Code" "Note" (count (lines $p.Code) "line" "lines") "Code" $p.Code "Open" $open "Plan" (plan $p.Executor $p.Code))}}
     {{with $p.Precheck}}{{template "script" (dict "Label" "Precheck" "Code" . "Open" $open "Plan" (plan $p.Executor .))}}{{end}}
     {{with $p.Test}}{{template "script" (dict "Label" "Test" "Note" (printf "tries: %d, every %s, timeout %s" .Retries .Interval .Timeout) "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{end}}
@@ -91,6 +88,7 @@
     <details class="info">
       <summary>{{template "infoicon"}} Details</summary>
       <dl class="kv">
+        {{if .Select}}<dt><label for="cat_{{$p.ID}}">Change category</label></dt><dd><select id="cat_{{$p.ID}}" name="cat_{{$p.ID}}">{{range categories}}<option value="{{.}}"{{if eq . (str $p.Category)}} selected{{end}}>{{.}}</option>{{end}}</select></dd>{{end}}
         <dt>Part ID</dt><dd><code>{{$p.ID}}</code></dd>
         <dt>Executor</dt><dd>{{$p.Executor}}</dd>
         <dt>Language</dt><dd>{{$p.Language}}</dd>
