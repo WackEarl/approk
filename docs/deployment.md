@@ -30,7 +30,7 @@ user and needs no Docker socket.
 | Variable | Purpose |
 |---|---|
 | `APPROK_CONFIG` | Path of the configuration file (default in the image: `/config/config.yaml`). |
-| `APPROK_SECRET_KEY` / `APPROK_SECRET_KEY_FILE` | Key used to encrypt `secret` parameter values at rest. Without it, actions with secret parameters are refused. |
+| `APPROK_SECRET_KEY` / `APPROK_SECRET_KEY_FILE` | Key used to encrypt `secret` parameter values, TOTP secrets and callback signing secrets at rest. Without it, actions with secret parameters, TOTP and callbacks are refused. Keep it stable: changing it makes stored secrets unreadable. |
 | `APPROK_BOOTSTRAP_USER`, `APPROK_BOOTSTRAP_PASSWORD` / `APPROK_BOOTSTRAP_PASSWORD_FILE` | Creates the first admin when the database has no users yet. |
 
 ## First steps
@@ -40,10 +40,25 @@ approk validate                                # check config and action files
 approk user add alice approver < password.txt  # password is read from stdin
 approk client add my-bot --actions 'restart-*,group:maintenance'
 approk client add script-bot --submit-adhoc --submit-action
+approk client add report-bot --share-document
+approk client callback my-bot https://hooks.example.com/approk   # prints the signing secret once
 ```
 
 A client token is printed once. Clients send it as
 `Authorization: Bearer <token>`.
+
+Users turn on TOTP on their account page. If a user loses both the device
+and the recovery codes, remove the second factor with
+`approk user disable-totp <name>`. Passwords are reset only on the command
+line: `approk user reset-password <name>`.
+
+## Reverse proxy
+
+The live log (`GET /api/v1/runs/{id}/stream`) uses Server-Sent Events; turn
+off response buffering for it (approk sends `X-Accel-Buffering: no`). The MCP
+endpoint (`server.mcp_path`) rejects requests that reach approk on a loopback
+address with a foreign `Host` header (DNS rebinding protection), so let the
+proxy connect to the container address or keep the original host.
 
 ## Backup
 

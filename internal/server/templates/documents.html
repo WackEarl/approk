@@ -1,0 +1,9 @@
+{{define "content"}}
+<h1>Documents</h1>
+<p class="muted">Read-only documents shared by clients. Nothing here is executed.</p>
+{{if .Data.Docs}}
+<table><tr><th>Title</th><th>Format</th><th>Client</th><th>Shared</th></tr>
+{{range .Data.Docs}}<tr><td><a href="/documents/{{.ID}}">{{.Title}}</a></td><td>{{.Format}}</td><td>{{index $.Data.Clients .ClientID}}</td><td>{{when .CreatedAt}}</td></tr>{{end}}
+</table>
+{{else}}<p>No documents yet.</p>{{end}}
+{{end}}

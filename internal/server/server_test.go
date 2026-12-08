@@ -29,6 +29,9 @@ import (
 
 const password = "correct horse battery"
 
+// beforeStart, when set, runs before the engine starts (to add listeners).
+var beforeStart func(*engine.Engine, *config.Config, *store.Store)
+
 type env struct {
 	t   *testing.T
 	srv *httptest.Server
@@ -67,6 +70,9 @@ executors:
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	e := engine.New(cfg, st, map[string]executor.Executor{"local": ex}, nil, secretbox.New("k"), log)
 	e.SweepInterval, e.ReloadPoll = time.Hour, time.Hour
+	if beforeStart != nil {
+		beforeStart(e, cfg, st)
+	}
 	if err := e.Start(); err != nil {
 		t.Fatal(err)
 	}

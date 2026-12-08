@@ -21,6 +21,7 @@ type Config struct {
 	Server struct {
 		Listen  string `yaml:"listen"`
 		BaseURL string `yaml:"base_url"`
+		MCPPath string `yaml:"mcp_path"`
 	} `yaml:"server"`
 	Paths struct {
 		Data    string `yaml:"data"`
@@ -64,6 +65,18 @@ type Config struct {
 	Auth struct {
 		SessionTTL Duration `yaml:"session_ttl"`
 	} `yaml:"auth"`
+	Callbacks struct {
+		Timeout  Duration `yaml:"timeout"`
+		Attempts int      `yaml:"attempts"`
+		Backoff  Duration `yaml:"backoff"` // first retry delay, doubled each time
+		// AllowLoopback permits callback targets on loopback addresses
+		// (off by default, useful for tests and single-host setups).
+		AllowLoopback bool `yaml:"allow_loopback"`
+	} `yaml:"callbacks"`
+	Documents struct {
+		MaxBytes  int      `yaml:"max_bytes"`
+		Retention Duration `yaml:"retention"`
+	} `yaml:"documents"`
 	Executors map[string]Executor `yaml:"executors"`
 
 	// SafeRegexps is compiled from UI.SafePatterns.
@@ -146,6 +159,12 @@ func (c *Config) defaults() {
 	dflt(&c.Retention.Audit, Duration(365*24*time.Hour))
 	dflt(&c.Retention.Workdir, Duration(7*24*time.Hour))
 	dflt(&c.Auth.SessionTTL, Duration(12*time.Hour))
+	dflt(&c.Server.MCPPath, "/mcp")
+	dflt(&c.Callbacks.Timeout, Duration(10*time.Second))
+	dflt(&c.Callbacks.Attempts, 5)
+	dflt(&c.Callbacks.Backoff, Duration(5*time.Second))
+	dflt(&c.Documents.MaxBytes, 1<<20)
+	dflt(&c.Documents.Retention, Duration(180*24*time.Hour))
 	if c.UI.SafePatterns == nil {
 		c.UI.SafePatterns = DefaultSafePatterns
 	}
@@ -185,6 +204,12 @@ func (c *Config) check() error {
 	}
 	if !strings.HasPrefix(c.Server.BaseURL, "http://") && !strings.HasPrefix(c.Server.BaseURL, "https://") {
 		problems = append(problems, "server.base_url must start with http:// or https://")
+	}
+	if !strings.HasPrefix(c.Server.MCPPath, "/") || strings.HasPrefix(c.Server.MCPPath, "/api/") || c.Server.MCPPath == "/" {
+		problems = append(problems, "server.mcp_path must be an absolute path outside /api/")
+	}
+	if c.Callbacks.Attempts < 1 || c.Callbacks.Attempts > 20 {
+		problems = append(problems, "callbacks.attempts must be between 1 and 20")
 	}
 	if len(problems) > 0 {
 		return fmt.Errorf("config: %s", strings.Join(problems, "; "))

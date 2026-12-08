@@ -1,0 +1,132 @@
+package docs
+
+import (
+	"encoding/base64"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/WackEarl/approk/internal/store"
+)
+
+func fileURL(n string) string { return "/documents/D/files/" + n }
+
+func render(t *testing.T, src string, files ...string) string {
+	t.Helper()
+	var fs []store.DocFile
+	for _, f := range files {
+		fs = append(fs, store.DocFile{Name: f, Mime: "image/png"})
+	}
+	h, err := RenderMarkdown([]byte(src), fs, fileURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(h)
+}
+
+func TestRenderMarkdownSanitizes(t *testing.T) {
+	cases := map[string]string{
+		"script tag":      "hi <script>alert(1)</script>",
+		"event handler":   `<img src=x onerror=alert(1)> <a href="#" onclick="alert(1)">x</a>`,
+		"js link":         "[click](javascript:alert(1))",
+		"js link encoded": "[click](JaVaScRiPt:alert(1))",
+		"data link":       "[x](data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==)",
+		"iframe":          `<iframe src="https://evil.example"></iframe>`,
+		"style":           `<style>body{display:none}</style><p style="background:url(javascript:alert(1))">x</p>`,
+		"svg":             `<svg onload=alert(1)></svg>`,
+		"autolink js":     "<javascript:alert(1)>",
+		"vbscript":        "[x](vbscript:msgbox)",
+		"form":            `<form action="https://evil.example"><input name=a></form>`,
+		"raw html attr":   `<div onmouseover="alert(1)">hover</div>`,
+		"html entity js":  "[x](&#106;avascript:alert(1))",
+		"img data uri":    "![x](data:image/png;base64,AAAA)",
+		"meta refresh":    `<meta http-equiv="refresh" content="0;url=https://evil.example">`,
+		"object embed":    `<object data="x.swf"></object><embed src="x.swf">`,
+		"base tag":        `<base href="https://evil.example/">`,
+	}
+	for name, src := range cases {
+		out := strings.ToLower(render(t, src))
+		for _, bad := range []string{"<script", "onerror", "onclick", "onload", "onmouseover", `"javascript:`, `=javascript:`, `"vbscript:`, `"data:`, `=data:`, "<iframe", "<style", "<svg", "<form", "<input", "<meta", "<object", "<embed", "<base", "style="} {
+			if strings.Contains(out, bad) {
+				t.Errorf("%s: output contains %q: %s", name, bad, out)
+			}
+		}
+	}
+}
+
+func TestRenderMarkdownImages(t *testing.T) {
+	out := render(t, "![chart](chart.png) ![ext](https://tracker.example/p.gif) ![miss](other.png)", "chart.png")
+	if !strings.Contains(out, `<img src="/documents/D/files/chart.png" alt="chart">`) {
+		t.Fatal(out)
+	}
+	if strings.Contains(out, "tracker.example") || strings.Contains(out, "other.png") {
+		t.Fatalf("external or unknown image kept: %s", out)
+	}
+	out = render(t, "# Title\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n[docs](https://example.com)")
+	if !strings.Contains(out, "<h1") || !strings.Contains(out, "<table>") || !strings.Contains(out, `rel="nofollow noreferrer noopener"`) {
+		t.Fatal(out)
+	}
+}
+
+func newStore(t *testing.T, max int) (*Store, *store.Store) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "d.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return New(st, filepath.Join(t.TempDir(), "docs"), max), st
+}
+
+var png1 = base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nfake"))
+
+func TestCreateAndRead(t *testing.T) {
+	ds, st := newStore(t, 1024)
+	d, err := ds.Create("c1", Input{Title: "Report", Format: FormatMarkdown, Content: "# hi\n![a](a.png)",
+		Attachments: []Attachment{{Name: "a.png", Mime: "image/png", Data: png1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.DocumentByID(d.ID)
+	if err != nil || got.Title != "Report" || len(got.Files) != 1 || got.Size != len("# hi\n![a](a.png)")+12 {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if b, _ := ds.Content(got); string(b) != "# hi\n![a](a.png)" {
+		t.Fatal(string(b))
+	}
+	if b, mime, err := ds.File(got, "a.png"); err != nil || mime != "image/png" || len(b) != 12 {
+		t.Fatal(mime, err)
+	}
+	if _, _, err := ds.File(got, "../content"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatal("path traversal not rejected")
+	}
+	if err := ds.Remove(got); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(got.Path); !os.IsNotExist(err) {
+		t.Fatal("files left behind")
+	}
+}
+
+func TestCreateRejects(t *testing.T) {
+	ds, _ := newStore(t, 64)
+	cases := map[string]Input{
+		"no title":      {Format: FormatText, Content: "x"},
+		"bad format":    {Title: "t", Format: "html", Content: "x"},
+		"empty":         {Title: "t", Format: FormatText},
+		"too big":       {Title: "t", Format: FormatText, Content: strings.Repeat("x", 65)},
+		"svg image":     {Title: "t", Format: FormatImage, Mime: "image/svg+xml", Content: png1},
+		"bad base64":    {Title: "t", Format: FormatImage, Mime: "image/png", Content: "!!"},
+		"attach name":   {Title: "t", Format: FormatMarkdown, Content: "x", Attachments: []Attachment{{Name: "../a.png", Mime: "image/png", Data: png1}}},
+		"attach type":   {Title: "t", Format: FormatMarkdown, Content: "x", Attachments: []Attachment{{Name: "a.html", Mime: "text/html", Data: png1}}},
+		"text attach":   {Title: "t", Format: FormatText, Content: "x", Attachments: []Attachment{{Name: "a.png", Mime: "image/png", Data: png1}}},
+		"multi title":   {Title: "a\nb", Format: FormatText, Content: "x"},
+		"big with file": {Title: "t", Format: FormatMarkdown, Content: strings.Repeat("x", 60), Attachments: []Attachment{{Name: "a.png", Mime: "image/png", Data: png1}}},
+	}
+	for name, in := range cases {
+		if _, err := ds.Create("c1", in); !errors.Is(err, ErrInvalid) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

@@ -384,6 +384,9 @@ func (e *Engine) execute(runID string) {
 	finish := func(state, msg string) {
 		if ok, _ := e.store.SetRunState(runID, []string{store.StateQueued, store.StateRunning, store.StateReverting}, state, msg); ok {
 			e.audit("system", "run_finished", runID, r.ActionID, state+": "+msg)
+			e.writeRunJSON(runID)
+			e.emit(Event{Name: EventRunFinished, RunID: runID})
+			return
 		}
 		e.writeRunJSON(runID)
 	}

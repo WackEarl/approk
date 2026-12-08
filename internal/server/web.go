@@ -42,7 +42,14 @@ var funcs = template.FuncMap{
 		return s
 	},
 	"join": strings.Join,
-	"str":  func(v any) string { return fmt.Sprint(v) },
+	// dataURL marks a generated PNG data URL (TOTP QR code) as safe.
+	"dataURL": func(s string) template.URL {
+		if strings.HasPrefix(s, "data:image/png;base64,") {
+			return template.URL(s)
+		}
+		return ""
+	},
+	"str": func(v any) string { return fmt.Sprint(v) },
 	"deref": func(v any) string {
 		switch x := v.(type) {
 		case *int:
@@ -296,7 +303,7 @@ func (s *Server) routesWeb() {
 		perms := store.Permissions{
 			SubmitAdhoc: r.PostFormValue("submit_adhoc") != "", SubmitAction: r.PostFormValue("submit_action") != "",
 			ReadAllRuns: r.PostFormValue("read_all_runs") != "", ReadAudit: r.PostFormValue("read_audit") != "",
-			Cancel: r.PostFormValue("cancel") != "",
+			Cancel: r.PostFormValue("cancel") != "", ShareDocument: r.PostFormValue("share_document") != "",
 		}
 		for _, a := range strings.FieldsFunc(r.PostFormValue("actions"), func(c rune) bool { return c == ',' || c == ' ' || c == '\n' }) {
 			perms.Actions = append(perms.Actions, a)
@@ -341,12 +348,12 @@ func safeNext(n string) string {
 
 func (s *Server) webLogin(w http.ResponseWriter, r *http.Request) {
 	next := safeNext(r.PostFormValue("next"))
-	_, _, err := s.login(w, r, r.PostFormValue("username"), r.PostFormValue("password"))
+	_, _, err := s.login(w, r, r.PostFormValue("username"), r.PostFormValue("password"), r.PostFormValue("totp"))
 	if err != nil {
 		status := http.StatusUnauthorized
 		if errors.Is(err, errThrottled) {
 			status = http.StatusTooManyRequests
-		} else if !errors.Is(err, errBadLogin) {
+		} else if !errors.Is(err, errBadLogin) && !errors.Is(err, errNeedCode) && !errors.Is(err, errBadCode) {
 			status, err = http.StatusInternalServerError, errors.New("login failed")
 		}
 		s.render(w, r, nil, status, "login", "Sign in", map[string]string{"Next": next, "Error": err.Error()})

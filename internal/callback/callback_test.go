@@ -1,0 +1,287 @@
+package callback
+
+import (
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/config"
+	"github.com/WackEarl/approk/internal/engine"
+	"github.com/WackEarl/approk/internal/secretbox"
+	"github.com/WackEarl/approk/internal/store"
+)
+
+func TestSignVerify(t *testing.T) {
+	now := time.Unix(1_800_000_000, 0)
+	body := []byte(`{"a":1}`)
+	h := Sign("s3cret", now, body)
+	if !strings.HasPrefix(h, "t=1800000000,v1=") {
+		t.Fatal(h)
+	}
+	if !Verify("s3cret", h, body, now.Add(time.Minute), 5*time.Minute) {
+		t.Fatal("valid signature rejected")
+	}
+	for name, ok := range map[string]bool{
+		"tampered body": Verify("s3cret", h, []byte(`{"a":2}`), now, time.Minute),
+		"wrong secret":  Verify("other", h, body, now, time.Minute),
+		"too old":       Verify("s3cret", h, body, now.Add(time.Hour), 5*time.Minute),
+		"garbage":       Verify("s3cret", "v1=abc", body, now, time.Minute),
+	} {
+		if ok {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+func TestValidateURL(t *testing.T) {
+	for raw, ok := range map[string]bool{
+		"https://hooks.example.com/approk": true,
+		"http://10.20.30.40:8080/hook":     true,
+		"ftp://example.com/":               false,
+		"https://user:pw@example.com/":     false,
+		"/relative":                        false,
+		"https://example.com/#frag":        false,
+		"":                                 false,
+	} {
+		if err := ValidateURL(raw); (err == nil) != ok {
+			t.Errorf("%q: %v", raw, err)
+		}
+	}
+}
+
+func TestCheckIP(t *testing.T) {
+	cases := []struct {
+		ip              string
+		plain, loopback bool
+		ok              bool
+	}{
+		{"127.0.0.1", false, false, false},
+		{"127.0.0.1", false, true, true},
+		{"::1", false, false, false},
+		{"169.254.169.254", false, false, false},
+		{"fe80::1", false, false, false},
+		{"0.0.0.0", false, false, false},
+		{"224.0.0.1", false, false, false},
+		{"8.8.8.8", false, false, true},
+		{"8.8.8.8", true, false, false},
+		{"172.16.5.5", true, false, true},
+		{"10.1.2.3", true, false, true},
+		{"100.100.1.1", true, false, true},
+		{"fd00::1", true, false, true},
+		{"::ffff:169.254.169.254", false, false, false},
+	}
+	for _, c := range cases {
+		if err := checkIP(net.ParseIP(c.ip), c.plain, c.loopback); (err == nil) != c.ok {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+}
+
+type env struct {
+	st     *store.Store
+	cfg    *config.Config
+	box    *secretbox.Box
+	d      *Dispatcher
+	sleeps []time.Duration
+	mu     sync.Mutex
+}
+
+func newEnv(t *testing.T, allowLoopback bool) *env {
+	t.Helper()
+	st, err := store.Open(filepath.Join(t.TempDir(), "c.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, _ := config.Parse([]byte("server: { base_url: \"https://approk.example\" }\n"))
+	cfg.Callbacks.AllowLoopback = allowLoopback
+	cfg.Callbacks.Attempts = 3
+	cfg.Callbacks.Backoff = action.Duration(time.Second)
+	cfg.Callbacks.Timeout = action.Duration(2 * time.Second)
+	en := &env{st: st, cfg: cfg, box: secretbox.New("k")}
+	en.d = New(st, cfg, en.box, slog.New(slog.NewTextHandler(io.Discard, nil)), "test")
+	en.d.Sleep = func(_ interface{ Done() <-chan struct{} }, d time.Duration) error { return nil }
+	t.Cleanup(func() { en.d.Stop(5 * time.Second); st.Close() })
+	return en
+}
+
+func (en *env) client(t *testing.T, url string) string {
+	t.Helper()
+	c := &store.Client{ID: "c1", Name: "bot", TokenPrefix: "00000000", TokenHash: "h"}
+	if err := en.st.CreateClient(c); err != nil {
+		t.Fatal(err)
+	}
+	sec := NewSecret()
+	sealed, _ := en.box.Seal([]byte(sec))
+	if err := en.st.SetClientCallback("c1", url, sealed); err != nil {
+		t.Fatal(err)
+	}
+	return sec
+}
+
+func (en *env) run(t *testing.T) string {
+	t.Helper()
+	exit := 0
+	r := &store.Run{ID: "r1", ActionID: "hello", Kind: "fixed", Title: "Hello", Category: "safe", ClientID: "c1",
+		Params: map[string]string{"token": "***", "who": "secret-value"}, State: store.StatePendingApproval, CodeHash: "x", ArchivePath: t.TempDir(),
+		Parts: []*store.RunPart{{Idx: 0, PartID: "greet", Category: "safe", Executor: "local", State: "pending", ExitCode: &exit}}}
+	if err := en.st.CreateRun(r, &store.Approval{ID: "ap1", State: "pending", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	return r.ID
+}
+
+func (en *env) waitAudit(t *testing.T, event string) store.AuditEntry {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		es, _ := en.st.SearchAudit(store.AuditFilter{Event: event, Limit: 10})
+		if len(es) > 0 {
+			return es[0]
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("no %s audit entry", event)
+	return store.AuditEntry{}
+}
+
+func TestDeliveryWithRetries(t *testing.T) {
+	en := newEnv(t, true)
+	var calls atomic.Int32
+	var got struct {
+		sig, delivery, event string
+		body                 []byte
+	}
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := calls.Add(1)
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		got.sig, got.delivery, got.event, got.body = r.Header.Get(HeaderSignature), r.Header.Get(HeaderDelivery), r.Header.Get(HeaderEvent), b
+		mu.Unlock()
+		if n < 3 {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer srv.Close()
+	secret := en.client(t, srv.URL+"/hook")
+	runID := en.run(t)
+	en.d.Start()
+	en.d.Notify(engine.Event{Name: engine.EventApprovalRequested, RunID: runID})
+	a := en.waitAudit(t, "callback_delivered")
+	if !strings.Contains(a.Details, "attempts=3") || calls.Load() != 3 {
+		t.Fatalf("%s calls=%d", a.Details, calls.Load())
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !Verify(secret, got.sig, got.body, time.Now(), time.Minute) {
+		t.Fatal("signature does not verify")
+	}
+	var p Payload
+	json.Unmarshal(got.body, &p)
+	if got.event != "approval_requested" || got.delivery == "" || p.DeliveryID != got.delivery ||
+		p.RunURL != "https://approk.example/runs/r1" || p.ApprovalURL != "https://approk.example/approvals/ap1" || len(p.Parts) != 1 {
+		t.Fatalf("%+v %s", p, got.event)
+	}
+	if strings.Contains(string(got.body), "secret-value") || strings.Contains(string(got.body), "params") {
+		t.Fatal("payload leaks parameters")
+	}
+}
+
+func TestBackoffAndFailure(t *testing.T) {
+	en := newEnv(t, true)
+	en.d.Sleep = func(_ interface{ Done() <-chan struct{} }, d time.Duration) error {
+		en.mu.Lock()
+		en.sleeps = append(en.sleeps, d)
+		en.mu.Unlock()
+		return nil
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) }))
+	defer srv.Close()
+	en.client(t, srv.URL)
+	en.d.Start()
+	en.d.Notify(engine.Event{Name: engine.EventRunFinished, RunID: en.run(t)})
+	a := en.waitAudit(t, "callback_failed")
+	if !strings.Contains(a.Details, "HTTP 500") {
+		t.Fatal(a.Details)
+	}
+	en.mu.Lock()
+	defer en.mu.Unlock()
+	if len(en.sleeps) != 2 || en.sleeps[0] != time.Second || en.sleeps[1] != 2*time.Second {
+		t.Fatalf("backoff %v", en.sleeps)
+	}
+}
+
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	en := newEnv(t, true)
+	var hit atomic.Bool
+	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit.Store(true) }))
+	defer target.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	en.client(t, srv.URL)
+	en.d.Start()
+	en.d.Notify(engine.Event{Name: engine.EventRunFinished, RunID: en.run(t)})
+	a := en.waitAudit(t, "callback_failed")
+	if hit.Load() || !strings.Contains(a.Details, "HTTP 307") {
+		t.Fatalf("redirect followed: %s", a.Details)
+	}
+}
+
+func TestLoopbackBlockedByDefault(t *testing.T) {
+	en := newEnv(t, false)
+	var hit atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit.Store(true) }))
+	defer srv.Close()
+	en.client(t, srv.URL)
+	en.d.Start()
+	en.d.Notify(engine.Event{Name: engine.EventRunFinished, RunID: en.run(t)})
+	a := en.waitAudit(t, "callback_failed")
+	if hit.Load() || !strings.Contains(a.Details, "loopback") {
+		t.Fatalf("loopback reached: %s", a.Details)
+	}
+}
+
+func TestSubmissionEventAndNoCallbackURL(t *testing.T) {
+	en := newEnv(t, true)
+	got := make(chan Payload, 1)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var p Payload
+		json.NewDecoder(r.Body).Decode(&p)
+		got <- p
+	}))
+	defer srv.Close()
+	en.client(t, srv.URL)
+	v := &store.SavedVersion{ID: "s1", ActionID: "saved", Definition: "{}", CodeHash: "c", Version: "v", ClientID: "c1", ExpiresAt: time.Now().Add(time.Hour)}
+	en.st.CreateSavedVersion(v)
+	en.d.Start()
+	en.d.Notify(engine.Event{Name: engine.EventSubmissionDenied, SubmissionID: "s1"})
+	select {
+	case p := <-got:
+		if p.SubmissionID != "s1" || p.Action != "saved" || p.VersionNo != 1 || p.ApprovalURL != "https://approk.example/submissions/s1" {
+			t.Fatalf("%+v", p)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no delivery")
+	}
+	// Runs requested by users (no client) produce no callback.
+	en.st.SetClientCallback("c1", "", "")
+	en.d.Notify(engine.Event{Name: engine.EventRunFinished, RunID: en.run(t)})
+	time.Sleep(100 * time.Millisecond)
+	if es, _ := en.st.SearchAudit(store.AuditFilter{Event: "callback_failed", Limit: 1}); len(es) != 0 {
+		t.Fatal("callback attempted without URL")
+	}
+}

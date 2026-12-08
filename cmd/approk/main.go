@@ -13,12 +13,14 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/WackEarl/approk/internal/admin"
 	"github.com/WackEarl/approk/internal/auth"
+	"github.com/WackEarl/approk/internal/callback"
 	"github.com/WackEarl/approk/internal/config"
 	"github.com/WackEarl/approk/internal/engine"
 	"github.com/WackEarl/approk/internal/executor"
@@ -39,11 +41,13 @@ Usage:
   approk user add <name> <role>         add a user (role: admin, approver, viewer); password from stdin
   approk user reset-password <name>     set a new password, read from stdin
   approk user disable|enable <name>
+  approk user disable-totp <name>       remove the second factor (lost device and recovery codes)
   approk client add <name> [flags]      add an API client and print its token once
-      --actions a,b,group:x  --submit-adhoc  --submit-action  --read-all-runs  --read-audit  --cancel
+      --actions a,b,group:x  --submit-adhoc  --submit-action  --read-all-runs  --read-audit  --cancel  --share-document
   approk client list
   approk client rotate <name|id>        print a new token, the old one stops working
   approk client revoke <name|id>
+  approk client callback <name|id> <url|->  set the callback URL (prints a new signing secret) or remove it
   approk backup <file>                  write a consistent copy of the database
   approk version
 
@@ -224,6 +228,10 @@ func (a *app) serve() error {
 	if err != nil {
 		return err
 	}
+	cb := callback.New(st, cfg, e.Box(), a.log, version)
+	e.OnEvent(cb.Notify)
+	cb.Start()
+	defer cb.Stop(10 * time.Second)
 	if err := e.Start(); err != nil {
 		return err
 	}
@@ -231,6 +239,7 @@ func (a *app) serve() error {
 	if err != nil {
 		return err
 	}
+	go pruneDocuments(h, a.log)
 	srv := &http.Server{Addr: cfg.Server.Listen, Handler: h, ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: time.Minute, WriteTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -252,6 +261,18 @@ func (a *app) serve() error {
 	srv.Shutdown(sctx)
 	e.Shutdown(30 * time.Second)
 	return nil
+}
+
+// pruneDocuments removes expired shared documents once an hour.
+func pruneDocuments(h *server.Server, log *slog.Logger) {
+	for {
+		if n, err := h.PruneDocuments(); err != nil {
+			log.Error("prune documents", "err", err)
+		} else if n > 0 {
+			log.Info("expired documents removed", "count", n)
+		}
+		time.Sleep(time.Hour)
+	}
 }
 
 func (a *app) validate() error {
@@ -341,11 +362,34 @@ func (a *app) user(args []string) error {
 				return err
 			}
 			fmt.Fprintf(a.out, "user %sd: %s\n", args[0], args[1])
+		case args[0] == "disable-totp" && len(args) == 2:
+			u, err := st.UserByName(args[1])
+			if err != nil {
+				return err
+			}
+			if err := st.DisableTOTP(u.ID); err != nil {
+				return err
+			}
+			st.Audit("cli", "totp_disabled", "", "", "user="+u.Username)
+			fmt.Fprintln(a.out, "TOTP removed:", u.Username)
 		default:
 			return errUsage
 		}
 		return nil
 	})
+}
+
+// rights formats client permissions for the list output.
+func rights(p store.Permissions) string {
+	out := []string{"actions=" + strings.Join(p.Actions, ",")}
+	for name, on := range map[string]bool{"submit_adhoc": p.SubmitAdhoc, "submit_action": p.SubmitAction,
+		"share_document": p.ShareDocument, "read_all_runs": p.ReadAllRuns, "read_audit": p.ReadAudit, "cancel": p.Cancel} {
+		if on {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out[1:])
+	return strings.Join(out, " ")
 }
 
 func (a *app) client(args []string) error {
@@ -361,6 +405,7 @@ func (a *app) client(args []string) error {
 			var p store.Permissions
 			fs.BoolVar(&p.SubmitAdhoc, "submit-adhoc", false, "")
 			fs.BoolVar(&p.SubmitAction, "submit-action", false, "")
+			fs.BoolVar(&p.ShareDocument, "share-document", false, "")
 			fs.BoolVar(&p.ReadAllRuns, "read-all-runs", false, "")
 			fs.BoolVar(&p.ReadAudit, "read-audit", false, "")
 			fs.BoolVar(&p.Cancel, "cancel", false, "")
@@ -391,8 +436,41 @@ func (a *app) client(args []string) error {
 				if !c.RevokedAt.IsZero() {
 					state = "revoked"
 				}
-				fmt.Fprintf(a.out, "%s\t%s\tapk_%s_…\t%s\t%v\n", c.ID, c.Name, c.TokenPrefix, state, c.Permissions)
+				fmt.Fprintf(a.out, "%s\t%s\tapk_%s_…\t%s\t%s\n", c.ID, c.Name, c.TokenPrefix, state, rights(c.Permissions))
 			}
+		case "callback":
+			if len(args) != 3 {
+				return errUsage
+			}
+			c, err := admin.FindClient(st, args[1])
+			if err != nil {
+				return fmt.Errorf("client %s: %w", args[1], err)
+			}
+			if args[2] == "-" {
+				if err := st.SetClientCallback(c.ID, "", ""); err != nil {
+					return err
+				}
+				st.Audit("cli", "callback_removed", "", "", "client="+c.Name)
+				fmt.Fprintln(a.out, "callback removed:", c.Name)
+				return nil
+			}
+			if err := callback.ValidateURL(args[2]); err != nil {
+				return err
+			}
+			key, err := secretKey()
+			if err != nil {
+				return err
+			}
+			sealed, secret := "", callback.NewSecret()
+			if sealed, err = secretbox.New(key).Seal([]byte(secret)); err != nil {
+				return fmt.Errorf("callbacks need APPROK_SECRET_KEY: %w", err)
+			}
+			if err := st.SetClientCallback(c.ID, args[2], sealed); err != nil {
+				return err
+			}
+			st.Audit("cli", "callback_set", "", "", "client="+c.Name)
+			fmt.Fprintln(a.out, secret)
+			fmt.Fprintln(a.errOut, "The signing secret is shown only once.")
 		case "rotate", "revoke":
 			if len(args) != 2 {
 				return errUsage

@@ -177,6 +177,7 @@ func (e *Engine) ApproveSubmission(id string, u *store.User) error {
 		return fmt.Errorf("%w: %v", ErrConflict, err)
 	}
 	e.audit("user:"+u.Username, "action_submission_approved", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash))
+	e.emit(Event{Name: EventSubmissionApproved, SubmissionID: v.ID})
 	_, err = e.rebuildCatalog()
 	return err
 }
@@ -199,6 +200,7 @@ func (e *Engine) DenySubmission(id string, u *store.User, reason string) error {
 		return fmt.Errorf("%w: %v", ErrConflict, err)
 	}
 	e.audit("user:"+u.Username, "action_submission_denied", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s %s", v.VersionNo, v.CodeHash, reason))
+	e.emit(Event{Name: EventSubmissionDenied, SubmissionID: v.ID})
 	_, err = e.rebuildCatalog()
 	return err
 }
@@ -235,6 +237,7 @@ func (e *Engine) expireSubmissions() {
 	for _, v := range list {
 		if err := e.store.CloseSavedVersion(v.ID, store.VersionExpired, "system", ""); err == nil {
 			e.audit("system", "action_submission_expired", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash))
+			e.emit(Event{Name: EventSubmissionExpired, SubmissionID: v.ID})
 			changed = true
 		}
 	}

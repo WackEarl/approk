@@ -1,0 +1,543 @@
+package server
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/docs"
+	"github.com/WackEarl/approk/internal/engine"
+	"github.com/WackEarl/approk/internal/store"
+)
+
+// maxWait caps wait_seconds; it stays below the HTTP write timeout.
+const maxWait = 90
+
+// MCPWaitPoll is how often wait_seconds re-checks a run (tests shorten it).
+var MCPWaitPoll = 500 * time.Millisecond
+
+// mcpHandler serves MCP over Streamable HTTP. Only API clients (bearer
+// tokens) may use it; every request builds a server whose tool list matches
+// the client's rights. Approvals are never offered over MCP.
+func (s *Server) mcpHandler() http.Handler {
+	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		p, _ := r.Context().Value(principalKey{}).(*principal)
+		if p == nil {
+			return nil
+		}
+		return s.newMCPServer(p)
+	}, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		p := s.identify(r)
+		if p == nil || p.client == nil {
+			w.Header().Set("WWW-Authenticate", `Bearer realm="approk"`)
+			writeError(w, errf(http.StatusUnauthorized, "unauthorized", "MCP needs a client token (Authorization: Bearer)"))
+			return
+		}
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
+	})
+}
+
+type principalKey struct{}
+
+type obj = map[string]any
+
+func schema(props obj, required ...string) obj {
+	s := obj{"type": "object", "properties": props, "additionalProperties": false}
+	if len(required) > 0 {
+		s["required"] = required
+	}
+	return s
+}
+
+func str(desc string) obj { return obj{"type": "string", "description": desc} }
+
+var waitProp = obj{"type": "integer", "minimum": 0, "maximum": maxWait,
+	"description": fmt.Sprintf("wait up to this many seconds (max %d) for the run to finish; 0 answers at once", maxWait)}
+
+// toolResult turns a value or an error into an MCP result. Errors are tool
+// errors so the model can read and correct them.
+func (s *Server) toolResult(v any, err error) (*mcp.CallToolResult, error) {
+	if err != nil {
+		ae := s.toAPIError(err)
+		msg := ae.code + ": " + ae.msg
+		if list, ok := ae.details.([]string); ok {
+			msg += ": " + strings.Join(list, "; ")
+		} else if ae.details != nil {
+			msg += fmt.Sprintf(": %v", ae.details)
+		}
+		return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: msg}}}, nil
+	}
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	var structured any
+	json.Unmarshal(b, &structured)
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}, StructuredContent: structured}, nil
+}
+
+func args(req *mcp.CallToolRequest, v any) error {
+	raw := req.Params.Arguments
+	if len(raw) == 0 {
+		raw = json.RawMessage("{}")
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return errf(http.StatusBadRequest, "bad_request", "invalid arguments: "+err.Error())
+	}
+	return nil
+}
+
+// limit returns n capped at 1000, or d when n is not positive.
+func limit(n, d int) int {
+	if n <= 0 {
+		return d
+	}
+	return min(n, 1000)
+}
+
+type tool func(ctx context.Context, req *mcp.CallToolRequest) (any, error)
+
+func (s *Server) add(srv *mcp.Server, t *mcp.Tool, f tool) {
+	srv.AddTool(t, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return s.toolResult(f(ctx, req))
+	})
+}
+
+// paramSchema builds a typed JSON schema for an action's parameters.
+func paramSchema(a *action.Action) obj {
+	props, req := obj{}, []string{}
+	for _, p := range a.Params {
+		ps := obj{}
+		if p.Description != "" {
+			ps["description"] = p.Description
+		}
+		switch p.Type {
+		case "int":
+			ps["type"] = "integer"
+		case "number":
+			ps["type"] = "number"
+		case "bool":
+			ps["type"] = "boolean"
+		case "choice":
+			ps["type"], ps["enum"] = "string", p.Values
+		default:
+			ps["type"] = "string"
+			if p.Pattern != "" {
+				ps["pattern"] = p.Pattern
+			}
+			if p.MinLen != nil {
+				ps["minLength"] = *p.MinLen
+			}
+			if p.MaxLen != nil {
+				ps["maxLength"] = *p.MaxLen
+			}
+		}
+		if p.Type == "int" || p.Type == "number" {
+			if p.Min != nil {
+				ps["minimum"] = *p.Min
+			}
+			if p.Max != nil {
+				ps["maximum"] = *p.Max
+			}
+		}
+		if p.Default != nil && !p.Secret {
+			ps["default"] = p.Default
+		}
+		props[p.Name] = ps
+		if p.Required && p.Default == nil {
+			req = append(req, p.Name)
+		}
+	}
+	return schema(obj{
+		"params":       schema(props, req...),
+		"reason":       str("why the action is needed (shown to the approver)"),
+		"ticket":       str("optional ticket reference"),
+		"dry_run":      obj{"type": "boolean", "description": "ask for a dry run only"},
+		"wait_seconds": waitProp,
+	})
+}
+
+type runInput struct {
+	Action      string         `json:"action"`
+	Params      map[string]any `json:"params"`
+	Reason      string         `json:"reason"`
+	Ticket      string         `json:"ticket"`
+	DryRun      bool           `json:"dry_run"`
+	WaitSeconds int            `json:"wait_seconds"`
+}
+
+// created reports a new run, optionally waiting for it to finish.
+func (s *Server) created(ctx context.Context, c *engine.Created, wait int) (any, error) {
+	if wait > maxWait {
+		wait = maxWait
+	}
+	if wait > 0 {
+		deadline := time.Now().Add(time.Duration(wait) * time.Second)
+		t := time.NewTicker(MCPWaitPoll)
+		defer t.Stop()
+		for time.Now().Before(deadline) {
+			if r, err := s.st.GetRun(c.Run.ID); err == nil && store.Final(r.State) {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-t.C:
+			}
+		}
+	}
+	resp := runResponse{RunID: c.Run.ID, State: c.Run.State, Warnings: nonNil(c.Warnings), Deduped: c.Deduped}
+	out := obj{}
+	if r, err := s.st.GetRun(c.Run.ID); err == nil {
+		resp.State = r.State
+		if store.Final(r.State) {
+			out["run"] = r
+		}
+	}
+	if ap, err := s.st.ApprovalByRun(c.Run.ID); err == nil {
+		resp.ApprovalURL = strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/approvals/" + ap.ID
+	}
+	out["run_id"], out["state"], out["warnings"] = resp.RunID, resp.State, resp.Warnings
+	if resp.ApprovalURL != "" {
+		out["approval_url"] = resp.ApprovalURL
+	}
+	if resp.Deduped {
+		out["deduped"] = true
+	}
+	out["run_url"] = strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/runs/" + resp.RunID
+	return out, nil
+}
+
+func (s *Server) newMCPServer(p *principal) *mcp.Server {
+	srv := mcp.NewServer(&mcp.Implementation{Name: "approk", Version: s.version}, &mcp.ServerOptions{
+		Instructions: "approk runs actions after human approval. Requests return at once with run_id, state and " +
+			"approval_url; a person approves in the approk web UI. Approvals are never possible over MCP.",
+	})
+	perms := p.client.Permissions
+	cat := s.e.Catalog()
+
+	s.add(srv, &mcp.Tool{Name: "approk_list_actions", Description: "List the fixed actions this client may request, with parameters, categories and approval mode.",
+		InputSchema: schema(obj{}), Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
+		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+			c := s.e.Catalog()
+			var out []actionSummary
+			for _, a := range visibleActions(p, c) {
+				out = append(out, summarize(a, c))
+			}
+			return obj{"actions": nonNil(out)}, nil
+		})
+
+	request := func(ctx context.Context, in runInput) (any, error) {
+		if _, _, err := s.lookupAction(p, in.Action); err != nil {
+			return nil, err
+		}
+		c, err := s.e.RequestFixed(p.requester(), in.Action, in.Params, in.Reason, in.Ticket, in.DryRun)
+		if err != nil {
+			return nil, err
+		}
+		return s.created(ctx, c, in.WaitSeconds)
+	}
+
+	if len(perms.Actions) > 0 {
+		for _, a := range visibleActions(p, cat) {
+			if a.MCP != nil && a.MCP.Expose != nil && !*a.MCP.Expose {
+				continue
+			}
+			if summarize(a, cat).State != store.SavedActive {
+				continue
+			}
+			id := a.ID
+			desc := a.Title
+			if a.Description != "" {
+				desc += ": " + a.Description
+			}
+			sum := summarize(a, cat)
+			desc += fmt.Sprintf(" (categories: %s; approval: %s)", strings.Join(sum.Categories, ", "), sum.Approval)
+			s.add(srv, &mcp.Tool{Name: "action_" + id, Title: a.Title, Description: desc, InputSchema: paramSchema(a)},
+				func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+					var in runInput
+					if err := args(req, &in); err != nil {
+						return nil, err
+					}
+					in.Action = id
+					return request(ctx, in)
+				})
+		}
+		s.add(srv, &mcp.Tool{Name: "approk_run_action", Description: "Request a fixed action by ID (generic form of the action_<id> tools).",
+			InputSchema: schema(obj{
+				"action": str("action ID"), "params": obj{"type": "object", "description": "parameter values"},
+				"reason": str("why the action is needed"), "ticket": str("optional ticket reference"),
+				"dry_run": obj{"type": "boolean"}, "wait_seconds": waitProp,
+			}, "action")},
+			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+				var in runInput
+				if err := args(req, &in); err != nil {
+					return nil, err
+				}
+				return request(ctx, in)
+			})
+	}
+
+	if perms.SubmitAdhoc {
+		s.add(srv, &mcp.Tool{Name: "approk_submit_script",
+			Description: "Submit an ad-hoc action (title, reason, parts with code, category, test and revert) for one-time approval. " +
+				"Same JSON format as POST /api/v1/runs. Optional wait_seconds.",
+			InputSchema: obj{"type": "object", "properties": obj{"wait_seconds": waitProp}, "additionalProperties": true}},
+			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+				var raw map[string]json.RawMessage
+				if err := args(req, &raw); err != nil {
+					return nil, err
+				}
+				wait := 0
+				if w, ok := raw["wait_seconds"]; ok {
+					json.Unmarshal(w, &wait)
+					delete(raw, "wait_seconds")
+				}
+				b, _ := json.Marshal(raw)
+				var sub action.Submission
+				dec := json.NewDecoder(bytes.NewReader(b))
+				dec.DisallowUnknownFields()
+				if err := dec.Decode(&sub); err != nil {
+					return nil, errf(http.StatusBadRequest, "bad_request", "invalid submission: "+err.Error())
+				}
+				c, err := s.e.SubmitAdhoc(p.requester(), &sub)
+				if err != nil {
+					return nil, err
+				}
+				return s.created(ctx, c, wait)
+			})
+	}
+
+	if perms.SubmitAction {
+		s.add(srv, &mcp.Tool{Name: "approk_submit_action",
+			Description: "Submit an action definition to be saved as a fixed action after human review. " +
+				"definition is the action in the same format as YAML actions (as a JSON object or a YAML string).",
+			InputSchema: schema(obj{"definition": obj{"type": []string{"object", "string"}, "description": "action definition"}}, "definition")},
+			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+				var in struct {
+					Definition json.RawMessage `json:"definition"`
+				}
+				if err := args(req, &in); err != nil {
+					return nil, err
+				}
+				body := []byte(in.Definition)
+				var asString string
+				if json.Unmarshal(in.Definition, &asString) == nil {
+					body = []byte(asString)
+				}
+				v, dedup, err := s.e.SubmitAction(p.requester(), body)
+				if err != nil {
+					return nil, err
+				}
+				return obj{"submission_id": v.ID, "action_id": v.ActionID, "state": v.State, "version_no": v.VersionNo,
+					"warnings": nonNil(v.Warnings), "deduped": dedup,
+					"approval_url": strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/submissions/" + v.ID}, nil
+			})
+		s.add(srv, &mcp.Tool{Name: "approk_get_action_submission", Description: "State of a submitted action version (pending, active, superseded, denied, expired).",
+			InputSchema: schema(obj{"submission_id": str("submission ID")}, "submission_id"), Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
+			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+				var in struct {
+					ID string `json:"submission_id"`
+				}
+				if err := args(req, &in); err != nil {
+					return nil, err
+				}
+				v, err := s.st.SavedVersionByID(in.ID)
+				if err != nil {
+					return nil, err
+				}
+				if v.ClientID != p.client.ID {
+					return nil, engine.ErrNotFound
+				}
+				return obj{"submission": v}, nil
+			})
+	}
+
+	ro := &mcp.ToolAnnotations{ReadOnlyHint: true}
+	s.add(srv, &mcp.Tool{Name: "approk_get_run", Description: "State of a run: parts, exit codes, test results, revert, run_url.",
+		InputSchema: schema(obj{"run_id": str("run ID")}, "run_id"), Annotations: ro},
+		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+			var in struct {
+				ID string `json:"run_id"`
+			}
+			if err := args(req, &in); err != nil {
+				return nil, err
+			}
+			run, err := s.visibleRun(p, in.ID)
+			if err != nil {
+				return nil, err
+			}
+			out := obj{"run": run, "run_url": strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/runs/" + run.ID}
+			if ap, err := s.st.ApprovalByRun(run.ID); err == nil {
+				out["approval_state"] = ap.State
+			}
+			return out, nil
+		})
+	s.add(srv, &mcp.Tool{Name: "approk_get_logs", Description: "Log of a run or of one part (last lines).",
+		InputSchema: schema(obj{"run_id": str("run ID"), "part": str("part ID (empty: whole run)"),
+			"max_lines": obj{"type": "integer", "minimum": 1, "maximum": 1000}, "dry_run": obj{"type": "boolean", "description": "log of the dry run"}}, "run_id"),
+		Annotations: ro},
+		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+			var in struct {
+				ID       string `json:"run_id"`
+				Part     string `json:"part"`
+				MaxLines int    `json:"max_lines"`
+				DryRun   bool   `json:"dry_run"`
+			}
+			if err := args(req, &in); err != nil {
+				return nil, err
+			}
+			run, err := s.visibleRun(p, in.ID)
+			if err != nil {
+				return nil, err
+			}
+			a, _ := engine.LoadArchivedAction(run)
+			text, truncated, err := readLog(run, a, in.Part, limit(in.MaxLines, 500), in.DryRun)
+			if err != nil {
+				return nil, err
+			}
+			return obj{"run_id": run.ID, "part": in.Part, "log": text, "truncated": truncated}, nil
+		})
+	s.add(srv, &mcp.Tool{Name: "approk_list_runs", Description: "List own runs (all runs with read_all_runs), newest first.",
+		InputSchema: schema(obj{"state": str("comma-separated states"), "action": str("action ID"),
+			"limit": obj{"type": "integer", "minimum": 1, "maximum": 1000}}), Annotations: ro},
+		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+			var in struct {
+				State  string `json:"state"`
+				Action string `json:"action"`
+				Limit  int    `json:"limit"`
+			}
+			if err := args(req, &in); err != nil {
+				return nil, err
+			}
+			f := store.RunFilter{ActionID: in.Action, Limit: limit(in.Limit, 50)}
+			if in.State != "" {
+				f.States = strings.Split(in.State, ",")
+			}
+			if !perms.ReadAllRuns {
+				f.ClientID = p.client.ID
+			}
+			runs, err := s.st.ListRuns(f)
+			return obj{"runs": nonNil(runs)}, err
+		})
+	s.add(srv, &mcp.Tool{Name: "approk_get_approval", Description: "State of the approval of a run (read only; approving is only possible in the web UI).",
+		InputSchema: schema(obj{"run_id": str("run ID")}, "run_id"), Annotations: ro},
+		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+			var in struct {
+				ID string `json:"run_id"`
+			}
+			if err := args(req, &in); err != nil {
+				return nil, err
+			}
+			run, err := s.visibleRun(p, in.ID)
+			if err != nil {
+				return nil, err
+			}
+			ap, err := s.st.ApprovalByRun(run.ID)
+			if errors.Is(err, store.ErrNotFound) {
+				return obj{"run_id": run.ID, "approval": nil, "note": "this run needs no approval"}, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			return obj{"run_id": run.ID, "approval": obj{"id": ap.ID, "state": ap.State, "expires_at": ap.ExpiresAt,
+				"decided_by": ap.DecidedBy, "decided_at": ap.DecidedAt, "deny_reason": ap.DenyReason},
+				"approval_url": strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/approvals/" + ap.ID}, nil
+		})
+
+	if perms.Cancel {
+		s.add(srv, &mcp.Tool{Name: "approk_cancel_run", Description: "Cancel an own run that has not finished.",
+			InputSchema: schema(obj{"run_id": str("run ID")}, "run_id"), Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false)}},
+			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+				var in struct {
+					ID string `json:"run_id"`
+				}
+				if err := args(req, &in); err != nil {
+					return nil, err
+				}
+				run, err := s.visibleRun(p, in.ID)
+				if err != nil {
+					return nil, err
+				}
+				if run.ClientID != p.client.ID {
+					return nil, errf(http.StatusForbidden, "forbidden", "client may only cancel its own runs")
+				}
+				if err := s.e.Cancel(run.ID, p.actor()); err != nil {
+					return nil, err
+				}
+				return obj{"status": "cancel requested", "run_id": run.ID}, nil
+			})
+	}
+
+	if perms.ReadAudit {
+		s.add(srv, &mcp.Tool{Name: "approk_search_audit", Description: "Search the audit log.",
+			InputSchema: schema(obj{"q": str("full-text query"), "actor": str("actor, e.g. client:<name>"), "event": str("event name"),
+				"run_id": str("run ID"), "action": str("action ID"), "from": str("RFC 3339 start time"), "to": str("RFC 3339 end time"),
+				"limit": obj{"type": "integer", "minimum": 1, "maximum": 1000}}), Annotations: ro},
+			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+				var in struct {
+					Q, Actor, Event, Action, From, To string
+					RunID                             string `json:"run_id"`
+					Limit                             int
+				}
+				if err := args(req, &in); err != nil {
+					return nil, err
+				}
+				f := store.AuditFilter{Query: in.Q, Actor: in.Actor, Event: in.Event, RunID: in.RunID, ActionID: in.Action, Limit: limit(in.Limit, 200)}
+				for _, b := range []struct {
+					src string
+					dst *time.Time
+				}{{in.From, &f.From}, {in.To, &f.To}} {
+					if b.src == "" {
+						continue
+					}
+					t, err := time.Parse(time.RFC3339, b.src)
+					if err != nil {
+						return nil, errf(http.StatusBadRequest, "bad_request", "from/to must be RFC 3339 times")
+					}
+					*b.dst = t
+				}
+				es, err := s.st.SearchAudit(f)
+				return obj{"entries": nonNil(es)}, err
+			})
+	}
+
+	if perms.ShareDocument {
+		s.add(srv, &mcp.Tool{Name: "approk_share_document",
+			Description: fmt.Sprintf("Share a read-only document (markdown, text or image) for people to view in the approk UI. "+
+				"Nothing is executed. Images and attachments are base64. Limit %d bytes.", s.cfg.Documents.MaxBytes),
+			InputSchema: schema(obj{
+				"title":   str("one-line title"),
+				"format":  obj{"type": "string", "enum": []string{docs.FormatMarkdown, docs.FormatText, docs.FormatImage}},
+				"content": str("text, or base64 data for format image"),
+				"mime":    obj{"type": "string", "enum": []string{"image/png", "image/jpeg", "image/gif", "image/webp"}, "description": "image type (format image only)"},
+				"attachments": obj{"type": "array", "description": "images referenced from markdown as ![alt](name)",
+					"items": schema(obj{"name": str("file name"), "mime": str("image type"), "data": str("base64 data")}, "name", "mime", "data")},
+			}, "title", "format", "content")},
+			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+				var in docs.Input
+				if err := args(req, &in); err != nil {
+					return nil, err
+				}
+				d, err := s.shareDocument(p.client, in)
+				if err != nil {
+					return nil, err
+				}
+				return obj{"document_id": d.ID, "view_url": s.docURL(d.ID)}, nil
+			})
+	}
+	return srv
+}
+
+func ptr[T any](v T) *T { return &v }

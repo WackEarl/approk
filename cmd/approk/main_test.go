@@ -13,6 +13,9 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/WackEarl/approk/internal/admin"
+	"github.com/WackEarl/approk/internal/store"
 )
 
 func writeConfig(t *testing.T, listen string) (string, string) {
@@ -128,5 +131,55 @@ func TestServeBootstrapAndShutdown(t *testing.T) {
 		}
 	case <-time.After(20 * time.Second):
 		t.Fatal("no graceful shutdown")
+	}
+}
+
+func TestCLIStage1b(t *testing.T) {
+	cfg, dir := writeConfig(t, "127.0.0.1:0")
+	cli(t, "a long enough password\n", "-config", cfg, "user", "add", "root", "admin")
+	if code, _, e := cli(t, "", "-config", cfg, "client", "add", "bot", "--share-document"); code != 0 {
+		t.Fatal(code, e)
+	}
+	if code, out, _ := cli(t, "", "-config", cfg, "client", "list"); code != 0 || !strings.Contains(out, "share_document") {
+		t.Fatal(out)
+	}
+	t.Setenv("APPROK_SECRET_KEY", "")
+	t.Setenv("APPROK_SECRET_KEY_FILE", "")
+	if code, _, e := cli(t, "", "-config", cfg, "client", "callback", "bot", "https://hooks.example/a"); code != 1 || !strings.Contains(e, "APPROK_SECRET_KEY") {
+		t.Fatal("callback without key", code, e)
+	}
+	t.Setenv("APPROK_SECRET_KEY", "k")
+	if code, _, e := cli(t, "", "-config", cfg, "client", "callback", "bot", "ftp://x"); code != 1 || !strings.Contains(e, "https") {
+		t.Fatal(code, e)
+	}
+	code, out, _ := cli(t, "", "-config", cfg, "client", "callback", "bot", "https://hooks.example/a")
+	if code != 0 || !strings.HasPrefix(out, "whsec_") {
+		t.Fatal(code, out)
+	}
+	st, err := store.Open(filepath.Join(dir, "data", "approk.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := admin.FindClient(st, "bot")
+	u, _ := st.UserByName("root")
+	st.SetTOTPPending(u.ID, "sealed")
+	st.EnableTOTP(u.ID, 1, []string{"h"})
+	st.Close()
+	if c.CallbackURL != "https://hooks.example/a" {
+		t.Fatal(c.CallbackURL)
+	}
+	if code, out, _ := cli(t, "", "-config", cfg, "client", "callback", "bot", "-"); code != 0 || !strings.Contains(out, "removed") {
+		t.Fatal(out)
+	}
+	if code, out, _ := cli(t, "", "-config", cfg, "user", "disable-totp", "root"); code != 0 || !strings.Contains(out, "TOTP removed") {
+		t.Fatal(out)
+	}
+	st, _ = store.Open(filepath.Join(dir, "data", "approk.db"))
+	defer st.Close()
+	if u, _ := st.UserByName("root"); u.TOTPEnabled {
+		t.Fatal("TOTP still on")
+	}
+	if c, _ := st.ClientByID(c.ID); c.CallbackURL != "" {
+		t.Fatal("callback still set")
 	}
 }

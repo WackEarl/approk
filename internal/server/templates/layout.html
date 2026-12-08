@@ -18,7 +18,9 @@
     <a href="/">Inbox{{if .Inbox}} <span class="count">{{.Inbox}}</span>{{end}}</a>
     <a href="/actions">Actions</a>
     <a href="/runs">Runs</a>
+    <a href="/documents">Documents</a>
     <a href="/audit">Audit</a>
+    <a href="/account">Account</a>
     {{if .Admin}}<a href="/admin">Admin</a>{{end}}
     <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link">Sign out</button></form>
   </nav>

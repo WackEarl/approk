@@ -64,3 +64,9 @@ table { width: 100%; border-collapse: collapse; margin: .5rem 0; font-size: .92r
 th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
 details summary { cursor: pointer; }
 @media (max-width: 40rem) { dl.kv { grid-template-columns: 1fr; } dl.kv dt { margin-top: .4rem; } table.audit td:nth-child(5) { font-size: .8rem; } }
+.doc { overflow-wrap: anywhere; }
+.doc img, .doc-image { max-width: 100%; height: auto; }
+.doc table { display: block; overflow-x: auto; }
+.doc pre { overflow-x: auto; }
+.doc-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+form.callback input { width: 14em; max-width: 100%; }
