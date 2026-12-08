@@ -99,8 +99,14 @@ func TestMobileHeaderMenuToggle(t *testing.T) {
 	if !strings.Contains(layout, `<div class="site-menu" id="site-menu">`) {
 		t.Error("layout.html has no #site-menu container")
 	}
-	menu := layout[strings.Index(layout, `id="site-menu"`):]
-	menu = menu[:strings.Index(menu, "</header>")]
+	_, menu, ok := strings.Cut(layout, `id="site-menu"`)
+	if !ok {
+		t.Fatal("layout.html has no #site-menu")
+	}
+	menu, _, ok = strings.Cut(menu, "</header>")
+	if !ok {
+		t.Fatal("#site-menu is not inside the header")
+	}
 	if !strings.Contains(menu, "<nav") || !strings.Contains(menu, `id="theme-select"`) {
 		t.Error("navigation and theme switch must be inside #site-menu")
 	}
