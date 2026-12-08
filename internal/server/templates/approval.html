@@ -26,6 +26,7 @@
 {{template "warnings" $d.Run.Warnings}}
 {{with $d.Run.DryRunState}}
 <h3>Dry run: {{.}}</h3>
+<p class="muted">Reported by the script: each part prints its own plan. approk does not verify that a dry run changes nothing.</p>
 {{with $d.Run.DryRunResult}}<p>{{.}}</p>{{end}}
 {{with $.Data.DryRunLog}}<pre class="log">{{.}}</pre>{{end}}
 {{end}}

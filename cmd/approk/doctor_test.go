@@ -1,0 +1,66 @@
+package main
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/WackEarl/approk/internal/config"
+	"github.com/WackEarl/approk/internal/executor"
+	"github.com/WackEarl/approk/internal/sandbox"
+)
+
+func skipRoot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("as root scripts switch to another user that cannot run the test binary; the executor tests cover that path")
+	}
+}
+
+func TestDoctor(t *testing.T) {
+	skipRoot(t)
+	cfg, _ := writeConfig(t, "127.0.0.1:0")
+	code, out, e := cli(t, "", "-config", cfg, "doctor")
+	if code != 0 || !strings.Contains(out, "Landlock:") || !strings.Contains(out, "Executor local (script): profile workdir, network allow") ||
+		!strings.Contains(out, "  enforced: profile workdir") {
+		t.Fatal(code, out, e)
+	}
+	t.Logf("doctor on this host:\n%s", out)
+}
+
+func TestDoctorWithoutLandlock(t *testing.T) {
+	skipRoot(t)
+	t.Setenv(sandbox.TestABIEnv, "0")
+	cfg, _ := writeConfig(t, "127.0.0.1:0")
+	code, out, _ := cli(t, "", "-config", cfg, "doctor")
+	if code != 0 || !strings.Contains(out, "Landlock: not available") || !strings.Contains(out, "NOT enforced") {
+		t.Fatal(code, out)
+	}
+	b, _ := os.ReadFile(cfg)
+	os.WriteFile(cfg, append(b, "sandbox: { required: true }\n"...), 0o600)
+	code, out, e := cli(t, "", "-config", cfg, "doctor")
+	if code != 1 || !strings.Contains(out, "probe failed") || !strings.Contains(out, "script parts are refused") {
+		t.Fatal(code, out, e)
+	}
+}
+
+func TestSandboxWarnings(t *testing.T) {
+	c, err := config.Parse([]byte("executors:\n  local: { type: script, network: deny }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Paths.Data = "/usr/share/approk" // inside a read-only system path
+	w := strings.Join(sandboxWarnings(c, executor.SandboxOptions{}, 3), "\n")
+	for _, want := range []string{"run as the approk user itself", "network deny is NOT enforced (Landlock ABI 3 < 4)", "lies inside the sandbox read path /usr"} {
+		if !strings.Contains(w, want) {
+			t.Errorf("missing %q in:\n%s", want, w)
+		}
+	}
+	w = strings.Join(sandboxWarnings(c, executor.SandboxOptions{RunAs: sandbox.RunAs{UID: 1, GID: 1, Set: true}}, 0), "\n")
+	if !strings.Contains(w, "not available in this kernel") || strings.Contains(w, "approk user itself") {
+		t.Fatal(w)
+	}
+	c, _ = config.Parse([]byte("executors:\n  r: { type: ssh, host: h, user: u, key_file: k, known_hosts: kh, wrapper: /w }\n"))
+	if w := sandboxWarnings(c, executor.SandboxOptions{}, 0); len(w) != 0 {
+		t.Fatal("ssh only setups need no sandbox warnings", w)
+	}
+}

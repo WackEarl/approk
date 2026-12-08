@@ -332,7 +332,7 @@ func TestHashes(t *testing.T) {
 	params := map[string]string{"container": "web", "log_level": "info"}
 	targets := map[string][]string{"set-value": {"file:/srv/example/app.conf"}, "restart": {"container:web"}}
 	ch := CodeHash(a)
-	base := BindingHash(ch, a, params, targets, Decision{BackupEnabled: true})
+	base := BindingHash(ch, a, params, targets, nil, Decision{BackupEnabled: true})
 
 	t.Run("code hash covers every script and files", func(t *testing.T) {
 		mut := []func(b *Action){
@@ -358,25 +358,26 @@ func TestHashes(t *testing.T) {
 	})
 	t.Run("binding hash covers decisions", func(t *testing.T) {
 		cases := map[string]string{
-			"category downgrade": BindingHash(ch, a, params, targets, Decision{BackupEnabled: true, Categories: map[string]Category{"set-value": Safe}}),
-			"backup off":         BindingHash(ch, a, params, targets, Decision{BackupEnabled: false}),
-			"param":              BindingHash(ch, a, map[string]string{"container": "db", "log_level": "info"}, targets, Decision{BackupEnabled: true}),
-			"target":             BindingHash(ch, a, params, map[string][]string{"restart": {"container:db"}}, Decision{BackupEnabled: true}),
-			"code hash":          BindingHash("x", a, params, targets, Decision{BackupEnabled: true}),
+			"category downgrade": BindingHash(ch, a, params, targets, nil, Decision{BackupEnabled: true, Categories: map[string]Category{"set-value": Safe}}),
+			"backup off":         BindingHash(ch, a, params, targets, nil, Decision{BackupEnabled: false}),
+			"param":              BindingHash(ch, a, map[string]string{"container": "db", "log_level": "info"}, targets, nil, Decision{BackupEnabled: true}),
+			"target":             BindingHash(ch, a, params, map[string][]string{"restart": {"container:db"}}, nil, Decision{BackupEnabled: true}),
+			"code hash":          BindingHash("x", a, params, targets, nil, Decision{BackupEnabled: true}),
+			"sandbox":            BindingHash(ch, a, params, targets, map[string]string{"restart": "profile none"}, Decision{BackupEnabled: true}),
 		}
 		for name, h := range cases {
 			if h == base {
 				t.Errorf("%s did not change the binding hash", name)
 			}
 		}
-		same := BindingHash(ch, a, params, targets, Decision{BackupEnabled: true, Categories: map[string]Category{"set-value": Reversible}})
+		same := BindingHash(ch, a, params, targets, nil, Decision{BackupEnabled: true, Categories: map[string]Category{"set-value": Reversible}})
 		if same != base {
 			t.Error("confirming the proposed category must keep the hash")
 		}
 		b := *a
 		b.Parts = append([]Part(nil), a.Parts...)
 		b.Parts[0].Timeout = Duration(time.Minute)
-		if BindingHash(ch, &b, params, targets, Decision{BackupEnabled: true}) == base {
+		if BindingHash(ch, &b, params, targets, nil, Decision{BackupEnabled: true}) == base {
 			t.Error("timeout change did not change the binding hash")
 		}
 	})

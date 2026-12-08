@@ -85,6 +85,7 @@ type bindingPart struct {
 	Targets  []string `json:"targets"`
 	Timeouts []string `json:"timeouts"`
 	DryRun   bool     `json:"dry_run"`
+	Sandbox  string   `json:"sandbox"`
 }
 
 func timeouts(p Part) []string {
@@ -109,10 +110,11 @@ func timeouts(p Part) []string {
 func jsonInt(n int) string { b, _ := json.Marshal(n); return string(b) }
 
 // BindingHash binds an approval to the code hash, the action, executors,
-// resolved targets, time limits, parameter values and the human decisions
-// (confirmed categories, backup choice). targets maps part ID to resolved
-// targets.
-func BindingHash(codeHash string, a *Action, params map[string]string, targets map[string][]string, d Decision) string {
+// resolved targets, time limits, parameter values, the configured sandbox
+// of each part's executor and the human decisions (confirmed categories,
+// backup choice). targets and isolation map part IDs to resolved targets
+// and to the configured confinement (executor.Isolation).
+func BindingHash(codeHash string, a *Action, params map[string]string, targets map[string][]string, isolation map[string]string, d Decision) string {
 	var b struct {
 		CodeHash      string            `json:"code_hash"`
 		ActionID      string            `json:"action_id"`
@@ -131,7 +133,7 @@ func BindingHash(codeHash string, a *Action, params map[string]string, targets m
 		}
 		b.Parts = append(b.Parts, bindingPart{
 			ID: p.ID, Category: c, Executor: p.Executor, Targets: targets[p.ID],
-			Timeouts: timeouts(p), DryRun: p.DryRunEnabled(),
+			Timeouts: timeouts(p), DryRun: p.DryRunEnabled(), Sandbox: isolation[p.ID],
 		})
 	}
 	return sum(b)

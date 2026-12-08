@@ -28,10 +28,15 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - name: go vet
         run: go vet ./...
+      - name: Landlock on this runner
+        run: go test -count=1 -v -run '^TestDoctor$' ./cmd/approk
       - name: Tests (race)
         env:
           APPROK_REQUIRE_SSHD: "1"
+          APPROK_REQUIRE_LANDLOCK: "1"
         run: go test -race -count=1 ./...
+      - name: Sandbox tests as root (separate script user)
+        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" APPROK_REQUIRE_LANDLOCK=1 go test -race -count=1 -v -run 'RunAs|Landlock|SandboxWithout' ./internal/executor
       - name: shellcheck wrapper
         run: shellcheck contrib/approk-wrapper.sh
       - name: govulncheck

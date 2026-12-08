@@ -121,3 +121,36 @@ func TestContainerExampleNeedsNoKeys(t *testing.T) {
 		t.Fatalf("paths %+v must be the container volumes", c.Paths)
 	}
 }
+
+func TestSandboxConfig(t *testing.T) {
+	c, err := Parse([]byte("executors:\n  local: { type: script }\n  remote: { type: ssh, host: h, user: u, key_file: k, known_hosts: kh, wrapper: /w }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Sandbox.Required || c.Sandbox.RunAs != "auto" {
+		t.Fatalf("defaults: %+v", c.Sandbox)
+	}
+	if e := c.Executors["local"]; e.Sandbox != "workdir" || e.Network != "allow" {
+		t.Fatalf("script defaults: %+v", e)
+	}
+	if e := c.Executors["remote"]; e.Sandbox != "" || e.Network != "" {
+		t.Fatalf("ssh got sandbox defaults: %+v", e)
+	}
+	c, err = Parse([]byte("sandbox: { required: true, run_as: \"2000:2000\", read_paths: [/opt/tools] }\nexecutors:\n  local: { type: script, sandbox: readonly, network: deny }\n"))
+	if err != nil || !c.Sandbox.Required || c.Executors["local"].Sandbox != "readonly" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	for _, bad := range []string{
+		"executors: { local: { type: script, sandbox: open } }\n",
+		"executors: { local: { type: script, network: maybe } }\n",
+		"executors: { r: { type: ssh, host: h, user: u, key_file: k, known_hosts: kh, wrapper: /w, sandbox: workdir } }\n",
+		"sandbox: { run_as: root }\n",
+		"sandbox: { run_as: \"0:0\" }\n",
+		"sandbox: { read_paths: [relative] }\n",
+		"sandbox: { write_paths: [tmp] }\n",
+	} {
+		if _, err := Parse([]byte(bad)); err == nil || !strings.Contains(err.Error(), "config") {
+			t.Errorf("accepted %q: %v", bad, err)
+		}
+	}
+}

@@ -463,7 +463,8 @@ func (e *Engine) create(req Requester, a *action.Action, params map[string]strin
 	}
 	hasBackup := false
 	for i, p := range a.Parts {
-		r.Parts = append(r.Parts, &store.RunPart{Idx: i, PartID: p.ID, Category: string(p.Category), Executor: p.Executor, State: "pending"})
+		r.Parts = append(r.Parts, &store.RunPart{Idx: i, PartID: p.ID, Category: string(p.Category), Executor: p.Executor, State: "pending",
+			Isolation: e.isolationOf(p.Executor)})
 		hasBackup = hasBackup || (p.Category == action.Irreversible && p.Backup != nil)
 	}
 	autoDryRun := dryRun && a.Kind == action.KindFixed && anyDryRun(a)
@@ -475,7 +476,7 @@ func (e *Engine) create(req Requester, a *action.Action, params map[string]strin
 	default:
 		r.State = store.StateQueued
 		r.BackupEnabled = hasBackup
-		r.BindingHash = action.BindingHash(codeHash, a, params, targets, action.Decision{BackupEnabled: hasBackup})
+		r.BindingHash = action.BindingHash(codeHash, a, params, targets, e.isolation(a), action.Decision{BackupEnabled: hasBackup})
 	}
 	if autoDryRun {
 		r.State = store.StateDryRun
@@ -595,7 +596,24 @@ func (e *Engine) Decide(r *store.Run, a *action.Action, in ApprovalInput) (actio
 	if err != nil {
 		return action.Decision{}, "", nil, err
 	}
-	return d, action.BindingHash(r.CodeHash, a, params, targets, d), notes, nil
+	return d, action.BindingHash(r.CodeHash, a, params, targets, e.isolation(a), d), notes, nil
+}
+
+// isolationOf is the configured confinement of an executor alias.
+func (e *Engine) isolationOf(alias string) string {
+	if ex, ok := e.execs[alias]; ok {
+		return executor.Isolation(ex)
+	}
+	return ""
+}
+
+// isolation maps each part ID to the configured confinement of its executor.
+func (e *Engine) isolation(a *action.Action) map[string]string {
+	m := map[string]string{}
+	for _, p := range a.Parts {
+		m[p.ID] = e.isolationOf(p.Executor)
+	}
+	return m
 }
 
 func catRank(c action.Category) int {

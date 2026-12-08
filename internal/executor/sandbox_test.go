@@ -1,0 +1,321 @@
+package executor
+
+import (
+	"context"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/WackEarl/approk/internal/config"
+	"github.com/WackEarl/approk/internal/sandbox"
+)
+
+// publicDir returns a fresh directory below the system temp dir that other
+// users can traverse (t.TempDir sits in a private parent).
+func publicDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "approk-sandbox-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	return dir
+}
+
+func needLandlock(t *testing.T, minABI int) int {
+	t.Helper()
+	abi := sandbox.ABI()
+	if abi < minABI && os.Getenv("APPROK_REQUIRE_LANDLOCK") != "" {
+		t.Fatalf("APPROK_REQUIRE_LANDLOCK is set but the kernel Landlock ABI is %d (need %d)", abi, minABI)
+	}
+	if abi < minABI {
+		t.Skipf("kernel Landlock ABI is %d, this test needs %d (Landlock missing or not enabled at boot)", abi, minABI)
+	}
+	return abi
+}
+
+type sbox struct {
+	t    *testing.T
+	root string
+	s    Session
+}
+
+func newSbox(t *testing.T, cfg config.Executor, so SandboxOptions) *sbox {
+	t.Helper()
+	root := publicDir(t)
+	cfg.Type = "script"
+	ex, err := New("local", cfg, Options{DataDir: filepath.Join(root, "data"), KillGrace: grace, Sandbox: so})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := ex.Prepare(context.Background(), "01SANDBOX"+strconv.FormatInt(time.Now().UnixNano(), 36))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close(context.Background(), true) })
+	return &sbox{t: t, root: root, s: s}
+}
+
+func (b *sbox) run(code string, env map[string]string) (ExecResult, string, error) {
+	b.t.Helper()
+	var out syncBuf
+	res, err := b.s.Exec(context.Background(), ExecRequest{Mode: ModeRun, Part: "p", Language: "bash", Code: code, Env: env, Timeout: 20 * time.Second}, &out)
+	return res, out.String(), err
+}
+
+// secretScript tries to read a protected file and the environment of the
+// approk process (the parent of the script).
+const secretScript = `
+cat "$SECRET_FILE" 2>/dev/null && echo LEAK-FILE
+tr '\0' '\n' 2>/dev/null </proc/$PPID/environ | grep -q '^APPROK_TEST_PARENT_SECRET=' && echo LEAK-ENV
+echo finished
+`
+
+// secretFixture writes a private file like the secret key or an SSH key
+// and puts a marker into the environment of the test process (approk).
+func secretFixture(t *testing.T, root string) map[string]string {
+	t.Helper()
+	keys := filepath.Join(root, "config")
+	os.Mkdir(keys, 0o755)
+	f := filepath.Join(keys, "secret.key")
+	if err := os.WriteFile(f, []byte("top-secret-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APPROK_TEST_PARENT_SECRET", "parent-secret")
+	return map[string]string{"SECRET_FILE": f}
+}
+
+// Regression: a script must not read approk's secret key or the process
+// environment of approk. The control case without a sandbox proves that
+// the check sees the leak.
+func TestLandlockHidesSecrets(t *testing.T) {
+	needLandlock(t, 1)
+	cases := []struct {
+		profile string
+		leak    bool
+	}{{"none", true}, {"workdir", false}, {"readonly", false}}
+	for _, c := range cases {
+		t.Run(c.profile, func(t *testing.T) {
+			b := newSbox(t, config.Executor{Sandbox: c.profile}, SandboxOptions{})
+			env := secretFixture(t, b.root)
+			res, out, err := b.run(secretScript, env)
+			if err != nil || !strings.Contains(out, "finished") {
+				t.Fatalf("script did not run: %v %q", err, out)
+			}
+			leaked := strings.Contains(out, "LEAK-FILE") || strings.Contains(out, "LEAK-ENV") || strings.Contains(out, "top-secret-key")
+			if leaked != c.leak {
+				t.Fatalf("leak %v, want %v: %q (sandbox: %s)", leaked, c.leak, out, res.Sandbox)
+			}
+			if c.profile != "none" && !strings.Contains(res.Sandbox, "files enforced") {
+				t.Fatalf("summary: %q", res.Sandbox)
+			}
+		})
+	}
+}
+
+func TestLandlockProfilesLimitWrites(t *testing.T) {
+	needLandlock(t, 1)
+	code := `
+echo x > "$OUTSIDE/escape" 2>/dev/null && echo WROTE-OUTSIDE
+echo x > "$APPROK_WORKDIR/root-file" 2>/dev/null && echo WROTE-WORKDIR
+echo x > "$APPROK_OUT/result" && echo WROTE-OUT
+t=$(mktemp) && echo WROTE-TMP:$t
+echo finished
+`
+	for profile, wantWorkdir := range map[string]bool{"workdir": true, "readonly": false} {
+		t.Run(profile, func(t *testing.T) {
+			b := newSbox(t, config.Executor{Sandbox: profile}, SandboxOptions{})
+			outside := filepath.Join(b.root, "outside")
+			os.Mkdir(outside, 0o777)
+			_, out, err := b.run(code, map[string]string{"OUTSIDE": outside})
+			if err != nil || !strings.Contains(out, "finished") {
+				t.Fatalf("%v %q", err, out)
+			}
+			if strings.Contains(out, "WROTE-OUTSIDE") {
+				t.Fatalf("wrote outside the work directory: %q", out)
+			}
+			if strings.Contains(out, "WROTE-WORKDIR") != wantWorkdir {
+				t.Fatalf("work directory write: %q", out)
+			}
+			if !strings.Contains(out, "WROTE-OUT") || !strings.Contains(out, "WROTE-TMP:"+b.s.Workdir()+"/tmp/") {
+				t.Fatalf("out/ and tmp/ must stay writable: %q", out)
+			}
+			if v, err := b.s.Get(context.Background(), "out/result", 64); err != nil || string(v) != "x\n" {
+				t.Fatalf("output: %q %v", v, err)
+			}
+		})
+	}
+}
+
+func TestLandlockNetwork(t *testing.T) {
+	abi := needLandlock(t, 1)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	port := strconv.Itoa(l.Addr().(*net.TCPAddr).Port)
+	code := `(exec 3<>/dev/tcp/127.0.0.1/` + port + `) 2>/dev/null && echo CONNECTED || echo BLOCKED`
+	for _, network := range []string{"allow", "deny"} {
+		t.Run(network, func(t *testing.T) {
+			b := newSbox(t, config.Executor{Sandbox: "workdir", Network: network}, SandboxOptions{})
+			res, out, err := b.run(code, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want := "CONNECTED"
+			if network == "deny" && abi >= 4 {
+				want = "BLOCKED"
+			}
+			if !strings.Contains(out, want) {
+				t.Fatalf("got %q, want %s (sandbox: %s)", out, want, res.Sandbox)
+			}
+			if network == "deny" && abi < 4 && !strings.Contains(res.Sandbox, "NOT enforced") {
+				t.Fatalf("missing NOT enforced note: %s", res.Sandbox)
+			}
+		})
+	}
+}
+
+func TestSandboxWithoutLandlock(t *testing.T) {
+	t.Setenv(sandbox.TestABIEnv, "0") // pretend the kernel has no Landlock
+	t.Run("not required runs and says so", func(t *testing.T) {
+		b := newSbox(t, config.Executor{}, SandboxOptions{})
+		res, out, err := b.run("echo ran", nil)
+		if err != nil || !res.OK() || !strings.Contains(out, "ran") {
+			t.Fatalf("%v %+v %q", err, res, out)
+		}
+		if !strings.Contains(res.Sandbox, "NOT enforced") {
+			t.Fatalf("summary: %q", res.Sandbox)
+		}
+	})
+	t.Run("required refuses", func(t *testing.T) {
+		b := newSbox(t, config.Executor{}, SandboxOptions{Required: true})
+		marker := filepath.Join(b.root, "marker")
+		res, _, err := b.run(`touch "$MARKER"`, map[string]string{"MARKER": marker})
+		if err == nil || !strings.Contains(err.Error(), "sandbox refused") || !strings.Contains(err.Error(), "not available") {
+			t.Fatalf("err %v", err)
+		}
+		if _, err := os.Stat(marker); err == nil {
+			t.Fatal("the script ran although the sandbox refused")
+		}
+		if !strings.Contains(res.Sandbox, "refused") {
+			t.Fatalf("summary: %q", res.Sandbox)
+		}
+	})
+	t.Run("profile none needs no Landlock", func(t *testing.T) {
+		b := newSbox(t, config.Executor{Sandbox: "none"}, SandboxOptions{Required: true})
+		if res, _, err := b.run("true", nil); err != nil || !res.OK() {
+			t.Fatal(err, res)
+		}
+	})
+}
+
+// Regression for the separate user, without Landlock: the script user
+// cannot read a root-owned 0600 key or root's process environment. Needs
+// root (CI runs it with sudo).
+func TestRunAsSeparateUser(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to switch users; CI runs this test with sudo")
+	}
+	t.Setenv(sandbox.TestABIEnv, "0") // the user alone must protect the files
+	helper := copyHelper(t)
+	for _, c := range []struct {
+		name  string
+		runAs sandbox.RunAs
+		leak  bool
+	}{
+		{"same user (control)", sandbox.RunAs{}, true},
+		{"separate user", sandbox.RunAs{UID: sandbox.DefaultUID, GID: sandbox.DefaultGID, Set: true}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := newSbox(t, config.Executor{}, SandboxOptions{RunAs: c.runAs, Helper: helper})
+			env := secretFixture(t, b.root)
+			if err := b.s.Put(context.Background(), "in/value", []byte("41")); err != nil {
+				t.Fatal(err)
+			}
+			code := secretScript + `
+id -u
+cat "$APPROK_WORKDIR/in/value" >/dev/null && echo READ-IN
+echo 42 > "$APPROK_OUT/answer" && echo WROTE-OUT
+echo x > "$APPROK_WORKDIR/pids/fake.pid" 2>/dev/null && echo WROTE-PIDS
+`
+			res, out, err := b.run(code, env)
+			if err != nil || !strings.Contains(out, "finished") {
+				t.Fatalf("%v %q", err, out)
+			}
+			leaked := strings.Contains(out, "LEAK-FILE") || strings.Contains(out, "LEAK-ENV")
+			if leaked != c.leak {
+				t.Fatalf("leak %v, want %v: %q (sandbox: %s)", leaked, c.leak, out, res.Sandbox)
+			}
+			if !strings.Contains(out, "READ-IN") || !strings.Contains(out, "WROTE-OUT") {
+				t.Fatalf("inputs and outputs must work: %q", out)
+			}
+			if c.runAs.Set {
+				if !strings.Contains(out, strconv.Itoa(sandbox.DefaultUID)) || strings.Contains(out, "WROTE-PIDS") {
+					t.Fatalf("user or pids/: %q", out)
+				}
+				if !strings.Contains(res.Sandbox, "uid 10001:10001") {
+					t.Fatalf("summary: %q", res.Sandbox)
+				}
+			}
+			if v, err := b.s.Get(context.Background(), "out/answer", 64); err != nil || string(v) != "42\n" {
+				t.Fatalf("output: %q %v", v, err)
+			}
+		})
+	}
+}
+
+// copyHelper copies the test binary (which acts as the sandbox helper) to
+// a place the script user can execute.
+func copyHelper(t *testing.T) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	src, err := os.Open(exe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Close()
+	dst := filepath.Join(publicDir(t), "helper")
+	f, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY, 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.Copy(f, src); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	return dst
+}
+
+func TestGetRefusesSymlinkedOutput(t *testing.T) {
+	b := newSbox(t, config.Executor{Sandbox: "none"}, SandboxOptions{})
+	secret := filepath.Join(b.root, "secret")
+	os.WriteFile(secret, []byte("s"), 0o600)
+	if err := os.Symlink(secret, filepath.Join(b.s.Workdir(), "out", "x")); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := b.s.Get(context.Background(), "out/x", 64); err == nil {
+		t.Fatalf("followed a symlink: %q", v)
+	}
+}

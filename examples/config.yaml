@@ -40,6 +40,11 @@ callbacks:
 documents:
   max_bytes: 1048576   # per shared document, attachments included
   retention: 4320h     # 180 days
+sandbox:               # confinement of script executors (see docs/deployment.md)
+  required: false      # true: refuse to run scripts when the kernel has no Landlock
+  run_as: auto         # auto (10001:10001 when approk runs as root), none, or "UID:GID"
+  read_paths: []       # extra read-only paths for scripts, e.g. ["/opt/tools"]
+  write_paths: []      # extra writable paths for scripts
 executors:
   host-ssh:
     type: ssh
@@ -53,3 +58,5 @@ executors:
   local:
     type: script
     allow_adhoc: false
+    sandbox: workdir   # none, workdir (write only the run directory) or readonly (write only out/ and tmp/)
+    network: allow     # allow or deny (deny needs Landlock ABI 4 or later)

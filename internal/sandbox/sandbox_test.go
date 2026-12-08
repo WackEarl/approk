@@ -1,0 +1,167 @@
+package sandbox
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestArgsRoundTrip(t *testing.T) {
+	in := Spec{Profile: ReadOnly, Network: NetDeny, Required: true, Workdir: "/w/run",
+		ReadPaths: []string{"/opt/tools"}, WritePaths: []string{"/srv/cache", "/srv/b"}}
+	got, cmd, err := ParseArgs(append(in.Args(), "--", "/bin/sh", "x.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Profile != in.Profile || got.Network != in.Network || !got.Required || got.Workdir != in.Workdir ||
+		!slices.Equal(got.ReadPaths, in.ReadPaths) || !slices.Equal(got.WritePaths, in.WritePaths) {
+		t.Fatalf("got %+v, want %+v", got, in)
+	}
+	if !slices.Equal(cmd, []string{"/bin/sh", "x.sh"}) {
+		t.Fatal(cmd)
+	}
+}
+
+func TestParseArgsRefusesBadInput(t *testing.T) {
+	for name, args := range map[string][]string{
+		"profile":      {"-profile", "open", "-workdir", "/w", "--", "sh"},
+		"network":      {"-network", "some", "-workdir", "/w", "--", "sh"},
+		"relative dir": {"-profile", "workdir", "-workdir", "w", "--", "sh"},
+		"no command":   {"-profile", "workdir", "-workdir", "/w"},
+		"unknown flag": {"-bogus", "--", "sh"},
+	} {
+		if _, _, err := ParseArgs(args); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestParseRunAs(t *testing.T) {
+	cases := []struct {
+		in    string
+		euid  int
+		want  RunAs
+		error string
+	}{
+		{"auto", 0, RunAs{UID: DefaultUID, GID: DefaultGID, Set: true}, ""},
+		{"", 0, RunAs{UID: DefaultUID, GID: DefaultGID, Set: true}, ""},
+		{"auto", 1000, RunAs{}, ""},
+		{"none", 0, RunAs{}, ""},
+		{"2000:3000", 0, RunAs{UID: 2000, GID: 3000, Set: true}, ""},
+		{"2000:3000", 1000, RunAs{}, "needs approk to run as root"},
+		{"0:0", 0, RunAs{}, "must not be 0"},
+		{"2000", 0, RunAs{}, "UID:GID"},
+		{"a:b", 0, RunAs{}, "UID:GID"},
+	}
+	for _, c := range cases {
+		got, err := ParseRunAs(c.in, c.euid)
+		if c.error != "" {
+			if err == nil || !strings.Contains(err.Error(), c.error) {
+				t.Errorf("%q euid %d: err %v, want %q", c.in, c.euid, err, c.error)
+			}
+			continue
+		}
+		if err != nil || got != c.want {
+			t.Errorf("%q euid %d: %+v %v, want %+v", c.in, c.euid, got, err, c.want)
+		}
+	}
+}
+
+func TestReadable(t *testing.T) {
+	// Not t.TempDir: its parent is private, which would hide everything.
+	dir, err := os.MkdirTemp("", "approk-readable-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	os.Chmod(dir, 0o755)
+	f := filepath.Join(dir, "key")
+	os.WriteFile(f, []byte("k"), 0o600)
+	const other = 54321
+	if ok, err := Readable(f, other, other); err != nil || ok {
+		t.Fatalf("0600 file readable by another user: %v %v", ok, err)
+	}
+	os.Chmod(f, 0o644)
+	if ok, _ := Readable(f, other, other); !ok {
+		t.Fatal("0644 file should be readable")
+	}
+	os.Chmod(dir, 0o711)
+	if ok, _ := Readable(f, other, other); !ok {
+		t.Fatal("searchable directory must not hide a readable file")
+	}
+	os.Chmod(dir, 0o700)
+	if ok, _ := Readable(f, other, other); ok {
+		t.Fatal("file behind a private directory reported readable")
+	}
+	uid := uint32(os.Getuid())
+	if ok, _ := Readable(f, uid, uid); !ok {
+		t.Fatal("owner cannot read")
+	}
+}
+
+func TestWithin(t *testing.T) {
+	dirs := []string{"/usr", "/etc"}
+	if d, ok := Within("/etc/approk/key", dirs); !ok || d != "/etc" {
+		t.Fatal(d, ok)
+	}
+	if _, ok := Within("/etcetera/key", dirs); ok {
+		t.Fatal("prefix without separator matched")
+	}
+	if _, ok := Within("/data/approk.db", dirs); ok {
+		t.Fatal("data dir matched")
+	}
+	if _, ok := Within("/anything", []string{"/"}); !ok {
+		t.Fatal("root must contain everything")
+	}
+}
+
+func TestEnforceWithoutLandlock(t *testing.T) {
+	spec := Spec{Profile: Workdir, Network: NetDeny, Workdir: "/w"}
+	st, err := enforce(spec, 0)
+	if err != nil || st.Landlock != "unavailable" || st.FS || !strings.Contains(st.Net, "NOT enforced") {
+		t.Fatalf("not required: %+v %v", st, err)
+	}
+	if !strings.Contains(st.Summary(), "NOT enforced") {
+		t.Fatal(st.Summary())
+	}
+	spec.Required = true
+	if _, err := enforce(spec, 0); !errors.Is(err, ErrUnavailable) {
+		t.Fatalf("required: %v", err)
+	}
+	spec.Profile = None
+	if st, err := enforce(spec, 0); err != nil || st.Landlock != "off" {
+		t.Fatalf("profile none must not need Landlock: %+v %v", st, err)
+	}
+}
+
+func TestFeatures(t *testing.T) {
+	enforced := func(abi int) []string {
+		var out []string
+		for _, f := range Features(abi) {
+			if f.Enforced {
+				out = append(out, f.Name)
+			}
+		}
+		return out
+	}
+	if len(enforced(0)) != 0 {
+		t.Fatal("ABI 0 enforces nothing")
+	}
+	six := strings.Join(enforced(6), ",")
+	if !strings.Contains(six, "TCP") || strings.Contains(six, "UDP") || strings.Contains(six, "pathname") {
+		t.Fatal(six)
+	}
+	if len(enforced(11)) != len(Features(11)) {
+		t.Fatal("ABI 11 enforces everything listed")
+	}
+}
+
+func TestTestABIOverride(t *testing.T) {
+	t.Setenv(TestABIEnv, "0")
+	if ABI() != 0 {
+		t.Fatal("override ignored")
+	}
+}
