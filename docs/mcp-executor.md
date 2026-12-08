@@ -126,7 +126,8 @@ the log.
 Header values are either plain (`value`, or a plain string) or secret, read
 from approk's environment (`env`) or a file (`file`), optionally after a
 `prefix`, exactly as for the [http executor](http-executor.md#secrets).
-Secrets are read once at startup and only named by their source in the
+Secrets are read at startup, and a file is read again when it changes (see
+the http executor); they are only named by their source in the
 approval view, plans, logs and errors (`<secret from env BACKUP_MCP_TOKEN>`).
 If a result repeats a secret header value, the run log shows `[secret]`
 instead. Changing where a secret comes from closes open approvals as

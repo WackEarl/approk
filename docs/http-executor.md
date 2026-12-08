@@ -121,11 +121,16 @@ headers:
   X-Api-Key: { file: /run/secrets/app_key }                  # from a file; trailing newlines are dropped
 ```
 
-Secrets are read once at startup; a missing variable or file stops the
-start with a message that names the source, never a value. The approval
+Secrets are read at startup; a missing variable or file stops the
+start with a message that names the source, never a value. A secret from a
+file is read again when the file changes (modification time or size), so
+rotating a token needs no restart. If the file is gone or empty at that
+point, the request fails (naming the file) instead of using the old value.
+A secret from the environment stays what it was at startup. The approval
 view, plans, logs and error messages name only the source
 (`<secret from env APP_API_TOKEN>`). If a response repeats a secret header
-value, the run log shows `[secret]` instead. Changing where a secret comes
+value, the run log shows `[secret]` instead; earlier values of a rotated
+file stay masked, and so does the bare secret without its prefix. Changing where a secret comes
 from closes open approvals as `stale`; rotating the value itself does not.
 
 Keep secrets out of paths, queries and bodies: those are shown in the
