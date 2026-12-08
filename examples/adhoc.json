@@ -1,0 +1,23 @@
+{
+  "title": "Create a container",
+  "reason": "Needed for a new test service",
+  "ticket": "https://example.com/tickets/1",
+  "params": { "name": "demo" },
+  "parts": [
+    {
+      "id": "create",
+      "title": "Create container",
+      "purpose": "Create and start the demo container",
+      "category": "reversible",
+      "executor": "host-ssh",
+      "language": "bash",
+      "targets": ["container:${name}"],
+      "timeout": "120s",
+      "code": "# --- Create ---\ndocker run -d --name \"$APPROK_PARAM_NAME\" alpine sleep 1d\n",
+      "test": { "run": "docker inspect \"$APPROK_PARAM_NAME\" >/dev/null", "retries": 12, "interval": "5s", "timeout": "90s" },
+      "revert": { "run": "docker rm -f \"$APPROK_PARAM_NAME\"", "test": { "run": "! docker inspect \"$APPROK_PARAM_NAME\" >/dev/null 2>&1", "retries": 1, "interval": "1s", "timeout": "10s" } },
+      "backup": null
+    }
+  ],
+  "dry_run": true
+}

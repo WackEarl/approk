@@ -1,0 +1,275 @@
+package engine
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/auth"
+	"github.com/WackEarl/approk/internal/store"
+	"github.com/WackEarl/approk/internal/ulid"
+)
+
+// rebuildCatalog merges the last YAML load with the saved actions from
+// the database. An ID belongs to one source only: a YAML file that reuses
+// the ID of a saved action is disabled.
+func (e *Engine) rebuildCatalog() (*Catalog, error) {
+	e.catMu.Lock()
+	defer e.catMu.Unlock()
+	heads, versions, err := e.store.SavedActions()
+	if err != nil {
+		return nil, err
+	}
+	pending, err := e.store.PendingSavedVersions()
+	if err != nil {
+		return nil, err
+	}
+	c := &Catalog{Actions: map[string]*action.Action{}, Saved: map[string]*SavedInfo{}, At: time.Now().UTC()}
+	for i, h := range heads {
+		v := versions[i]
+		info := &SavedInfo{State: h.State}
+		c.Saved[h.ID] = info
+		a, err := decodeVersion(v)
+		l := action.Loaded{Path: "saved:" + h.ID, Action: a, Err: err}
+		if err == nil {
+			c.Actions[h.ID] = a
+		} else {
+			e.audit("system", "hash_mismatch", "", h.ID, fmt.Sprintf("version %d: %v", v.VersionNo, err))
+		}
+		c.Loaded = append(c.Loaded, l)
+	}
+	for _, p := range pending {
+		if info, ok := c.Saved[p.ActionID]; ok {
+			info.Pending = p
+		}
+	}
+	for _, l := range e.yaml {
+		if l.Err == nil {
+			if _, taken := c.Saved[l.Action.ID]; taken {
+				l.Err = fmt.Errorf("id %q belongs to a saved action", l.Action.ID)
+			} else {
+				c.Actions[l.Action.ID] = l.Action
+			}
+		}
+		if l.Err != nil {
+			e.log.Warn("action disabled", "file", l.Path, "error", l.Err)
+		}
+		c.Loaded = append(c.Loaded, l)
+	}
+	e.cat.Store(c)
+	return c, nil
+}
+
+// decodeVersion parses a stored version and checks its pinned hashes.
+func decodeVersion(v *store.SavedVersion) (*action.Action, error) {
+	var a action.Action
+	if err := json.Unmarshal([]byte(v.Definition), &a); err != nil {
+		return nil, fmt.Errorf("stored definition: %w", err)
+	}
+	if got := action.CodeHash(&a); got != v.CodeHash {
+		return nil, errors.New("code hash differs from the reviewed version")
+	}
+	if got := action.Version(&a); got != v.Version || a.Version != v.Version {
+		return nil, errors.New("version differs from the reviewed version")
+	}
+	a.Kind, a.Source, a.VersionNo = action.KindFixed, action.SourceSaved, v.VersionNo
+	return &a, nil
+}
+
+// SubmitAction records a client's action definition for review. Nothing
+// is executed. Identical open submissions are deduplicated.
+func (e *Engine) SubmitAction(req Requester, data []byte) (*store.SavedVersion, bool, error) {
+	a, err := action.ParseDefinition(data)
+	if err != nil {
+		return nil, false, &action.ValidationError{Problems: []string{err.Error()}}
+	}
+	res, err := action.Validate(a, e.opts)
+	if err != nil {
+		e.audit(req.Actor, "validation_failed", "", a.ID, err.Error())
+		return nil, false, err
+	}
+	e.catMu.Lock()
+	for _, l := range e.yaml {
+		if l.Action != nil && l.Action.ID == a.ID {
+			e.catMu.Unlock()
+			return nil, false, fmt.Errorf("%w: id %q is a YAML action", ErrConflict, a.ID)
+		}
+	}
+	e.catMu.Unlock()
+	codeHash := action.CodeHash(a)
+	if p, err := e.store.PendingSavedVersion(a.ID); err == nil {
+		if p.CodeHash == codeHash && p.Version == a.Version {
+			return p, true, nil
+		}
+		return nil, false, fmt.Errorf("%w: version %d of %s is still waiting for review", ErrConflict, p.VersionNo, a.ID)
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return nil, false, err
+	}
+	if req.ClientID != "" {
+		n1, err1 := e.store.CountPending(req.ClientID)
+		n2, err2 := e.store.CountPendingSaved(req.ClientID)
+		if err := errors.Join(err1, err2); err != nil {
+			return nil, false, err
+		}
+		if n1+n2 >= e.cfg.Limits.MaxPendingPerClient {
+			e.audit(req.Actor, "rate_limited", "", a.ID, "too many open approvals")
+			return nil, false, fmt.Errorf("%w: too many open approvals (%d)", ErrRateLimited, n1+n2)
+		}
+	}
+	def, err := json.Marshal(a)
+	if err != nil {
+		return nil, false, err
+	}
+	v := &store.SavedVersion{
+		ID: ulid.New(), ActionID: a.ID, Definition: string(def), CodeHash: codeHash, Version: a.Version,
+		Warnings: res.Warnings, ClientID: req.ClientID, ExpiresAt: time.Now().Add(e.cfg.Approvals.TTL.D()),
+	}
+	if err := e.store.CreateSavedVersion(v); err != nil {
+		return nil, false, fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	e.audit(req.Actor, "action_submitted", "", a.ID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, codeHash))
+	for _, p := range res.PathHits {
+		e.audit(req.Actor, "warn_path", "", a.ID, "mentions protected path "+p)
+	}
+	_, _ = e.rebuildCatalog()
+	return v, false, nil
+}
+
+// SubmissionAction decodes the definition of a submission for display.
+func SubmissionAction(v *store.SavedVersion) (*action.Action, error) {
+	var a action.Action
+	if err := json.Unmarshal([]byte(v.Definition), &a); err != nil {
+		return nil, err
+	}
+	if action.CodeHash(&a) != v.CodeHash {
+		return nil, errors.New("code hash differs from the submission")
+	}
+	a.Kind, a.Source, a.VersionNo = action.KindFixed, action.SourceSaved, v.VersionNo
+	return &a, nil
+}
+
+// ApproveSubmission stores a reviewed version as the active fixed action.
+func (e *Engine) ApproveSubmission(id string, u *store.User) error {
+	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
+		return ErrForbidden
+	}
+	v, err := e.store.SavedVersionByID(id)
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	if _, err := SubmissionAction(v); err != nil {
+		e.audit("user:"+u.Username, "hash_mismatch", "", v.ActionID, err.Error())
+		return err
+	}
+	e.catMu.Lock()
+	for _, l := range e.yaml {
+		if l.Action != nil && l.Action.ID == v.ActionID {
+			e.catMu.Unlock()
+			return fmt.Errorf("%w: id %q is now a YAML action", ErrConflict, v.ActionID)
+		}
+	}
+	e.catMu.Unlock()
+	if err := e.store.ActivateSavedVersion(id, "user:"+u.Username); err != nil {
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	e.audit("user:"+u.Username, "action_submission_approved", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash))
+	_, err = e.rebuildCatalog()
+	return err
+}
+
+// DenySubmission rejects a pending version; an active version stays.
+func (e *Engine) DenySubmission(id string, u *store.User, reason string) error {
+	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
+		return ErrForbidden
+	}
+	v, err := e.store.SavedVersionByID(id)
+	if errors.Is(err, store.ErrNotFound) {
+		return ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	if len(reason) > 2000 {
+		reason = reason[:2000]
+	}
+	if err := e.store.CloseSavedVersion(id, store.VersionDenied, "user:"+u.Username, reason); err != nil {
+		return fmt.Errorf("%w: %v", ErrConflict, err)
+	}
+	e.audit("user:"+u.Username, "action_submission_denied", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s %s", v.VersionNo, v.CodeHash, reason))
+	_, err = e.rebuildCatalog()
+	return err
+}
+
+// SetSavedState disables, enables or deletes a saved action. Only humans
+// (approver or admin) can do this.
+func (e *Engine) SetSavedState(id, state string, u *store.User) error {
+	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
+		return ErrForbidden
+	}
+	if state != store.SavedActive && state != store.SavedDisabled && state != store.SavedDeleted {
+		return fmt.Errorf("invalid state %q", state)
+	}
+	h, err := e.store.SavedActionByID(id)
+	if err != nil || h.State == store.SavedDeleted {
+		return ErrNotFound
+	}
+	if err := e.store.SetSavedState(id, state); err != nil {
+		return err
+	}
+	event := map[string]string{store.SavedActive: "saved_action_enabled", store.SavedDisabled: "saved_action_disabled", store.SavedDeleted: "saved_action_deleted"}[state]
+	e.audit("user:"+u.Username, event, "", id, fmt.Sprintf("version=%d", h.ActiveVersionNo))
+	_, err = e.rebuildCatalog()
+	return err
+}
+
+func (e *Engine) expireSubmissions() {
+	list, err := e.store.ExpiredSavedVersions(time.Now())
+	if err != nil {
+		e.log.Error("expire submissions", "error", err)
+		return
+	}
+	changed := false
+	for _, v := range list {
+		if err := e.store.CloseSavedVersion(v.ID, store.VersionExpired, "system", ""); err == nil {
+			e.audit("system", "action_submission_expired", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash))
+			changed = true
+		}
+	}
+	if changed {
+		_, _ = e.rebuildCatalog()
+	}
+}
+
+// checkSavedPin verifies that a saved action is still exactly the reviewed
+// version (code hash and version) before a run is created or started.
+func (e *Engine) checkSavedPin(actionID string, versionNo int, codeHash, version string, requireActive bool) error {
+	var v *store.SavedVersion
+	var err error
+	if requireActive {
+		v, err = e.store.ActiveSavedVersion(actionID)
+	} else {
+		var vs []*store.SavedVersion
+		vs, err = e.store.SavedVersionsOf(actionID)
+		for _, x := range vs {
+			if x.VersionNo == versionNo {
+				v = x
+			}
+		}
+		if v == nil && err == nil {
+			err = store.ErrNotFound
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("saved action %s version %d not found", actionID, versionNo)
+	}
+	if _, err := decodeVersion(v); err != nil {
+		return err
+	}
+	if v.VersionNo != versionNo || v.CodeHash != codeHash || v.Version != version {
+		return fmt.Errorf("saved action %s differs from the reviewed version %d", actionID, v.VersionNo)
+	}
+	return nil
+}

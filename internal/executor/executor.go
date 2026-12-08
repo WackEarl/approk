@@ -1,0 +1,189 @@
+// Package executor defines the executor plugin interface and the built-in
+// executors. The engine only knows the interface and the registry.
+package executor
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/WackEarl/approk/internal/config"
+)
+
+// Mode says which script of a part runs.
+type Mode string
+
+// Modes.
+const (
+	ModeRun      Mode = "run"
+	ModeTest     Mode = "test"
+	ModeRevert   Mode = "revert"
+	ModeBackup   Mode = "backup"
+	ModePrecheck Mode = "precheck"
+	ModeDryRun   Mode = "dryrun"
+)
+
+// Valid reports whether m is a known mode.
+func (m Mode) Valid() bool {
+	switch m {
+	case ModeRun, ModeTest, ModeRevert, ModeBackup, ModePrecheck, ModeDryRun:
+		return true
+	}
+	return false
+}
+
+// ExecRequest is one script execution.
+type ExecRequest struct {
+	Mode     Mode
+	Part     string // part ID; combined with Mode it names code, log and PID files
+	Step     string // optional suffix, e.g. "revert-test"
+	Language string
+	Code     string
+	Env      map[string]string
+	Timeout  time.Duration
+}
+
+// Key returns the file stem for code, log and PID files.
+func (r ExecRequest) Key() string {
+	if r.Step != "" {
+		return r.Part + "." + r.Step
+	}
+	return r.Part + "." + string(r.Mode)
+}
+
+// ExecResult is the outcome of an execution.
+type ExecResult struct {
+	ExitCode int
+	TimedOut bool
+	Canceled bool
+}
+
+// OK reports whether the script exited with 0 in time.
+func (r ExecResult) OK() bool { return r.ExitCode == 0 && !r.TimedOut && !r.Canceled }
+
+// Executor runs code on a target.
+type Executor interface {
+	// Prepare creates (or reopens) the work directory of a run.
+	Prepare(ctx context.Context, runID string) (Session, error)
+	// Status reports whether processes of the run are still alive on the
+	// target, based on the PID files in the work directory.
+	Status(ctx context.Context, runID string) (running bool, detail string, err error)
+}
+
+// Session is an open work directory of one run on one target.
+type Session interface {
+	// Workdir is the absolute path of the work directory on the target.
+	Workdir() string
+	// Exec runs a script; output goes to log. Cancelling ctx or hitting the
+	// timeout terminates the whole process group (SIGTERM, then SIGKILL).
+	Exec(ctx context.Context, req ExecRequest, log io.Writer) (ExecResult, error)
+	// Put writes a value or file below the work directory ("in/<name>" or
+	// "files/<name>").
+	Put(ctx context.Context, name string, data []byte) error
+	// Get reads a declared output ("out/<name>"), at most max bytes.
+	Get(ctx context.Context, name string, max int) ([]byte, error)
+	// Close releases the session; remove deletes the work directory.
+	Close(ctx context.Context, remove bool) error
+}
+
+// Factory creates an executor for an alias.
+type Factory func(alias string, cfg config.Executor, opts Options) (Executor, error)
+
+// Options are shared settings for all executors.
+type Options struct {
+	DataDir   string
+	KillGrace time.Duration
+}
+
+var (
+	regMu    sync.Mutex
+	registry = map[string]Factory{}
+)
+
+// Register makes an executor type available. It is called from init.
+func Register(typ string, f Factory) {
+	regMu.Lock()
+	defer regMu.Unlock()
+	registry[typ] = f
+}
+
+// Types lists registered executor types.
+func Types() []string {
+	regMu.Lock()
+	defer regMu.Unlock()
+	var out []string
+	for t := range registry {
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// New creates an executor for an alias from its configuration.
+func New(alias string, cfg config.Executor, opts Options) (Executor, error) {
+	regMu.Lock()
+	f, ok := registry[cfg.Type]
+	regMu.Unlock()
+	if !ok {
+		return nil, fmt.Errorf("executor %s: unknown type %q (known: %s)", alias, cfg.Type, strings.Join(Types(), ", "))
+	}
+	return f(alias, cfg, opts)
+}
+
+var (
+	nameRE = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]*$`)
+	envRE  = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+)
+
+// ValidName reports whether s is a safe file or ID component.
+func ValidName(s string) bool { return len(s) <= 128 && nameRE.MatchString(s) }
+
+// SplitPath checks "dir/name" for Put/Get. allowed lists permitted dirs.
+func SplitPath(p string, allowed ...string) (dir, name string, err error) {
+	i := strings.IndexByte(p, '/')
+	if i < 0 {
+		return "", "", fmt.Errorf("invalid path %q", p)
+	}
+	dir, name = p[:i], p[i+1:]
+	ok := false
+	for _, a := range allowed {
+		ok = ok || a == dir
+	}
+	if !ok || !ValidName(name) {
+		return "", "", fmt.Errorf("invalid path %q", p)
+	}
+	return dir, name, nil
+}
+
+// Interpreter maps a language to its interpreter and file extension.
+func Interpreter(lang string) (bin, ext string, err error) {
+	switch lang {
+	case "bash":
+		return "bash", "sh", nil
+	case "sh":
+		return "sh", "sh", nil
+	case "python":
+		return "python3", "py", nil
+	}
+	return "", "", fmt.Errorf("unsupported language %q", lang)
+}
+
+func checkRequest(req ExecRequest) error {
+	if !req.Mode.Valid() {
+		return fmt.Errorf("invalid mode %q", req.Mode)
+	}
+	if !ValidName(req.Part) || (req.Step != "" && !ValidName(req.Step)) {
+		return fmt.Errorf("invalid part %q", req.Part)
+	}
+	for k := range req.Env {
+		if !envRE.MatchString(k) {
+			return fmt.Errorf("invalid env name %q", k)
+		}
+	}
+	return nil
+}

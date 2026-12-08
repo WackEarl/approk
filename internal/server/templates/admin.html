@@ -1,0 +1,44 @@
+{{define "content"}}
+<h1>Admin</h1>
+{{with .Data.Token}}<p class="flash token">{{.}}</p>{{end}}
+<h2>Users</h2>
+<table><tr><th>User</th><th>Role</th><th>State</th><th></th></tr>
+{{range .Data.Users}}<tr><td>{{.Username}}</td><td>{{.Role}}</td><td>{{if .Disabled}}disabled{{else}}active{{end}}</td>
+<td><form method="post" action="/admin/users/{{.ID}}/disabled" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+{{if .Disabled}}<input type="hidden" name="disabled" value="false"><button>Enable</button>{{else}}<input type="hidden" name="disabled" value="true"><button class="danger">Disable</button>{{end}}</form></td></tr>{{end}}
+</table>
+<form method="post" action="/admin/users" class="card">
+  <h3>New user</h3>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Username <input name="username" required></label>
+  <label>Password <input name="password" type="password" autocomplete="new-password" required></label>
+  <label>Role <select name="role"><option>viewer</option><option>approver</option><option>admin</option></select></label>
+  <button class="primary">Create user</button>
+</form>
+<h2>Clients</h2>
+<table><tr><th>Client</th><th>Token</th><th>Rights</th><th>Last used</th><th></th></tr>
+{{range .Data.Clients}}<tr><td>{{.Name}}</td><td><code>apk_{{.TokenPrefix}}_…</code></td>
+<td>{{join .Permissions.Actions ", "}}{{if .Permissions.SubmitAdhoc}} · submit_adhoc{{end}}{{if .Permissions.SubmitAction}} · submit_action{{end}}{{if .Permissions.ReadAllRuns}} · read_all_runs{{end}}{{if .Permissions.ReadAudit}} · read_audit{{end}}{{if .Permissions.Cancel}} · cancel{{end}}</td>
+<td>{{when .LastUsedAt}}</td>
+<td>{{if .RevokedAt.IsZero}}<form method="post" action="/admin/clients/{{.ID}}/rotate" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button data-confirm="Rotate the token? The old one stops working.">Rotate</button></form>
+<form method="post" action="/admin/clients/{{.ID}}/revoke" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" data-confirm="Revoke this client?">Revoke</button></form>{{else}}revoked {{when .RevokedAt}}{{end}}</td></tr>{{end}}
+</table>
+<form method="post" action="/admin/clients" class="card">
+  <h3>New client</h3>
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Name <input name="name" required></label>
+  <label>Allowed actions <small class="muted">IDs or patterns like <code>restart-*</code>, <code>group:maintenance</code>, comma separated</small><input name="actions"></label>
+  <label class="check"><input type="checkbox" name="submit_adhoc"> submit_adhoc</label>
+  <label class="check"><input type="checkbox" name="submit_action"> submit_action</label>
+  <label class="check"><input type="checkbox" name="read_all_runs"> read_all_runs</label>
+  <label class="check"><input type="checkbox" name="read_audit"> read_audit</label>
+  <label class="check"><input type="checkbox" name="cancel"> cancel</label>
+  <button class="primary">Create client</button>
+</form>
+<h2 id="validation">Action validation</h2>
+<form method="post" action="/admin/reload" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button>Reload actions</button></form>
+<p class="muted">Loaded {{when (index .Data.Validation "loaded_at")}}</p>
+<table><tr><th>File</th><th>Action</th><th>Result</th></tr>
+{{range (index .Data.Validation "files")}}<tr><td>{{.Path}}</td><td>{{.ActionID}}</td><td>{{if .OK}}ok{{else}}<span class="error-text">{{.Error}}</span>{{end}}{{range .Warnings}}<br><small class="muted">{{.}}</small>{{end}}</td></tr>{{end}}
+</table>
+{{end}}

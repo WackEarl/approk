@@ -1,0 +1,61 @@
+{{define "content"}}
+{{with .Data.A}}{{$s := $.Data.S}}
+<h1>{{.Title}}</h1>
+{{with .Description}}<p>{{.}}</p>{{end}}
+<dl class="kv">
+  <dt>ID</dt><dd>{{.ID}}</dd>
+  <dt>Source</dt><dd>{{$s.Source}}{{with $s.VersionNo}}, version {{.}}{{end}}</dd>
+  <dt>Approval</dt><dd>{{$s.Approval}}{{if $s.NoApproval}} <span class="chip irreversible">no approval</span>{{end}}{{if $s.IrreversibleRun}} <span class="chip irreversible">irreversible, runs without confirmation</span>{{end}}</dd>
+  <dt>Code hash</dt><dd><code>{{$.Data.CodeHash}}</code></dd>
+  {{if ne $s.State "active"}}<dt>State</dt><dd><span class="chip">{{$s.State}}</span></dd>{{end}}
+  {{with $s.PendingReview}}<dt>Review</dt><dd><a href="/submissions/{{.}}">new version waiting for review</a></dd>{{end}}
+</dl>
+{{if and $.Approve (ne $s.Approval "disabled") (eq $s.State "active")}}
+<form method="post" action="/actions/{{.ID}}/run" class="card">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  {{range .Params}}
+  <label>{{.Name}}{{if .Required}} *{{end}} {{with .Description}}<small class="muted">{{.}}</small>{{end}}
+    {{if eq .Type "choice"}}{{$def := str .Default}}<select name="p_{{.Name}}">{{if not .Required}}<option value=""></option>{{end}}{{range .Values}}<option{{if eq . $def}} selected{{end}}>{{.}}</option>{{end}}</select>
+    {{else if eq .Type "bool"}}<input type="checkbox" name="p_{{.Name}}"{{if eq (str .Default) "true"}} checked{{end}}>
+    {{else if .Secret}}<input type="password" name="p_{{.Name}}" autocomplete="off">
+    {{else}}<input name="p_{{.Name}}" value="{{with .Default}}{{str .}}{{end}}"{{with .Pattern}} title="{{.}}"{{end}}>{{end}}
+  </label>
+  {{end}}
+  <label>Reason <input name="reason" maxlength="2000"></label>
+  <label>Ticket <input name="ticket" maxlength="2000"></label>
+  {{if $.Data.DryRunnable}}<label class="check"><input type="checkbox" name="dry_run"> Dry run first</label>{{end}}
+  <button class="primary big">{{if $s.NoApproval}}Run now{{else}}Request run{{end}}</button>
+</form>
+{{end}}
+{{range .Parts}}
+<section class="card part">
+  <div class="row"><h2>{{.Title}} <small class="muted">{{.ID}}</small></h2>{{template "chip" (str .Category)}}</div>
+  {{template "part" .}}
+</section>
+{{end}}
+{{template "files" .Files}}
+{{if and (eq $s.Source "saved") $.Approve}}
+<div class="row">
+{{if eq $s.State "active"}}<form method="post" action="/actions/{{.ID}}/state" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="state" value="disabled"><button>Disable</button></form>
+{{else}}<form method="post" action="/actions/{{.ID}}/state" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="state" value="active"><button class="primary">Enable</button></form>{{end}}
+<form method="post" action="/actions/{{.ID}}/state" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="state" value="deleted"><button class="danger" data-confirm="Delete this saved action?">Delete</button></form>
+</div>
+{{end}}
+{{end}}
+{{with .Data.Saved}}
+<h1>{{.ID}}</h1>
+<p>This saved action is <strong>{{.State}}</strong> (version {{.ActiveVersionNo}}).</p>
+{{if $.Approve}}
+<div class="row">
+<form method="post" action="/actions/{{.ID}}/state" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="state" value="active"><button class="primary">Enable</button></form>
+<form method="post" action="/actions/{{.ID}}/state" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="state" value="deleted"><button class="danger" data-confirm="Delete this saved action?">Delete</button></form>
+</div>
+{{end}}
+{{end}}
+{{with .Data.Versions}}
+<h2>Versions</h2>
+<table><tr><th>Version</th><th>State</th><th>Submitted</th><th>Decided by</th></tr>
+{{range .}}<tr><td><a href="/submissions/{{.ID}}">v{{.VersionNo}}</a></td><td>{{.State}}</td><td>{{when .SubmittedAt}}</td><td>{{.DecidedBy}}</td></tr>{{end}}
+</table>
+{{end}}
+{{end}}

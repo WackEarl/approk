@@ -1,0 +1,46 @@
+# Example approk configuration. All values are placeholders; adjust them.
+server:
+  listen: ":8080"
+  base_url: "https://approk.example.com"   # used for approval links and secure cookies
+paths:
+  data: /data          # SQLite database and executor state
+  actions: /actions    # fixed actions (*.yaml), reloaded automatically
+  archive: /archive    # per-run code and logs
+limits:
+  parts:
+    max_count: 5           # maximum number of parts per action (fixed and ad-hoc)
+    soft_limit_chars: 6000 # warning above this many characters per part
+    hard_limit_chars: 10000
+  part_timeout_default: 5m
+  part_timeout_max: 1h
+  run_timeout_max: 3h
+  max_parallel_runs: 4
+  max_pending_per_client: 20
+  kill_grace: 10s
+approvals:
+  ttl: 24h
+locks:
+  wait_timeout: 10m
+retention:
+  archive: 4320h   # 180 days
+  audit: 8760h     # 365 days
+  workdir: 168h    # 7 days
+ui:
+  warn_paths: ["/etc/", "/boot/"]
+lint:
+  shellcheck: true
+auth:
+  session_ttl: 12h
+executors:
+  host-ssh:
+    type: ssh
+    allow_adhoc: true
+    host: "target.example.com"
+    port: 22
+    user: "approk"
+    key_file: "/keys/id_ed25519"
+    known_hosts: "/keys/known_hosts"
+    wrapper: "/usr/local/bin/approk-wrapper"
+  local:
+    type: script
+    allow_adhoc: false

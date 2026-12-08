@@ -1,0 +1,18 @@
+{{define "content"}}{{$d := .Data.D}}
+<h1>Confirm irreversible changes</h1>
+<div class="warn">
+  <p><strong>{{$d.Run.Title}}</strong> contains parts that cannot be undone:</p>
+  <ul>{{range .Data.Irreversible}}<li><code>{{.}}</code></li>{{end}}</ul>
+  <p>Backup before irreversible parts: <strong>{{if .Data.Backup}}yes{{else}}no{{end}}</strong></p>
+</div>
+{{with .Data.Notes}}<h3>Category changes</h3><ul>{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
+<p>Binding hash <code>{{.Data.Binding}}</code></p>
+<form method="post" action="/approvals/{{$d.Approval.ID}}/approve">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="confirm" value="irreversible">
+  {{range $id, $c := .Data.In.Categories}}<input type="hidden" name="cat_{{$id}}" value="{{str $c}}">{{end}}
+  {{if .Data.In.BackupEnabled}}<input type="hidden" name="backup" value="on">{{end}}
+  <button class="danger big">Yes, run it</button>
+</form>
+<p><a href="/approvals/{{$d.Approval.ID}}">Back to the approval</a></p>
+{{end}}

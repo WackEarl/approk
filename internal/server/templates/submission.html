@@ -1,0 +1,35 @@
+{{define "content"}}{{$v := .Data.V}}{{$a := .Data.A}}
+<h1>Storage review: {{$a.Title}}</h1>
+<dl class="kv">
+  <dt>Submitted by</dt><dd>{{.Data.Requester}}</dd>
+  <dt>Action ID</dt><dd>{{$v.ActionID}}</dd>
+  <dt>Version</dt><dd>{{$v.VersionNo}}{{with .Data.Active}} (active: version {{.VersionNo}}){{end}}</dd>
+  <dt>State</dt><dd>{{$v.State}}</dd>
+  <dt>Approval mode</dt><dd>{{if .Data.NoApproval}}<span class="chip irreversible">no approval</span>{{if .Data.Irreversible}} <span class="chip irreversible">irreversible, runs without confirmation</span>{{end}}{{else}}{{or $a.Approval "required"}}{{end}}</dd>
+  <dt>Submitted</dt><dd>{{when $v.SubmittedAt}}</dd>
+  <dt>Expires</dt><dd>{{when $v.ExpiresAt}}</dd>
+  <dt>Code hash</dt><dd><code>{{$v.CodeHash}}</code></dd>
+</dl>
+{{with $a.Description}}<p>{{.}}</p>{{end}}
+{{template "warnings" $v.Warnings}}
+{{with $a.Params}}<h3>Parameter definitions</h3>{{template "paramdefs" .}}{{end}}
+{{range $a.Parts}}
+<section class="card part">
+  <div class="row"><h2>{{.Title}} <small class="muted">{{.ID}}</small></h2>{{template "chip" (str .Category)}}</div>
+  {{template "part" .}}
+</section>
+{{end}}
+{{template "files" $a.Files}}
+{{if and .Data.Pending .Approve}}
+<form method="post" action="/submissions/{{$v.ID}}/approve"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="primary big">Save action</button></form>
+<form method="post" action="/submissions/{{$v.ID}}/deny" class="card">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Reason for denying <input name="reason" maxlength="2000"></label>
+  <button class="danger big">Deny</button>
+</form>
+{{end}}
+{{end}}
+{{define "paramdefs"}}<table><tr><th>Name</th><th>Type</th><th>Rules</th></tr>
+{{range .}}<tr><td><code>{{.Name}}</code>{{if .Required}} *{{end}}{{if .Secret}} <span class="chip">secret</span>{{end}}</td><td>{{.Type}}</td>
+<td>{{with .Values}}{{join . ", "}}{{end}}{{with .Pattern}}<code>{{.}}</code>{{end}}{{with deref .Min}} min {{.}}{{end}}{{with deref .Max}} max {{.}}{{end}}{{with deref .MinLen}} min length {{.}}{{end}}{{with deref .MaxLen}} max length {{.}}{{end}}</td></tr>{{end}}
+</table>{{end}}

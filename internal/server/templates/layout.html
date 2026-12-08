@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#565658">
+<title>{{.Title}} · approk</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header>
+  <a href="/" class="brand"><img src="/static/logo.svg" alt="approk"></a>
+  {{if .User}}
+  <nav>
+    <a href="/">Inbox{{if .Inbox}} <span class="count">{{.Inbox}}</span>{{end}}</a>
+    <a href="/actions">Actions</a>
+    <a href="/runs">Runs</a>
+    <a href="/audit">Audit</a>
+    {{if .Admin}}<a href="/admin">Admin</a>{{end}}
+    <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link">Sign out</button></form>
+  </nav>
+  {{end}}
+</header>
+<main>
+{{with .Flash}}<p class="flash">{{.}}</p>{{end}}
+{{with .Error}}<p class="error">{{.}}</p>{{end}}
+{{template "content" .}}
+</main>
+</body>
+</html>
+{{define "code"}}{{if .}}<pre class="code">{{.}}</pre>{{end}}{{end}}
+{{define "part"}}
+<p class="muted">{{.Purpose}}</p>
+<dl class="kv">
+  <dt>Executor</dt><dd>{{.Executor}}</dd>
+  <dt>Language</dt><dd>{{.Language}}</dd>
+  {{with .Targets}}<dt>Targets</dt><dd>{{join . ", "}}</dd>{{end}}
+  {{with .Inputs}}<dt>Inputs</dt><dd>{{join . ", "}}</dd>{{end}}
+  {{with .Outputs}}<dt>Outputs</dt><dd>{{join . ", "}}</dd>{{end}}
+  <dt>Timeout</dt><dd>{{.Timeout}}</dd>
+  {{if .DryRun}}<dt>Dry run</dt><dd>{{deref .DryRun}}</dd>{{end}}
+</dl>
+<h4>Code</h4>{{template "code" .Code}}
+{{with .Precheck}}<h4>Precheck</h4>{{template "code" .}}{{end}}
+{{with .Test}}<h4>Test <small>({{.Retries}} attempts, every {{.Interval}}, max {{.Timeout}})</small></h4>{{template "code" .Run}}{{end}}
+{{with .Revert}}<h4>Revert</h4>{{template "code" .Run}}{{with .Test}}<h4>Revert test</h4>{{template "code" .Run}}{{end}}{{end}}
+{{with .Backup}}<h4>Backup</h4>{{template "code" .Run}}{{with .Test}}<h4>Backup test</h4>{{template "code" .Run}}{{end}}{{end}}
+{{end}}
+{{define "files"}}{{with .}}<h3>Files</h3><ul>{{range .}}<li><code>{{.Name}}</code></li>{{end}}</ul>{{end}}{{end}}
+{{define "params"}}{{with .}}<h3>Parameters</h3><dl class="kv">{{range $k, $v := .}}<dt>{{$k}}</dt><dd><code>{{$v}}</code></dd>{{end}}</dl>{{end}}{{end}}
+{{define "warnings"}}{{with .}}<div class="warn"><strong>Warnings</strong><ul>{{range .}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
+{{define "chip"}}<span class="chip {{.}}">{{.}}</span>{{end}}

@@ -1,0 +1,212 @@
+package server
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/engine"
+	"github.com/WackEarl/approk/internal/store"
+)
+
+// actionSummary is the list view of a fixed action.
+type actionSummary struct {
+	ID              string         `json:"id"`
+	Title           string         `json:"title"`
+	Description     string         `json:"description,omitempty"`
+	Group           string         `json:"group,omitempty"`
+	Source          string         `json:"source"`
+	VersionNo       int            `json:"version_no,omitempty"`
+	Version         string         `json:"version"`
+	Approval        string         `json:"approval"`
+	Categories      []string       `json:"categories"`
+	Params          []action.Param `json:"params,omitempty"`
+	State           string         `json:"state"`
+	NoApproval      bool           `json:"no_approval"`
+	IrreversibleRun bool           `json:"irreversible_without_confirmation"`
+	PendingReview   string         `json:"pending_submission_id,omitempty"`
+}
+
+func summarize(a *action.Action, c *engine.Catalog) actionSummary {
+	sum := actionSummary{ID: a.ID, Title: a.Title, Description: a.Description, Group: a.Group,
+		Source: a.Source, VersionNo: a.VersionNo, Version: a.Version, Approval: a.Approval, State: "active"}
+	if sum.Source == "" {
+		sum.Source = action.SourceYAML
+	}
+	if sum.Approval == "" {
+		sum.Approval = action.ApprovalRequired
+	}
+	seen := map[string]bool{}
+	for _, p := range a.Parts {
+		if !seen[string(p.Category)] {
+			seen[string(p.Category)] = true
+			sum.Categories = append(sum.Categories, string(p.Category))
+		}
+	}
+	sort.Strings(sum.Categories)
+	for _, p := range a.Params {
+		if p.Secret {
+			p.Default = nil
+		}
+		sum.Params = append(sum.Params, p)
+	}
+	sum.NoApproval = a.Approval == action.ApprovalNone
+	sum.IrreversibleRun = sum.NoApproval && seen[string(action.Irreversible)]
+	if info := c.Saved[a.ID]; info != nil {
+		sum.State = info.State
+		if info.Pending != nil {
+			sum.PendingReview = info.Pending.ID
+		}
+	}
+	return sum
+}
+
+// visibleActions lists the actions a caller may see, sorted by group and title.
+func visibleActions(p *principal, c *engine.Catalog) []*action.Action {
+	var out []*action.Action
+	for _, a := range c.Actions {
+		if p.client != nil && !engine.AllowedAction(p.client.Permissions.Actions, a) {
+			continue
+		}
+		out = append(out, a)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Group != out[j].Group {
+			return out[i].Group < out[j].Group
+		}
+		return out[i].Title < out[j].Title
+	})
+	return out
+}
+
+// canSeeRun reports whether the caller may read a run.
+func canSeeRun(p *principal, r *store.Run) bool {
+	if p.user != nil {
+		return true
+	}
+	return p.client.Permissions.ReadAllRuns || r.ClientID == p.client.ID
+}
+
+// approvalItem is one entry of the approval inbox.
+type approvalItem struct {
+	Type       string    `json:"type"` // run or action_submission
+	ID         string    `json:"id"`
+	RunID      string    `json:"run_id,omitempty"`
+	ActionID   string    `json:"action_id"`
+	Title      string    `json:"title"`
+	Kind       string    `json:"kind,omitempty"`
+	VersionNo  int       `json:"version_no,omitempty"`
+	Categories []string  `json:"categories"`
+	Requester  string    `json:"requester"`
+	CreatedAt  time.Time `json:"created_at"`
+	ExpiresAt  time.Time `json:"expires_at"`
+	DryRun     string    `json:"dry_run_state,omitempty"`
+}
+
+func (s *Server) requesterName(clientID, userID string) string {
+	if clientID != "" {
+		if c, err := s.st.ClientByID(clientID); err == nil {
+			return "client:" + c.Name
+		}
+		return "client:" + clientID
+	}
+	if u, err := s.st.UserByID(userID); err == nil {
+		return "user:" + u.Username
+	}
+	return ""
+}
+
+// inbox lists open run approvals and storage reviews, oldest first.
+func (s *Server) inbox() ([]approvalItem, error) {
+	aps, err := s.st.PendingApprovals()
+	if err != nil {
+		return nil, err
+	}
+	var out []approvalItem
+	for _, ap := range aps {
+		r, err := s.st.GetRun(ap.RunID)
+		if err != nil {
+			continue
+		}
+		cats := map[string]bool{}
+		var list []string
+		for _, p := range r.Parts {
+			if !cats[p.Category] {
+				cats[p.Category] = true
+				list = append(list, p.Category)
+			}
+		}
+		sort.Strings(list)
+		out = append(out, approvalItem{Type: "run", ID: ap.ID, RunID: r.ID, ActionID: r.ActionID, Title: r.Title, Kind: r.Kind,
+			Categories: list, Requester: s.requesterName(r.ClientID, r.UserID), CreatedAt: ap.CreatedAt, ExpiresAt: ap.ExpiresAt, DryRun: r.DryRunState})
+	}
+	subs, err := s.st.PendingSavedVersions()
+	if err != nil {
+		return nil, err
+	}
+	for _, v := range subs {
+		it := approvalItem{Type: "action_submission", ID: v.ID, ActionID: v.ActionID, VersionNo: v.VersionNo,
+			Requester: s.requesterName(v.ClientID, ""), CreatedAt: v.SubmittedAt, ExpiresAt: v.ExpiresAt}
+		if a, err := engine.SubmissionAction(v); err == nil {
+			it.Title = a.Title
+			it.Categories = summarize(a, &engine.Catalog{}).Categories
+		}
+		out = append(out, it)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].CreatedAt.Before(out[j].CreatedAt) })
+	return out, nil
+}
+
+// readLog returns the tail of a run log (whole run or one part).
+func readLog(r *store.Run, a *action.Action, part string, maxLines int, dry bool) (string, bool, error) {
+	var files []string
+	if part == "" {
+		name := "run.log"
+		if dry {
+			name = "dryrun.log"
+		}
+		files = []string{filepath.Join(r.ArchivePath, name)}
+	} else {
+		idx := -1
+		if a != nil {
+			for i, p := range a.Parts {
+				if p.ID == part {
+					idx = i
+				}
+			}
+		}
+		if idx < 0 {
+			return "", false, store.ErrNotFound
+		}
+		m, _ := filepath.Glob(filepath.Join(r.ArchivePath, "parts", fmt.Sprintf("%02d-%s", idx+1, part), "*.log"))
+		sort.Strings(m)
+		files = m
+	}
+	var b strings.Builder
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			if os.IsNotExist(err) {
+				continue
+			}
+			return "", false, err
+		}
+		if part != "" {
+			b.WriteString("== " + strings.TrimSuffix(filepath.Base(f), ".log") + " ==\n")
+		}
+		b.Write(data)
+	}
+	lines := strings.SplitAfter(b.String(), "\n")
+	if len(lines) > 0 && lines[len(lines)-1] == "" {
+		lines = lines[:len(lines)-1]
+	}
+	truncated := false
+	if maxLines > 0 && len(lines) > maxLines {
+		lines, truncated = lines[len(lines)-maxLines:], true
+	}
+	return strings.Join(lines, ""), truncated, nil
+}

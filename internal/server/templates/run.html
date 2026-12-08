@@ -1,0 +1,41 @@
+{{define "content"}}{{$r := .Data.R}}
+<h1>{{$r.Title}}</h1>
+<dl class="kv">
+  <dt>State</dt><dd><span class="state {{$r.State}}">{{$r.State}}</span>{{with $r.Message}} – {{.}}{{end}}</dd>
+  <dt>Action</dt><dd>{{$r.ActionID}} ({{$r.Kind}})</dd>
+  <dt>Requested by</dt><dd>{{.Data.Requester}}</dd>
+  {{with $r.Reason}}<dt>Reason</dt><dd>{{.}}</dd>{{end}}
+  {{with $r.Ticket}}<dt>Ticket</dt><dd>{{.}}</dd>{{end}}
+  <dt>Created</dt><dd>{{when $r.CreatedAt}}</dd>
+  <dt>Started</dt><dd>{{when $r.StartedAt}}</dd>
+  <dt>Finished</dt><dd>{{when $r.FinishedAt}}</dd>
+  <dt>Code hash</dt><dd><code>{{$r.CodeHash}}</code></dd>
+  {{with $r.BindingHash}}<dt>Binding hash</dt><dd><code>{{.}}</code></dd>{{end}}
+  {{with .Data.Approval}}<dt>Approval</dt><dd><a href="/approvals/{{.ID}}">{{.State}}</a>{{with .DecidedBy}} by {{.}}{{end}}{{with .DenyReason}}: {{.}}{{end}}</dd>{{end}}
+  {{with .Data.Locks}}<dt>Locks</dt><dd>{{join . ", "}}</dd>{{end}}
+</dl>
+{{template "params" $r.Params}}
+{{with .Data.ArchiveError}}<p class="error">{{.}}</p>{{end}}
+{{if .Approve}}
+<div class="row">
+  {{if not (final $r.State)}}<form method="post" action="/runs/{{$r.ID}}/cancel" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="danger" data-confirm="Cancel this run?">Cancel</button></form>{{end}}
+  <a class="button" href="/runs/{{$r.ID}}?status=1">Check targets</a>
+  {{if .Data.Locks}}{{if eq $r.State "interrupted"}}<form method="post" action="/runs/{{$r.ID}}/release-locks" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button data-confirm="Release the locks of this interrupted run?">Release locks</button></form>{{end}}{{end}}
+</div>
+{{end}}
+{{with .Data.StatusError}}<p class="error">{{.}}</p>{{end}}
+{{with .Data.Status}}<h3>Target status</h3><dl class="kv">{{range $k, $v := .}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}</dl>{{end}}
+<h2>Parts</h2>
+{{range .Data.Parts}}
+<details class="card part">
+  <summary class="row"><span>{{.Title}} <small class="muted">{{.ID}}</small></span><span>{{template "chip" (str .Category)}} {{with .Run}}<span class="state {{.State}}">{{.State}}</span>{{end}}</span></summary>
+  {{with .Run}}<p class="muted">exit {{deref .ExitCode}} · test {{deref .TestPassed}} ({{.TestAttempts}} attempts){{if .Reverted}} · reverted{{end}}{{with .Message}} · {{.}}{{end}}</p>{{end}}
+  <p><a href="/runs/{{$r.ID}}?part={{.ID}}#log">Show log of this part</a></p>
+  {{template "part" .Part}}
+</details>
+{{end}}
+<h2 id="log">Log{{with .Data.Part}} of {{.}}{{end}}</h2>
+{{if .Data.Truncated}}<p class="muted">Showing the last lines only.</p>{{end}}
+<pre class="log">{{.Data.Log}}</pre>
+{{if .Data.Part}}<p><a href="/runs/{{$r.ID}}#log">Whole run log</a></p>{{end}}
+{{end}}

@@ -1,0 +1,459 @@
+package action
+
+import (
+	"encoding/base64"
+	"fmt"
+	"regexp"
+	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// ValidationError lists every problem found in a definition.
+type ValidationError struct {
+	Problems []string `json:"problems"`
+}
+
+func (e *ValidationError) Error() string {
+	return "validation failed: " + strings.Join(e.Problems, "; ")
+}
+
+// Linter checks scripts. Syntax errors block, findings are warnings.
+type Linter interface {
+	Check(language, code string) (syntaxErr error, warnings []string)
+}
+
+// ExecutorInfo describes a configured executor alias for validation.
+type ExecutorInfo struct {
+	AllowAdhoc bool
+}
+
+// Options configure validation.
+type Options struct {
+	// MaxParts is the maximum number of parts per action (default 5).
+	MaxParts           int
+	SoftLimitChars     int
+	HardLimitChars     int
+	MaxFileBytes       int
+	PartTimeoutDefault time.Duration
+	PartTimeoutMax     time.Duration
+	Executors          map[string]ExecutorInfo
+	Linter             Linter
+	// SafePatterns trigger a hint when found in the code of a safe part.
+	SafePatterns []*regexp.Regexp
+	// WarnPaths trigger a warning when found in any script or file.
+	WarnPaths []string
+}
+
+// DefaultMaxParts is used when Options.MaxParts is not set.
+const DefaultMaxParts = 5
+
+// Languages lists supported script languages.
+var Languages = map[string]string{"bash": "sh", "sh": "sh", "python": "py"}
+
+var (
+	actionIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,63}$`)
+	adhocIDRE  = regexp.MustCompile(`^adhoc-[0-9A-Z]{26}$`)
+	partIDRE   = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	envNameRE  = regexp.MustCompile(`^[A-Z_][A-Z0-9_]*$`)
+	fileNameRE = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,127}$`)
+)
+
+// deniedEnv are variable names an action may not set because they change
+// how interpreters or the loader behave.
+var deniedEnv = map[string]bool{
+	"PATH": true, "IFS": true, "ENV": true, "BASH_ENV": true, "SHELLOPTS": true,
+	"BASHOPTS": true, "PS4": true, "HOME": true, "PYTHONPATH": true, "PYTHONSTARTUP": true,
+}
+
+// EnvNameAllowed reports whether an action may set the variable.
+func EnvNameAllowed(n string) bool {
+	return envNameRE.MatchString(n) && !deniedEnv[n] && !strings.HasPrefix(n, "LD_") &&
+		!strings.HasPrefix(n, "APPROK_")
+}
+
+// Result is the outcome of a successful validation.
+type Result struct {
+	Warnings []string `json:"warnings"`
+	// PathHits lists configured warn_paths that occur in the action.
+	PathHits []string `json:"path_hits,omitempty"`
+}
+
+// Validate checks an action, fills defaults and computes its version. On
+// success the action is ready to run. Files must already be resolved
+// (Content or ContentBase64 set).
+func Validate(a *Action, o Options) (*Result, error) {
+	v := &validator{o: o, res: &Result{}}
+	v.action(a)
+	if len(v.problems) > 0 {
+		sort.Strings(v.problems)
+		return nil, &ValidationError{Problems: v.problems}
+	}
+	a.Version = Version(a)
+	return v.res, nil
+}
+
+type validator struct {
+	o        Options
+	problems []string
+	res      *Result
+}
+
+func (v *validator) bad(format string, args ...any) {
+	v.problems = append(v.problems, fmt.Sprintf(format, args...))
+}
+
+func (v *validator) warn(format string, args ...any) {
+	v.res.Warnings = append(v.res.Warnings, fmt.Sprintf(format, args...))
+}
+
+func (v *validator) action(a *Action) {
+	switch a.Kind {
+	case KindFixed:
+		if !actionIDRE.MatchString(a.ID) {
+			v.bad("id %q must match [a-z0-9-]+ (max 64)", a.ID)
+		}
+		if a.Approval == "" {
+			a.Approval = ApprovalRequired
+		}
+	case KindAdhoc:
+		if !adhocIDRE.MatchString(a.ID) {
+			v.bad("invalid ad-hoc id %q", a.ID)
+		}
+		a.Approval = ApprovalRequired
+	default:
+		v.bad("unknown kind %q", a.Kind)
+	}
+	if strings.TrimSpace(a.Title) == "" {
+		v.bad("title is required")
+	}
+	switch a.Approval {
+	case ApprovalRequired, ApprovalDisabled:
+	case ApprovalNone:
+		for _, p := range UnrestrictedParams(a.Params) {
+			v.bad("approval: none needs restricted parameters: %s", p)
+		}
+	default:
+		v.bad("approval must be required, none or disabled")
+	}
+	if a.RateLimit != nil && (a.RateLimit.Max < 1 || a.RateLimit.Per <= 0) {
+		v.bad("rate_limit needs max >= 1 and per > 0")
+	}
+
+	v.params(a)
+	for name := range a.Env {
+		if !EnvNameAllowed(name) {
+			v.bad("env %q is not an allowed variable name", name)
+		}
+	}
+	v.files(a)
+
+	maxParts := v.o.MaxParts
+	if maxParts <= 0 {
+		maxParts = DefaultMaxParts
+	}
+	if len(a.Parts) < 1 || len(a.Parts) > maxParts {
+		v.bad("an action needs 1 to %d parts, got %d", maxParts, len(a.Parts))
+	}
+	seenPart := map[string]bool{}
+	outputOwner := map[string]string{} // output name -> part id
+	known := map[string]bool{}
+	for _, p := range a.Params {
+		known[p.Name] = true
+	}
+	for n := range a.Env {
+		known[n] = true
+	}
+	for i := range a.Parts {
+		p := &a.Parts[i]
+		label := fmt.Sprintf("part %d (%s)", i+1, p.ID)
+		if !partIDRE.MatchString(p.ID) {
+			v.bad("%s: id must match [a-z0-9][a-z0-9_-]*", label)
+		} else if seenPart[p.ID] {
+			v.bad("%s: duplicate part id", label)
+		}
+		seenPart[p.ID] = true
+		v.part(a, p, label, known, outputOwner)
+		for _, out := range p.Outputs {
+			if !paramNameRE.MatchString(out) {
+				v.bad("%s: output %q must match [a-z][a-z0-9_]*", label, out)
+				continue
+			}
+			if owner, dup := outputOwner[out]; dup {
+				v.bad("%s: output %q already declared by part %s", label, out, owner)
+				continue
+			}
+			outputOwner[out] = p.ID
+		}
+	}
+}
+
+func (v *validator) params(a *Action) {
+	seen := map[string]bool{}
+	for _, p := range a.Params {
+		if !paramNameRE.MatchString(p.Name) {
+			v.bad("parameter %q: name must match [a-z][a-z0-9_]*", p.Name)
+		}
+		if seen[p.Name] {
+			v.bad("parameter %q: duplicate", p.Name)
+		}
+		seen[p.Name] = true
+		switch p.Type {
+		case "string", "int", "number", "bool":
+		case "choice":
+			if len(p.Values) == 0 {
+				v.bad("parameter %q: choice needs values", p.Name)
+			}
+		default:
+			v.bad("parameter %q: unknown type %q", p.Name, p.Type)
+		}
+		if p.Pattern != "" {
+			if _, err := regexp.Compile(p.Pattern); err != nil {
+				v.bad("parameter %q: invalid pattern", p.Name)
+			}
+		}
+		if p.Default != nil {
+			if _, err := checkParam(p, p.Default); err != nil {
+				v.bad("parameter %q: default %v", p.Name, err)
+			}
+		}
+	}
+}
+
+func (v *validator) files(a *Action) {
+	max := v.o.MaxFileBytes
+	if max <= 0 {
+		max = 1 << 20
+	}
+	seen := map[string]bool{}
+	for _, f := range a.Files {
+		if !fileNameRE.MatchString(f.Name) {
+			v.bad("file %q: invalid name", f.Name)
+			continue
+		}
+		if seen[f.Name] {
+			v.bad("file %q: duplicate", f.Name)
+		}
+		seen[f.Name] = true
+		data, err := FileData(f)
+		if err != nil {
+			v.bad("file %q: %v", f.Name, err)
+			continue
+		}
+		if len(data) > max {
+			v.bad("file %q: %d bytes exceeds the limit of %d", f.Name, len(data), max)
+		}
+		v.pathHits("file "+f.Name, string(data))
+	}
+}
+
+// FileData returns the decoded content of a file.
+func FileData(f File) ([]byte, error) {
+	if f.Content != "" && f.ContentBase64 != "" {
+		return nil, fmt.Errorf("set content or content_base64, not both")
+	}
+	if f.ContentBase64 != "" {
+		b, err := base64.StdEncoding.DecodeString(f.ContentBase64)
+		if err != nil {
+			return nil, fmt.Errorf("invalid base64")
+		}
+		return b, nil
+	}
+	return []byte(f.Content), nil
+}
+
+func (v *validator) part(a *Action, p *Part, label string, known map[string]bool, outputOwner map[string]string) {
+	if strings.TrimSpace(p.Title) == "" {
+		v.bad("%s: title is required", label)
+	}
+	if strings.TrimSpace(p.Purpose) == "" {
+		v.bad("%s: purpose is required", label)
+	}
+	if !p.Category.Valid() {
+		v.bad("%s: category must be reversible, irreversible or safe", label)
+	}
+	info, ok := v.o.Executors[p.Executor]
+	switch {
+	case !ok:
+		v.bad("%s: unknown executor %q", label, p.Executor)
+	case a.Kind == KindAdhoc && !info.AllowAdhoc:
+		v.bad("%s: executor %q does not allow ad-hoc scripts", label, p.Executor)
+	}
+	if _, ok := Languages[p.Language]; !ok {
+		v.bad("%s: language must be bash, sh or python", label)
+	}
+	p.Timeout = v.timeout(label+": timeout", p.Timeout)
+
+	if strings.TrimSpace(p.Code) == "" {
+		v.bad("%s: code is required", label)
+	}
+	v.script(label+": code", p.Language, p.Code)
+	if !hasHeading(p.Code) {
+		v.warn("%s: code has no block heading (# --- heading ---)", label)
+	}
+	if p.Precheck != "" {
+		v.script(label+": precheck", p.Language, p.Precheck)
+	}
+	if p.Test != nil {
+		v.test(label+": test", p.Language, p.Test)
+	} else if p.Category == Reversible || p.Category == Irreversible {
+		v.bad("%s: a %s part needs a test", label, p.Category)
+	}
+	switch {
+	case p.Revert != nil && p.Category != Reversible:
+		v.bad("%s: revert is only allowed for reversible parts", label)
+	case p.Revert == nil && p.Category == Reversible:
+		v.bad("%s: a reversible part needs a revert", label)
+	case p.Revert != nil:
+		v.step(label+": revert", p.Language, p.Revert)
+	}
+	switch {
+	case p.Backup != nil && p.Category != Irreversible:
+		v.bad("%s: backup is only allowed for irreversible parts", label)
+	case p.Backup != nil:
+		v.step(label+": backup", p.Language, p.Backup)
+	}
+
+	if p.Category == Safe {
+		for _, re := range v.o.SafePatterns {
+			if re.MatchString(p.Code) {
+				v.warn("%s: safe part contains %q, check that it really changes nothing", label, re.String())
+			}
+		}
+	}
+
+	for _, t := range p.Targets {
+		if strings.TrimSpace(t) == "" || len(t) > 256 {
+			v.bad("%s: invalid target %q", label, t)
+			continue
+		}
+		for _, m := range targetRefRE.FindAllStringSubmatch(t, -1) {
+			if !known[m[1]] {
+				v.bad("%s: target %q references unknown parameter or env %q", label, t, m[1])
+			}
+		}
+		if strings.Contains(t, "APPROK_PARAM_") {
+			v.bad("%s: target %q: use ${name}, not APPROK_PARAM_<NAME>", label, t)
+		}
+	}
+	for _, in := range p.Inputs {
+		owner, name := splitInput(in)
+		prod, ok := outputOwner[name]
+		switch {
+		case !ok:
+			v.bad("%s: input %q is not an output of an earlier part", label, in)
+		case owner != "" && owner != prod:
+			v.bad("%s: input %q: output %q belongs to part %s", label, in, name, prod)
+		}
+	}
+}
+
+// splitInput splits "part.name" or "name".
+func splitInput(in string) (part, name string) {
+	if i := strings.IndexByte(in, '.'); i >= 0 {
+		return in[:i], in[i+1:]
+	}
+	return "", in
+}
+
+// InputName returns the output name an input refers to.
+func InputName(in string) string { _, n := splitInput(in); return n }
+
+func (v *validator) timeout(label string, d Duration) Duration {
+	if d == 0 {
+		d = Duration(v.o.PartTimeoutDefault)
+	}
+	if v.o.PartTimeoutMax > 0 && d.D() > v.o.PartTimeoutMax {
+		v.bad("%s %s exceeds the maximum %s", label, d, v.o.PartTimeoutMax)
+	}
+	return d
+}
+
+func (v *validator) test(label, lang string, t *Script) {
+	if strings.TrimSpace(t.Run) == "" {
+		v.bad("%s: run is required", label)
+	}
+	if t.Retries < 0 || t.Retries > 100 {
+		v.bad("%s: retries must be between 1 and 100", label)
+	}
+	if t.Retries == 0 {
+		t.Retries = 1
+	}
+	if t.Interval == 0 {
+		t.Interval = Duration(time.Second)
+	}
+	t.Timeout = v.timeout(label+" timeout", t.Timeout)
+	v.script(label, lang, t.Run)
+}
+
+func (v *validator) step(label, lang string, s *Step) {
+	if strings.TrimSpace(s.Run) == "" {
+		v.bad("%s: run is required", label)
+	}
+	s.Timeout = v.timeout(label+" timeout", s.Timeout)
+	v.script(label, lang, s.Run)
+	if s.Test == nil {
+		v.bad("%s: needs its own test", label)
+	} else {
+		v.test(label+" test", lang, s.Test)
+	}
+}
+
+func (v *validator) script(label, lang, code string) {
+	n := utf8.RuneCountInString(code)
+	if v.o.HardLimitChars > 0 && n > v.o.HardLimitChars {
+		v.bad("%s: %d characters exceeds the hard limit of %d", label, n, v.o.HardLimitChars)
+		return
+	}
+	if v.o.SoftLimitChars > 0 && n > v.o.SoftLimitChars {
+		v.warn("%s: %d characters exceeds the soft limit of %d", label, n, v.o.SoftLimitChars)
+	}
+	v.pathHits(label, code)
+	if v.o.Linter == nil || code == "" {
+		return
+	}
+	if _, ok := Languages[lang]; !ok {
+		return
+	}
+	syntaxErr, warnings := v.o.Linter.Check(lang, code)
+	if syntaxErr != nil {
+		v.bad("%s: syntax error: %v", label, syntaxErr)
+	}
+	for _, w := range warnings {
+		v.warn("%s: %s", label, w)
+	}
+}
+
+func (v *validator) pathHits(label, text string) {
+	for _, p := range v.o.WarnPaths {
+		if p != "" && strings.Contains(text, p) {
+			v.warn("%s: mentions protected path %q", label, p)
+			v.res.PathHits = append(v.res.PathHits, p)
+		}
+	}
+}
+
+func hasHeading(code string) bool {
+	for _, line := range strings.Split(code, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "# ---") {
+			return true
+		}
+	}
+	return false
+}
+
+// RequiredFieldsFor checks whether a part can run with the given (confirmed)
+// category. It is used when a human changes a category in the approval.
+func RequiredFieldsFor(p Part, c Category) error {
+	if !c.Valid() {
+		return fmt.Errorf("part %s: unknown category %q", p.ID, c)
+	}
+	if (c == Reversible || c == Irreversible) && p.Test == nil {
+		return fmt.Errorf("part %s: %s needs a test", p.ID, c)
+	}
+	if c == Reversible && p.Revert == nil {
+		return fmt.Errorf("part %s: reversible needs a revert", p.ID)
+	}
+	return nil
+}

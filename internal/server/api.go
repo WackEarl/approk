@@ -1,0 +1,628 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/admin"
+	"github.com/WackEarl/approk/internal/engine"
+	"github.com/WackEarl/approk/internal/store"
+)
+
+type apiHandler func(w http.ResponseWriter, r *http.Request, p *principal) error
+
+// access levels for API routes.
+const (
+	anyCaller   = iota // client token or user session
+	userOnly           // user session (any role)
+	approverReq        // user session with approver or admin role
+	adminReq           // user session with admin role
+)
+
+func (s *Server) api(level int, h apiHandler) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		p := s.identify(r)
+		if p == nil {
+			writeError(w, errf(http.StatusUnauthorized, "unauthorized", "authentication required"))
+			return
+		}
+		if !csrfOK(r, p) {
+			writeError(w, errf(http.StatusForbidden, "csrf", "missing or invalid CSRF token"))
+			return
+		}
+		switch {
+		case level >= userOnly && p.user == nil:
+			writeError(w, errf(http.StatusForbidden, "user_session_required", "this endpoint needs a user session; API tokens cannot use it"))
+			return
+		case level == approverReq && !p.canApprove(), level == adminReq && !p.isAdmin():
+			writeError(w, errf(http.StatusForbidden, "forbidden", "your role does not allow this"))
+			return
+		}
+		if err := h(w, r, p); err != nil {
+			writeError(w, s.toAPIError(err))
+		}
+	}
+}
+
+func (s *Server) routesAPI() {
+	m := s.mux
+	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
+	m.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, 200, map[string]string{"version": s.version})
+	})
+
+	m.HandleFunc("POST /api/v1/auth/login", s.apiLogin)
+	m.HandleFunc("POST /api/v1/auth/logout", s.api(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		s.logout(w, p)
+		writeJSON(w, 200, map[string]string{"status": "logged out"})
+		return nil
+	}))
+	m.HandleFunc("GET /api/v1/me", s.api(anyCaller, s.apiMe))
+
+	m.HandleFunc("GET /api/v1/actions", s.api(anyCaller, s.apiActions))
+	m.HandleFunc("GET /api/v1/actions/{id}", s.api(anyCaller, s.apiAction))
+	m.HandleFunc("POST /api/v1/actions/{id}/runs", s.api(anyCaller, s.apiRequestRun))
+	m.HandleFunc("POST /api/v1/actions/{id}/disable", s.api(approverReq, s.apiSavedState(store.SavedDisabled)))
+	m.HandleFunc("POST /api/v1/actions/{id}/enable", s.api(approverReq, s.apiSavedState(store.SavedActive)))
+	m.HandleFunc("DELETE /api/v1/actions/{id}", s.api(approverReq, s.apiSavedState(store.SavedDeleted)))
+
+	m.HandleFunc("POST /api/v1/action-submissions", s.api(anyCaller, s.apiSubmitAction))
+	m.HandleFunc("GET /api/v1/action-submissions/{id}", s.api(anyCaller, s.apiSubmission))
+	m.HandleFunc("POST /api/v1/action-submissions/{id}/approve", s.api(approverReq, s.apiSubmissionDecide(true)))
+	m.HandleFunc("POST /api/v1/action-submissions/{id}/deny", s.api(approverReq, s.apiSubmissionDecide(false)))
+
+	m.HandleFunc("POST /api/v1/runs", s.api(anyCaller, s.apiSubmitAdhoc))
+	m.HandleFunc("GET /api/v1/runs", s.api(anyCaller, s.apiRuns))
+	m.HandleFunc("GET /api/v1/runs/{id}", s.api(anyCaller, s.apiRun))
+	m.HandleFunc("GET /api/v1/runs/{id}/logs", s.api(anyCaller, s.apiLogs))
+	m.HandleFunc("POST /api/v1/runs/{id}/cancel", s.api(anyCaller, s.apiCancel))
+	m.HandleFunc("POST /api/v1/runs/{id}/dry-run", s.api(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		if err := s.e.StartDryRun(r.PathValue("id"), p.user); err != nil {
+			return err
+		}
+		writeJSON(w, 202, map[string]string{"status": "dry run started"})
+		return nil
+	}))
+	m.HandleFunc("GET /api/v1/runs/{id}/target-status", s.api(userOnly, s.apiTargetStatus))
+	m.HandleFunc("POST /api/v1/runs/{id}/release-locks", s.api(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		if err := s.e.ReleaseLocks(r.PathValue("id"), p.user); err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]string{"status": "locks released"})
+		return nil
+	}))
+
+	m.HandleFunc("GET /api/v1/approvals", s.api(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		items, err := s.inbox()
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]any{"approvals": nonNil(items)})
+		return nil
+	}))
+	m.HandleFunc("GET /api/v1/approvals/{id}", s.api(userOnly, s.apiApproval))
+	m.HandleFunc("POST /api/v1/approvals/{id}/approve", s.api(approverReq, s.apiApprove))
+	m.HandleFunc("POST /api/v1/approvals/{id}/deny", s.api(approverReq, s.apiDeny))
+
+	m.HandleFunc("GET /api/v1/audit", s.api(anyCaller, s.apiAudit))
+
+	m.HandleFunc("GET /api/v1/admin/users", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		us, err := s.st.Users()
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]any{"users": nonNil(us)})
+		return nil
+	}))
+	m.HandleFunc("POST /api/v1/admin/users", s.api(adminReq, s.apiCreateUser))
+	m.HandleFunc("DELETE /api/v1/admin/users/{id}", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		if r.PathValue("id") == p.user.ID {
+			return &action.ValidationError{Problems: []string{"you cannot disable yourself"}}
+		}
+		if err := admin.SetUserDisabled(s.st, p.actor(), r.PathValue("id"), true); err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]string{"status": "disabled"})
+		return nil
+	}))
+	m.HandleFunc("GET /api/v1/admin/clients", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		cs, err := s.st.Clients()
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]any{"clients": nonNil(cs)})
+		return nil
+	}))
+	m.HandleFunc("POST /api/v1/admin/clients", s.api(adminReq, s.apiCreateClient))
+	m.HandleFunc("DELETE /api/v1/admin/clients/{id}", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		if err := admin.RevokeClient(s.st, p.actor(), r.PathValue("id")); err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]string{"status": "revoked"})
+		return nil
+	}))
+	m.HandleFunc("POST /api/v1/admin/clients/{id}/rotate", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		tok, err := admin.RotateClient(s.st, p.actor(), r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]string{"token": tok})
+		return nil
+	}))
+	m.HandleFunc("POST /api/v1/admin/reload", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		c, err := s.e.Reload()
+		if err != nil {
+			return err
+		}
+		s.st.Audit(p.actor(), "config_reloaded", "", "", "")
+		writeJSON(w, 200, validationReport(c))
+		return nil
+	}))
+	m.HandleFunc("GET /api/v1/admin/validation", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		writeJSON(w, 200, validationReport(s.e.Catalog()))
+		return nil
+	}))
+}
+
+func nonNil[T any](v []T) []T {
+	if v == nil {
+		return []T{}
+	}
+	return v
+}
+
+type validationEntry struct {
+	Path     string   `json:"path"`
+	ActionID string   `json:"action_id,omitempty"`
+	OK       bool     `json:"ok"`
+	Error    string   `json:"error,omitempty"`
+	Warnings []string `json:"warnings,omitempty"`
+}
+
+func validationReport(c *engine.Catalog) map[string]any {
+	var out []validationEntry
+	for _, l := range c.Loaded {
+		e := validationEntry{Path: l.Path, OK: l.Err == nil}
+		if l.Action != nil {
+			e.ActionID = l.Action.ID
+		}
+		if l.Err != nil {
+			e.Error = l.Err.Error()
+		}
+		if l.Result != nil {
+			e.Warnings = l.Result.Warnings
+		}
+		out = append(out, e)
+	}
+	return map[string]any{"loaded_at": c.At, "files": nonNil(out)}
+}
+
+func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		writeError(w, s.toAPIError(err))
+		return
+	}
+	u, csrf, err := s.login(w, r, in.Username, in.Password)
+	switch {
+	case errors.Is(err, errThrottled):
+		writeError(w, errf(http.StatusTooManyRequests, "throttled", err.Error()))
+	case errors.Is(err, errBadLogin):
+		writeError(w, errf(http.StatusUnauthorized, "bad_login", err.Error()))
+	case err != nil:
+		writeError(w, s.toAPIError(err))
+	default:
+		writeJSON(w, 200, map[string]any{"user": u, "csrf_token": csrf})
+	}
+}
+
+func (s *Server) apiMe(w http.ResponseWriter, r *http.Request, p *principal) error {
+	if p.client != nil {
+		writeJSON(w, 200, map[string]any{"client": p.client})
+	} else {
+		writeJSON(w, 200, map[string]any{"user": p.user, "csrf_token": p.session.CSRF})
+	}
+	return nil
+}
+
+func (s *Server) lookupAction(p *principal, id string) (*action.Action, *engine.Catalog, error) {
+	c := s.e.Catalog()
+	a, ok := c.Actions[id]
+	if !ok || (p.client != nil && !engine.AllowedAction(p.client.Permissions.Actions, a)) {
+		return nil, c, engine.ErrNotFound
+	}
+	return a, c, nil
+}
+
+func (s *Server) apiActions(w http.ResponseWriter, r *http.Request, p *principal) error {
+	c := s.e.Catalog()
+	var out []actionSummary
+	for _, a := range visibleActions(p, c) {
+		out = append(out, summarize(a, c))
+	}
+	writeJSON(w, 200, map[string]any{"actions": nonNil(out)})
+	return nil
+}
+
+func (s *Server) apiAction(w http.ResponseWriter, r *http.Request, p *principal) error {
+	a, c, err := s.lookupAction(p, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, map[string]any{"summary": summarize(a, c), "definition": a, "code_hash": action.CodeHash(a)})
+	return nil
+}
+
+// runResponse is the answer to a run request.
+type runResponse struct {
+	RunID       string   `json:"run_id"`
+	State       string   `json:"state"`
+	ApprovalURL string   `json:"approval_url,omitempty"`
+	Warnings    []string `json:"warnings"`
+	Deduped     bool     `json:"deduped,omitempty"`
+}
+
+func (s *Server) respondCreated(w http.ResponseWriter, c *engine.Created) {
+	resp := runResponse{RunID: c.Run.ID, State: c.Run.State, Warnings: nonNil(c.Warnings), Deduped: c.Deduped}
+	if r, err := s.st.GetRun(c.Run.ID); err == nil {
+		resp.State = r.State
+	}
+	if ap, err := s.st.ApprovalByRun(c.Run.ID); err == nil {
+		resp.ApprovalURL = strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/approvals/" + ap.ID
+	}
+	status := http.StatusCreated
+	if c.Deduped {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, resp)
+}
+
+func (s *Server) apiRequestRun(w http.ResponseWriter, r *http.Request, p *principal) error {
+	if p.user != nil && !p.canApprove() {
+		return errf(http.StatusForbidden, "forbidden", "viewers cannot start actions")
+	}
+	if _, _, err := s.lookupAction(p, r.PathValue("id")); err != nil {
+		return err
+	}
+	var in struct {
+		Params map[string]any `json:"params"`
+		Reason string         `json:"reason"`
+		Ticket string         `json:"ticket"`
+		DryRun bool           `json:"dry_run"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	c, err := s.e.RequestFixed(p.requester(), r.PathValue("id"), in.Params, in.Reason, in.Ticket, in.DryRun)
+	if err != nil {
+		return err
+	}
+	s.respondCreated(w, c)
+	return nil
+}
+
+func (s *Server) apiSubmitAdhoc(w http.ResponseWriter, r *http.Request, p *principal) error {
+	if p.client != nil && !p.client.Permissions.SubmitAdhoc {
+		return errf(http.StatusForbidden, "forbidden", "client lacks the submit_adhoc right")
+	}
+	if p.user != nil && !p.canApprove() {
+		return errf(http.StatusForbidden, "forbidden", "viewers cannot submit scripts")
+	}
+	var sub action.Submission
+	if err := decodeJSON(r, &sub); err != nil {
+		return err
+	}
+	c, err := s.e.SubmitAdhoc(p.requester(), &sub)
+	if err != nil {
+		return err
+	}
+	s.respondCreated(w, c)
+	return nil
+}
+
+func (s *Server) apiSavedState(state string) apiHandler {
+	return func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		if err := s.e.SetSavedState(r.PathValue("id"), state, p.user); err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]string{"id": r.PathValue("id"), "state": state})
+		return nil
+	}
+}
+
+func (s *Server) apiSubmitAction(w http.ResponseWriter, r *http.Request, p *principal) error {
+	if p.client == nil || !p.client.Permissions.SubmitAction {
+		return errf(http.StatusForbidden, "forbidden", "needs a client with the submit_action right")
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return errf(http.StatusRequestEntityTooLarge, "too_large", "request body too large")
+	}
+	v, dedup, err := s.e.SubmitAction(p.requester(), body)
+	if err != nil {
+		return err
+	}
+	status := http.StatusCreated
+	if dedup {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, map[string]any{"submission_id": v.ID, "action_id": v.ActionID, "state": v.State,
+		"version_no": v.VersionNo, "warnings": nonNil(v.Warnings), "deduped": dedup,
+		"approval_url": strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/submissions/" + v.ID})
+	return nil
+}
+
+func (s *Server) apiSubmission(w http.ResponseWriter, r *http.Request, p *principal) error {
+	v, err := s.st.SavedVersionByID(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	if p.client != nil && v.ClientID != p.client.ID {
+		return engine.ErrNotFound
+	}
+	out := map[string]any{"submission": v}
+	if p.user != nil {
+		if a, err := engine.SubmissionAction(v); err == nil {
+			out["definition"] = a
+		}
+	}
+	writeJSON(w, 200, out)
+	return nil
+}
+
+func (s *Server) apiSubmissionDecide(approve bool) apiHandler {
+	return func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		id := r.PathValue("id")
+		if approve {
+			if err := s.e.ApproveSubmission(id, p.user); err != nil {
+				return err
+			}
+		} else {
+			var in struct {
+				Reason string `json:"reason"`
+			}
+			if err := decodeJSON(r, &in); err != nil {
+				return err
+			}
+			if err := s.e.DenySubmission(id, p.user, in.Reason); err != nil {
+				return err
+			}
+		}
+		v, err := s.st.SavedVersionByID(id)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]any{"submission": v})
+		return nil
+	}
+}
+
+func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, p *principal) error {
+	f := store.RunFilter{ActionID: r.URL.Query().Get("action"), Limit: atoi(r.URL.Query().Get("limit"), 100)}
+	if st := r.URL.Query().Get("state"); st != "" {
+		f.States = strings.Split(st, ",")
+	}
+	if p.client != nil && !p.client.Permissions.ReadAllRuns {
+		f.ClientID = p.client.ID
+	}
+	runs, err := s.st.ListRuns(f)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, map[string]any{"runs": nonNil(runs)})
+	return nil
+}
+
+func atoi(s string, d int) int {
+	if n, err := strconv.Atoi(s); err == nil && n > 0 {
+		return min(n, 1000)
+	}
+	return d
+}
+
+func (s *Server) visibleRun(p *principal, id string) (*store.Run, error) {
+	run, err := s.st.GetRun(id)
+	if err != nil {
+		return nil, err
+	}
+	if !canSeeRun(p, run) {
+		return nil, engine.ErrNotFound
+	}
+	return run, nil
+}
+
+func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, p *principal) error {
+	run, err := s.visibleRun(p, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	out := map[string]any{"run": run}
+	if ap, err := s.st.ApprovalByRun(run.ID); err == nil {
+		out["approval"] = ap
+		out["approval_url"] = strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/approvals/" + ap.ID
+	}
+	writeJSON(w, 200, out)
+	return nil
+}
+
+func (s *Server) apiLogs(w http.ResponseWriter, r *http.Request, p *principal) error {
+	run, err := s.visibleRun(p, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	a, _ := engine.LoadArchivedAction(run)
+	q := r.URL.Query()
+	text, truncated, err := readLog(run, a, q.Get("part"), atoi(q.Get("max_lines"), 500), q.Get("dry_run") == "true")
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, map[string]any{"run_id": run.ID, "part": q.Get("part"), "log": text, "truncated": truncated})
+	return nil
+}
+
+func (s *Server) apiCancel(w http.ResponseWriter, r *http.Request, p *principal) error {
+	run, err := s.visibleRun(p, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	switch {
+	case p.client != nil && (!p.client.Permissions.Cancel || run.ClientID != p.client.ID):
+		return errf(http.StatusForbidden, "forbidden", "client may only cancel its own runs with the cancel right")
+	case p.user != nil && !p.canApprove():
+		return errf(http.StatusForbidden, "forbidden", "viewers cannot cancel runs")
+	}
+	if err := s.e.Cancel(run.ID, p.actor()); err != nil {
+		return err
+	}
+	writeJSON(w, 202, map[string]string{"status": "cancel requested"})
+	return nil
+}
+
+func (s *Server) apiTargetStatus(w http.ResponseWriter, r *http.Request, p *principal) error {
+	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer cancel()
+	st, err := s.e.TargetStatus(ctx, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	locks, _ := s.st.LocksOf(r.PathValue("id"))
+	writeJSON(w, 200, map[string]any{"executors": st, "locks": nonNil(locks)})
+	return nil
+}
+
+// approvalDetail is everything a human needs to decide.
+type approvalDetail struct {
+	Approval *store.Approval `json:"approval"`
+	Run      *store.Run      `json:"run"`
+	Action   *action.Action  `json:"action"`
+}
+
+func (s *Server) approvalDetail(id string) (*approvalDetail, error) {
+	ap, err := s.st.GetApproval(id)
+	if err != nil {
+		return nil, err
+	}
+	run, err := s.st.GetRun(ap.RunID)
+	if err != nil {
+		return nil, err
+	}
+	a, err := engine.LoadArchivedAction(run)
+	if err != nil {
+		return nil, err
+	}
+	return &approvalDetail{Approval: ap, Run: run, Action: a}, nil
+}
+
+func (s *Server) apiApproval(w http.ResponseWriter, r *http.Request, p *principal) error {
+	d, err := s.approvalDetail(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, d)
+	return nil
+}
+
+func (s *Server) apiApprove(w http.ResponseWriter, r *http.Request, p *principal) error {
+	var in struct {
+		Categories    map[string]action.Category `json:"categories"`
+		Backup        bool                       `json:"backup"`
+		DoubleConfirm bool                       `json:"double_confirm"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	if err := s.e.Approve(r.PathValue("id"), p.user, engine.ApprovalInput{Categories: in.Categories, BackupEnabled: in.Backup, DoubleConfirm: in.DoubleConfirm}); err != nil {
+		return err
+	}
+	ap, _ := s.st.GetApproval(r.PathValue("id"))
+	writeJSON(w, 200, map[string]any{"approval": ap})
+	return nil
+}
+
+func (s *Server) apiDeny(w http.ResponseWriter, r *http.Request, p *principal) error {
+	var in struct {
+		Reason string `json:"reason"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	if err := s.e.Deny(r.PathValue("id"), p.user, in.Reason); err != nil {
+		return err
+	}
+	ap, _ := s.st.GetApproval(r.PathValue("id"))
+	writeJSON(w, 200, map[string]any{"approval": ap})
+	return nil
+}
+
+func auditFilter(r *http.Request) store.AuditFilter {
+	q := r.URL.Query()
+	f := store.AuditFilter{Query: q.Get("q"), Actor: q.Get("actor"), Event: q.Get("event"), RunID: q.Get("run"),
+		ActionID: q.Get("action"), Limit: atoi(q.Get("limit"), 200)}
+	parse := func(v string) time.Time {
+		for _, layout := range []string{time.RFC3339, "2006-01-02T15:04", "2006-01-02"} {
+			if t, err := time.ParseInLocation(layout, v, time.Local); err == nil {
+				return t
+			}
+		}
+		return time.Time{}
+	}
+	f.From, f.To = parse(q.Get("from")), parse(q.Get("to"))
+	if !f.To.IsZero() && len(q.Get("to")) == len("2006-01-02") {
+		f.To = f.To.Add(24*time.Hour - time.Nanosecond)
+	}
+	return f
+}
+
+func (s *Server) apiAudit(w http.ResponseWriter, r *http.Request, p *principal) error {
+	if p.client != nil && !p.client.Permissions.ReadAudit {
+		return errf(http.StatusForbidden, "forbidden", "client lacks the read_audit right")
+	}
+	es, err := s.st.SearchAudit(auditFilter(r))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, map[string]any{"entries": nonNil(es)})
+	return nil
+}
+
+func (s *Server) apiCreateUser(w http.ResponseWriter, r *http.Request, p *principal) error {
+	var in struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+		Role     string `json:"role"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	u, err := admin.CreateUser(s.st, p.actor(), in.Username, in.Password, in.Role)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 201, map[string]any{"user": u})
+	return nil
+}
+
+func (s *Server) apiCreateClient(w http.ResponseWriter, r *http.Request, p *principal) error {
+	var in struct {
+		Name        string            `json:"name"`
+		Permissions store.Permissions `json:"permissions"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	c, tok, err := admin.CreateClient(s.st, p.actor(), in.Name, in.Permissions)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 201, map[string]any{"client": c, "token": tok})
+	return nil
+}
