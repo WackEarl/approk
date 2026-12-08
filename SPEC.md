@@ -676,7 +676,7 @@ Approvers get a notification on their devices when an approval is waiting. Stand
 - **Opt-in per device:** Account → Notifications has **Enable notifications** (the permission prompt follows the tap, 44 px target), **Turn off on this device**, **Send test notification** (rate limited) and the device list with **Remove**. One user can register 10 devices; a browser profile is one device and moves to the user who registered it last. iOS and iPadOS 16.4 or later deliver only to a web app on the Home Screen; in a Safari tab the page says so and shows the steps.
 - **Who and what:** admins and approvers with a device get **a new approval** and **a new storage review** (always) and, per user and off by default, **a halted run** and **a failed run** (`reverted`, `interrupted`, `queued_timeout`). Viewers and disabled users get nothing. An approval that is already decided is not announced.
 - **Payload:** `{title, body (the action name), url (a local path), tag, kind, ts}`. No parameters, reasons, tickets, code, logs or secrets. The worker always shows a notification (browsers require it) and the click opens the page; it has no action buttons, fetches nothing and **never approves**: approving needs the signed-in page (9.1).
-- **Delivery:** queued, never blocks a request or the engine; at most 8 deliveries at a time; retries on network errors, timeouts, 429 and 5xx with backoff (Retry-After honoured up to a minute); 404 and 410 remove the device; other answers are not retried. Outgoing requests: `https://` and public addresses only (checked at every connection), no proxy, no redirects.
+- **Delivery:** queued, never blocks a request or the engine; each delivery waits for its own slot (at most 16 requests in flight, 4 per push service, held for one request only), so a hanging push service delays only its own devices; retries on network errors, timeouts, 429 and 5xx with backoff (Retry-After honoured up to a minute); 404 and 410 remove the device; other answers are not retried. Outgoing requests: `https://` and public addresses only (checked at every connection), no proxy, no redirects.
 - **Audit:** `push_subscribed`, `push_unsubscribed` (user, device, label, push service host; never the endpoint) and `push_device_removed`.
 - **Not part of it:** a native app, action buttons in notifications, background re-subscription after `pushsubscriptionchange` (the page offers to enable again).
 
@@ -714,7 +714,7 @@ JSON, bearer token or session cookie. Errors as JSON `{error, code, details}`.
 |---|---|
 | `POST /auth/login`, `POST /auth/logout` | sign in (password, TOTP) and sign out |
 | `POST /me/totp`, `DELETE /me/totp` | set up or remove TOTP |
-| `GET /me/push`, `POST /me/push/subscriptions`, `POST /me/push/status`, `DELETE /me/push/subscriptions/{id}`, `POST /me/push/unsubscribe`, `POST /me/push/test`, `PUT /me/push/prefs` | Web Push devices and choices (user session only, 12.3) |
+| `GET /me/push`, `POST /me/push/subscriptions`, `POST /me/push/status`, `POST /me/push/resubscribe`, `DELETE /me/push/subscriptions/{id}`, `POST /me/push/unsubscribe`, `POST /me/push/test`, `PUT /me/push/prefs` | Web Push devices and choices (user session only, 12.3) |
 | `GET /actions`, `GET /actions/{id}` | actions and details |
 | `POST /actions/{id}/runs` | request a run `{params, reason, ticket, dry_run}` |
 | `POST /action-submissions` | submit an action definition for storage (permission `submit_action`) |

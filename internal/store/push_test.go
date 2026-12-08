@@ -121,3 +121,66 @@ func TestPushPrefsAndTargets(t *testing.T) {
 		t.Fatalf("disabled users must not be targets: %+v", targets)
 	}
 }
+
+// A browser that replaces its subscription keeps its device: same ID, label
+// and age, new endpoint and keys. Review nit: pushsubscriptionchange.
+func TestReplacePushEndpoint(t *testing.T) {
+	s := open(t)
+	pushUsers(t, s)
+	dev, _, err := s.SavePushSubscription("ua", "https://push.example/old", "k1", "a1", "Phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TouchPushSubscription(dev.ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.ReplacePushEndpoint("ua", "https://push.example/old", "https://push.example/new", "k2", "a2")
+	if err != nil || got.ID != dev.ID || got.Endpoint != "https://push.example/new" || got.Label != "Phone" {
+		t.Fatalf("replace: %+v %v", got, err)
+	}
+	list, _ := s.PushSubscriptions("ua")
+	if len(list) != 1 || list[0].ID != dev.ID || list[0].Endpoint != "https://push.example/new" || list[0].P256dh != "k2" || list[0].Auth != "a2" {
+		t.Fatalf("stored device: %+v", list)
+	}
+	if !list[0].CreatedAt.Equal(dev.CreatedAt) {
+		t.Fatal("the device keeps its age")
+	}
+	if !list[0].LastSuccessAt.IsZero() {
+		t.Fatal("a new endpoint has not delivered anything yet")
+	}
+	if _, err := s.PushSubscriptionByEndpoint("ua", "https://push.example/old"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("the old endpoint must be gone: %v", err)
+	}
+
+	// Another user's device is never touched, and an unknown device is not created.
+	if _, err := s.ReplacePushEndpoint("ub", "https://push.example/new", "https://push.example/x", "k", "a"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("other user: %v", err)
+	}
+	if _, err := s.ReplacePushEndpoint("ua", "https://push.example/unknown", "https://push.example/x", "k", "a"); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("unknown device: %v", err)
+	}
+	if list, _ := s.PushSubscriptions("ua"); len(list) != 1 {
+		t.Fatalf("nothing may be created: %+v", list)
+	}
+
+	// The new endpoint is already registered (the page registered it first): one device remains.
+	other, _, err := s.SavePushSubscription("ua", "https://push.example/dup", "kd", "ad", "Dup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplacePushEndpoint("ua", "https://push.example/new", "https://push.example/dup", "k3", "a3"); err != nil {
+		t.Fatal(err)
+	}
+	list, _ = s.PushSubscriptions("ua")
+	if len(list) != 1 || list[0].ID != dev.ID || list[0].Endpoint != "https://push.example/dup" || list[0].P256dh != "k3" {
+		t.Fatalf("merge: %+v (the duplicate %s must be gone)", list, other.ID)
+	}
+
+	// Same endpoint, new keys.
+	if _, err := s.ReplacePushEndpoint("ua", "https://push.example/dup", "https://push.example/dup", "k4", "a4"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := s.PushSubscriptionByEndpoint("ua", "https://push.example/dup"); got.P256dh != "k4" {
+		t.Fatalf("keys: %+v", got)
+	}
+}

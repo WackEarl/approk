@@ -13,6 +13,7 @@ import (
 	"crypto/hkdf"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -150,6 +151,10 @@ func NewServer(tb testing.TB) *Server {
 
 // URL is the origin of the service (the aud of the VAPID token).
 func (s *Server) URL() string { return s.srv.URL }
+
+// Certificate is the certificate of the service, for a client that talks to
+// several fake push services.
+func (s *Server) Certificate() *x509.Certificate { return s.srv.Certificate() }
 
 // Client trusts the certificate of the service and reaches loopback.
 func (s *Server) Client() *http.Client { return s.srv.Client() }

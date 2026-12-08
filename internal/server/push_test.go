@@ -124,7 +124,7 @@ func TestPushEndpointsNeedAUserSession(t *testing.T) {
 	alice.csrf = "wrong"
 	for _, c := range []struct{ method, path string }{
 		{"POST", "/api/v1/me/push/subscriptions"}, {"POST", "/api/v1/me/push/unsubscribe"}, {"POST", "/api/v1/me/push/test"},
-		{"POST", "/api/v1/me/push/status"}, {"PUT", "/api/v1/me/push/prefs"}, {"DELETE", "/api/v1/me/push/subscriptions/x"},
+		{"POST", "/api/v1/me/push/status"}, {"POST", "/api/v1/me/push/resubscribe"}, {"PUT", "/api/v1/me/push/prefs"}, {"DELETE", "/api/v1/me/push/subscriptions/x"},
 	} {
 		if code := alice.do(c.method, c.path, map[string]any{}, &e); code != 403 || e.Code != "csrf" {
 			t.Errorf("%s %s with a wrong CSRF token: %d %+v", c.method, c.path, code, e)
@@ -523,5 +523,75 @@ func TestPushIsUnavailableInTestMode(t *testing.T) {
 	}
 	if n := len(auditOf(t, en, "push_subscribed")); n != 0 {
 		t.Fatalf("%d audit entries", n)
+	}
+}
+
+// Review nit: when the browser replaces its subscription, the service worker
+// hands the new one to the server and the device keeps its identity.
+func TestPushResubscribeKeepsTheDevice(t *testing.T) {
+	withPusher(t, &fakePusher{key: "KEY"})
+	en := newEnv(t)
+	alice, admin := webLogin(t, en, "alice"), webLogin(t, en, "admin")
+	aid := userID(t, en, "alice")
+	old := "https://fcm.googleapis.com/fcm/send/OLD-SECRET"
+	fresh := "https://fcm.googleapis.com/fcm/send/NEW-SECRET"
+
+	var dev struct {
+		ID string `json:"id"`
+	}
+	if code := doUA(alice, chrome, "/api/v1/me/push/subscriptions", subscription(t, old), &dev); code != 201 {
+		t.Fatalf("subscribe: %d", code)
+	}
+	in := subscription(t, fresh)
+	in["old_endpoint"] = old
+	var out struct {
+		ID    string `json:"id"`
+		Label string `json:"label"`
+	}
+	if code := alice.do("POST", "/api/v1/me/push/resubscribe", in, &out); code != 200 || out.ID != dev.ID || out.Label != "Chrome on Android" {
+		t.Fatalf("resubscribe: %d %+v", code, out)
+	}
+	list, _ := en.st.PushSubscriptions(aid)
+	if len(list) != 1 || list[0].ID != dev.ID || list[0].Endpoint != fresh {
+		t.Fatalf("the device must have the new endpoint: %+v", list)
+	}
+	var st struct {
+		Registered bool `json:"registered"`
+	}
+	if alice.do("POST", "/api/v1/me/push/status", map[string]string{"endpoint": old}, &st); st.Registered {
+		t.Fatal("the old endpoint is gone")
+	}
+	es := auditOf(t, en, "push_resubscribed")
+	if len(es) != 1 || es[0].Actor != "user:alice" || !strings.Contains(es[0].Details, "device="+dev.ID) ||
+		!strings.Contains(es[0].Details, "host=fcm.googleapis.com") || strings.Contains(es[0].Details, "SECRET") {
+		t.Fatalf("audit: %+v", es)
+	}
+
+	// An unknown old endpoint (the user removed the device) is not brought back.
+	var e struct{ Code string }
+	gone := subscription(t, "https://fcm.googleapis.com/fcm/send/THIRD")
+	gone["old_endpoint"] = "https://fcm.googleapis.com/fcm/send/UNKNOWN"
+	if code := alice.do("POST", "/api/v1/me/push/resubscribe", gone, &e); code != 404 || e.Code != "not_registered" {
+		t.Fatalf("unknown old: %d %+v", code, e)
+	}
+	// Another user cannot take over a device by naming its endpoint.
+	steal := subscription(t, "https://evil.example/x")
+	steal["old_endpoint"] = fresh
+	if code := admin.do("POST", "/api/v1/me/push/resubscribe", steal, &e); code != 404 {
+		t.Fatalf("other user's device: %d", code)
+	}
+	if list, _ := en.st.PushSubscriptions(aid); len(list) != 1 || list[0].Endpoint != fresh {
+		t.Fatalf("device was touched: %+v", list)
+	}
+	// The new subscription is validated like a first one.
+	badIn := subscription(t, "http://push.example/plain")
+	badIn["old_endpoint"] = fresh
+	if code := alice.do("POST", "/api/v1/me/push/resubscribe", badIn, &e); code != 400 || e.Code != "bad_subscription" {
+		t.Fatalf("plain http: %d %+v", code, e)
+	}
+	// The token of a client cannot use it (a user session is needed).
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	if code := bot.do("POST", "/api/v1/me/push/resubscribe", in, &e); code != 403 || e.Code != "user_session_required" {
+		t.Fatalf("client token: %d %+v", code, e)
 	}
 }

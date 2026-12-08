@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
@@ -513,6 +514,45 @@ func TestSlowPushServiceDoesNotStallOtherDevices(t *testing.T) {
 	en.svc.Notify(engine.Event{Name: engine.EventApprovalRequested, RunID: "r1"})
 	if got := wait(t, en.fake); got.path != "/push/fast" {
 		t.Fatalf("delivered to %s", got.path)
+	}
+}
+
+// Review nit: a push service that hangs must not delay later events, not
+// even when more of its devices hang than the delivery pool is wide. The
+// events after it still reach the devices of other push services at once.
+func TestHangingPushServiceDoesNotDelayLaterEvents(t *testing.T) {
+	en := newEnv(t)
+	other := pushtest.NewServer(t)
+	pool := x509.NewCertPool()
+	pool.AddCert(en.fake.Certificate())
+	pool.AddCert(other.Certificate())
+	en.svc.o.Client = &http.Client{Transport: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool}}}
+
+	release := make(chan struct{})
+	t.Cleanup(func() { close(release) })
+	en.fake.Status = func(string, int) (int, string) {
+		<-release
+		return http.StatusServiceUnavailable, ""
+	}
+	for i := range 9 { // more than the delivery pool is wide
+		en.subscribe(t, "ua", fmt.Sprintf("/push/hang%d", i))
+	}
+	en.run(t, "r1", "act", store.StatePendingApproval, true)
+	en.svc.Notify(engine.Event{Name: engine.EventApprovalRequested, RunID: "r1"})
+	for en.fake.Hits.Load() < 4 {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond) // the delivery loop has handed everything on
+
+	d, ep := other.Add("/push/fast")
+	if _, _, err := en.st.SavePushSubscription("ua", ep, d.P256dh(), d.Auth(), "fast"); err != nil {
+		t.Fatal(err)
+	}
+	en.run(t, "r2", "act2", store.StatePendingApproval, true)
+	en.svc.Notify(engine.Event{Name: engine.EventApprovalRequested, RunID: "r2"})
+	got := other.Wait(t)
+	if got.Path != "/push/fast" || !strings.Contains(string(got.Raw), "act2") {
+		t.Fatalf("delivered %s %s", got.Path, got.Raw)
 	}
 }
 
