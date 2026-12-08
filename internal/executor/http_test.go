@@ -827,3 +827,36 @@ func TestHTTPClientCertGoesOnlyToTheBaseHost(t *testing.T) {
 		t.Fatalf("base host lost the certificate: %v", got)
 	}
 }
+
+// A secret file that is replaced right after it was read, with a value of the same length and the
+// same modification time (a coarse file system clock, or two writes in one clock tick), must not
+// leave the old value in use until the file changes again.
+func TestSecretFileChangeInTheSameClockTickIsNotMissed(t *testing.T) {
+	f := filepath.Join(t.TempDir(), "token")
+	if err := os.WriteFile(f, []byte("token-value-aaaa\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newSecretSet()
+	if err := s.add("Authorization", config.HTTPHeader{File: f}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := s.get("Authorization"); err != nil || got != "token-value-aaaa" {
+		t.Fatalf("first read: %q %v", got, err)
+	}
+	if err := os.WriteFile(f, []byte("token-value-bbbb\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(f, fi.ModTime(), fi.ModTime()); err != nil { // the same tick as the first version
+		t.Fatal(err)
+	}
+	if got, err := s.get("Authorization"); err != nil || got != "token-value-bbbb" {
+		t.Fatalf("after the change: %q %v (the old value is still in use)", got, err)
+	}
+	if got := s.Replace("x token-value-aaaa y token-value-bbbb"); strings.Contains(got, "token-value") {
+		t.Fatalf("a value is not masked: %q", got)
+	}
+}

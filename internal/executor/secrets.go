@@ -84,19 +84,25 @@ func (s *secretSet) get(key string) (string, error) {
 	return e.value, nil
 }
 
-// load reads the value of one source. A file is stat'ed first and read
-// second; if it changes in between, the next use reads it again, because
-// the recorded time is older than the file's.
+// racyWindow is how long after its modification time a file is not trusted
+// to show a further change: a write in the same clock tick (or on a file system
+// with a coarse clock) leaves time and size as they were. A file this young is
+// read again at every use until it is older.
+const racyWindow = 2 * time.Second
+
+// load reads the value of one source. The file's time and size are taken
+// from the open file before its content is read, so a change that happens
+// during or after the read is seen at the next use. A file that was modified
+// only just now is not recorded, so the next use reads it again.
 func (s *secretSet) load(e *secretEntry) error {
-	v, err := readSecret(e.hd)
+	v, fi, err := readSecret(e.hd)
 	if err != nil {
 		return err
 	}
 	e.value = v
-	if e.hd.File != "" {
-		if fi, err := os.Stat(e.hd.File); err == nil {
-			e.mtime, e.size = fi.ModTime(), fi.Size()
-		}
+	e.mtime, e.size = time.Time{}, 0
+	if fi != nil && time.Since(fi.ModTime()) >= racyWindow {
+		e.mtime, e.size = fi.ModTime(), fi.Size()
 	}
 	return nil
 }

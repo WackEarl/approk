@@ -124,7 +124,9 @@ headers:
 Secrets are read at startup; a missing variable or file stops the
 start with a message that names the source, never a value. A secret from a
 file is read again when the file changes (modification time or size), so
-rotating a token needs no restart. If the file is gone or empty at that
+rotating a token needs no restart (a file modified within the last two
+seconds is read at every use, so a second change in the same clock tick is not
+missed). If the file is gone or empty at that
 point, the request fails (naming the file) instead of using the old value.
 A secret from the environment stays what it was at startup. The approval
 view, plans, logs and error messages name only the source

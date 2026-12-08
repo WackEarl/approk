@@ -381,27 +381,40 @@ func walkJSON(v any, f func(string)) {
 	}
 }
 
-func readSecret(hd config.HTTPHeader) (string, error) {
+// readSecret reads the value of one secret source. For a file it also
+// returns the file's information as it was before the content was read, taken
+// from the same open file: a change after that point shows up as a different
+// modification time or size at the next use.
+func readSecret(hd config.HTTPHeader) (string, os.FileInfo, error) {
 	var v string
+	var fi os.FileInfo
 	if hd.Env != "" {
 		v = os.Getenv(hd.Env)
 		if v == "" {
-			return "", fmt.Errorf("environment variable %s is empty or not set", hd.Env)
+			return "", nil, fmt.Errorf("environment variable %s is empty or not set", hd.Env)
 		}
 	} else {
-		b, err := os.ReadFile(hd.File)
+		f, err := os.Open(hd.File)
 		if err != nil {
-			return "", fmt.Errorf("cannot read file %s", hd.File)
+			return "", nil, fmt.Errorf("cannot read file %s", hd.File)
+		}
+		defer f.Close()
+		if fi, err = f.Stat(); err != nil {
+			return "", nil, fmt.Errorf("cannot read file %s", hd.File)
+		}
+		b, err := io.ReadAll(f)
+		if err != nil {
+			return "", nil, fmt.Errorf("cannot read file %s", hd.File)
 		}
 		v = strings.TrimRight(string(b), "\r\n")
 		if v == "" {
-			return "", fmt.Errorf("file %s is empty", hd.File)
+			return "", nil, fmt.Errorf("file %s is empty", hd.File)
 		}
 	}
 	if strings.ContainsAny(v, "\r\n\x00") {
-		return "", errors.New("the secret contains a line break")
+		return "", nil, errors.New("the secret contains a line break")
 	}
-	return hd.Prefix + v, nil
+	return hd.Prefix + v, fi, nil
 }
 
 // describeConfig summarizes everything in the alias configuration that
