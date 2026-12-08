@@ -263,13 +263,10 @@ func (e *Engine) prepareRun(r *store.Run, dry bool) (*runCtx, error) {
 	var secrets []string
 	for k := range a.SecretParams() {
 		if v := params[k]; v != "" {
-			secrets = append(secrets, v, "***")
+			secrets = append(secrets, v)
 		}
 	}
-	var masker *strings.Replacer
-	if len(secrets) > 0 {
-		masker = strings.NewReplacer(secrets...)
-	}
+	masker := newMasker(secrets)
 	rc := &runCtx{e: e, run: r, act: a, params: params, targets: targets, cats: map[string]action.Category{},
 		sessions: map[string]executor.Session{}, outputs: map[string][]byte{}, masker: masker, dryRun: dry,
 		backup: r.BackupEnabled}

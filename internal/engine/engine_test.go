@@ -720,6 +720,57 @@ func TestSecretParams(t *testing.T) {
 	}
 }
 
+// A multi-line secret (a private key, for example) is printed line by line, so
+// masking the whole value is not enough: no single line may leak either.
+func TestSecretParamsMultiline(t *testing.T) {
+	en := newEnv(t, nil)
+	en.addAction(action.Action{ID: "act", Title: "t", Params: []action.Param{{Name: "key", Type: "string", Secret: true}},
+		Parts: []action.Part{part("a", action.Safe, "echoenv APPROK_PARAM_KEY")}})
+	secret := "-----BEGIN TEST KEY-----\nQUJDREVGR0hJSktMTU5PUA\nWFlaMDEyMzQ1Njc4OWFiYw\r\nab\n-----END TEST KEY-----"
+	r := en.request("act", map[string]any{"key": secret})
+	en.approve(r.ID, ApprovalInput{})
+	r = en.wait(r.ID)
+	if r.State != store.StateSucceeded {
+		t.Fatal(r.State, r.Message)
+	}
+	leaks := []string{"QUJDREVGR0hJSktMTU5PUA", "WFlaMDEyMzQ1Njc4OWFiYw", "BEGIN TEST KEY", "END TEST KEY"}
+	n := 0
+	filepath.WalkDir(r.ArchivePath, func(p string, d os.DirEntry, err error) error {
+		if d.IsDir() {
+			return nil
+		}
+		n++
+		b, _ := os.ReadFile(p)
+		for _, l := range leaks {
+			if strings.Contains(string(b), l) {
+				t.Errorf("secret fragment %q in %s", l, p)
+			}
+		}
+		return nil
+	})
+	if n == 0 {
+		t.Fatal("no archive files inspected")
+	}
+	b, _ := os.ReadFile(filepath.Join(r.ArchivePath, "parts/01-a/run.log"))
+	if strings.Count(string(b), "***") < 4 {
+		t.Fatalf("masked output missing: %q", b)
+	}
+}
+
+func TestSecretMasker(t *testing.T) {
+	if newMasker(nil) != nil || newMasker([]string{""}) != nil {
+		t.Fatal("no secrets must give no masker")
+	}
+	m := newMasker([]string{"a\nb\nlonger-line\nlonger-line-with-more"})
+	got := m.Replace("a|b|longer-line|longer-line-with-more|x")
+	if got != "a|b|***|***|x" {
+		t.Fatalf("short fragments stay, long ones are masked: %q", got)
+	}
+	if got := m.Replace("a\nb\nlonger-line\nlonger-line-with-more"); got != "***" {
+		t.Fatalf("whole value: %q", got)
+	}
+}
+
 func TestRestartMarksInterruptedAndKeepsApprovals(t *testing.T) {
 	en := newEnv(t, nil)
 	p := part("a", action.Safe, "sleep 5s")
