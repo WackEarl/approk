@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -181,5 +182,27 @@ func TestCLIStage1b(t *testing.T) {
 	}
 	if c, _ := st.ClientByID(c.ID); c.CallbackURL != "" {
 		t.Fatal("callback still set")
+	}
+}
+
+func TestCheckSecretKeyWarnsOnWeakKeys(t *testing.T) {
+	for _, tc := range []struct {
+		key  string
+		warn string
+	}{
+		{"", "is not set"},
+		{"hunter2", "is short"},
+		{"0123456789abcdef", ""},
+		{strings.Repeat("ab", 32), ""},
+	} {
+		var buf bytes.Buffer
+		checkSecretKey(slog.New(slog.NewTextHandler(&buf, nil)), tc.key)
+		got := buf.String()
+		if tc.warn == "" && got != "" || tc.warn != "" && !strings.Contains(got, tc.warn) {
+			t.Errorf("key %q: log %q, want %q", tc.key, got, tc.warn)
+		}
+		if tc.key != "" && strings.Contains(got, tc.key) {
+			t.Errorf("the key itself must not be logged: %q", got)
+		}
 	}
 }

@@ -49,9 +49,11 @@ older than five minutes). Use the delivery ID to drop duplicates.
 
 ## Delivery
 
-- A 2xx answer counts as delivered. Anything else is retried with
-  exponential backoff (`callbacks.attempts`, `callbacks.backoff`), each
-  attempt limited by `callbacks.timeout`.
+- A 2xx answer counts as delivered. Network errors, timeouts, `408`, `429`
+  and `5xx` answers are retried with exponential backoff
+  (`callbacks.attempts`, `callbacks.backoff`), each attempt limited by
+  `callbacks.timeout`. Any other answer (other `4xx`, or a redirect) is
+  final and is not repeated.
 - Redirects are not followed and proxy settings are ignored.
 - The URL must be `https`, or `http` to a private (LAN) address. Loopback,
   link-local (including cloud metadata addresses), multicast and unspecified

@@ -30,7 +30,7 @@ user and needs no Docker socket.
 | Variable | Purpose |
 |---|---|
 | `APPROK_CONFIG` | Path of the configuration file (default in the image: `/config/config.yaml`). |
-| `APPROK_SECRET_KEY` / `APPROK_SECRET_KEY_FILE` | Key used to encrypt `secret` parameter values, TOTP secrets and callback signing secrets at rest. Without it, actions with secret parameters, TOTP and callbacks are refused. Keep it stable: changing it makes stored secrets unreadable. |
+| `APPROK_SECRET_KEY` / `APPROK_SECRET_KEY_FILE` | Key used to encrypt `secret` parameter values, TOTP secrets and callback signing secrets at rest. Without it, actions with secret parameters, TOTP and callbacks are refused. Use random data of at least 32 characters, for example `openssl rand -hex 32`: the value is hashed once, not stretched, so a short passphrase can be guessed offline from a copy of the database (approk logs a warning below 16 characters). Keep it stable: changing it makes stored secrets unreadable. |
 | `APPROK_BOOTSTRAP_USER`, `APPROK_BOOTSTRAP_PASSWORD` / `APPROK_BOOTSTRAP_PASSWORD_FILE` | Creates the first admin when the database has no users yet. |
 
 ## First steps
