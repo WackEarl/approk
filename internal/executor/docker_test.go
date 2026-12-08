@@ -834,3 +834,35 @@ func TestDockerNameIsNotMatchedByCaseOrIDPrefix(t *testing.T) {
 		})
 	}
 }
+
+// dockerMan recreates a container on every update: same name, new ID. The
+// allowlist is about names, so approk must look the name up again on every
+// run (and every step) and never keep an ID from an earlier one.
+func TestDockerResolvesNamesAgainOnEveryRun(t *testing.T) {
+	f, d := newDockerFake(t)
+	first := f.Get("web").ID
+	if res, log, err := dockerExec(t, d, ModeRun, "restart web", nil, 5*time.Second); err != nil || !res.OK() {
+		t.Fatalf("first run: %+v %v %s", res, err, log)
+	}
+	if got := posts(f); len(got) != 1 || !strings.Contains(got[0], "/containers/"+first+"/restart") {
+		t.Fatalf("first run posts %v, want the first ID %s", got, first)
+	}
+
+	// The container is replaced: same name, new ID, as after an update.
+	f.Add("web", dockerfake.Container{Image: "nginx:2", Running: true, Health: "healthy"})
+	second := f.Get("web").ID
+	if second == first {
+		t.Fatal("the fake did not create a new ID")
+	}
+	res, log, err := dockerExec(t, d, ModeRun, "restart web\nhealthy web", nil, 5*time.Second)
+	if err != nil || !res.OK() {
+		t.Fatalf("second run: %+v %v %s", res, err, log)
+	}
+	got := posts(f)
+	if len(got) != 2 || !strings.Contains(got[1], "/containers/"+second+"/restart") || strings.Contains(got[1], first) {
+		t.Fatalf("second run posts %v, want the new ID %s and never the old one", got, second)
+	}
+	if !strings.Contains(log, "image nginx:2") {
+		t.Fatalf("the second run did not see the new container: %s", log)
+	}
+}

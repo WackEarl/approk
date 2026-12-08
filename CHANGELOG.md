@@ -41,6 +41,7 @@ Fixes for the known findings of the stage 2 review:
 - A halted run whose remaining revert reverted everything that can be reverted now ends as `halted_reverted` ("halted, rest reverted") instead of `halted` again, so it can be told apart from a run that still has parts to revert. It still notifies like a halted run.
 - Parameters: a string value with invalid UTF-8 is refused. JSON turns invalid bytes into U+FFFD, so two different values could have had the same binding hash (found by the new fuzz test; not reachable through the JSON API, which never delivers invalid UTF-8).
 - Approval page: when the sandbox configuration changed and approk cannot save the approval as stale (database error), the page no longer offers Approve, Deny and Start dry run, which every click would refuse with 409. It says why instead, and `GET /api/v1/approvals/{id}` returns the reason as `blocked`.
+- Docker executor: a test and documentation pin that names are looked up again on every run and every operation, so a container that dockerMan recreated (same name, new ID) is reached under its new ID and never under the old one. No behavior changed; the lookup already worked this way.
 
 ### Changed
 
