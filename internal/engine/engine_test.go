@@ -454,6 +454,36 @@ func TestTamperedArchiveDoesNotRun(t *testing.T) {
 	}
 }
 
+// The code hash does not cover env or language: those are bound through the
+// action version, which must be recomputed from the archived definition.
+func TestTamperedArchiveEnvAndLanguageDoNotRun(t *testing.T) {
+	for _, tc := range []struct{ name, old, new string }{
+		{"language", `"language": "bash"`, `"language": "python"`},
+		{"env", `"title": "t"`, `"title": "t",` + "\n" + `"env": {"X": "1"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			en := newEnv(t, func(c *config.Config) { c.Limits.MaxParallelRuns = 1 })
+			en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}})
+			en.addAction(action.Action{ID: "block", Title: "t", Parts: []action.Part{part("x", action.Safe, "sleep 300ms")}})
+			blocker := en.request("block", nil)
+			en.approve(blocker.ID, ApprovalInput{})
+			r := en.request("act", nil)
+			en.approve(r.ID, ApprovalInput{}) // queued behind the blocker (one slot)
+			p := filepath.Join(r.ArchivePath, "action.json")
+			os.Chmod(p, 0o600)
+			b, _ := os.ReadFile(p)
+			if !strings.Contains(string(b), tc.old) {
+				t.Fatalf("test setup: %q not found in action.json", tc.old)
+			}
+			os.WriteFile(p, []byte(strings.Replace(string(b), tc.old, tc.new, 1)), 0o600)
+			r = en.wait(r.ID)
+			if r.State != store.StateHalted || slices.Contains(en.fake.Calls(), "a.run") {
+				t.Fatalf("%s %q %v", r.State, r.Message, en.fake.Calls())
+			}
+		})
+	}
+}
+
 func TestVerifyDetectsChangedDecisions(t *testing.T) {
 	en := newEnv(t, nil)
 	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Reversible, "exit 0")}})
