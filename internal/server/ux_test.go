@@ -547,3 +547,45 @@ func TestPostPathsRefuseAfterIsolationChange(t *testing.T) {
 		})
 	}
 }
+
+// The category of a part is shown once, as the chip in the card header. The
+// body must not repeat it; the control to change it on a pending approval lives
+// in the Details disclosure.
+func TestPartCategoryIsShownOnlyInTheHeader(t *testing.T) {
+	headRe := regexp.MustCompile(`(?s)<header class="part-head">.*?</header>`)
+	en := newEnv(t, mixedAction())
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	var rr runResponse
+	bot.do("POST", "/api/v1/actions/mixed/runs", map[string]any{"reason": "x"}, &rr)
+	alice := webLogin(t, en, "alice")
+	pages := map[string]string{}
+	_, pages["approval"] = alice.page("/approvals/" + approvalID(t, rr.ApprovalURL))
+	_, pages["run"] = alice.page("/runs/" + rr.RunID)
+	_, pages["action"] = alice.page("/actions/mixed")
+	for name, page := range pages {
+		parts := partsOf(t, page)
+		if len(parts) != 3 {
+			t.Fatalf("%s page: want 3 part cards, got %d", name, len(parts))
+		}
+		for id, cat := range map[string]string{"probe": "safe", "tweak": "reversible", "wipe": "irreversible"} {
+			head := headRe.FindString(parts[id].body)
+			if m := chipRe.FindStringSubmatch(head); m == nil || m[1] != cat {
+				t.Errorf("%s page, part %s: header lacks the %s chip", name, id, cat)
+			}
+			body := infoRe.ReplaceAllString(headRe.ReplaceAllString(parts[id].body, ""), "")
+			if chipRe.MatchString(body) || strings.Contains(body, "<select") || strings.Contains(body, "Category") {
+				t.Errorf("%s page, part %s: the body repeats the category", name, id)
+			}
+		}
+	}
+	// A pending approval still lets the approver change the category, inside Details.
+	for id := range map[string]bool{"probe": true, "tweak": true, "wipe": true} {
+		info := infoRe.FindString(partsOf(t, pages["approval"])[id].body)
+		if !strings.Contains(info, `<select id="cat_`+id+`" name="cat_`+id+`">`) || !strings.Contains(info, "Change category") {
+			t.Errorf("approval page, part %s: category control is missing from Details", id)
+		}
+	}
+	if strings.Contains(pages["run"], `name="cat_`) || strings.Contains(pages["action"], `name="cat_`) {
+		t.Error("a read-only page offers a category control")
+	}
+}

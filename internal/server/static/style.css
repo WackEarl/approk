@@ -145,8 +145,6 @@ h2.section { font-size: 1.05rem; margin: 1.4rem 0 .2rem; color: var(--muted); te
 .part-body { padding: .6rem 1rem .8rem; }
 .part-body > p { margin: .3rem 0; }
 .targets code { margin-right: .3rem; }
-.catsel { display: block; margin: .4rem 0; }
-.catsel select { margin-left: .4rem; }
 .plan { margin: .5rem 0; padding: .4rem .8rem; border: 1px solid var(--line); border-radius: 6px; }
 .plan p { margin: 0 0 .2rem; font-size: .9rem; }
 .plan ol { margin: 0; padding-left: 1.4rem; overflow-wrap: anywhere; }
