@@ -296,6 +296,29 @@ func TestRunEventsFollowThePreferences(t *testing.T) {
 	en.fake.ExpectNone(t)
 }
 
+// A run that ended "halted, rest reverted" still needs a human (an irreversible part stays changed), so
+// it counts as halted for the preferences, with a title that says what happened.
+func TestHaltedRevertedRunNotifiesLikeAHaltedRun(t *testing.T) {
+	en := newEnv(t)
+	_, _ = en.subscribe(t, "ua", "/push/alice")
+	en.run(t, "hr", "act", store.StateHaltedReverted, false)
+	fin := func() { en.svc.Notify(engine.Event{Name: engine.EventRunFinished, RunID: "hr"}) }
+	fin()
+	en.fake.ExpectNone(t) // off by default
+	if err := en.st.SetPushPrefs("ua", store.PushPrefs{OnFailed: true}); err != nil {
+		t.Fatal(err)
+	}
+	fin()
+	en.fake.ExpectNone(t)
+	if err := en.st.SetPushPrefs("ua", store.PushPrefs{OnHalted: true}); err != nil {
+		t.Fatal(err)
+	}
+	fin()
+	if got := wait(t, en.fake); got.msg.Title != "Run halted, the rest was reverted" || got.msg.Kind != "halted" || got.msg.URL != "/runs/hr" {
+		t.Fatalf("%+v", got.msg)
+	}
+}
+
 func TestNoNotificationForAnApprovalThatIsAlreadyDecided(t *testing.T) {
 	en := newEnv(t)
 	en.subscribe(t, "ua", "/push/p")

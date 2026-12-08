@@ -723,7 +723,7 @@ func (s *Server) webRuns(w http.ResponseWriter, r *http.Request, p *principal) e
 	}
 	s.render(w, r, p, 200, "runs", "Runs", map[string]any{"Runs": runs, "Q": r.URL.Query(), "States": []string{
 		store.StatePendingApproval, store.StateQueued, store.StateRunning, store.StateReverting, store.StateSucceeded,
-		store.StateReverted, store.StateHalted, store.StateDenied, store.StateExpired, store.StateQueuedTimeout,
+		store.StateReverted, store.StateHalted, store.StateHaltedReverted, store.StateDenied, store.StateExpired, store.StateQueuedTimeout,
 		store.StateInterrupted, store.StateCancelled}})
 	return nil
 }

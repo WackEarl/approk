@@ -80,8 +80,9 @@ func TestRemainingRevertAfterIrreversibleStop(t *testing.T) {
 	if !slices.Equal(partStates(r), []string{"a=reverted", "b=reverted", "c=ok", "d=failed"}) {
 		t.Fatalf("parts %v", partStates(r))
 	}
-	// The irreversible part cannot be undone, so the run stays halted for a human.
-	if r.State != store.StateHalted || !strings.Contains(r.Message, "reverted: b, a") || !strings.Contains(r.Message, "irreversible parts stay changed: c") || !strings.Contains(r.Message, halt) {
+	// The irreversible part cannot be undone, so a human still has to look at the run, but the
+	// rest is reverted: that is its own state, not "halted" again.
+	if r.State != store.StateHaltedReverted || !strings.Contains(r.Message, "reverted: b, a") || !strings.Contains(r.Message, "irreversible parts stay changed: c") || !strings.Contains(r.Message, halt) {
 		t.Fatalf("state %s: %s", r.State, r.Message)
 	}
 	if again := en.e.RemainingRevert(r); len(again.Parts) != 0 {

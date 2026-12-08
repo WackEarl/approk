@@ -260,10 +260,13 @@ func (rc *runCtx) revertRemaining(ctx context.Context) (string, string) {
 	if len(stays) > 0 {
 		summary += "; irreversible parts stay changed: " + list(stays)
 	}
-	if len(failed) == 0 && len(stays) == 0 {
-		return store.StateReverted, summary
+	switch {
+	case len(failed) > 0:
+		return store.StateHalted, summary
+	case len(stays) > 0:
+		return store.StateHaltedReverted, summary
 	}
-	return store.StateHalted, summary
+	return store.StateReverted, summary
 }
 
 // loadOutputs reads the declared outputs of every part back from the kept

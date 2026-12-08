@@ -20,6 +20,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - PWA polish (`docs/pwa.md`): the manifest is complete (`id`, `short_name`, `lang`, shortcuts, PNG icons 192 and 512, a maskable icon), pages carry the iOS meta tags and an `apple-touch-icon`, a static offline page replaces the browser error when the network fails during a navigation, and a new version of the interface is announced with a "Reload" banner instead of being activated under an open form. The service worker still caches only the interface, never pages or API answers. `contrib/make-icons.sh` renders the PNG icons from the SVGs.
 - Button "Request again" on the approval page and run page of a `stale` run (`POST /runs/{id}/request-again`). It creates a new request for the same action, parameters, ticket and reason under the current configuration; the new run needs its own approval and is never started or approved by it. It needs a signed-in approver or admin, returns an already open identical request instead of a second one, refuses actions that no longer exist or need no approval, and is written to the audit log (`requested_again`).
 
+### Fixed
+
+Fixes for the known findings of the stage 2 review:
+
+- Web Push: a service worker `pushsubscriptionchange` handler re-subscribes when the browser replaces or expires a subscription and swaps the endpoint on the server (`POST /api/v1/me/push/resubscribe`, same device, label and age, audit entry `push_resubscribed`); the service worker cache is now `approk-ui-v16`.
+- Web Push: a slow or hanging push service no longer delays other notifications. Deliveries run side by side with at most 16 in flight and 4 per push service host, a slot is held only while a request runs (not during a retry wait), and the queue is bounded.
+- `mcp` executor: submitting a run no longer waits up to 15 s for an MCP server that is down. The submit-time check has a 4 s limit and skips the server for 30 s after it failed; the check before every call still decides (safety is unchanged), and the engine caps the whole check at 10 s.
+- `mcp` executor: `read_only` is enforced with the tool's `readOnlyHint`. A call marked `read_only` on a tool that does not announce `readOnlyHint: true` is refused in the request check, in dry runs, in probes and before the run. The hint is the server's own claim; `docs/mcp-executor.md` says what that does and does not guarantee.
+- `http` and `mcp` executors: a secret header from a file is read again when the file changes (modification time or size), so a rotated token needs no restart. A file that is gone or empty fails the request instead of using the old value; values are never logged, and earlier values stay masked.
+- `http` executor: the TLS client certificate is only presented to the `base_url` host, not to `redirect_hosts`.
+- Live status: `GET /probes/<alias>` returns all probes of one executor alias in one response, and the pages use it, so a page sends one request per alias instead of one per probe. `GET /probes/<alias>/<probe>` stays.
+- A halted run whose remaining revert reverted everything that can be reverted now ends as `halted_reverted` ("halted, rest reverted") instead of `halted` again, so it can be told apart from a run that still has parts to revert. It still notifies like a halted run.
+
 ### Changed
 
 - The `mcp` executor reports approk's real version in the MCP client info instead of `1`.
@@ -28,6 +41,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Errors of an executor in a part message are masked like the run log, so a secret parameter value that an error quotes does not show.
 - `approk doctor` and the start-up log also warn about an `http://` URL of an `mcp` executor.
 - `github.com/google/jsonschema-go` is updated to v0.4.4 and is now a direct dependency.
+- Internal: `executor.ContainerUser.TouchedContainers` (was `Containers`) says what it returns: the containers the code of a part touches, not the containers an executor offers.
 - The GitHub Actions in CI are pinned to full commit SHAs of their latest stable releases (with the version as a comment), and the base images of the `Dockerfile` and the test images in CI (`busybox`, `docker-socket-proxy`) are pinned by digest. The build image is `golang:1.27.5-alpine3.25`.
 - The status text of a `stale` run is shorter and says the state once: "sandbox configuration changed since the request, request the run again".
 - The UI cache version is raised from `approk-ui-v11` to `approk-ui-v15`, so installed clients load the new scripts and stylesheets. `/sw.js` and `/manifest.webmanifest` are always revalidated.

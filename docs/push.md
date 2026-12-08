@@ -21,7 +21,7 @@ The action name appears on the lock screen like any notification. Hide previews 
 ## Who gets what
 
 - **Always (approvers and admins with a registered device):** a new approval for a run, and a new storage review of an action definition. Notifications for an approval that was already decided are not sent.
-- **Optional per user** (Account → Notifications): a run that **halts** (`halted`), and a run that **fails** (ends `reverted`, `interrupted`, or `queued_timeout`). Both are off by default. Cancelled, denied, expired and successful runs never notify.
+- **Optional per user** (Account → Notifications): a run that **halts** (`halted`, and `halted_reverted` after a remaining revert, with the title `Run halted, the rest was reverted`), and a run that **fails** (ends `reverted`, `interrupted`, or `queued_timeout`). Both are off by default. Cancelled, denied, expired and successful runs never notify.
 - Viewers and disabled users get nothing, whatever they registered.
 
 ## Turn it on

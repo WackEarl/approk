@@ -314,7 +314,7 @@ For every run the service creates a working directory on the target (through the
 | `APPROK_DRY_RUN` | `1` in a dry run, otherwise `0` |
 | `APPROK_RUN_ID`, `APPROK_PART` | run ID and part ID |
 
-The service only passes on declared values (Proposal: at most 64 KiB per value). `revert` and `backup` of a part additionally receive all `outputs` of their part and of earlier parts as `APPROK_IN_<NAME>`. The working directory is deleted after the run, except for `reverted`, `halted` and `interrupted` (there after 7 days, configurable, so that one can inspect it; **Decided (2026-12-08)**).
+The service only passes on declared values (Proposal: at most 64 KiB per value). `revert` and `backup` of a part additionally receive all `outputs` of their part and of earlier parts as `APPROK_IN_<NAME>`. The working directory is deleted after the run, except for `reverted`, `halted`, `halted_reverted` and `interrupted` (there after 7 days, configurable, so that one can inspect it; **Decided (2026-12-08)**).
 
 ### 6.5 Lint
 
@@ -343,10 +343,12 @@ stateDiagram-v2
     reverting --> reverted: nothing changed (only safe parts)
     reverting --> halted: irreversible part or revert failed
     halted --> reverting: button remaining revert (7.2)
+    reverting --> halted_reverted: remaining revert done, irreversible parts stay
     running --> interrupted: service restarted
     succeeded --> [*]
     reverted --> [*]
     halted --> [*]
+    halted_reverted --> [*]
     denied --> [*]
     expired --> [*]
     invalid --> [*]
@@ -356,7 +358,7 @@ stateDiagram-v2
 
 If the dry run fails, the run still proceeds to approval or to the queue; the error is shown in the plan in the approval view (Proposal).
 
-Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted` (run failed, way back stopped, a human must intervene), `denied`, `expired`, `invalid`, `stale` (open approval closed because the configured isolation changed; a human can request it again, 12.2), `queued_timeout` (lock not free in time), `interrupted`.
+Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted` (run failed, way back stopped, a human must intervene), `halted_reverted` ("halted, rest reverted": the remaining revert reverted everything that can be reverted, only irreversible parts stay changed, a human still has to look), `denied`, `expired`, `invalid`, `stale` (open approval closed because the configured isolation changed; a human can request it again, 12.2), `queued_timeout` (lock not free in time), `interrupted`.
 
 ### 7.1 Flow of a part
 
@@ -375,7 +377,7 @@ Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted
 - **Button "Start remaining revert" (stage 2):** on the run page of a `halted` run that has parts which changed something and were not reverted (`not_reverted`, or `revert_failed` after a revert that did not pass). It reverts exactly those reversible parts, backwards, each with its revert test and the outputs of the earlier parts. Irreversible parts are never touched; they stay as they are. If a revert does not pass, the run stops there and the parts after it stay as they are; the button is then offered again.
   - **Approval:** the human who presses it is the approval. Only a signed-in user with the approver or admin role can start it (user session with CSRF token; API tokens of clients cannot), and only after a **second confirmation** that shows the exact parts, in order, and the irreversible parts that stay. The confirmation carries a plan identifier; if the remaining parts changed in between, it is refused (409).
   - **Safety:** the state changes atomically from `halted` to `reverting`, so it can never run twice at once, and a repeated request answers 409 (the web UI shows "already running"). It takes the locks of the run like any run and waits `locks.wait_timeout`; if they stay taken the run is `halted` as before and the button comes back. Before it starts, the binding of the run (code, parameters, targets, isolation, categories) is checked against the current configuration; if it changed, or the work directory was cleaned up, or an executor is gone, it is refused and the page says why (**stale handling**). Start, refusal and end are in the audit log (`revert_started`, `revert_refused`, `run_finished`).
-  - **End state:** `reverted` when nothing is left and no irreversible part changed something; otherwise `halted` again with a message that names what was reverted, what was not and which irreversible parts stay.
+  - **End state:** `reverted` when nothing is left and no irreversible part changed something; `halted_reverted` when no revert failed but irreversible parts stay changed; `halted` again when a revert did not pass. The message names what was reverted, what was not and which irreversible parts stay.
   - **Not covered:** `interrupted` runs (the process on the target may still be running) and clients; reverting those stays a new ad-hoc script with approval.
 - Cancellation by a user or an authorized client: the running process receives SIGTERM, after 10 s SIGKILL, and is then treated like a failure (**Decided (2026-12-08)**). With SSH the **whole process group on the target** is terminated, not only the local SSH client. A run waiting in `queued` for a lock can also be cancelled.
 - After a restart of the service, runs in `running` or `reverting` are marked `interrupted` and not continued automatically. The human sees the state per part and can trigger the revert (**Proposal**). **Decided (2026-12-08):** The wrapper on the target writes a PID file into the working directory. For `interrupted` runs approk uses it to check whether the process on the target is still running and shows this in the UI.
@@ -847,7 +849,7 @@ Repository `WackEarl/approk`, MIT license, `SPEC.md` in the root. Layout: `cmd/a
 
 Every client has its own **callback URL** (webhook). approk sends a `POST` with JSON when a run reaches a state the client needs to know about.
 
-Events (Proposal): `approval_requested`, `approved`, `denied`, `expired`, `action_submission_approved`, `action_submission_denied`, `action_submission_expired`, `run_finished` (`succeeded`, `reverted`, `halted`, `denied`, `expired`, `stale`, `queued_timeout`, `interrupted`, `cancelled`).
+Events (Proposal): `approval_requested`, `approved`, `denied`, `expired`, `action_submission_approved`, `action_submission_denied`, `action_submission_expired`, `run_finished` (`succeeded`, `reverted`, `halted`, `halted_reverted`, `denied`, `expired`, `stale`, `queued_timeout`, `interrupted`, `cancelled`).
 
 Content, **without script contents, without parameter values and without secrets**:
 

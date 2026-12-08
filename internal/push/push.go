@@ -235,6 +235,8 @@ func (s *Service) message(ev engine.Event) (*Message, time.Duration) {
 		switch r.State {
 		case store.StateHalted:
 			kind, title = KindHalted, "Run halted"
+		case store.StateHaltedReverted:
+			kind, title = KindHalted, "Run halted, the rest was reverted"
 		case store.StateReverted, store.StateInterrupted, store.StateQueuedTimeout:
 			kind, title = KindFailed, "Run failed"
 		default:
