@@ -1,0 +1,15 @@
+# approk configuration for the container image (see "Container" in the README).
+# The paths are the ones used inside the container; mount them as volumes.
+# To run code on remote hosts, add an ssh executor as shown in config.yaml and
+# mount the key and known_hosts files, for example `./keys:/keys:ro`.
+server:
+  listen: ":8080"
+  base_url: "http://localhost:8080"   # your https:// URL behind a reverse proxy
+paths:
+  data: /data
+  actions: /actions
+  archive: /archive
+executors:
+  local:
+    type: script
+    allow_adhoc: true

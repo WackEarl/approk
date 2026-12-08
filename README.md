@@ -1,74 +1,350 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="approk logo" width="420">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
+    <img src="assets/logo.svg" alt="approk logo" width="400">
+  </picture>
 </p>
 
-# approk
+<h3 align="center">Bots request actions. A human approves before risky ones run.</h3>
 
-**Action service for bots with human approval.**
+<p align="center">
+  A self-hosted action service for bots and scripts, with human approval in a mobile-first web UI.<br>
+  Written in Go, shipped as a single static binary and a small container image.
+</p>
 
-approk is a standalone service, written in Go and shipped as a single static
-binary and container image. Bots or scripts request **actions** over MCP or
-REST, and risky actions only run after a **human approves** them in a
-mobile-first web UI that shows the complete code.
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#mcp">MCP</a> ·
+  <a href="#documentation">Docs</a> ·
+  <a href="#security-model">Security</a> ·
+  <a href="#roadmap">Roadmap</a>
+</p>
 
-Highlights:
+<p align="center">
+  <a href="https://github.com/WackEarl/approk/actions/workflows/ci.yml"><img src="https://github.com/WackEarl/approk/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/WackEarl/approk" alt="License: MIT"></a>
+  <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/WackEarl/approk" alt="Go version"></a>
+  <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP-6f42c1" alt="MCP over Streamable HTTP">
+</p>
 
-- Fixed actions defined in YAML, saved actions submitted by clients and
-  stored after a human review, and ad-hoc scripts.
-- An action is split into a few short parts (the limit is configurable with
-  `limits.parts.max_count`), each with its own test and, depending on its
-  category (`safe`, `reversible`, `irreversible`), a revert or backup.
-- One approval per run, bound to the exact submitted code (`code_hash`) and
-  the approved decision (`binding_hash`); a second confirmation step for
-  irreversible parts; deny with a reason.
-- `approval: none` for fixed and saved actions whose parameters are all
-  restricted (choices, booleans, bounded numbers, strict patterns).
-- Dry runs, per-target locks, timeouts, retries, rate limits and cooldowns.
-- MCP server (Streamable HTTP) with one typed tool per fixed action, plus a
-  REST API. Approvals are only possible in the web UI, never over MCP.
-- Live run logs (Server-Sent Events) and signed webhook callbacks.
-- Built-in login (local users with passwords, optional TOTP with recovery
-  codes) and per-client API tokens with their own permissions.
-- Read-only document view: clients share Markdown, text or images for people
-  to read; Markdown is sanitized and nothing is executed.
-- Searchable audit log and a per-run archive (code and logs) next to SQLite.
-- Mobile-first web UI, installable as a PWA, embedded in the binary.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/approval-view-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/approval-view.png">
+    <img src="docs/assets/approval-view.png" alt="approk approval view: who requested the run, why, the parameters, and the complete code of the part with its test and revert, followed by Approve and Deny" width="900">
+  </picture>
+</p>
 
-## Status
+## 💡 Why approk?
 
-Stage 1 is implemented: fixed, saved and ad-hoc actions, approval UI,
-`script` and `ssh` executors, archive, audit, REST API, MCP server, live log,
-callbacks, TOTP and the document view. See [SPEC.md](SPEC.md) for the full
-design.
+Giving an automated client the keys to your servers is convenient and risky.
+approk sits in between: clients **request** actions over MCP or REST, and a
+person **reviews the complete code** on a phone or desktop and approves or
+denies it. The approval is bound to exactly the code and parameters that were
+submitted, so nothing can be swapped in afterwards.
 
-## Quick start
+- **One small service** instead of a workflow platform: no branches, no loops, no replacement for configuration management.
+- **Fixed actions** you define in YAML, **saved actions** that clients submit for a one-time storage review, and one-time **ad-hoc scripts**.
+- **Built-in accounts** with optional TOTP, and per-client API tokens with their own permissions. No dependency on an external authentication proxy.
 
-```sh
-go build -o approk ./cmd/approk
-cp examples/config.yaml config.yaml        # adjust paths and executors
-APPROK_BOOTSTRAP_USER=admin APPROK_BOOTSTRAP_PASSWORD='a long password' ./approk serve
+## 🔁 How it works
+
+```mermaid
+flowchart LR
+    B["🤖 Bot or script<br/>submits action<br/>(MCP / REST)"] --> A["approk<br/>validates and queues<br/>the approval"]
+    A --> H{"👤 Human<br/>reviews full code"}
+    H -- "approve" --> E["⚙️ Executor<br/>runs parts + tests"]
+    H -- "deny" --> D["Denied"]
+    E -- "part failed" --> R["Revert / halted"]
+    E --> C["📨 Signed callback<br/>to the client"]
+    D --> C
+    R --> C
 ```
 
-Then open `server.base_url` in a browser. Create API clients in the admin
-page or with `approk client add`.
+1. A client submits a fixed or saved action with parameters, or an ad-hoc script.
+2. approk validates the request, lints the code and puts it in the approval inbox.
+3. A person sees every part with its code, test, revert and backup, then approves or denies.
+4. The executor runs the parts in order, each with its own test. If a part fails, approk reverts backwards until it reaches an irreversible part.
+5. The client learns the outcome by polling, through the live log, or through a signed callback.
 
-- [Deployment and container image](docs/deployment.md)
-- [ssh executor and wrapper setup](docs/ssh-executor.md)
-- [REST API](docs/api.md)
-- [MCP server](docs/mcp.md)
-- [Callbacks](docs/callbacks.md)
-- [Example action](examples/actions/set-log-level.yaml), [ad-hoc submission](examples/adhoc.json)
+## ✨ Features
 
-## Development
+<table>
+<tr>
+<td width="50%" valign="top">
+
+**✅ Human approval**
+- One approval per run, with a deny button and a reason
+- Complete, never shortened code preview
+- Bound to the submitted code (`code_hash`) and the decision (`binding_hash`)
+- Second confirmation for `irreversible` parts
+
+</td>
+<td width="50%" valign="top">
+
+**🧩 Actions in parts**
+- A few short parts per action (limit configurable with `limits.parts.max_count`)
+- Categories `safe`, `reversible`, `irreversible`
+- Test, revert and backup per part
+- Code in bash, sh or Python
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**📚 Three kinds of actions**
+- Fixed actions from YAML files, reloaded automatically
+- Saved actions submitted by clients and stored after a storage review, with versions
+- Ad-hoc scripts for one-time jobs, always approved
+
+</td>
+<td valign="top">
+
+**🔌 MCP and REST**
+- MCP server over Streamable HTTP with client-token authentication
+- One typed tool per fixed or saved action (`action_<id>`)
+- REST API under `/api/v1`
+- Clients (tokens) and MCP can never approve; approving needs a signed-in user with the role `approver` or `admin`
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**📡 Live log and callbacks**
+- Live run log as Server-Sent Events, also shown on the run page
+- Signed webhook callbacks per client (`t=…,v1=HMAC-SHA256`)
+- Retries with exponential backoff, no redirects, SSRF guard
+
+</td>
+<td valign="top">
+
+**🛡️ Safety rails**
+- Dry runs as a separate mode
+- Locks per target, timeouts, retries, rate limits and cooldowns
+- Linting with shellcheck (warnings only)
+- Configurable path warnings in the approval view
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+**👤 Accounts and clients**
+- Local users with roles `admin`, `approver`, `viewer`
+- Optional TOTP with single-use recovery codes
+- Per-client API tokens, stored hashed and revocable
+- Password reset only on the command line
+
+</td>
+<td valign="top">
+
+**📄 Documents, audit and archive**
+- Read-only document view for Markdown, text and images, with sanitized rendering
+- Searchable audit log
+- Per-run archive with code and logs
+- Mobile-first web UI, installable as a PWA
+
+</td>
+</tr>
+</table>
+
+<a id="quick-start"></a>
+
+## 🚀 Quick start
+
+### From source
+
+```sh
+git clone https://github.com/WackEarl/approk.git
+cd approk
+go build -o approk ./cmd/approk
+```
+
+Create a minimal `config.yaml` that runs parts locally inside the approk process:
+
+```yaml
+server:
+  listen: ":8080"
+  base_url: "http://localhost:8080"   # your https:// URL behind a reverse proxy
+paths:
+  data: ./data
+  actions: ./actions
+  archive: ./archive
+executors:
+  local:
+    type: script
+    allow_adhoc: true
+```
+
+Add a first fixed action, `actions/hello.yaml`:
+
+```yaml
+id: hello
+title: Say hello
+approval: required
+parts:
+  - id: greet
+    title: Print a greeting
+    purpose: Greet the user
+    category: safe
+    executor: local
+    language: bash
+    code: |
+      # --- Greet ---
+      echo "Hello from approk"
+```
+
+Start the service and create an admin and a client:
+
+```sh
+./approk validate                                   # check config and action files
+APPROK_BOOTSTRAP_USER=admin APPROK_BOOTSTRAP_PASSWORD='a long password' ./approk serve
+./approk client add demo-bot --actions hello        # in a second terminal; prints the client token once
+```
+
+Request the action as the client:
+
+```sh
+curl -s -X POST http://localhost:8080/api/v1/actions/hello/runs \
+  -H "Authorization: Bearer <client-token>" \
+  -H "Content-Type: application/json" \
+  -d '{"reason": "first test"}'
+# {"run_id": "...", "state": "pending_approval", "approval_url": "http://localhost:8080/approvals/...", "warnings": []}
+```
+
+Open the `approval_url` in your browser, sign in as `admin` with the bootstrap password from above, review the code and approve it. The run then finishes with the log `Hello from approk`.
+
+For remote targets, see the [ssh executor](docs/ssh-executor.md). A larger action with parameters, tests and revert is in [`examples/actions/set-log-level.yaml`](examples/actions/set-log-level.yaml), and all options are in [`examples/config.yaml`](examples/config.yaml).
+
+### Container
+
+No container image is published yet. Build it from the repository; CI builds it for `linux/amd64` and `linux/arm64`:
+
+```sh
+docker build -t approk .
+```
+
+Create the configuration and the secret key, and put the first admin password in a file:
+
+```sh
+mkdir -p config actions
+cp examples/config.container.yaml config/config.yaml  # adjust the URL and executors
+openssl rand -hex 32 > config/secret.key
+printf '%s' 'a long password' > config/bootstrap.password
+```
+
+Then start it with Compose:
+
+```yaml
+# compose.yaml
+services:
+  approk:
+    build: .
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./config:/config:ro      # config.yaml, secret.key
+      - ./actions:/actions:ro    # fixed actions (*.yaml)
+      - approk-data:/data        # SQLite database
+      - approk-archive:/archive  # per-run code and logs
+      # - ./keys:/keys:ro        # key and known_hosts for an ssh executor
+    environment:
+      APPROK_SECRET_KEY_FILE: /config/secret.key
+      APPROK_BOOTSTRAP_USER: admin
+      APPROK_BOOTSTRAP_PASSWORD_FILE: /config/bootstrap.password
+
+volumes:
+  approk-data:
+  approk-archive:
+```
+
+`APPROK_SECRET_KEY` encrypts secret parameter values, TOTP secrets and callback secrets at rest. Keep the key safe and stable: changing it makes stored secrets unreadable. More in [Deployment](docs/deployment.md).
+
+<a id="mcp"></a>
+
+## 🔌 MCP
+
+approk is an MCP server over Streamable HTTP at `/mcp` (configurable with `server.mcp_path`). Clients authenticate with their API token. Example client configuration:
+
+```json
+{
+  "mcpServers": {
+    "approk": {
+      "type": "http",
+      "url": "https://approk.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer <client-token>"
+      }
+    }
+  }
+}
+```
+
+The tool list follows the client's permissions: `approk_list_actions`, one typed `action_<id>` tool per fixed or saved action, `approk_run_action`, `approk_submit_script`, `approk_submit_action`, `approk_get_run`, `approk_get_logs`, `approk_list_runs`, `approk_get_approval`, `approk_get_action_submission`, `approk_cancel_run`, `approk_search_audit` and `approk_share_document`. No MCP tool can approve or deny. See [MCP server](docs/mcp.md).
+
+<a id="security-model"></a>
+
+## 🛡️ Security model
+
+- **Approval is the main control.** Ad-hoc code runs with the rights of the executor, so the person approving sees the complete code, the categories and the plan first.
+- **Bound to the code.** approk executes only from the archived copy and checks the hash before every part.
+- **Clients cannot approve.** Approving needs a signed-in user with the role `approver` or `admin` in the web UI.
+- **No shell strings from parameters.** Parameters are validated by type and passed as environment variables.
+- **Secrets stay protected.** Tokens are stored as hashes, passwords with argon2id, and TOTP and callback secrets are encrypted. Secrets are masked in logs.
+- **Hardened web and SSH.** Secure session cookies, CSRF protection, a strict Content Security Policy and a login rate limit; SSH host key checks and a forced-command wrapper on the target.
+- **Safe documents.** Shared documents are sanitized and only visible to signed-in users.
+
+Details: [SPEC.md, section 16](SPEC.md#16-security).
+
+<a id="documentation"></a>
+
+## 📚 Documentation
+
+| Document | Contents |
+|---|---|
+| [SPEC.md](SPEC.md) | Full design: action model, life cycle, categories, approval, security, stage plan |
+| [Deployment](docs/deployment.md) | Container, environment variables, reverse proxy, backup |
+| [ssh executor](docs/ssh-executor.md) | Target host setup and the forced-command wrapper |
+| [REST API](docs/api.md) | Endpoints, authentication, live log, documents |
+| [MCP server](docs/mcp.md) | Tools, permissions, `wait_seconds` |
+| [Callbacks](docs/callbacks.md) | Events, signature format, verification, delivery rules |
+| [Example action](examples/actions/set-log-level.yaml) | Fixed action with parameters, tests and revert |
+| [Ad-hoc submission](examples/adhoc.json) | JSON body for `POST /api/v1/runs` |
+| [Example configuration](examples/config.yaml) | Every configuration option |
+
+<a id="roadmap"></a>
+
+## 🗺️ Roadmap
+
+**Stage 1 (implemented):** fixed, saved and ad-hoc actions, approval UI, `script` and `ssh` executors, archive, audit, REST API, MCP server with one tool per action, live log, signed callbacks, TOTP and the read-only document view.
+
+**Stage 2 (planned):**
+- Executors `docker` and `http`
+- Live status next to fixed actions
+- PWA polish
+- Button "Start remaining revert" after a halted run
+
+**Later (outlook):**
+- **Webhook triggers for fixed actions:** one signed endpoint per fixed action that accepts calls from outside.
+- **File sharing:** upload and download with expiring share links, size limits and sign-in, building on the document view.
+- Push notifications to the phone.
+- OIDC sign-in and passkeys (WebAuthn).
+
+## 🧑‍💻 Development
 
 ```sh
 go vet ./...
 go test -race ./...
 ```
 
-The ssh executor tests start a throwaway `sshd` on `127.0.0.1` when one is
-installed; set `APPROK_REQUIRE_SSHD=1` to make them mandatory.
+The ssh executor tests start a throwaway `sshd` on `127.0.0.1` when one is installed; set `APPROK_REQUIRE_SSHD=1` to make them mandatory.
 
-## License
+## 🤝 Contributing
+
+Bug reports and ideas are welcome as [issues](https://github.com/WackEarl/approk/issues). For larger changes, please open an issue first to discuss the design. Pull requests should keep `gofmt`, `go vet` and the tests (with `-race`) green and add tests for new behaviour.
+
+## 📄 License
 
 [MIT](LICENSE)

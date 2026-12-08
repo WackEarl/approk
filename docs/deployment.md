@@ -18,10 +18,10 @@ docker run -d --name approk \
   -e APPROK_SECRET_KEY_FILE=/config/secret.key \
   -e APPROK_BOOTSTRAP_USER=admin \
   -e APPROK_BOOTSTRAP_PASSWORD_FILE=/config/bootstrap.password \
-  ghcr.io/wackearl/approk:<VERSION>
+  ghcr.io/wackearl/approk:<VERSION>   # or your own build: approk
 ```
 
-The image is published for `linux/amd64` and `linux/arm64`. It contains
+The image will be published for `linux/amd64` and `linux/arm64` with the first release; until then, build it from the repository (`docker build -t approk .`). It contains
 `bash`, `openssh-client`, `python3` and `shellcheck`, runs as an unprivileged
 user and needs no Docker socket.
 
