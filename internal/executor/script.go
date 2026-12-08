@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -78,7 +79,7 @@ func newScript(alias string, cfg config.Executor, o Options) (Executor, error) {
 			dirs = append(dirs, filepath.Dir(base), o.DataDir)
 		}
 		for _, d := range dirs {
-			if err := os.Chmod(d, 0o711); err != nil {
+			if err := os.Chmod(d, 0o711); err != nil { //nolint:gosec // G302: directories the separate script user must traverse (execute) but not list (read)
 				return nil, fmt.Errorf("executor %s: %w", alias, err)
 			}
 		}
@@ -110,7 +111,7 @@ var workSubdirs = []string{"in", "out", "files", "code", "pids", "logs", "tmp"}
 // Prepare implements Executor.
 func (s *Script) Prepare(_ context.Context, runID string) (Session, error) {
 	if !ValidName(runID) {
-		return nil, fmt.Errorf("invalid run id")
+		return nil, errors.New("invalid run id")
 	}
 	wd := filepath.Join(s.base, runID)
 	if err := os.Mkdir(wd, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
@@ -167,7 +168,7 @@ func (s *Script) fileMode() os.FileMode {
 // Status implements Executor.
 func (s *Script) Status(_ context.Context, runID string) (bool, string, error) {
 	if !ValidName(runID) {
-		return false, "", fmt.Errorf("invalid run id")
+		return false, "", errors.New("invalid run id")
 	}
 	root, err := os.OpenRoot(filepath.Join(s.base, runID))
 	if errors.Is(err, os.ErrNotExist) {
@@ -242,9 +243,7 @@ func (ss *scriptSession) Exec(ctx context.Context, req ExecRequest, log io.Write
 	// One entry per name: the variables approk sets overwrite those of the
 	// request, so no duplicate is left for a reader to pick the wrong one.
 	env := make(map[string]string, len(req.Env)+8)
-	for k, v := range req.Env {
-		env[k] = v
-	}
+	maps.Copy(env, req.Env)
 	env["PATH"], env["LANG"], env["HOME"] = os.Getenv("PATH"), "C.UTF-8", ss.wd
 	env["TMPDIR"] = filepath.Join(ss.wd, "tmp")
 	env["APPROK_WORKDIR"], env["APPROK_OUT"] = ss.wd, filepath.Join(ss.wd, "out")
@@ -413,10 +412,10 @@ func writeFile(root *os.Root, name string, data []byte, mode os.FileMode) error 
 	return f.Close()
 }
 
-// readRegular reads a regular file below root of at most max bytes. A
+// readRegular reads a regular file below root of at most limit bytes. A
 // symlink is refused even when it points inside root: the file must be
 // the one the script wrote.
-func readRegular(root *os.Root, name string, max int) ([]byte, error) {
+func readRegular(root *os.Root, name string, limit int) ([]byte, error) {
 	before, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
@@ -436,12 +435,12 @@ func readRegular(root *os.Root, name string, max int) ([]byte, error) {
 	if !fi.Mode().IsRegular() || !os.SameFile(before, fi) {
 		return nil, fmt.Errorf("%s changed while it was opened", name)
 	}
-	if fi.Size() > int64(max) {
-		return nil, fmt.Errorf("%s exceeds %d bytes", name, max)
+	if fi.Size() > int64(limit) {
+		return nil, fmt.Errorf("%s exceeds %d bytes", name, limit)
 	}
-	b, err := io.ReadAll(io.LimitReader(f, int64(max)+1))
-	if err == nil && len(b) > max {
-		return nil, fmt.Errorf("%s exceeds %d bytes", name, max)
+	b, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err == nil && len(b) > limit {
+		return nil, fmt.Errorf("%s exceeds %d bytes", name, limit)
 	}
 	return b, err
 }
@@ -472,12 +471,12 @@ func (ss *scriptSession) Put(_ context.Context, name string, data []byte) error 
 	return writeFile(ss.root, dir+"/"+file, data, ss.s.fileMode())
 }
 
-func (ss *scriptSession) Get(_ context.Context, name string, max int) ([]byte, error) {
+func (ss *scriptSession) Get(_ context.Context, name string, limit int) ([]byte, error) {
 	dir, file, err := SplitPath(name, "out")
 	if err != nil {
 		return nil, err
 	}
-	b, err := readRegular(ss.root, dir+"/"+file, max)
+	b, err := readRegular(ss.root, dir+"/"+file, limit)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}

@@ -213,6 +213,10 @@ There is no CPU limit: the part timeout bounds the run time.
   process that left it with `setsid` is not found. Use a separate user, or
   `sandbox.required: true` to refuse such setups. A per-run cgroup is not
   used.
+- If the supervisor itself dies (for example because of the OOM killer or a
+  crash), processes that left the process group with `setsid` can survive
+  the end of the run even with a separate script user, because there is no
+  per-run cgroup.
 
 ## Reverse proxy
 

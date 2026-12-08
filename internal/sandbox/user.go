@@ -76,7 +76,7 @@ func Readable(path string, uid, gid uint32) (bool, error) {
 		return false, err
 	}
 	dir := "/"
-	for _, part := range strings.Split(strings.TrimPrefix(filepath.Dir(abs), "/"), "/") {
+	for part := range strings.SplitSeq(strings.TrimPrefix(filepath.Dir(abs), "/"), "/") {
 		if part != "" {
 			dir = filepath.Join(dir, part)
 		}

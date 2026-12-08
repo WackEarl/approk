@@ -31,14 +31,12 @@ func New() string {
 			}
 		}
 	} else {
-		if _, err := rand.Read(r[:]); err != nil {
-			panic(err)
-		}
+		rand.Read(r[:]) // never fails since Go 1.24
 	}
 	lastMS, lastRand = ms, r
 
 	var b [16]byte
-	b[0], b[1], b[2], b[3], b[4], b[5] = byte(ms>>40), byte(ms>>32), byte(ms>>24), byte(ms>>16), byte(ms>>8), byte(ms)
+	b[0], b[1], b[2], b[3], b[4], b[5] = byte(ms>>40), byte(ms>>32), byte(ms>>24), byte(ms>>16), byte(ms>>8), byte(ms) //nolint:gosec // G115: intentional truncation to the byte that is being extracted
 	copy(b[6:], r[:])
 	return encode(b)
 }

@@ -75,8 +75,7 @@ func TestParseRunAs(t *testing.T) {
 }
 
 func TestReadable(t *testing.T) {
-	// Not t.TempDir: its parent is private, which would hide everything.
-	dir, err := os.MkdirTemp("", "approk-readable-")
+	dir, err := os.MkdirTemp("", "approk-readable-") //nolint:usetesting // not t.TempDir: its parent is private, which would hide everything
 	if err != nil {
 		t.Fatal(err)
 	}

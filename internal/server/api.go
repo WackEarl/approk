@@ -52,13 +52,18 @@ func (s *Server) api(level int, h apiHandler) http.HandlerFunc {
 
 func (s *Server) routesAPI() {
 	m := s.mux
-	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
-	m.HandleFunc("GET /version", func(w http.ResponseWriter, r *http.Request) {
+	live := func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+	m.HandleFunc("GET /livez", live)
+	m.HandleFunc("GET /healthz", live) // deprecated alias of /livez
+	m.HandleFunc("GET /readyz", s.readyz)
+	m.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, map[string]string{"version": s.version})
 	})
 
 	m.HandleFunc("POST /api/v1/auth/login", s.apiLogin)
-	m.HandleFunc("POST /api/v1/auth/logout", s.api(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+	m.HandleFunc("POST /api/v1/auth/logout", s.api(userOnly, func(w http.ResponseWriter, _ *http.Request, p *principal) error {
 		s.logout(w, p)
 		writeJSON(w, 200, map[string]string{"status": "logged out"})
 		return nil
@@ -98,7 +103,7 @@ func (s *Server) routesAPI() {
 		return nil
 	}))
 
-	m.HandleFunc("GET /api/v1/approvals", s.api(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+	m.HandleFunc("GET /api/v1/approvals", s.api(userOnly, func(w http.ResponseWriter, _ *http.Request, _ *principal) error {
 		items, err := s.inbox()
 		if err != nil {
 			return err
@@ -112,7 +117,7 @@ func (s *Server) routesAPI() {
 
 	m.HandleFunc("GET /api/v1/audit", s.api(anyCaller, s.apiAudit))
 
-	m.HandleFunc("GET /api/v1/admin/users", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+	m.HandleFunc("GET /api/v1/admin/users", s.api(adminReq, func(w http.ResponseWriter, _ *http.Request, _ *principal) error {
 		us, err := s.st.Users()
 		if err != nil {
 			return err
@@ -131,7 +136,7 @@ func (s *Server) routesAPI() {
 		writeJSON(w, 200, map[string]string{"status": "disabled"})
 		return nil
 	}))
-	m.HandleFunc("GET /api/v1/admin/clients", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+	m.HandleFunc("GET /api/v1/admin/clients", s.api(adminReq, func(w http.ResponseWriter, _ *http.Request, _ *principal) error {
 		cs, err := s.st.Clients()
 		if err != nil {
 			return err
@@ -155,16 +160,16 @@ func (s *Server) routesAPI() {
 		writeJSON(w, 200, map[string]string{"token": tok})
 		return nil
 	}))
-	m.HandleFunc("POST /api/v1/admin/reload", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+	m.HandleFunc("POST /api/v1/admin/reload", s.api(adminReq, func(w http.ResponseWriter, _ *http.Request, p *principal) error {
 		c, err := s.e.Reload()
 		if err != nil {
 			return err
 		}
-		s.st.Audit(p.actor(), "config_reloaded", "", "", "")
+		s.audit(p.actor(), "config_reloaded", "", "", "")
 		writeJSON(w, 200, validationReport(c))
 		return nil
 	}))
-	m.HandleFunc("GET /api/v1/admin/validation", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+	m.HandleFunc("GET /api/v1/admin/validation", s.api(adminReq, func(w http.ResponseWriter, _ *http.Request, _ *principal) error {
 		writeJSON(w, 200, validationReport(s.e.Catalog()))
 		return nil
 	}))
@@ -230,7 +235,7 @@ func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) apiMe(w http.ResponseWriter, r *http.Request, p *principal) error {
+func (s *Server) apiMe(w http.ResponseWriter, _ *http.Request, p *principal) error {
 	if p.client != nil {
 		writeJSON(w, 200, map[string]any{"client": p.client})
 	} else {
@@ -248,7 +253,7 @@ func (s *Server) lookupAction(p *principal, id string) (*action.Action, *engine.
 	return a, c, nil
 }
 
-func (s *Server) apiActions(w http.ResponseWriter, r *http.Request, p *principal) error {
+func (s *Server) apiActions(w http.ResponseWriter, _ *http.Request, p *principal) error {
 	c := s.e.Catalog()
 	var out []actionSummary
 	for _, a := range visibleActions(p, c) {
@@ -492,7 +497,7 @@ func (s *Server) apiCancel(w http.ResponseWriter, r *http.Request, p *principal)
 	return nil
 }
 
-func (s *Server) apiTargetStatus(w http.ResponseWriter, r *http.Request, p *principal) error {
+func (s *Server) apiTargetStatus(w http.ResponseWriter, r *http.Request, _ *principal) error {
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
 	st, err := s.e.TargetStatus(ctx, r.PathValue("id"))
@@ -512,9 +517,11 @@ type approvalDetail struct {
 }
 
 func (s *Server) approvalDetail(id string) (*approvalDetail, error) {
-	// Closes a pending approval as stale if its isolation changed. A failure
-	// is logged; the approval itself is still shown and approving rechecks.
-	if err := s.e.CheckApproval(id); err != nil && !errors.Is(err, store.ErrNotFound) {
+	// Closes a pending approval as stale if its isolation changed. Closing
+	// it as stale is the normal outcome and is not logged; other failures
+	// are. The approval itself is still shown and approving rechecks.
+	if err := s.e.CheckApproval(id); err != nil &&
+		!errors.Is(err, engine.ErrConflict) && !errors.Is(err, engine.ErrNotFound) && !errors.Is(err, store.ErrNotFound) {
 		s.log.Warn("approval check failed", "approval", id, "error", err)
 	}
 	ap, err := s.st.GetApproval(id)
@@ -532,7 +539,7 @@ func (s *Server) approvalDetail(id string) (*approvalDetail, error) {
 	return &approvalDetail{Approval: ap, Run: run, Action: a}, nil
 }
 
-func (s *Server) apiApproval(w http.ResponseWriter, r *http.Request, p *principal) error {
+func (s *Server) apiApproval(w http.ResponseWriter, r *http.Request, _ *principal) error {
 	d, err := s.approvalDetail(r.PathValue("id"))
 	if err != nil {
 		return err
@@ -638,4 +645,22 @@ func (s *Server) apiCreateClient(w http.ResponseWriter, r *http.Request, p *prin
 	}
 	writeJSON(w, 201, map[string]any{"client": c, "token": tok})
 	return nil
+}
+
+// readyTimeout bounds the database ping of the readiness probe.
+const readyTimeout = 2 * time.Second
+
+// readyz is the readiness probe: 200 only when startup finished and the
+// database answers a ping in time, otherwise 503 without details.
+func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.e.Started() {
+		ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
+		defer cancel()
+		if err := s.st.Ping(ctx); err == nil {
+			writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+			return
+		}
+	}
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not ready"})
 }

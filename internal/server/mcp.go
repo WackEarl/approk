@@ -81,7 +81,7 @@ func (s *Server) toolResult(v any, err error) (*mcp.CallToolResult, error) {
 		return nil, err
 	}
 	var structured any
-	json.Unmarshal(b, &structured)
+	_ = json.Unmarshal(b, &structured) // b was produced by json.Marshal above
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}, StructuredContent: structured}, nil
 }
 
@@ -229,7 +229,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 
 	s.add(srv, &mcp.Tool{Name: "approk_list_actions", Description: "List the fixed actions this client may request, with parameters, categories and approval mode.",
 		InputSchema: schema(obj{}), Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
-		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+		func(_ context.Context, _ *mcp.CallToolRequest) (any, error) {
 			c := s.e.Catalog()
 			var out []actionSummary
 			for _, a := range visibleActions(p, c) {
@@ -301,7 +301,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 				}
 				wait := 0
 				if w, ok := raw["wait_seconds"]; ok {
-					json.Unmarshal(w, &wait)
+					_ = json.Unmarshal(w, &wait) // an invalid value means: do not wait
 					delete(raw, "wait_seconds")
 				}
 				b, _ := json.Marshal(raw)
@@ -324,7 +324,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			Description: "Submit an action definition to be saved as a fixed action after human review. " +
 				"definition is the action in the same format as YAML actions (as a JSON object or a YAML string).",
 			InputSchema: schema(obj{"definition": obj{"type": []string{"object", "string"}, "description": "action definition"}}, "definition")},
-			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+			func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
 				var in struct {
 					Definition json.RawMessage `json:"definition"`
 				}
@@ -346,7 +346,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			})
 		s.add(srv, &mcp.Tool{Name: "approk_get_action_submission", Description: "State of a submitted action version (pending, active, superseded, denied, expired).",
 			InputSchema: schema(obj{"submission_id": str("submission ID")}, "submission_id"), Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
-			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+			func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
 				var in struct {
 					ID string `json:"submission_id"`
 				}
@@ -367,7 +367,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	s.add(srv, &mcp.Tool{Name: "approk_get_run", Description: "State of a run: parts, exit codes, test results, revert, run_url.",
 		InputSchema: schema(obj{"run_id": str("run ID")}, "run_id"), Annotations: ro},
-		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+		func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
 			var in struct {
 				ID string `json:"run_id"`
 			}
@@ -388,7 +388,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 		InputSchema: schema(obj{"run_id": str("run ID"), "part": str("part ID (empty: whole run)"),
 			"max_lines": obj{"type": "integer", "minimum": 1, "maximum": 1000}, "dry_run": obj{"type": "boolean", "description": "log of the dry run"}}, "run_id"),
 		Annotations: ro},
-		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+		func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
 			var in struct {
 				ID       string `json:"run_id"`
 				Part     string `json:"part"`
@@ -412,7 +412,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 	s.add(srv, &mcp.Tool{Name: "approk_list_runs", Description: "List own runs (all runs with read_all_runs), newest first.",
 		InputSchema: schema(obj{"state": str("comma-separated states"), "action": str("action ID"),
 			"limit": obj{"type": "integer", "minimum": 1, "maximum": 1000}}), Annotations: ro},
-		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+		func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
 			var in struct {
 				State  string `json:"state"`
 				Action string `json:"action"`
@@ -433,7 +433,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 		})
 	s.add(srv, &mcp.Tool{Name: "approk_get_approval", Description: "State of the approval of a run (read only; approving is only possible in the web UI).",
 		InputSchema: schema(obj{"run_id": str("run ID")}, "run_id"), Annotations: ro},
-		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+		func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
 			var in struct {
 				ID string `json:"run_id"`
 			}
@@ -458,8 +458,8 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 
 	if perms.Cancel {
 		s.add(srv, &mcp.Tool{Name: "approk_cancel_run", Description: "Cancel an own run that has not finished.",
-			InputSchema: schema(obj{"run_id": str("run ID")}, "run_id"), Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false)}},
-			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+			InputSchema: schema(obj{"run_id": str("run ID")}, "run_id"), Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}},
+			func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
 				var in struct {
 					ID string `json:"run_id"`
 				}
@@ -485,7 +485,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			InputSchema: schema(obj{"q": str("full-text query"), "actor": str("actor, e.g. client:<name>"), "event": str("event name"),
 				"run_id": str("run ID"), "action": str("action ID"), "from": str("RFC 3339 start time"), "to": str("RFC 3339 end time"),
 				"limit": obj{"type": "integer", "minimum": 1, "maximum": 1000}}), Annotations: ro},
-			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+			func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
 				var in struct {
 					Q, Actor, Event, Action, From, To string
 					RunID                             string `json:"run_id"`
@@ -525,7 +525,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 				"attachments": obj{"type": "array", "description": "images referenced from markdown as ![alt](name)",
 					"items": schema(obj{"name": str("file name"), "mime": str("image type"), "data": str("base64 data")}, "name", "mime", "data")},
 			}, "title", "format", "content")},
-			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+			func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
 				var in docs.Input
 				if err := args(req, &in); err != nil {
 					return nil, err
@@ -539,5 +539,3 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 	}
 	return srv
 }
-
-func ptr[T any](v T) *T { return &v }

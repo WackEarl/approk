@@ -19,7 +19,7 @@ import (
 // users can traverse (t.TempDir sits in a private parent).
 func publicDir(t *testing.T) string {
 	t.Helper()
-	dir, err := os.MkdirTemp("", "approk-sandbox-test-")
+	dir, err := os.MkdirTemp("", "approk-sandbox-test-") //nolint:usetesting // not t.TempDir: its parent is private, and other users must be able to traverse this one
 	if err != nil {
 		t.Fatal(err)
 	}

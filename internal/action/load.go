@@ -91,12 +91,12 @@ func LoadDir(dir string, o Options) ([]Loaded, error) {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() || !(strings.HasSuffix(path, ".yaml") || strings.HasSuffix(path, ".yml")) {
+		if d.IsDir() || (!strings.HasSuffix(path, ".yaml") && !strings.HasSuffix(path, ".yml")) {
 			return nil
 		}
 		rel, _ := filepath.Rel(dir, path)
 		l := Loaded{Path: rel}
-		data, err := os.ReadFile(path)
+		data, err := os.ReadFile(path) //nolint:gosec // G122: the action directory is operator-owned, not writable by clients
 		if err == nil {
 			l.Action, err = ParseYAML(data, filepath.Dir(path))
 		}

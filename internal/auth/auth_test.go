@@ -39,7 +39,7 @@ func TestLimiter(t *testing.T) {
 	l := NewLimiter(3, time.Minute)
 	now := time.Now()
 	l.now = func() time.Time { return now }
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		if l.Fail("k") {
 			t.Fatal("locked too early")
 		}

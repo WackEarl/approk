@@ -46,7 +46,7 @@ var funcs = template.FuncMap{
 	// dataURL marks a generated PNG data URL (TOTP QR code) as safe.
 	"dataURL": func(s string) template.URL {
 		if strings.HasPrefix(s, "data:image/png;base64,") {
-			return template.URL(s)
+			return template.URL(s) //nolint:gosec // G203: only generated data:image/png URLs (TOTP QR code) pass the prefix check
 		}
 		return ""
 	},
@@ -210,7 +210,7 @@ func redirect(w http.ResponseWriter, r *http.Request, to, msg string) {
 		}
 		to += sep + "msg=" + url.QueryEscape(msg)
 	}
-	http.Redirect(w, r, to, http.StatusSeeOther)
+	http.Redirect(w, r, to, http.StatusSeeOther) //nolint:gosec // G710: target is a local path (safeNext / fixed paths), never an external URL
 }
 
 func (s *Server) routesWeb() {
@@ -348,9 +348,7 @@ func (s *Server) routesWeb() {
 			ReadAllRuns: r.PostFormValue("read_all_runs") != "", ReadAudit: r.PostFormValue("read_audit") != "",
 			Cancel: r.PostFormValue("cancel") != "", ShareDocument: r.PostFormValue("share_document") != "",
 		}
-		for _, a := range strings.FieldsFunc(r.PostFormValue("actions"), func(c rune) bool { return c == ',' || c == ' ' || c == '\n' }) {
-			perms.Actions = append(perms.Actions, a)
-		}
+		perms.Actions = append(perms.Actions, strings.FieldsFunc(r.PostFormValue("actions"), func(c rune) bool { return c == ',' || c == ' ' || c == '\n' })...)
 		c, tok, err := admin.CreateClient(s.st, p.actor(), r.PostFormValue("name"), perms)
 		if err != nil {
 			return err
@@ -375,7 +373,7 @@ func (s *Server) routesWeb() {
 		if _, err := s.e.Reload(); err != nil {
 			return err
 		}
-		s.st.Audit(p.actor(), "config_reloaded", "", "", "")
+		s.audit(p.actor(), "config_reloaded", "", "", "")
 		redirect(w, r, "/admin", "Actions reloaded.")
 		return nil
 	}))
@@ -414,7 +412,7 @@ func (s *Server) webLogin(w http.ResponseWriter, r *http.Request) {
 		s.render(w, r, nil, status, "login", "Sign in", map[string]string{"Next": next, "Error": err.Error()})
 		return
 	}
-	http.Redirect(w, r, next, http.StatusSeeOther)
+	http.Redirect(w, r, next, http.StatusSeeOther) //nolint:gosec // G710: target is a local path (safeNext / fixed paths), never an external URL
 }
 
 func (s *Server) webInbox(w http.ResponseWriter, r *http.Request, p *principal) error {

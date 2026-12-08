@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -102,7 +103,7 @@ func TestRunsApprovalsAndDedup(t *testing.T) {
 	if err != nil || dup.ID != "r1" {
 		t.Fatalf("dedup: %v %v", dup, err)
 	}
-	if _, err := s.FindPendingDuplicate("act", "c2", "", "ph", "ch"); err != ErrNotFound {
+	if _, err := s.FindPendingDuplicate("act", "c2", "", "ph", "ch"); !errors.Is(err, ErrNotFound) {
 		t.Fatal("other client matched")
 	}
 	if n, _ := s.CountPending("c1"); n != 1 {
@@ -120,7 +121,7 @@ func TestRunsApprovalsAndDedup(t *testing.T) {
 	if got.State != StateQueued || got.BindingHash != "bh" || got.Parts[0].Category != "safe" {
 		t.Fatalf("after approve: %+v %+v", got, got.Parts[0])
 	}
-	if _, err := s.FindPendingDuplicate("act", "c1", "", "ph", "ch"); err != ErrNotFound {
+	if _, err := s.FindPendingDuplicate("act", "c1", "", "ph", "ch"); !errors.Is(err, ErrNotFound) {
 		t.Fatal("queued run must not dedup")
 	}
 
@@ -202,6 +203,15 @@ func TestAuditSearch(t *testing.T) {
 	if len(got) != 1 || got[0].Event != "approved" {
 		t.Fatalf("%v", got)
 	}
+	// Exact filters combine with AND, whatever their number.
+	got, _ = s.SearchAudit(AuditFilter{Actor: "user:alice", Event: "approved", RunID: "r1", ActionID: "act"})
+	if len(got) != 1 || got[0].RunID != "r1" {
+		t.Fatalf("all filters: %v", got)
+	}
+	got, _ = s.SearchAudit(AuditFilter{Actor: "user:alice", Event: "requested"})
+	if len(got) != 0 {
+		t.Fatalf("filters must combine with AND: %v", got)
+	}
 	if n, _ := s.PurgeAudit(time.Now().Add(time.Hour)); n != 2 {
 		t.Fatalf("purged %d", n)
 	}
@@ -218,12 +228,12 @@ func TestUsersSessionsClients(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.SetUserDisabled("u1", true)
-	if _, _, err := s.SessionByHash("th"); err != ErrNotFound {
+	if _, _, err := s.SessionByHash("th"); !errors.Is(err, ErrNotFound) {
 		t.Fatal("disabled user session still valid")
 	}
 	s.CreateSession(&Session{TokenHash: "old", UserID: "u1", CSRF: "c", ExpiresAt: time.Now().Add(-time.Hour)})
 	s.SetUserDisabled("u1", false)
-	if _, _, err := s.SessionByHash("old"); err != ErrNotFound {
+	if _, _, err := s.SessionByHash("old"); !errors.Is(err, ErrNotFound) {
 		t.Fatal("expired session valid")
 	}
 	c := &Client{ID: "c1", Name: "bot", TokenPrefix: "p1", TokenHash: "h1", Permissions: Permissions{Actions: []string{"*"}, Cancel: true}}
@@ -235,7 +245,7 @@ func TestUsersSessionsClients(t *testing.T) {
 		t.Fatalf("%+v", got)
 	}
 	s.UpdateClientToken("c1", "p2", "h2")
-	if _, err := s.ClientByPrefix("p1"); err != ErrNotFound {
+	if _, err := s.ClientByPrefix("p1"); !errors.Is(err, ErrNotFound) {
 		t.Fatal("old prefix still valid")
 	}
 	s.RevokeClient("c1")
@@ -251,7 +261,7 @@ func TestUsersSessionsClients(t *testing.T) {
 func TestTimestampsCompareAsStrings(t *testing.T) {
 	a := time.Date(2026, 1, 1, 0, 0, 5, 100_000_000, time.UTC)
 	b := time.Date(2026, 1, 1, 0, 0, 5, 120_000_000, time.UTC)
-	if !(ts(a) < ts(b)) {
+	if ts(a) >= ts(b) {
 		t.Fatalf("%s !< %s", ts(a), ts(b))
 	}
 	if !pt(ts(b)).Equal(b) {

@@ -18,9 +18,11 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -104,7 +106,7 @@ func (s Spec) Args() []string {
 		a = append(a, "-write", p)
 	}
 	if s.RunAs.Set {
-		a = append(a, "-uid", fmt.Sprint(s.RunAs.UID), "-gid", fmt.Sprint(s.RunAs.GID))
+		a = append(a, "-uid", strconv.FormatUint(uint64(s.RunAs.UID), 10), "-gid", strconv.FormatUint(uint64(s.RunAs.GID), 10))
 	}
 	if s.Grace > 0 {
 		a = append(a, "-grace", s.Grace.String())
@@ -142,8 +144,8 @@ func ParseArgs(args []string) (Spec, []string, error) {
 	s.Profile, s.Network = Profile(*profile), Network(*network)
 	s.ReadPaths, s.WritePaths = read, write
 	if *uid >= 0 || *gid >= 0 {
-		if *uid <= 0 || *gid <= 0 {
-			return s, nil, errors.New("-uid and -gid must both be set and not 0")
+		if *uid <= 0 || *gid <= 0 || *uid > math.MaxUint32 || *gid > math.MaxUint32 {
+			return s, nil, errors.New("-uid and -gid must both be set, not 0 and fit a 32-bit user ID")
 		}
 		s.RunAs = RunAs{UID: uint32(*uid), GID: uint32(*gid), Set: true}
 	}
@@ -267,7 +269,7 @@ func Main(args []string) int {
 	}
 	report(st)
 	env := slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, HelperEnv+"=") })
-	err = syscall.Exec(bin, cmd, env)
+	err = syscall.Exec(bin, cmd, env) //nolint:gosec // G204: the confined second stage replaces itself with the interpreter approk chose; that is its purpose
 	fmt.Fprintln(os.Stderr, "approk sandbox-exec: exec:", err)
 	return ExitRefused
 }
@@ -278,7 +280,7 @@ func lookPath(name string) (string, error) {
 	}
 	for _, dir := range filepath.SplitList(os.Getenv("PATH")) {
 		p := filepath.Join(dir, name)
-		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 { //nolint:gosec // G703: looks up the interpreter in PATH inside the sandbox, like exec.LookPath
 			return p, nil
 		}
 	}

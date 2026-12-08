@@ -1,6 +1,9 @@
 package secretbox
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 func TestSealOpen(t *testing.T) {
 	b := New("k1")
@@ -16,7 +19,7 @@ func TestSealOpen(t *testing.T) {
 		t.Fatal("opened with wrong key")
 	}
 	var none *Box
-	if _, err := none.Seal(nil); err != ErrNoKey {
+	if _, err := none.Seal(nil); !errors.Is(err, ErrNoKey) {
 		t.Fatal("nil box sealed")
 	}
 }

@@ -3,6 +3,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -58,6 +59,9 @@ func Open(path string) (*Store, error) {
 	}
 	return &Store{db: db}, nil
 }
+
+// Ping checks that the database is reachable.
+func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
@@ -407,11 +411,15 @@ func (s *Store) SearchAudit(f AuditFilter) ([]AuditEntry, error) {
 		l := like(f.Query)
 		args = append(args, l, l, l, l, l)
 	}
-	for col, v := range map[string]string{"actor": f.Actor, "event": f.Event, "run_id": f.RunID, "action_id": f.ActionID} {
-		if v != "" {
-			q += ` AND ` + col + ` = ?`
-			args = append(args, v)
+	var exact []string
+	for _, c := range [...]struct{ col, val string }{{"actor", f.Actor}, {"event", f.Event}, {"run_id", f.RunID}, {"action_id", f.ActionID}} {
+		if c.val != "" {
+			exact = append(exact, c.col+" = ?")
+			args = append(args, c.val)
 		}
+	}
+	if len(exact) > 0 {
+		q += ` AND ` + strings.Join(exact, ` AND `)
 	}
 	if !f.From.IsZero() {
 		q += ` AND at >= ?`
@@ -424,7 +432,7 @@ func (s *Store) SearchAudit(f AuditFilter) ([]AuditEntry, error) {
 	if f.Limit <= 0 || f.Limit > 1000 {
 		f.Limit = 200
 	}
-	q += fmt.Sprintf(` ORDER BY id DESC LIMIT %d`, f.Limit)
+	q += fmt.Sprintf(` ORDER BY id DESC LIMIT %d`, f.Limit) //nolint:gosec // G202: Limit is an int clamped above; values are bound
 	rows, err := s.db.Query(q, args...)
 	if err != nil {
 		return nil, err

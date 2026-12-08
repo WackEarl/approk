@@ -39,9 +39,7 @@ const (
 // NewSecret returns a random signing secret.
 func NewSecret() string {
 	b := make([]byte, 32)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
+	rand.Read(b) // never fails since Go 1.24
 	return "whsec_" + hex.EncodeToString(b)
 }
 
@@ -58,7 +56,7 @@ func Sign(secret string, t time.Time, body []byte) string {
 // older than maxAge are rejected.
 func Verify(secret, header string, body []byte, now time.Time, maxAge time.Duration) bool {
 	var ts, sig string
-	for _, p := range strings.Split(header, ",") {
+	for p := range strings.SplitSeq(header, ",") {
 		k, v, _ := strings.Cut(strings.TrimSpace(p), "=")
 		switch k {
 		case "t":
@@ -135,7 +133,7 @@ func checkIP(ip net.IP, plainHTTP, allowLoopback bool) error {
 func newHTTPClient(timeout time.Duration, plainHTTP, allowLoopback bool) *http.Client {
 	dialer := &net.Dialer{
 		Timeout: timeout,
-		Control: func(network, address string, _ syscall.RawConn) error {
+		Control: func(_, address string, _ syscall.RawConn) error {
 			host, _, err := net.SplitHostPort(address)
 			if err != nil {
 				return err
@@ -213,7 +211,7 @@ type Dispatcher struct {
 	wg    sync.WaitGroup
 
 	// Sleep waits between attempts; tests replace it.
-	Sleep func(ctx interface{ Done() <-chan struct{} }, d time.Duration) error
+	Sleep func(ctx context.Context, d time.Duration) error
 }
 
 // New creates a dispatcher. Call Start before events arrive.
@@ -221,14 +219,14 @@ func New(st *store.Store, cfg *config.Config, box *secretbox.Box, log *slog.Logg
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Dispatcher{st: st, cfg: cfg, box: box, log: log, version: version,
 		queue: make(chan engine.Event, 1000), sem: make(chan struct{}, 8), ctx: ctx, stop: cancel,
-		Sleep: func(ctx interface{ Done() <-chan struct{} }, d time.Duration) error {
+		Sleep: func(ctx context.Context, d time.Duration) error {
 			t := time.NewTimer(d)
 			defer t.Stop()
 			select {
 			case <-t.C:
 				return nil
 			case <-ctx.Done():
-				return context.Canceled
+				return ctx.Err()
 			}
 		}}
 }
@@ -244,9 +242,7 @@ func (d *Dispatcher) Notify(ev engine.Event) {
 
 // Start runs the delivery loop.
 func (d *Dispatcher) Start() {
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
+	d.wg.Go(func() {
 		for {
 			select {
 			case <-d.ctx.Done():
@@ -255,7 +251,7 @@ func (d *Dispatcher) Start() {
 				d.handle(ev)
 			}
 		}
-	}()
+	})
 }
 
 // Stop ends pending retries and waits up to timeout for deliveries.
@@ -266,6 +262,14 @@ func (d *Dispatcher) Stop(timeout time.Duration) {
 	select {
 	case <-done:
 	case <-time.After(timeout):
+	}
+}
+
+// audit records a delivery outcome; a failing audit write is logged, it must
+// not stop deliveries.
+func (d *Dispatcher) audit(event, runID, actionID, details string) {
+	if err := d.st.Audit("system", event, runID, actionID, details); err != nil {
+		d.log.Error("audit write failed", "error", err)
 	}
 }
 
@@ -317,7 +321,7 @@ func (d *Dispatcher) handle(ev engine.Event) {
 	}
 	secret, err := d.box.Open(sealed)
 	if err != nil {
-		d.st.Audit("system", "callback_failed", p.RunID, p.Action, "cannot open callback secret: "+err.Error())
+		d.audit("callback_failed", p.RunID, p.Action, "cannot open callback secret: "+err.Error())
 		return
 	}
 	select {
@@ -325,12 +329,10 @@ func (d *Dispatcher) handle(ev engine.Event) {
 	case <-d.ctx.Done():
 		return
 	}
-	d.wg.Add(1)
-	go func() {
-		defer d.wg.Done()
+	d.wg.Go(func() {
 		defer func() { <-d.sem }()
 		d.deliver(c, string(secret), p)
-	}()
+	})
 }
 
 // deliver posts the payload with retries and exponential backoff.
@@ -347,7 +349,7 @@ func (d *Dispatcher) deliver(c *store.Client, secret string, p *Payload) {
 	for attempt := 1; attempt <= d.cfg.Callbacks.Attempts; attempt++ {
 		status, err := d.post(client, c.CallbackURL, secret, p, body)
 		if err == nil && status >= 200 && status < 300 {
-			d.st.Audit("system", "callback_delivered", p.RunID, p.Action,
+			d.audit("callback_delivered", p.RunID, p.Action,
 				fmt.Sprintf("client=%s event=%s delivery=%s attempts=%d status=%d", c.Name, p.Event, p.DeliveryID, attempt, status))
 			return
 		}
@@ -366,7 +368,7 @@ func (d *Dispatcher) deliver(c *store.Client, secret string, p *Payload) {
 			delay *= 2
 		}
 	}
-	d.st.Audit("system", "callback_failed", p.RunID, p.Action,
+	d.audit("callback_failed", p.RunID, p.Action,
 		fmt.Sprintf("client=%s event=%s delivery=%s: %s", c.Name, p.Event, p.DeliveryID, last))
 }
 
@@ -394,6 +396,6 @@ func (d *Dispatcher) post(client *http.Client, target, secret string, p *Payload
 		return 0, err
 	}
 	defer resp.Body.Close()
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10)) // drain a bounded amount so the connection can be reused
 	return resp.StatusCode, nil
 }
