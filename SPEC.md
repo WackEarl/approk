@@ -356,7 +356,7 @@ stateDiagram-v2
 
 If the dry run fails, the run still proceeds to approval or to the queue; the error is shown in the plan in the approval view (Proposal).
 
-Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted` (run failed, way back stopped, a human must intervene), `denied`, `expired`, `invalid`, `stale` (open approval closed because the configured isolation changed), `queued_timeout` (lock not free in time), `interrupted`.
+Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted` (run failed, way back stopped, a human must intervene), `denied`, `expired`, `invalid`, `stale` (open approval closed because the configured isolation changed; a human can request it again, 12.2), `queued_timeout` (lock not free in time), `interrupted`.
 
 ### 7.1 Flow of a part
 
@@ -626,7 +626,7 @@ Secrets from the server configuration (values from environment variables or file
 
 ## 12. UI
 
-Mobile-first, as a **PWA** (manifest, installable), large buttons, light and dark. The UI is embedded in the binary (Go `embed`) and needs no build server at run time. The service worker only caches the interface, no API responses (Proposal).
+Mobile-first, as a **PWA** (manifest, installable), large buttons, light and dark. The UI is embedded in the binary (Go `embed`) and needs no build server at run time. The service worker only caches the interface, no API responses (details in 12.1).
 
 | View | Content |
 |---|---|
@@ -642,6 +642,20 @@ Mobile-first, as a **PWA** (manifest, installable), large buttons, light and dar
 | Administration (admin) | users, TOTP, clients and tokens (create, revoke, permissions, callback), validation list of the actions, server configuration (read only) |
 
 Push notifications to the phone: **stage 2 or 3**; the goal is a dedicated app. Browser notifications (Web Push) only as an interim solution.
+
+### 12.1 PWA (stage 2)
+
+- **Manifest** (`/manifest.webmanifest`, always revalidated): `id`, `name`, `short_name`, `lang`, `dir`, `display: standalone`, `start_url` and `scope` `/`, `theme_color` and `background_color`, shortcuts to the inbox, the actions and the runs, and icons: PNG 192 and 512 (`any`), a **maskable** PNG 512 (opaque, the glyph inside the safe zone) and the SVG. The PNGs are rendered from the SVGs by `contrib/make-icons.sh`.
+- **iOS:** `apple-touch-icon` (180 px, opaque), `apple-mobile-web-app-capable`, `mobile-web-app-capable`, `apple-mobile-web-app-title` and `apple-mobile-web-app-status-bar-style` in every page.
+- **Service worker** (`/sw.js`, always revalidated, cache `approk-ui-v<N>`): precaches only the interface (scripts, stylesheet, icons, manifest, offline page). Pages, API answers, logs and anything else that comes from the server are **never** cached or replaced; the worker does not touch non-`GET`, cross-origin or API requests.
+- **Offline page:** when the network fails during a page navigation, the worker shows a static page ("You are offline") with a button to try again; it reloads on its own when the device is online again. It contains no data of the server, and a server answer (even an error or a redirect to the sign-in) is always shown as it is.
+- **Update flow:** a new version is not activated on its own, so an open form or approval is not disturbed. The page shows a banner "A new version of approk is available." with a button **Reload**; only the click activates the new worker and reloads once. The page checks for updates when it becomes visible again and every hour. The first installation shows no banner.
+- **Cache version:** the cache name is raised whenever a cached file changes, so installed clients load it.
+- **Not part of it:** Web Push (see above).
+
+### 12.2 Request again after `stale`
+
+An approval is closed as `stale` when the configured isolation changed before the decision (4.7). The status line says it once ("sandbox configuration changed since the request, request the run again"). On the approval page and the run page, an approver or admin gets the button **Request again**: it creates a **new request** for the same action, parameters (secret ones too), ticket and reason (with a note that names the stale run), checked and recorded under the **current** configuration. It is a new run in `pending_approval`; **it is never approved or started by this step**, and a human has to decide on it like on any request. A request that is already open for the same action and parameters is returned instead of a second one. It is refused (409) when the run is not `stale`, when the fixed action no longer exists or needs no approval any more (it can then be started from the action page), and when the ad-hoc script no longer validates. It needs a signed-in approver or admin (user session with CSRF token; API tokens of clients cannot) and is written to the audit log (`requested_again`). The old run stays `stale`.
 
 ## 13. Interfaces: MCP and REST
 
@@ -689,6 +703,7 @@ JSON, bearer token or session cookie. Errors as JSON `{error, code, details}`.
 | `GET /runs/{id}/logs?part=` | log; `GET /runs/{id}/stream` as SSE |
 | `POST /runs/{id}/cancel` | cancel |
 | `POST /runs/{id}/dry-run` | start a dry run afterwards (9.2) |
+| `POST /runs/{id}/request-again` | request a `stale` run again as a new request under the current configuration; it needs a new approval (user session of an approver or admin, 12.2) |
 | `POST /runs/{id}/revert` | start the remaining revert of a `halted` run `{plan, confirm: true}` (user session of an approver or admin, 7.2) |
 | `GET /approvals` | approvals of runs and storage reviews, marked by type (users only) |
 | `GET /approvals/{id}` | approval of a run (users only) |
@@ -880,7 +895,7 @@ A callback failure never changes the result of the run. Retries with backoff (Pr
 **Stage 2:**
 - Executors `docker` and `http` (both implemented)
 - Live status next to fixed actions (implemented, 10.5)
-- PWA polish
+- PWA polish (implemented, 12.1) and the button "Request again" for `stale` runs (implemented, 12.2)
 - Button "Start remaining revert" (implemented, 7.2)
 
 **Stage 2 or 3:** push notifications to the phone, goal a dedicated app, browser notifications only as an interim solution.

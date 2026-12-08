@@ -34,6 +34,7 @@ jobs:
         env:
           APPROK_REQUIRE_SSHD: "1"
           APPROK_REQUIRE_LANDLOCK: "1"
+          APPROK_REQUIRE_NODE: "1"
         run: go test -race -count=1 ./...
       - name: Docker executor against a real engine behind socket proxies
         env:

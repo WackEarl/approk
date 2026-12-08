@@ -32,6 +32,7 @@ approve.
 | `GET /runs/{id}/stream` | any | live run log as Server-Sent Events (see below) |
 | `POST /runs/{id}/cancel` | client with `cancel` (own runs), approver | cancel |
 | `POST /runs/{id}/dry-run` | approver | start a dry run of a pending run |
+| `POST /runs/{id}/request-again` | approver | request a `stale` run again; creates a new run that needs its own approval (see below) |
 | `POST /runs/{id}/revert` | approver | start the remaining revert of a halted run `{plan, confirm: true}` (see below) |
 | `GET /runs/{id}/target-status` | user | are processes of the run still alive |
 | `POST /runs/{id}/release-locks` | approver | release locks of an interrupted run |
@@ -78,6 +79,12 @@ The revert runs the revert and the revert test of every listed part, one after t
 - `event: end` with the final state, after which the stream closes.
 
 Secrets are masked in the log before it is written, as everywhere else.
+
+### Request a stale run again
+
+An approval whose sandbox configuration changed before the decision ends as `stale` and cannot be approved. `POST /runs/{id}/request-again` creates a **new run** for the same action, parameters, ticket and reason (the reason gets a note with the old run ID), checked under the current configuration, and answers like a new request: `201` with `run_id`, `state: pending_approval` and `approval_url`. The new run waits for a human decision; this call never approves or starts anything. If the same request is already open, it answers `200` with that run and `deduped: true`.
+
+It needs a **user session of an approver or admin** (with the CSRF token); API tokens of clients are refused (`403`). It answers `409` when the run is not `stale`, when the fixed action no longer exists or needs no approval any more, or when an ad-hoc script no longer validates. In the web UI the stale approval page and run page have the button "Request again".
 
 ## Documents
 

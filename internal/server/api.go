@@ -94,6 +94,7 @@ func (s *Server) routesAPI() {
 		writeJSON(w, 202, map[string]string{"status": "dry run started"})
 		return nil
 	}))
+	m.HandleFunc("POST /api/v1/runs/{id}/request-again", s.api(approverReq, s.apiRequestAgain))
 	m.HandleFunc("POST /api/v1/runs/{id}/revert", s.api(approverReq, s.apiRevert))
 	m.HandleFunc("GET /api/v1/runs/{id}/target-status", s.api(userOnly, s.apiTargetStatus))
 	m.HandleFunc("POST /api/v1/runs/{id}/release-locks", s.api(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {

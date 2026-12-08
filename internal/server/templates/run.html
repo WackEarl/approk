@@ -24,6 +24,7 @@
   </details>
 </section>
 {{template "params" $r.Params}}
+{{if and (eq $r.State "stale") .Approve}}{{template "again" (dict "ID" $r.ID "CSRF" .CSRF)}}{{end}}
 {{with .Data.ArchiveError}}<p class="error">{{.}}</p>{{end}}
 {{if .Approve}}
 <div class="row">
