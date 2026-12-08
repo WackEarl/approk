@@ -447,8 +447,10 @@ func TestDeadSubscriptionsAreRemoved(t *testing.T) {
 
 func TestSendTest(t *testing.T) {
 	en := newEnv(t)
-	now := time.Unix(1_800_000_000, 0)
-	en.svc.Now = func() time.Time { return now }
+	// A delivery goroutine reads the clock while the test moves it forward.
+	var clock atomic.Int64
+	clock.Store(time.Unix(1_800_000_000, 0).UnixNano())
+	en.svc.Now = func() time.Time { return time.Unix(0, clock.Load()) }
 	if _, err := en.svc.SendTest("ua", ""); !errors.Is(err, ErrNoDevice) {
 		t.Fatalf("no device: %v", err)
 	}
@@ -475,7 +477,7 @@ func TestSendTest(t *testing.T) {
 		t.Fatalf("second test within the interval: %v", err)
 	}
 	en.fake.ExpectNone(t)
-	now = now.Add(testInterval)
+	clock.Add(int64(testInterval))
 	if n, err := en.svc.SendTest("ua", ""); err != nil || n != 2 {
 		t.Fatalf("all devices: %d %v", n, err)
 	}
