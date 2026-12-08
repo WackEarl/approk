@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/admin"
@@ -338,9 +339,21 @@ func (s *Server) routesWeb() {
 	}))
 }
 
-// safeNext only allows local redirect targets.
+// safeNext only allows local redirect targets: an absolute path on this
+// host. Browsers strip tabs and line breaks from URLs and treat a backslash
+// like a slash, so any control or white space character, any backslash, a
+// leading "//" and any scheme or host make the target unsafe.
 func safeNext(n string) string {
-	if !strings.HasPrefix(n, "/") || strings.HasPrefix(n, "//") || strings.HasPrefix(n, "/\\") {
+	if !strings.HasPrefix(n, "/") || strings.HasPrefix(n, "//") {
+		return "/"
+	}
+	for _, r := range n {
+		if r == '\\' || unicode.IsControl(r) || unicode.IsSpace(r) {
+			return "/"
+		}
+	}
+	u, err := url.Parse(n)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil || !strings.HasPrefix(u.Path, "/") {
 		return "/"
 	}
 	return n

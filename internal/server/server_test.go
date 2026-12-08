@@ -728,3 +728,39 @@ func TestWebAdmin(t *testing.T) {
 		t.Fatal("session survived logout")
 	}
 }
+
+func TestSafeNext(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"", "/"},
+		{"/", "/"},
+		{"/runs", "/runs"},
+		{"/runs/01ABC?part=x&y=1", "/runs/01ABC?part=x&y=1"},
+		{"/documents/a%20b", "/documents/a%20b"},
+		{"/%09/x", "/%09/x"}, // an encoded tab stays a path character
+		// not local, or ambiguous for a browser:
+		{"//evil.example", "/"},
+		{"/\\evil.example", "/"},
+		{"/\\\\evil.example", "/"},
+		{"/\t/evil.example", "/"},
+		{"/\n/evil.example", "/"},
+		{"/\r/evil.example", "/"},
+		{"/ /evil.example", "/"},
+		{"/\v/evil.example", "/"},
+		{"/\x00/x", "/"},
+		{"/\x7f/x", "/"},
+		{"/\u0085/x", "/"}, // NEL
+		{"/\u2028/x", "/"}, // line separator
+		{"/runs\t", "/"},   // trailing control character
+		{"/a\\b", "/"},     // backslash anywhere
+		{"https://evil.example", "/"},
+		{"http://evil.example/", "/"},
+		{"javascript:alert(1)", "/"},
+		{"evil.example", "/"},
+		{"/?next=//evil.example", "/?next=//evil.example"}, // query only, still local
+		{"/%2F/evil.example", "/%2F/evil.example"},
+	} {
+		if got := safeNext(tc.in); got != tc.want {
+			t.Errorf("safeNext(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}

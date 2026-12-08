@@ -160,6 +160,20 @@ func secretKey() (string, error) {
 	return "", nil
 }
 
+// minSecretKeyLen is the length below which the key is likely a hand-picked
+// passphrase instead of random data. The key is hashed once, not stretched.
+const minSecretKeyLen = 16
+
+// checkSecretKey logs a warning for a missing or short secret key.
+func checkSecretKey(log *slog.Logger, key string) {
+	switch {
+	case key == "":
+		log.Warn("APPROK_SECRET_KEY is not set: actions with secret parameters are refused")
+	case len(key) < minSecretKeyLen:
+		log.Warn("APPROK_SECRET_KEY is short; use random data of at least 32 characters (for example `openssl rand -hex 32`)")
+	}
+}
+
 func buildEngine(cfg *config.Config, st *store.Store, log *slog.Logger) (*engine.Engine, error) {
 	execs := map[string]executor.Executor{}
 	for alias, ec := range cfg.Executors {
@@ -173,9 +187,7 @@ func buildEngine(cfg *config.Config, st *store.Store, log *slog.Logger) (*engine
 	if err != nil {
 		return nil, err
 	}
-	if key == "" {
-		log.Warn("APPROK_SECRET_KEY is not set: actions with secret parameters are refused")
-	}
+	checkSecretKey(log, key)
 	linter := lint.Local{UseShellcheck: cfg.Lint.Shellcheck == nil || *cfg.Lint.Shellcheck}
 	return engine.New(cfg, st, execs, linter, secretbox.New(key), log), nil
 }

@@ -454,6 +454,36 @@ func TestTamperedArchiveDoesNotRun(t *testing.T) {
 	}
 }
 
+// The code hash does not cover env or language: those are bound through the
+// action version, which must be recomputed from the archived definition.
+func TestTamperedArchiveEnvAndLanguageDoNotRun(t *testing.T) {
+	for _, tc := range []struct{ name, old, new string }{
+		{"language", `"language": "bash"`, `"language": "python"`},
+		{"env", `"title": "t"`, `"title": "t",` + "\n" + `"env": {"X": "1"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			en := newEnv(t, func(c *config.Config) { c.Limits.MaxParallelRuns = 1 })
+			en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}})
+			en.addAction(action.Action{ID: "block", Title: "t", Parts: []action.Part{part("x", action.Safe, "sleep 300ms")}})
+			blocker := en.request("block", nil)
+			en.approve(blocker.ID, ApprovalInput{})
+			r := en.request("act", nil)
+			en.approve(r.ID, ApprovalInput{}) // queued behind the blocker (one slot)
+			p := filepath.Join(r.ArchivePath, "action.json")
+			os.Chmod(p, 0o600)
+			b, _ := os.ReadFile(p)
+			if !strings.Contains(string(b), tc.old) {
+				t.Fatalf("test setup: %q not found in action.json", tc.old)
+			}
+			os.WriteFile(p, []byte(strings.Replace(string(b), tc.old, tc.new, 1)), 0o600)
+			r = en.wait(r.ID)
+			if r.State != store.StateHalted || slices.Contains(en.fake.Calls(), "a.run") {
+				t.Fatalf("%s %q %v", r.State, r.Message, en.fake.Calls())
+			}
+		})
+	}
+}
+
 func TestVerifyDetectsChangedDecisions(t *testing.T) {
 	en := newEnv(t, nil)
 	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Reversible, "exit 0")}})
@@ -717,6 +747,57 @@ func TestSecretParams(t *testing.T) {
 	en.e.box = nil
 	if _, err := en.e.RequestFixed(bot, "act", map[string]any{"token": "x"}, "", "", false); err == nil {
 		t.Fatal("secret accepted without key")
+	}
+}
+
+// A multi-line secret (a private key, for example) is printed line by line, so
+// masking the whole value is not enough: no single line may leak either.
+func TestSecretParamsMultiline(t *testing.T) {
+	en := newEnv(t, nil)
+	en.addAction(action.Action{ID: "act", Title: "t", Params: []action.Param{{Name: "key", Type: "string", Secret: true}},
+		Parts: []action.Part{part("a", action.Safe, "echoenv APPROK_PARAM_KEY")}})
+	secret := "-----BEGIN TEST KEY-----\nQUJDREVGR0hJSktMTU5PUA\nWFlaMDEyMzQ1Njc4OWFiYw\r\nab\n-----END TEST KEY-----"
+	r := en.request("act", map[string]any{"key": secret})
+	en.approve(r.ID, ApprovalInput{})
+	r = en.wait(r.ID)
+	if r.State != store.StateSucceeded {
+		t.Fatal(r.State, r.Message)
+	}
+	leaks := []string{"QUJDREVGR0hJSktMTU5PUA", "WFlaMDEyMzQ1Njc4OWFiYw", "BEGIN TEST KEY", "END TEST KEY"}
+	n := 0
+	filepath.WalkDir(r.ArchivePath, func(p string, d os.DirEntry, err error) error {
+		if d.IsDir() {
+			return nil
+		}
+		n++
+		b, _ := os.ReadFile(p)
+		for _, l := range leaks {
+			if strings.Contains(string(b), l) {
+				t.Errorf("secret fragment %q in %s", l, p)
+			}
+		}
+		return nil
+	})
+	if n == 0 {
+		t.Fatal("no archive files inspected")
+	}
+	b, _ := os.ReadFile(filepath.Join(r.ArchivePath, "parts/01-a/run.log"))
+	if strings.Count(string(b), "***") < 4 {
+		t.Fatalf("masked output missing: %q", b)
+	}
+}
+
+func TestSecretMasker(t *testing.T) {
+	if newMasker(nil) != nil || newMasker([]string{""}) != nil {
+		t.Fatal("no secrets must give no masker")
+	}
+	m := newMasker([]string{"a\nb\nlonger-line\nlonger-line-with-more"})
+	got := m.Replace("a|b|longer-line|longer-line-with-more|x")
+	if got != "a|b|***|***|x" {
+		t.Fatalf("short fragments stay, long ones are masked: %q", got)
+	}
+	if got := m.Replace("a\nb\nlonger-line\nlonger-line-with-more"); got != "***" {
+		t.Fatalf("whole value: %q", got)
 	}
 }
 

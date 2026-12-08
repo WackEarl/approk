@@ -1,6 +1,7 @@
 package config
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -66,5 +67,40 @@ func TestExampleConfigParses(t *testing.T) {
 	}
 	if c.Executors["host-ssh"].Type != "ssh" || c.Limits.Parts.MaxCount < 1 {
 		t.Fatalf("%+v", c)
+	}
+}
+
+func TestRelativePathsBecomeAbsolute(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	c, err := Parse([]byte(`
+paths: { data: ./data, actions: actions, archive: ../archive }
+executors:
+  local: { type: script, work_dir: ./work }
+  host-ssh: { type: ssh, host: h, user: u, key_file: keys/id, known_hosts: ./keys/kh, wrapper: relative/wrapper }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, got, want string }{
+		{"paths.data", c.Paths.Data, filepath.Join(dir, "data")},
+		{"paths.actions", c.Paths.Actions, filepath.Join(dir, "actions")},
+		{"paths.archive", c.Paths.Archive, filepath.Join(filepath.Dir(dir), "archive")},
+		{"work_dir", c.Executors["local"].WorkDir, filepath.Join(dir, "work")},
+		{"key_file", c.Executors["host-ssh"].KeyFile, filepath.Join(dir, "keys", "id")},
+		{"known_hosts", c.Executors["host-ssh"].KnownHosts, filepath.Join(dir, "keys", "kh")},
+	} {
+		if tc.got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, tc.got, tc.want)
+		}
+	}
+	// The wrapper path is a path on the remote host and stays as written.
+	if w := c.Executors["host-ssh"].Wrapper; w != "relative/wrapper" {
+		t.Errorf("wrapper %q must not be rewritten", w)
+	}
+	// Defaults are already absolute.
+	d, err := Parse([]byte(""))
+	if err != nil || d.Paths.Data != "/data" {
+		t.Fatalf("defaults %v %v", d.Paths, err)
 	}
 }

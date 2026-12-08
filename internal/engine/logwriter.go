@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -24,6 +25,46 @@ type logWriter struct {
 	truncated bool
 	buf       bytes.Buffer
 	tail      bytes.Buffer // last bytes for summaries
+}
+
+// minMaskFragment is the shortest line of a multi-line secret that is masked
+// on its own. Shorter lines (a bare "a" or "ab") would mangle ordinary output.
+const minMaskFragment = 4
+
+// newMasker returns a replacer that hides the secret values and, for a
+// multi-line value, each of its lines as well, because output is masked line
+// by line and a script may print a secret in pieces. Longer strings go first
+// so a line never hides only part of a longer match. It returns nil when
+// there is nothing to mask.
+func newMasker(secrets []string) *strings.Replacer {
+	seen := map[string]bool{}
+	var list []string
+	add := func(s string) {
+		if s != "" && !seen[s] {
+			seen[s] = true
+			list = append(list, s)
+		}
+	}
+	for _, v := range secrets {
+		add(v)
+		if !strings.ContainsAny(v, "\r\n") {
+			continue
+		}
+		for _, l := range strings.FieldsFunc(v, func(r rune) bool { return r == '\n' || r == '\r' }) {
+			if len(strings.TrimSpace(l)) >= minMaskFragment {
+				add(l)
+			}
+		}
+	}
+	if len(list) == 0 {
+		return nil
+	}
+	sort.SliceStable(list, func(i, j int) bool { return len(list[i]) > len(list[j]) })
+	pairs := make([]string, 0, 2*len(list))
+	for _, s := range list {
+		pairs = append(pairs, s, "***")
+	}
+	return strings.NewReplacer(pairs...)
 }
 
 const tailSize = 64 * 1024

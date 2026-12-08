@@ -3,7 +3,11 @@ package executor
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"os/user"
@@ -307,4 +311,78 @@ func startSSH(t *testing.T) Executor {
 		t.Fatal("connection with mismatching host key succeeded")
 	}
 	return ex
+}
+
+// A relative data directory must not break the script executor: the code file
+// path must not be resolved a second time relative to the working directory.
+func TestScriptExecutorWithRelativeDataDir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	ex, err := New("local", config.Executor{Type: "script"}, Options{DataDir: "data", KillGrace: grace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	s, err := ex.Prepare(ctx, "01RELATIVE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log syncBuf
+	res, err := s.Exec(ctx, ExecRequest{Mode: ModeRun, Part: "p1", Language: "bash", Code: "echo hello\n", Timeout: 10 * time.Second}, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK() || strings.TrimSpace(log.String()) != "hello" {
+		t.Fatalf("result %+v log %q", res, log.String())
+	}
+	if !filepath.IsAbs(s.Workdir()) {
+		t.Fatalf("workdir %q is not absolute", s.Workdir())
+	}
+}
+
+// A target that accepts the TCP connection but never speaks SSH must not hang
+// the run: the handshake is bound by the connect timeout.
+func TestSSHHandshakeTimeout(t *testing.T) {
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			defer c.Close() // never answers
+		}
+	}()
+	dir := t.TempDir()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blk, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyFile := filepath.Join(dir, "key")
+	os.WriteFile(keyFile, pem.EncodeToMemory(blk), 0o600)
+	khFile := filepath.Join(dir, "known_hosts")
+	os.WriteFile(khFile, nil, 0o600)
+	port := l.Addr().(*net.TCPAddr).Port
+	ex, err := New("silent", config.Executor{Type: "ssh", Host: "127.0.0.1", Port: port, User: "u", KeyFile: keyFile,
+		KnownHosts: khFile, Wrapper: "w", ConnectTimeout: config.Duration(300 * time.Millisecond)}, Options{KillGrace: grace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { _, err := ex.Prepare(context.Background(), "01SILENT"); done <- err }()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("handshake with a silent target succeeded")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("handshake did not time out")
+	}
 }

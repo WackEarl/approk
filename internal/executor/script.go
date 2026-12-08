@@ -29,6 +29,12 @@ func newScript(alias string, cfg config.Executor, o Options) (Executor, error) {
 	if base == "" {
 		base = filepath.Join(o.DataDir, "work", alias)
 	}
+	// The work directory is also the working directory of the child process,
+	// so every path derived from it must be absolute.
+	base, err := filepath.Abs(base)
+	if err != nil {
+		return nil, fmt.Errorf("executor %s: %w", alias, err)
+	}
 	if err := os.MkdirAll(base, 0o700); err != nil {
 		return nil, fmt.Errorf("executor %s: %w", alias, err)
 	}

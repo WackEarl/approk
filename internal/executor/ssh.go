@@ -88,11 +88,17 @@ func (s *SSH) dial(ctx context.Context) (*ssh.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("executor %s: %w", s.alias, err)
 	}
+	// ClientConfig.Timeout only covers the TCP connect. Bound the handshake
+	// too, so a target that never sends an SSH banner cannot hang the run.
+	if s.cfg.Timeout > 0 {
+		conn.SetDeadline(time.Now().Add(s.cfg.Timeout))
+	}
 	c, chans, reqs, err := ssh.NewClientConn(conn, s.addr, s.cfg)
 	if err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("executor %s: %w", s.alias, err)
 	}
+	conn.SetDeadline(time.Time{})
 	return ssh.NewClient(c, chans, reqs), nil
 }
 

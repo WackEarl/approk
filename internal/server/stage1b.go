@@ -169,7 +169,23 @@ func (s *Server) startTOTP(u *store.User) (*totpSetup, error) {
 	return &totpSetup{Secret: secret, URI: uri, QR: qr}, nil
 }
 
+// totpGuard throttles guesses of the password or code when TOTP is changed
+// with a valid session. It uses its own key, so these attempts do not lock
+// the user's login.
+func (s *Server) totpGuard(u *store.User) (string, error) {
+	key := "totp:" + u.ID
+	if !s.limiter.Allowed(key) {
+		s.st.Audit("user:"+u.Username, "totp_change_throttled", "", "", "")
+		return key, errf(http.StatusTooManyRequests, "throttled", errThrottled.Error())
+	}
+	return key, nil
+}
+
 func (s *Server) confirmTOTP(u *store.User, code string) ([]string, error) {
+	key, err := s.totpGuard(u)
+	if err != nil {
+		return nil, err
+	}
 	t, err := s.st.UserTOTP(u.ID)
 	if err != nil {
 		return nil, err
@@ -183,8 +199,10 @@ func (s *Server) confirmTOTP(u *store.User, code string) ([]string, error) {
 	}
 	step, ok := auth.CheckTOTP(string(secret), code, time.Now())
 	if !ok {
+		s.limiter.Fail(key)
 		return nil, errf(http.StatusBadRequest, "bad_totp", "the code does not match; check the device clock and try again")
 	}
+	s.limiter.Reset(key)
 	codes, hashes := auth.NewRecoveryCodes(recoveryCodeCount)
 	if err := s.st.EnableTOTP(u.ID, step, hashes); err != nil {
 		return nil, err
@@ -197,7 +215,12 @@ func (s *Server) disableTOTP(u *store.User, password, code string) error {
 	if !u.TOTPEnabled {
 		return errf(http.StatusConflict, "conflict", "TOTP is not enabled")
 	}
+	key, err := s.totpGuard(u)
+	if err != nil {
+		return err
+	}
 	if !auth.CheckPassword(u.PasswordHash, password) {
+		s.limiter.Fail(key)
 		return errf(http.StatusForbidden, "bad_login", "wrong password")
 	}
 	ok, err := s.checkCode(u, strings.TrimSpace(code))
@@ -205,8 +228,10 @@ func (s *Server) disableTOTP(u *store.User, password, code string) error {
 		return err
 	}
 	if !ok {
+		s.limiter.Fail(key)
 		return errf(http.StatusForbidden, "bad_totp", errBadCode.Error())
 	}
+	s.limiter.Reset(key)
 	if err := s.st.DisableTOTP(u.ID); err != nil {
 		return err
 	}
