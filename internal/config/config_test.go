@@ -265,9 +265,66 @@ executors:
 	for in, want := range map[string]string{
 		"executors:\n  local: { type: script, base_url: \"https://x\" }\n":                "only apply to the http executor",
 		"executors:\n  local: { type: script, requests: { a: { method: GET } } }\n":       "only apply to the http executor",
-		"executors:\n  local: { type: ssh, tls: { ca_file: /ca.pem } }\n":                 "tls only applies to the docker and http executors",
+		"executors:\n  local: { type: ssh, tls: { ca_file: /ca.pem } }\n":                 "tls only applies to the docker, http and mcp executors",
 		"executors:\n  api: { type: http, endpoint: \"tcp://x:1\" }\n":                    "only apply to the docker executor",
 		"executors:\n  api: { type: http, requests: { a: { method: GET, bogus: 1 } } }\n": "field bogus not found",
+	} {
+		if _, err := Parse([]byte(in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", in, err, want)
+		}
+	}
+}
+
+func TestMCPConfig(t *testing.T) {
+	c, err := Parse([]byte(`
+executors:
+  ops:
+    type: mcp
+    url: https://ops.internal/mcp
+    connect_timeout: 5s
+    max_response_bytes: 131072
+    tls: { ca_file: certs/ca.pem }
+    headers:
+      Authorization: { env: OPS_TOKEN, prefix: "Bearer " }
+    calls:
+      pause:
+        tool: pause_backups
+        arguments: { reason: "${reason}", hours: 2 }
+        expect: { json: [{ path: paused, equals: true }], text_contains: paused }
+      status:
+        tool: backup_status
+        read_only: true
+    probes:
+      backups: { code: call status }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := c.Executors["ops"]
+	if e.URL != "https://ops.internal/mcp" || e.MaxResponseBytes != 131072 || e.Headers["Authorization"].Env != "OPS_TOKEN" {
+		t.Errorf("executor %+v", e)
+	}
+	call := e.Calls["pause"]
+	args, ok := call.Arguments.(map[string]any)
+	if call.Tool != "pause_backups" || !ok || args["reason"] != "${reason}" || args["hours"] != 2 {
+		t.Errorf("call %+v", call)
+	}
+	if len(call.Expect.JSON) != 1 || call.Expect.JSON[0].Equals != true || call.Expect.TextContains != "paused" {
+		t.Errorf("expect %+v", call.Expect)
+	}
+	if !e.Calls["status"].ReadOnly || !c.ValidateOptions(nil).Executors["ops"].Probes["backups"] {
+		t.Errorf("read_only or probe missing: %+v", e)
+	}
+	for in, want := range map[string]string{
+		"executors:\n  local: { type: script, url: \"https://x/mcp\" }\n":                 "url and calls only apply to the mcp executor",
+		"executors:\n  local: { type: http, calls: { a: { tool: t } } }\n":                "url and calls only apply to the mcp executor",
+		"executors:\n  ops: { type: mcp, base_url: \"https://x\" }\n":                     "only apply to the http executor",
+		"executors:\n  ops: { type: mcp, requests: { a: { method: GET } } }\n":            "only apply to the http executor",
+		"executors:\n  ops: { type: mcp, follow_redirects: true }\n":                      "only apply to the http executor",
+		"executors:\n  local: { type: script, headers: { X-A: b } }\n":                    "headers and max_response_bytes only apply to the http and mcp executors",
+		"executors:\n  local: { type: ssh, max_response_bytes: 10 }\n":                    "headers and max_response_bytes only apply to the http and mcp executors",
+		"executors:\n  ops: { type: mcp, calls: { a: { tool: t, bogus: 1 } } }\n":         "field bogus not found",
+		"executors:\n  ops: { type: mcp, calls: { a: { expect: { status: [200] } } } }\n": "field status not found",
 	} {
 		if _, err := Parse([]byte(in)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", in, err, want)
@@ -311,7 +368,7 @@ executors:
 			t.Errorf("%s: %v, want %q", in, err, want)
 		}
 	}
-	if _, err := Parse([]byte("executors:\n  l: { type: script, probes: { a: { code: x } } }\n")); err == nil || !strings.Contains(err.Error(), "probes only apply to the docker and http executors") {
+	if _, err := Parse([]byte("executors:\n  l: { type: script, probes: { a: { code: x } } }\n")); err == nil || !strings.Contains(err.Error(), "probes only apply to the docker, http and mcp executors") {
 		t.Errorf("probes on a script executor: %v", err)
 	}
 }

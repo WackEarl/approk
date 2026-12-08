@@ -84,6 +84,31 @@ type Part struct {
 	DryRun   *bool    `yaml:"dry_run,omitempty" json:"dry_run,omitempty"`
 }
 
+// Scripts returns the code of the part and of its precheck, test, revert,
+// backup and their tests, in that order; absent scripts are left out.
+func (p Part) Scripts() []string {
+	var out []string
+	add := func(s string) {
+		if s != "" {
+			out = append(out, s)
+		}
+	}
+	add(p.Code)
+	add(p.Precheck)
+	if p.Test != nil {
+		add(p.Test.Run)
+	}
+	for _, st := range []*Step{p.Revert, p.Backup} {
+		if st != nil {
+			add(st.Run)
+			if st.Test != nil {
+				add(st.Test.Run)
+			}
+		}
+	}
+	return out
+}
+
 // DryRunEnabled reports whether the part runs in dry-run mode (default true).
 func (p Part) DryRunEnabled() bool { return p.DryRun == nil || *p.DryRun }
 

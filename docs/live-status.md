@@ -3,10 +3,11 @@
 Fixed actions can show the current state of their target next to them: on
 the action list and at the top of the action page. A container shows
 whether it is running or healthy, an HTTP service whether its status
-request answers as expected.
+request answers as expected, an MCP tool whether its status call returns
+the expected result.
 
 The status comes from **probes**. A probe is a read-only check that the
-operator defines in the configuration of a `docker` or `http` executor. An
+operator defines in the configuration of a `docker`, `http` or `mcp` executor. An
 action lists the probes it shows. Nothing about a probe needs an approval,
 and nothing in it can change a target.
 
@@ -61,6 +62,7 @@ when a probe contains anything else, and checks again before every run:
 |---|---|
 | `docker` | `status <container>` (ok whenever the container exists, the detail shows its state), `running <container>`, `healthy <container>`, for containers that the alias allows `status` on |
 | `http` | `call <request>` for requests with `read_only: true` (GET or HEAD) that use no `${…}` parameters, because a probe has none |
+| `mcp` | `call <name>` for tool calls with `read_only: true` that use no `${…}` parameters |
 
 Other executors (`script`, `ssh`) have no probes. Actions that a client
 submits (saved actions and ad-hoc runs) cannot have `status`; it is only
@@ -112,7 +114,7 @@ returns it as JSON (`key`, `title`, `state`, `detail`, `checked_at`,
 - The viewer chooses nothing: probe, code and target come from the
   configuration.
 - It shows no secrets. The detail is what the executor logs for a check;
-  secret header values of the `http` executor never appear in it (a value
+  secret header values of the `http` and `mcp` executors never appear in it (a value
   that a server echoes is shown as `[secret]`). Control characters are
   removed and the text is cut at 300 characters.
 - It does not appear in runs, the archive or the audit log.

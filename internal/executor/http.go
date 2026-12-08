@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os"
 	"path"
-	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -529,6 +528,11 @@ func (h *HTTP) describeHeaders(name string) string {
 		}
 		all[k] = v
 	}
+	return describeHeaderMap(all)
+}
+
+// describeHeaderMap lists headers; secrets only by their source.
+func describeHeaderMap(all map[string]config.HTTPHeader) string {
 	var out []string
 	for _, k := range slices.Sorted(maps.Keys(all)) {
 		hd := all[k]
@@ -555,7 +559,14 @@ func describeExpect(e config.HTTPExpect) string {
 		}
 		parts = append(parts, "status "+strings.Join(s, " or "))
 	}
-	for _, ck := range e.JSON {
+	parts = append(parts, describeJSONChecks(e.JSON)...)
+	return strings.Join(parts, ", ")
+}
+
+// describeJSONChecks describes checks on a JSON document, one per check.
+func describeJSONChecks(checks []config.HTTPJSONCheck) []string {
+	var parts []string
+	for _, ck := range checks {
 		if ck.Exists {
 			parts = append(parts, ck.Path+" exists")
 			continue
@@ -563,7 +574,7 @@ func describeExpect(e config.HTTPExpect) string {
 		j, _ := json.Marshal(ck.Equals)
 		parts = append(parts, fmt.Sprintf("%s == %s", ck.Path, j))
 	}
-	return strings.Join(parts, ", ")
+	return parts
 }
 
 // Prepare implements Executor. The http executor has no work directory.
@@ -895,35 +906,9 @@ func (s *httpSession) call(ctx context.Context, name string, env map[string]stri
 		fmt.Fprintln(log, "response body is not a JSON document")
 		return 1, nil
 	}
-	failed := false
-	for _, ck := range r.Expect.JSON {
-		segs, _ := parseJSONPath(ck.Path)
-		got, found := lookupJSON(doc, segs)
-		switch {
-		case ck.Exists && found:
-			fmt.Fprintf(log, "ok: %s exists\n", ck.Path)
-		case ck.Exists:
-			fmt.Fprintf(log, "failed: %s does not exist\n", ck.Path)
-			failed = true
-		default:
-			want, err := expandJSON(ck.Equals, env)
-			if err != nil {
-				return -1, err
-			}
-			want = normalizeJSON(want)
-			wj, _ := json.Marshal(want)
-			if found && reflect.DeepEqual(got, want) {
-				fmt.Fprintf(log, "ok: %s == %s\n", ck.Path, wj)
-				continue
-			}
-			failed = true
-			if !found {
-				fmt.Fprintf(log, "failed: %s does not exist; expected %s\n", ck.Path, wj)
-				continue
-			}
-			gj, _ := json.Marshal(got)
-			fmt.Fprintf(log, "failed: %s is %s; expected %s\n", ck.Path, shorten(string(gj)), wj)
-		}
+	failed, err := checkJSON(doc, r.Expect.JSON, env, log)
+	if err != nil {
+		return -1, err
 	}
 	if failed {
 		return 1, nil

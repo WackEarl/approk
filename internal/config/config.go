@@ -130,8 +130,8 @@ type Executor struct {
 	KeyFile        string   `yaml:"key_file"`
 	KnownHosts     string   `yaml:"known_hosts"`
 	Wrapper        string   `yaml:"wrapper"`
-	ConnectTimeout Duration `yaml:"connect_timeout"` // ssh, docker and http
-	// TLS applies to docker and http.
+	ConnectTimeout Duration `yaml:"connect_timeout"` // ssh, docker, http and mcp
+	// TLS applies to docker, http and mcp.
 	TLS DockerTLS `yaml:"tls"`
 	// docker
 	Endpoint    string   `yaml:"endpoint"`     // socket proxy: tcp://, http://, https:// or unix://
@@ -145,7 +145,7 @@ type Executor struct {
 	// http
 	// BaseURL is the origin (and optional path prefix) of every request.
 	BaseURL string `yaml:"base_url"`
-	// Headers are sent with every request of the alias.
+	// Headers are sent with every request of the alias (http and mcp).
 	Headers map[string]HTTPHeader `yaml:"headers"`
 	// Requests are the only requests an action can send, by name.
 	Requests map[string]HTTPRequest `yaml:"requests"`
@@ -154,10 +154,16 @@ type Executor struct {
 	// redirect is then the response.
 	FollowRedirects bool     `yaml:"follow_redirects"`
 	RedirectHosts   []string `yaml:"redirect_hosts"`
-	// MaxResponseBytes caps how much of a response body is read.
+	// MaxResponseBytes caps how much of a response body is read (http and
+	// mcp).
 	MaxResponseBytes int `yaml:"max_response_bytes"`
+	// mcp
+	// URL is the Streamable HTTP endpoint of the MCP server.
+	URL string `yaml:"url"`
+	// Calls are the only tool calls an action can make, by name.
+	Calls map[string]MCPCall `yaml:"calls"`
 	// Probes are the read-only checks that actions can show as live status
-	// (docker and http executors).
+	// (docker, http and mcp executors).
 	Probes map[string]Probe `yaml:"probes"`
 }
 
@@ -243,6 +249,28 @@ type HTTPJSONCheck struct {
 	Path   string `yaml:"path" json:"path"`
 	Equals any    `yaml:"equals" json:"equals,omitempty"`
 	Exists bool   `yaml:"exists" json:"exists,omitempty"`
+}
+
+// MCPCall is a tool call of the mcp executor: a fixed tool on the server of
+// the alias with fixed arguments, in which ${name} placeholders in string
+// values take action parameters as data.
+type MCPCall struct {
+	Tool      string `yaml:"tool" json:"tool"`
+	Arguments any    `yaml:"arguments" json:"arguments,omitempty"`
+	// ReadOnly marks a call that changes nothing; only such calls are made
+	// in a dry run and by status probes.
+	ReadOnly bool      `yaml:"read_only" json:"read_only,omitempty"`
+	Expect   MCPExpect `yaml:"expect" json:"expect"`
+}
+
+// MCPExpect is what a tool result must look like for the call to succeed.
+// A result that the tool marks as an error never succeeds.
+type MCPExpect struct {
+	// JSON checks values of the structured result, or of the text result
+	// parsed as JSON when the tool returns no structured content.
+	JSON []HTTPJSONCheck `yaml:"json" json:"json,omitempty"`
+	// TextContains must occur in the text content of the result.
+	TextContains string `yaml:"text_contains" json:"text_contains,omitempty"`
 }
 
 // DockerTLS configures TLS to the Docker API endpoint. The files stay on
@@ -429,8 +457,8 @@ func (c *Config) check() error {
 		if e.Type == "" {
 			problems = append(problems, fmt.Sprintf("executors.%s: type is required", name))
 		}
-		if e.Type != "docker" && e.Type != "http" && e.Probes != nil {
-			problems = append(problems, fmt.Sprintf("executors.%s: probes only apply to the docker and http executors", name))
+		if e.Type != "docker" && e.Type != "http" && e.Type != "mcp" && e.Probes != nil {
+			problems = append(problems, fmt.Sprintf("executors.%s: probes only apply to the docker, http and mcp executors", name))
 		}
 		for pn, pr := range e.Probes {
 			problems = append(problems, checkProbe(name, pn, pr)...)
@@ -441,11 +469,17 @@ func (c *Config) check() error {
 		if e.Type != "docker" && (e.Endpoint != "" || e.APIVersion != "" || e.StopTimeout != 0 || e.Containers != nil || e.Commands != nil) {
 			problems = append(problems, fmt.Sprintf("executors.%s: endpoint, api_version, stop_timeout, containers and commands only apply to the docker executor", name))
 		}
-		if e.Type != "http" && (e.BaseURL != "" || e.Headers != nil || e.Requests != nil || e.FollowRedirects || e.RedirectHosts != nil || e.MaxResponseBytes != 0) {
-			problems = append(problems, fmt.Sprintf("executors.%s: base_url, headers, requests, follow_redirects, redirect_hosts and max_response_bytes only apply to the http executor", name))
+		if e.Type != "http" && (e.BaseURL != "" || e.Requests != nil || e.FollowRedirects || e.RedirectHosts != nil) {
+			problems = append(problems, fmt.Sprintf("executors.%s: base_url, requests, follow_redirects and redirect_hosts only apply to the http executor", name))
 		}
-		if e.Type != "docker" && e.Type != "http" && e.TLS.Enabled() {
-			problems = append(problems, fmt.Sprintf("executors.%s: tls only applies to the docker and http executors", name))
+		if e.Type != "http" && e.Type != "mcp" && (e.Headers != nil || e.MaxResponseBytes != 0) {
+			problems = append(problems, fmt.Sprintf("executors.%s: headers and max_response_bytes only apply to the http and mcp executors", name))
+		}
+		if e.Type != "mcp" && (e.URL != "" || e.Calls != nil) {
+			problems = append(problems, fmt.Sprintf("executors.%s: url and calls only apply to the mcp executor", name))
+		}
+		if e.Type != "docker" && e.Type != "http" && e.Type != "mcp" && e.TLS.Enabled() {
+			problems = append(problems, fmt.Sprintf("executors.%s: tls only applies to the docker, http and mcp executors", name))
 		}
 		if e.Type == "script" && !sandbox.Profile(e.Sandbox).Valid() {
 			problems = append(problems, fmt.Sprintf("executors.%s: sandbox must be none, workdir or readonly", name))

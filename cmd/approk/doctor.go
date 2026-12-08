@@ -165,22 +165,31 @@ func dockerWarnings(cfg *config.Config) []string {
 	return w
 }
 
-// httpWarnings flags http executors whose base_url is unencrypted
-// (http://): requests, parameters and secret headers cross the network in
-// clear text. Such targets stay allowed, like plaintext docker endpoints,
-// because a service on an internal network is a normal setup.
+// httpWarnings flags http executors whose base_url and mcp executors whose
+// url is unencrypted (http://): requests, parameters and secret headers
+// cross the network in clear text. Such targets stay allowed, like
+// plaintext docker endpoints, because a service on an internal network is
+// a normal setup.
 func httpWarnings(cfg *config.Config) []string {
 	var w []string
 	for _, alias := range sortedAliases(cfg) {
 		e := cfg.Executors[alias]
-		if e.Type != "http" || !strings.HasPrefix(strings.ToLower(e.BaseURL), "http://") {
+		field, u, doc := "base_url", e.BaseURL, "docs/http-executor.md"
+		switch e.Type {
+		case "http":
+		case "mcp":
+			field, u, doc = "url", e.URL, "docs/mcp-executor.md"
+		default:
 			continue
 		}
-		msg := fmt.Sprintf("executor %s: base_url %s is unencrypted (no TLS); anyone on the way can read the requests", alias, e.BaseURL)
+		if !strings.HasPrefix(strings.ToLower(u), "http://") {
+			continue
+		}
+		msg := fmt.Sprintf("executor %s: %s %s is unencrypted (no TLS); anyone on the way can read the requests", alias, field, u)
 		if httpHasSecretHeaders(e) {
 			msg += " and the secret headers"
 		}
-		w = append(w, msg+"; use https:// or keep the target on an internal network (docs/http-executor.md)")
+		w = append(w, msg+"; use https:// or keep the target on an internal network ("+doc+")")
 	}
 	return w
 }

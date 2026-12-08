@@ -570,19 +570,7 @@ func (v *validator) dockerTargets(label string, p *Part) {
 		return
 	}
 	touched := map[string]bool{}
-	codes := []string{p.Code, p.Precheck}
-	if p.Test != nil {
-		codes = append(codes, p.Test.Run)
-	}
-	for _, st := range []*Step{p.Revert, p.Backup} {
-		if st != nil {
-			codes = append(codes, st.Run)
-			if st.Test != nil {
-				codes = append(codes, st.Test.Run)
-			}
-		}
-	}
-	for _, code := range codes {
+	for _, code := range p.Scripts() {
 		for _, c := range v.containers(code) {
 			touched[c] = true
 		}

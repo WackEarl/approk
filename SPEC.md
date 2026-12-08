@@ -466,7 +466,7 @@ Rate limit and cooldown per action (`rate_limit: {max, per}`, `cooldown`) apply 
 
 An executor runs the code of a part on a target. The interface is cut so that new executors can be added without changing the core.
 
-**Stage 1:** `script` (local, in the approk container) and `ssh`. **Stage 2:** `docker` (Docker API) and `http`. The core does not know any executor type by name; it only knows the interface and the registry.
+**Stage 1:** `script` (local, in the approk container) and `ssh`. **Stage 2:** `docker` (Docker API), `http` and `mcp` (tool calls on an MCP server). The core does not know any executor type by name; it only knows the interface and the registry.
 
 Interface sketch (**Proposal**):
 
@@ -557,6 +557,17 @@ Connects to a target over SSH. Configuration per alias: host, port, user, key fi
 - **Approval view and binding:** as for `docker`: each script lists the requests with method, URL template, body, headers (secrets by source) and expectation; the alias configuration without secret values is the part's configured isolation (4.7), and a change closes open approvals as `stale`.
 - **Later:** this executor is the basis for actions that only carry an approval to another system (a grant through a signed request or callback); not in this version.
 
+**`mcp` (implemented, Proposal for the details):** calls fixed tools on one MCP server over Streamable HTTP as an approved part. approk is only an outbound client: it declares no client capabilities (no sampling, roots or elicitation), and nothing is ever approved over MCP. Details in `docs/mcp-executor.md`.
+
+- **Target:** `url` (`http://` or `https://`, no credentials, query, fragment or placeholders) is the endpoint; every request goes to exactly this URL. TLS, `connect_timeout`, `headers` (plain or secret from `env`/`file`) and the proxy rules are those of `http`. Redirects are refused. No standalone event stream and no reconnects. `approk doctor` and the start-up log warn about an `http://` URL.
+- **Allowlist per alias:** `calls` names the only tool calls an action can make: `tool`, `arguments` (a map; `${name}` placeholders in string values only), `read_only` (also made in dry runs and allowed in probes) and the expectation (`expect.json` with `equals` or `exists` on the structured result, or on the text result parsed as JSON; `expect.text_contains`). A result with `isError` always fails the call.
+- **Parameters:** values are inserted as JSON strings. When a placeholder is the whole string and the tool's input schema asks for `integer`, `number` or `boolean` there (and not `string`), a value that is exactly such a literal is inserted with that type. Argument names, tool and URL have no placeholders.
+- **Tool schema check:** when a run is requested, approk lists the server's tools and checks that every tool of the action exists and that the arguments with the request's parameters match its input schema (JSON Schema, no remote references); a mismatch refuses the request, an unreachable server only adds a warning. Before every script approk checks all its calls again and calls nothing when one fails. Secret parameter values are masked in these errors.
+- **Language `mcp`:** the scripts of an mcp part are `call <name>` lines, run in one MCP session. A call exits with 0 when the result matches the expectation and 1 when not; transport, protocol and schema errors fail the part. The run log shows the text and structured content of each result. Mcp parts have no `inputs` or `outputs`.
+- **Limits:** `connect_timeout` for connecting, the part timeout for the whole session, response headers up to 64 KiB, each response up to `max_response_bytes` (default 256 KiB, at most 1 MiB; also for the tool list).
+- **Approval view and binding:** as for `http`: each script lists the calls with tool, URL, argument template, headers (secrets by source) and expectation; the alias configuration without secret values is the part's configured isolation (4.7), and a change closes open approvals as `stale`.
+- **Not in this version:** OAuth to the MCP server, the stdio and SSE transports, resources and prompts, and anything that unlocks or approves through an MCP gateway.
+
 ### 10.4 Sandbox of the `script` executor
 
 **Decided (2026-12-08):** Scripts of the `script` executor never run with approk's own access to its files. Two layers protect the data directory, the database, the archive, the secret key and the SSH keys:
@@ -583,9 +594,9 @@ Not covered: the `ssh` executor (the target confines scripts, e.g. with the wrap
 
 Fixed actions from YAML files show the current state of their target next to them (action list and action page).
 
-- **Probes:** an executor alias of type `docker` or `http` defines `probes` (name, optional `title`, `code`, `timeout` default 5 s and at most 30 s, `cache` default 15 s, 5 s to 1 h). An action lists them in `status: [alias/probe]` (at most 6). Probes are operator configuration; clients cannot add them, and `status` in a submission is refused. `status` is not part of the action version or the code hash.
-- **Read-only:** the code of a probe may only contain checks: for `docker` `status`, `running`, `healthy`; for `http` `call` of requests with `read_only: true` that use no parameters. This is checked when the executor is created and before every run. A probe needs no approval, uses no run, archive or audit entry, and never changes a target.
-- **States:** `ok` (all checks passed), `failed` (shown as "not ok": a check said no), `unknown` (error, time limit, shutdown; with the reason). Detail text is the check's log without the request line, cleaned of control characters and cut at 300 characters; secrets of the `http` executor never appear in it.
+- **Probes:** an executor alias of type `docker`, `http` or `mcp` defines `probes` (name, optional `title`, `code`, `timeout` default 5 s and at most 30 s, `cache` default 15 s, 5 s to 1 h). An action lists them in `status: [alias/probe]` (at most 6). Probes are operator configuration; clients cannot add them, and `status` in a submission is refused. `status` is not part of the action version or the code hash.
+- **Read-only:** the code of a probe may only contain checks: for `docker` `status`, `running`, `healthy`; for `http` `call` of requests with `read_only: true` that use no parameters; for `mcp` `call` of tool calls with `read_only: true` that use no parameters. This is checked when the executor is created and before every run. A probe needs no approval, uses no run, archive or audit entry, and never changes a target.
+- **States:** `ok` (all checks passed), `failed` (shown as "not ok": a check said no), `unknown` (error, time limit, shutdown; with the reason). Detail text is the check's log without the request, connection and tool call lines, cleaned of control characters and cut at 300 characters; secrets of the `http` and `mcp` executors never appear in it.
 - **Load limits:** one run per probe at a time, shared by all callers; a result (also a failed one) is reused for `cache`; a refresh request replaces results only older than 5 s; at most 4 probes run at once.
 - **UI:** the pages show the last known result at once and never wait for a target. A script asks `GET /probes/<alias>/<probe>` (signed-in users, only probes that actions list, JSON, no store) once per probe, repeats every 30 s while the page is visible, and the action page has a "Check again" button (44 px touch target). States are always words, with a mark, never colour alone.
 
@@ -893,7 +904,7 @@ A callback failure never changes the result of the run. Retries with backoff (Pr
 - Document view (read only): documents from clients with the permission `share_document`, own URL for signed-in users (3.2)
 
 **Stage 2:**
-- Executors `docker` and `http` (both implemented)
+- Executors `docker`, `http` and `mcp` (all implemented)
 - Live status next to fixed actions (implemented, 10.5)
 - PWA polish (implemented, 12.1) and the button "Request again" for `stale` runs (implemented, 12.2)
 - Button "Start remaining revert" (implemented, 7.2)
