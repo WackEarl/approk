@@ -3,6 +3,7 @@ title: Put the app into maintenance mode
 description: Checks that the app is healthy and turns on its maintenance mode through its HTTP API, with a reason that users see.
 group: maintenance
 approval: required
+status: [app-api/health]   # live status next to the action: a probe from the executor configuration
 rate_limit: { max: 6, per: 1h }
 
 params:

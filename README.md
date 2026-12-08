@@ -306,6 +306,7 @@ The tool list follows the client's permissions: `approk_list_actions`, one typed
 - **Secrets stay protected.** Tokens are stored as hashes, passwords with argon2id, and TOTP and callback secrets are encrypted. Secrets are masked in logs.
 - **Sandboxed local scripts.** Scripts of the `script` executor can run as a separate unprivileged user (`sandbox.run_as`) and, where the kernel supports it, under Landlock. The approval and run pages show the isolation of every part. Details: [Deployment, Hardening](docs/deployment.md#hardening).
 - **No raw Docker socket.** The `docker` executor talks to a socket proxy and only touches allowlisted containers and configured commands; parameters cannot change either.
+- **Read-only live status.** Probes only run checks that change nothing, are cached and rate limited, and show no secrets.
 - **Fixed HTTP targets.** The `http` executor only sends configured requests to the origin of its `base_url`; parameters fill placeholders as data, redirects to other hosts are refused, certificates are verified and secret headers come from the environment or a file.
 - **Hardened web and SSH.** Secure session cookies, CSRF protection, a strict Content Security Policy and a login rate limit; SSH host key checks and a forced-command wrapper on the target.
 - **Safe documents.** Shared documents are sanitized and only visible to signed-in users.
@@ -348,6 +349,7 @@ What does not change: approvals work exactly as without test mode. They are boun
 | [Deployment](docs/deployment.md) | Container, environment variables, reverse proxy, backup |
 | [ssh executor](docs/ssh-executor.md) | Target host setup and the forced-command wrapper |
 | [docker executor](docs/docker-executor.md) | Socket proxy, permissions, allowlists and the `docker` operations |
+| [Live status](docs/live-status.md) | Probes, states, caching and what a probe never does |
 | [http executor](docs/http-executor.md) | Configured requests, placeholders, response checks, secrets and network limits |
 | [REST API](docs/api.md) | Endpoints, authentication, live log, documents |
 | [MCP server](docs/mcp.md) | Tools, permissions, `wait_seconds` |
@@ -367,7 +369,7 @@ What does not change: approvals work exactly as without test mode. They are boun
 **Stage 2 (in progress):**
 - Executor `docker` (implemented): start, stop, restart, status checks and allowlisted `exec` through a socket proxy
 - Executor `http` (implemented): configured HTTP requests with parameters, checked by status code and JSON values
-- Live status next to fixed actions
+- Live status next to fixed actions (implemented): read-only `docker` and `http` probes shown on the action list and page
 - PWA polish
 - Button "Start remaining revert" after a halted run
 

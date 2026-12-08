@@ -274,3 +274,44 @@ executors:
 		}
 	}
 }
+
+func TestProbeConfig(t *testing.T) {
+	c, err := Parse([]byte(`
+executors:
+  dock:
+    type: docker
+    endpoint: tcp://docker-proxy:2375
+    containers: { web: [status] }
+    probes:
+      web-up: { title: Web container, code: "running web", timeout: 3s, cache: 20s }
+      plain: { code: "status web" }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := c.Executors["dock"].Probes["web-up"]
+	if p.Title != "Web container" || p.Code != "running web" || p.Timeout.D() != 3*time.Second || p.Cache.D() != 20*time.Second {
+		t.Errorf("probe %+v", p)
+	}
+	info := c.ValidateOptions(nil).Executors["dock"]
+	if !info.Probes["web-up"] || !info.Probes["plain"] || len(info.Probes) != 2 {
+		t.Errorf("probes in the validation options: %v", info.Probes)
+	}
+	base := "executors:\n  dock: { type: docker, endpoint: \"tcp://x:1\", containers: { web: [status] }, probes: { %s } }\n"
+	for in, want := range map[string]string{
+		`Bad: { code: "status web" }`:               "name must match",
+		`ok: { code: "" }`:                          "code is required",
+		`ok: { code: "status web", timeout: 1m }`:   "timeout must be between",
+		`ok: { code: "status web", cache: 1s }`:     "cache must be 0",
+		`ok: { code: "status web", cache: 2h }`:     "cache must be 0",
+		`ok: { code: "status web", title: "a\nb" }`: "title must be one line",
+		`ok: { code: "status web", bogus: 1 }`:      "field bogus not found",
+	} {
+		if _, err := Parse([]byte(strings.Replace(base, "%s", in, 1))); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", in, err, want)
+		}
+	}
+	if _, err := Parse([]byte("executors:\n  l: { type: script, probes: { a: { code: x } } }\n")); err == nil || !strings.Contains(err.Error(), "probes only apply to the docker and http executors") {
+		t.Errorf("probes on a script executor: %v", err)
+	}
+}

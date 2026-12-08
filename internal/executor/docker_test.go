@@ -750,3 +750,30 @@ func TestDockerWarnsWhenInspectAfterActionFails(t *testing.T) {
 		t.Fatalf("state reported although the lookup failed: %q", log)
 	}
 }
+
+func TestDockerProbeChecks(t *testing.T) {
+	f := dockerfake.New(t)
+	c := dockerConfig(tcpEndpoint(f))
+	for _, code := range []string{"status web", "running web\nhealthy web"} {
+		c.Probes = map[string]config.Probe{"p": {Code: code}}
+		if _, err := New("dock", c, Options{}); err != nil {
+			t.Errorf("%q refused: %v", code, err)
+		}
+	}
+	for code, want := range map[string]string{
+		"restart web":              `"restart" changes things`,
+		"exec reload":              `"exec" changes things`,
+		"status web\nstart worker": `"start" changes things`,
+		"status db":                "is not allowlisted",
+		"":                         "no operation",
+		"healthy web extra":        `expected "<operation> <name>"`,
+	} {
+		c.Probes = map[string]config.Probe{"p": {Code: code}}
+		if _, err := New("dock", c, Options{}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", code, err, want)
+		}
+	}
+	if len(f.Requests()) != 0 {
+		t.Fatalf("checking probes talked to Docker: %q", f.Requests())
+	}
+}

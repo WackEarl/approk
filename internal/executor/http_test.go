@@ -596,3 +596,59 @@ func TestHTTPSessionHasNoValues(t *testing.T) {
 		t.Error("bad run id accepted")
 	}
 }
+
+func TestHTTPProbeChecks(t *testing.T) {
+	t.Setenv("APPROK_TEST_HTTP_TOKEN", testToken)
+	c := httpConfig("https://api.internal")
+	c.Probes = map[string]config.Probe{"status": {Code: "call status"}}
+	// status uses ${server}: a probe has no parameters.
+	if _, err := New("api", c, Options{}); err == nil || !strings.Contains(err.Error(), "probes.status: request \"status\" uses parameters") {
+		t.Fatalf("probe with parameters: %v", err)
+	}
+	c.Requests["plain"] = config.HTTPRequest{Method: http.MethodGet, Path: "/health", ReadOnly: true}
+	c.Requests["write"] = config.HTTPRequest{Method: http.MethodPost, Path: "/restart"}
+	c.Requests["getnoflag"] = config.HTTPRequest{Method: http.MethodGet, Path: "/health"}
+	for code, want := range map[string]string{
+		"call write":             "is not read_only",
+		"call getnoflag":         "is not read_only",
+		"call nope":              "is not configured",
+		"restart":                `expected "call <request>"`,
+		"call plain\ncall write": "is not read_only",
+	} {
+		c.Probes = map[string]config.Probe{"p": {Code: code}}
+		if _, err := New("api", c, Options{}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", code, err, want)
+		}
+	}
+	c.Probes = map[string]config.Probe{"p": {Code: "call plain"}}
+	if _, err := New("api", c, Options{}); err != nil {
+		t.Fatalf("read-only probe refused: %v", err)
+	}
+}
+
+func TestHTTPParams(t *testing.T) {
+	h := newHTTPExec(t, httpConfig("https://api.internal"))
+	if got := h.Params("call unlock\ncall status"); strings.Join(got, ",") != "minutes,server" {
+		t.Errorf("params %v", got)
+	}
+	if got := h.Params("call form"); strings.Join(got, ",") != "server" {
+		t.Errorf("form params %v", got)
+	}
+	if got := h.Params("call nope"); got != nil {
+		t.Errorf("unknown request: %v", got)
+	}
+}
+
+// Reordering the accepted status codes is not a change of the request.
+func TestHTTPIsolationIgnoresStatusOrder(t *testing.T) {
+	a, b := httpConfig("https://api.internal"), httpConfig("https://api.internal")
+	ra, rb := a.Requests["unlock"], b.Requests["unlock"]
+	ra.Expect.Status, rb.Expect.Status = []int{200, 204}, []int{204, 200}
+	a.Requests["unlock"], b.Requests["unlock"] = ra, rb
+	if newHTTPExec(t, a).Isolation() != newHTTPExec(t, b).Isolation() {
+		t.Error("the order of expect.status changed the isolation")
+	}
+	if len(ra.Expect.Status) != 2 || ra.Expect.Status[0] != 200 || rb.Expect.Status[0] != 204 {
+		t.Error("the configuration was modified")
+	}
+}

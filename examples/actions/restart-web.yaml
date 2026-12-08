@@ -3,6 +3,7 @@ title: Check the web server configuration and restart it
 description: Runs the configuration test inside the web container and restarts it when the test passes.
 group: maintenance
 approval: required
+status: [web-docker/web-healthy]   # live status next to the action: a probe from the executor configuration
 rate_limit: { max: 6, per: 1h }
 
 parts:

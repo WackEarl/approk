@@ -117,7 +117,30 @@ func newDocker(alias string, c config.Executor, _ Options) (Executor, error) {
 	}
 	d := &Docker{alias: alias, endpoint: c.Endpoint, api: api, containers: c.Containers, commands: c.Commands, stopTimeout: stop}
 	d.isolation = d.describeConfig(c)
+	for _, name := range slices.Sorted(maps.Keys(c.Probes)) {
+		if err := d.CheckReadOnly(c.Probes[name].Code); err != nil {
+			problems = append(problems, fmt.Sprintf("probes.%s: %v", name, err))
+		}
+	}
+	if len(problems) > 0 {
+		return nil, fmt.Errorf("executor %s: %s", alias, strings.Join(problems, "; "))
+	}
 	return d, nil
+}
+
+// CheckReadOnly implements ReadOnlyChecker: only the checks status,
+// running and healthy change nothing.
+func (d *Docker) CheckReadOnly(code string) error {
+	steps, err := d.parse(code)
+	if err != nil {
+		return err
+	}
+	for _, st := range steps {
+		if st.verb != "status" && st.verb != "running" && st.verb != "healthy" {
+			return fmt.Errorf("%q changes things; a probe only allows status, running and healthy", st.verb)
+		}
+	}
+	return nil
 }
 
 // describeConfig summarizes everything in the alias configuration that

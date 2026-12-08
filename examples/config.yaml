@@ -81,6 +81,12 @@ executors:
       nginx-test:
         container: web
         command: ["nginx", "-t"]
+    probes:              # read-only checks that actions show as live status (status: [web-docker/web-healthy])
+      web-healthy:
+        title: Web container   # label next to the action (default: the probe name)
+        code: healthy web      # only status, running and healthy are allowed here
+        timeout: 5s            # default 5s, at most 30s
+        cache: 15s             # reuse a result this long (default 15s, 5s to 1h)
   app-api:
     type: http
     allow_adhoc: false
@@ -119,3 +125,7 @@ executors:
         path: /settings/maintenance
         read_only: true
         expect: { json: [{ path: enabled, equals: false }] }
+    probes:              # live status: only read_only requests without parameters
+      health:
+        title: App API
+        code: call health

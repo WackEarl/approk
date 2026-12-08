@@ -18,6 +18,16 @@
     </dl>
   </details>
 </section>
+{{with $.Data.Probes}}
+<section class="card status" aria-labelledby="status-h">
+  <h2 id="status-h">Status</h2>
+  <ul class="probe-list" aria-live="polite">
+  {{range .}}<li data-probe-row="{{.Key}}">{{template "probe" .}}<div class="probe-detail muted">{{.Detail}}</div><div class="probe-time muted">{{with .Checked}}<time datetime="{{.}}">{{.}}</time>{{end}}</div></li>
+  {{end}}
+  </ul>
+  <button type="button" class="probe-refresh" hidden>Check again</button>
+</section>
+{{end}}
 {{if and $.Approve (ne $s.Approval "disabled") (eq $s.State "active")}}
 <form method="post" action="/actions/{{.ID}}/run" class="card">
   <input type="hidden" name="csrf" value="{{$.CSRF}}">

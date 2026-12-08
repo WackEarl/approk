@@ -212,12 +212,14 @@ func TestHTTPPartValidation(t *testing.T) {
 		edit func(p *action.Part)
 		want string
 	}{
-		"script language": {func(p *action.Part) { p.Language = "bash" }, `executor "app-api" needs language http`},
-		"not configured":  {func(p *action.Part) { p.Code = "call reboot" }, `request "reboot" is not configured`},
-		"raw url":         {func(p *action.Part) { p.Code = "GET https://evil.example/" }, `expected "call <request>"`},
-		"bad test":        {func(p *action.Part) { p.Test = script("call nope") }, `test: line 1: request "nope" is not configured`},
-		"inputs":          {func(p *action.Part) { p.Outputs = []string{"x"} }, "cannot pass inputs or outputs"},
-		"http on script":  {func(p *action.Part) { p.Executor = "fake" }, "language must be bash, sh or python"},
+		"script language":   {func(p *action.Part) { p.Language = "bash" }, `executor "app-api" needs language http`},
+		"not configured":    {func(p *action.Part) { p.Code = "call reboot" }, `request "reboot" is not configured`},
+		"raw url":           {func(p *action.Part) { p.Code = "GET https://evil.example/" }, `expected "call <request>"`},
+		"bad test":          {func(p *action.Part) { p.Test = script("call nope") }, `test: line 1: request "nope" is not configured`},
+		"inputs":            {func(p *action.Part) { p.Outputs = []string{"x"} }, "cannot pass inputs or outputs"},
+		"undefined param":   {func(p *action.Part) { p.Code = "call maintenance-on" }, "uses parameter ${reason}, which the action does not define"},
+		"undefined in test": {func(p *action.Part) { p.Category = action.Safe; p.Test = script("call maintenance-on") }, "test: uses parameter ${reason}"},
+		"http on script":    {func(p *action.Part) { p.Executor = "fake" }, "language must be bash, sh or python"},
 	}
 	for name, tc := range tests {
 		a := base()
@@ -226,5 +228,32 @@ func TestHTTPPartValidation(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
 		}
+	}
+}
+
+// A parameter that a request uses must be defined by the action: a typo is
+// found when the action is loaded, not in the run.
+func TestHTTPUndefinedParameterIsFoundOnLoad(t *testing.T) {
+	en, _ := newHTTPEnv(t)
+	mk := func(params []action.Param) action.Action {
+		p := action.Part{ID: "p", Title: "p", Purpose: "x", Category: action.Safe, Executor: "app-api", Language: "http", Code: "call maintenance-on"}
+		return action.Action{ID: "act", Title: "t", Kind: action.KindFixed, Params: params, Parts: []action.Part{p}}
+	}
+	a := mk([]action.Param{{Name: "reason", Type: "string", Required: true}})
+	if res, err := action.Validate(&a, en.e.opts); err != nil || len(res.Warnings) != 0 {
+		t.Fatalf("defined and required: %v %v", res, err)
+	}
+	a = mk([]action.Param{{Name: "reason", Type: "string", Default: "maintenance"}})
+	if res, err := action.Validate(&a, en.e.opts); err != nil || len(res.Warnings) != 0 {
+		t.Fatalf("defined with a default: %v %v", res, err)
+	}
+	a = mk([]action.Param{{Name: "reason", Type: "string"}})
+	res, err := action.Validate(&a, en.e.opts)
+	if err != nil || len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], `parameter "reason" is optional without a default`) {
+		t.Fatalf("optional without default: %v %v", res, err)
+	}
+	a = mk([]action.Param{{Name: "resaon", Type: "string", Required: true}})
+	if _, err := action.Validate(&a, en.e.opts); err == nil || !strings.Contains(err.Error(), "${reason}") {
+		t.Fatalf("typo: %v", err)
 	}
 }

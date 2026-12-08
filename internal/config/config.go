@@ -156,6 +156,33 @@ type Executor struct {
 	RedirectHosts   []string `yaml:"redirect_hosts"`
 	// MaxResponseBytes caps how much of a response body is read.
 	MaxResponseBytes int `yaml:"max_response_bytes"`
+	// Probes are the read-only checks that actions can show as live status
+	// (docker and http executors).
+	Probes map[string]Probe `yaml:"probes"`
+}
+
+// Limits of a status probe.
+const (
+	DefaultProbeTimeout = 5 * time.Second
+	MaxProbeTimeout     = 30 * time.Second
+	DefaultProbeCache   = 15 * time.Second
+	MinProbeCache       = 5 * time.Second
+	MaxProbeCache       = time.Hour
+)
+
+// Probe is a read-only check of a target that fixed actions show as live
+// status. Code is code of the executor's language, limited to checks:
+// docker "status", "running" and "healthy", and http requests with
+// read_only. A probe needs no approval and never changes anything.
+type Probe struct {
+	// Title is the label shown next to an action (default: the name).
+	Title string `yaml:"title"`
+	Code  string `yaml:"code"`
+	// Timeout bounds one run of the probe (default 5s, at most 30s).
+	Timeout Duration `yaml:"timeout"`
+	// Cache is how long a result is reused before the target is probed
+	// again (default 15s, 2s to 1h).
+	Cache Duration `yaml:"cache"`
 }
 
 // HTTPHeader is a header value of the http executor: either a plain Value
@@ -402,6 +429,12 @@ func (c *Config) check() error {
 		if e.Type == "" {
 			problems = append(problems, fmt.Sprintf("executors.%s: type is required", name))
 		}
+		if e.Type != "docker" && e.Type != "http" && e.Probes != nil {
+			problems = append(problems, fmt.Sprintf("executors.%s: probes only apply to the docker and http executors", name))
+		}
+		for pn, pr := range e.Probes {
+			problems = append(problems, checkProbe(name, pn, pr)...)
+		}
 		if e.Type != "script" && (e.Sandbox != "" || e.Network != "") {
 			problems = append(problems, fmt.Sprintf("executors.%s: sandbox and network only apply to the script executor", name))
 		}
@@ -450,6 +483,31 @@ func (c *Config) check() error {
 	return nil
 }
 
+var probeNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+
+func checkProbe(alias, name string, p Probe) []string {
+	var out []string
+	bad := func(format string, args ...any) {
+		out = append(out, fmt.Sprintf("executors.%s.probes.%s: ", alias, name)+fmt.Sprintf(format, args...))
+	}
+	if !probeNameRE.MatchString(name) {
+		bad("name must match [a-z0-9][a-z0-9_-]* (max 64)")
+	}
+	if strings.TrimSpace(p.Code) == "" {
+		bad("code is required")
+	}
+	if len(p.Title) > 100 || strings.ContainsAny(p.Title, "\r\n") {
+		bad("title must be one line of at most 100 characters")
+	}
+	if t := p.Timeout.D(); t < 0 || t > MaxProbeTimeout {
+		bad("timeout must be between 0 (default %s) and %s", DefaultProbeTimeout, MaxProbeTimeout)
+	}
+	if c := p.Cache.D(); c != 0 && (c < MinProbeCache || c > MaxProbeCache) {
+		bad("cache must be 0 (default %s) or between %s and %s", DefaultProbeCache, MinProbeCache, MaxProbeCache)
+	}
+	return out
+}
+
 // SecureCookies reports whether cookies get the Secure flag.
 func (c *Config) SecureCookies() bool { return strings.HasPrefix(c.Server.BaseURL, "https://") }
 
@@ -457,7 +515,14 @@ func (c *Config) SecureCookies() bool { return strings.HasPrefix(c.Server.BaseUR
 func (c *Config) ValidateOptions(linter action.Linter) action.Options {
 	ex := map[string]action.ExecutorInfo{}
 	for name, e := range c.Executors {
-		ex[name] = action.ExecutorInfo{AllowAdhoc: e.AllowAdhoc}
+		info := action.ExecutorInfo{AllowAdhoc: e.AllowAdhoc}
+		if len(e.Probes) > 0 {
+			info.Probes = map[string]bool{}
+			for pn := range e.Probes {
+				info.Probes[pn] = true
+			}
+		}
+		ex[name] = info
 	}
 	return action.Options{
 		MaxParts:           c.Limits.Parts.MaxCount,

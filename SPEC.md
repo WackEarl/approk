@@ -573,6 +573,17 @@ The helper reports what it enforced over a pipe before it executes the script. a
 
 Not covered: the `ssh` executor (the target confines scripts, e.g. with the wrapper), concurrent runs share the script user (Landlock separates their work directories, the user alone does not; `processes` counts all runs together), memory, total disk usage and CPU time (use container limits), and the Docker default seccomp profile is assumed to allow the Landlock system calls.
 
+### 10.5 Live status (stage 2)
+
+Fixed actions from YAML files show the current state of their target next to them (action list and action page).
+
+- **Probes:** an executor alias of type `docker` or `http` defines `probes` (name, optional `title`, `code`, `timeout` default 5 s and at most 30 s, `cache` default 15 s, 5 s to 1 h). An action lists them in `status: [alias/probe]` (at most 6). Probes are operator configuration; clients cannot add them, and `status` in a submission is refused. `status` is not part of the action version or the code hash.
+- **Read-only:** the code of a probe may only contain checks: for `docker` `status`, `running`, `healthy`; for `http` `call` of requests with `read_only: true` that use no parameters. This is checked when the executor is created and before every run. A probe needs no approval, uses no run, archive or audit entry, and never changes a target.
+- **States:** `ok` (all checks passed), `failed` (shown as "not ok": a check said no), `unknown` (error, time limit, shutdown; with the reason). Detail text is the check's log without the request line, cleaned of control characters and cut at 300 characters; secrets of the `http` executor never appear in it.
+- **Load limits:** one run per probe at a time, shared by all callers; a result (also a failed one) is reused for `cache`; a refresh request replaces results only older than 5 s; at most 4 probes run at once.
+- **UI:** the pages show the last known result at once and never wait for a target. A script asks `GET /probes/<alias>/<probe>` (signed-in users, only probes that actions list, JSON, no store) once per probe, repeats every 30 s while the page is visible, and the action page has a "Check again" button (44 px touch target). States are always words, with a mark, never colour alone.
+
+
 ## 11. Storage, archive and audit
 
 ### 11.1 SQLite
@@ -617,7 +628,7 @@ Mobile-first, as a **PWA** (manifest, installable), large buttons, light and dar
 | **Approval inbox** | open approvals with a counter, sorted by age, client, action, category chips. Also open storage reviews, marked as "storage review" |
 | **Storage review** | submitting client, action ID, version number, approval mode, parameter definitions, every part with category, executor and target, **complete code** (with `precheck`, `test`, `revert`, `backup`) and `files:`, lint notes, differences to the active version (Proposal). Buttons **Save** and **Deny** (with reason) |
 | **Approval view** | client, reason, ticket, parameters, every part with title, purpose, category chip (proposed by the bot, changeable by the human), executor and target, **complete code** (wrapping, with syntax highlighting, test, revert, backup), dry-run plan, lint notes, backup switch (for `irreversible`), binding hash. Buttons **Approve** and **Deny** (with reason). For `irreversible` a second confirmation step |
-| Actions | fixed actions as large buttons, by group, with source (`yaml` or `saved`) and version number. Parameter form, dry-run button. Marked "without approval" for `approval: none`, additionally "irreversible, runs without confirmation" for `irreversible` parts. For saved actions: disable, enable, delete (human only). Live status next to the action (stage 2) |
+| Actions | fixed actions as large buttons, by group, with source (`yaml` or `saved`) and version number. Parameter form, dry-run button. Marked "without approval" for `approval: none`, additionally "irreversible, runs without confirmation" for `irreversible` parts. For saved actions: disable, enable, delete (human only). Live status next to the action (stage 2, 10.5) |
 | Runs | active runs with **live log** (Server-Sent Events), progress per part, cancel |
 | History and archive | finished runs, filters, detail page with code, logs per part, tests, revert |
 | Audit | search and filters |
@@ -862,7 +873,7 @@ A callback failure never changes the result of the run. Retries with backoff (Pr
 
 **Stage 2:**
 - Executors `docker` and `http` (both implemented)
-- Live status next to fixed actions
+- Live status next to fixed actions (implemented, 10.5)
 - PWA polish
 - Button "Start remaining revert" (7.2)
 
