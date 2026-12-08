@@ -199,3 +199,10 @@ details.code pre.code { margin: .3rem 0; max-height: 28rem; overflow: auto; }
 .revert-start { min-height: 2.75rem; min-width: 2.75rem; padding: .5rem 1.4rem; }
 .probe-refresh { min-height: 2.75rem; min-width: 2.75rem; padding: .5rem 1.2rem; margin-top: .5rem; }
 .probe-refresh[hidden] { display: none; }
+.push-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.push-button { min-height: 2.75rem; min-width: 2.75rem; padding: .5rem 1.2rem; }
+.push-button[hidden], .push-this[hidden] { display: none; }
+.push-devices { list-style: none; margin: 0 0 1rem; padding: 0; display: grid; gap: .5rem; }
+.push-devices li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .75rem; margin: 0; }
+.push-device-name, .push-devices .muted { overflow-wrap: anywhere; }
+.push-prefs { display: grid; gap: .5rem; justify-items: start; }

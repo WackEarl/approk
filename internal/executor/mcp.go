@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -65,9 +66,10 @@ type MCP struct {
 	maxResp   int
 	isolation string
 	mask      *strings.Replacer
+	version   string // approk's version, sent as the client version
 }
 
-func newMCP(alias string, c config.Executor, _ Options) (Executor, error) {
+func newMCP(alias string, c config.Executor, opts Options) (Executor, error) {
 	var problems []string
 	bad := func(format string, args ...any) { problems = append(problems, fmt.Sprintf(format, args...)) }
 	u, err := url.Parse(c.URL)
@@ -107,7 +109,7 @@ func newMCP(alias string, c config.Executor, _ Options) (Executor, error) {
 	}
 	m := &MCP{
 		alias: alias, endpoint: u, headers: c.Headers, calls: c.Calls,
-		maxResp: c.MaxResponseBytes, secrets: map[string]string{},
+		maxResp: c.MaxResponseBytes, secrets: map[string]string{}, version: cmp.Or(opts.Version, "dev"),
 	}
 	if m.maxResp == 0 {
 		m.maxResp = mcpDefaultMaxResponse
@@ -436,7 +438,7 @@ func (b *limitedBody) Close() error { return b.rc.Close() }
 
 // connect opens an MCP session. approk declares no client capabilities.
 func (m *MCP) connect(ctx context.Context) (*mcpsdk.ClientSession, error) {
-	cl := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "approk", Version: "1"}, &mcpsdk.ClientOptions{
+	cl := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "approk", Version: m.version}, &mcpsdk.ClientOptions{
 		Capabilities: &mcpsdk.ClientCapabilities{},
 	})
 	tr := &mcpsdk.StreamableClientTransport{

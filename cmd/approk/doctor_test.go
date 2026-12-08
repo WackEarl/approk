@@ -213,7 +213,7 @@ executors:
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := httpWarnings(cfg)
+	w := plaintextWarnings(cfg)
 	if len(w) != 3 {
 		t.Fatalf("warnings %q", w)
 	}

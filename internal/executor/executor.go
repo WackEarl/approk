@@ -163,6 +163,9 @@ type Options struct {
 	DataDir   string
 	KillGrace time.Duration
 	Sandbox   SandboxOptions
+	// Version is approk's own version, reported to MCP servers in the
+	// client info ("dev" when empty).
+	Version string
 }
 
 // SandboxOptions are the server-wide sandbox settings (config sandbox.*).

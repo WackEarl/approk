@@ -1,0 +1,437 @@
+// Package push sends Web Push notifications (RFC 8030) with VAPID
+// (RFC 8292) and encrypted payloads (RFC 8291) to the browsers of
+// approvers, so that a pending approval does not wait for someone to open
+// the page. The payload is a title, the action name and a path to open; it
+// never contains parameters, code or secrets, and approving always happens
+// on the approval page behind the login.
+package push
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode/utf8"
+
+	"github.com/SherClockHolmes/webpush-go"
+
+	"github.com/WackEarl/approk/internal/engine"
+	"github.com/WackEarl/approk/internal/netguard"
+	"github.com/WackEarl/approk/internal/store"
+)
+
+// Errors of SendTest.
+var (
+	ErrNoDevice    = errors.New("no registered device")
+	ErrRateLimited = errors.New("a test notification was sent a moment ago")
+	ErrBusy        = errors.New("the notification queue is full")
+)
+
+// Notification kinds, also the tag prefix that collapses repeats.
+const (
+	KindApproval = "approval"
+	KindReview   = "review"
+	KindHalted   = "halted"
+	KindFailed   = "failed"
+	KindTest     = "test"
+)
+
+const (
+	maxActionRunes = 100
+	maxRetryAfter  = time.Minute
+	testInterval   = 10 * time.Second
+	runEventTTL    = 6 * time.Hour
+	testTTL        = time.Minute
+)
+
+// Message is the JSON payload the service worker receives. It is the whole
+// content of a notification.
+type Message struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`           // the action name
+	URL   string `json:"url"`            // local path, opened on click
+	Tag   string `json:"tag"`            // a newer notification with the same tag replaces the older one
+	Kind  string `json:"kind"`           // see the Kind constants
+	TS    int64  `json:"ts,omitempty"`   // Unix seconds
+	Lang  string `json:"lang,omitempty"` // reserved
+}
+
+// Options configure a Service.
+type Options struct {
+	Keys     *Keys
+	Subject  string        // mailto: or https:// contact for the push services
+	Timeout  time.Duration // per attempt
+	Attempts int           // per notification and device
+	Backoff  time.Duration // first retry delay, quadrupled each time
+	// ApprovalTTL is how long a push service keeps an undelivered
+	// approval notification (the approval TTL; a device that is offline
+	// longer would only get a stale one).
+	ApprovalTTL time.Duration
+	// Client sends the requests; the default reaches public addresses
+	// only, because the endpoint comes from the user.
+	Client webpush.HTTPClient
+}
+
+// Service queues notifications and delivers them without ever blocking the
+// caller.
+type Service struct {
+	st  *store.Store
+	log *slog.Logger
+	o   Options
+
+	queue chan func()
+	sem   chan struct{}
+	ctx   context.Context
+	stop  context.CancelFunc
+	wg    sync.WaitGroup
+
+	mu       sync.Mutex
+	lastTest map[string]time.Time
+
+	// Sleep waits between attempts and Now tells the time; tests replace them.
+	Sleep func(ctx context.Context, d time.Duration) error
+	Now   func() time.Time
+}
+
+// New creates a service. Call Start before events arrive.
+func New(st *store.Store, log *slog.Logger, o Options) (*Service, error) {
+	if o.Keys == nil {
+		return nil, errors.New("push: no VAPID keys")
+	}
+	if !strings.HasPrefix(o.Subject, "mailto:") && !strings.HasPrefix(o.Subject, "https://") {
+		return nil, errors.New("push: the subject must start with mailto: or https://")
+	}
+	if o.Timeout <= 0 {
+		o.Timeout = 10 * time.Second
+	}
+	if o.Attempts < 1 {
+		o.Attempts = 4
+	}
+	if o.Backoff <= 0 {
+		o.Backoff = 2 * time.Second
+	}
+	if o.ApprovalTTL <= 0 {
+		o.ApprovalTTL = 24 * time.Hour
+	}
+	if o.Client == nil {
+		o.Client = netguard.NewPublicHTTPClient(o.Timeout)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	return &Service{st: st, log: log, o: o,
+		queue: make(chan func(), 1000), sem: make(chan struct{}, 8), ctx: ctx, stop: cancel,
+		lastTest: map[string]time.Time{},
+		Now:      time.Now,
+		Sleep: func(ctx context.Context, d time.Duration) error {
+			t := time.NewTimer(d)
+			defer t.Stop()
+			select {
+			case <-t.C:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}}, nil
+}
+
+// PublicKey is the applicationServerKey for pushManager.subscribe.
+func (s *Service) PublicKey() string { return s.o.Keys.PublicKey() }
+
+// Start runs the delivery loop.
+func (s *Service) Start() {
+	s.wg.Go(func() {
+		for {
+			select {
+			case <-s.ctx.Done():
+				return
+			case f := <-s.queue:
+				f()
+			}
+		}
+	})
+}
+
+// Stop ends pending retries and waits up to timeout for deliveries.
+func (s *Service) Stop(timeout time.Duration) {
+	s.stop()
+	done := make(chan struct{})
+	go func() { s.wg.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+	}
+}
+
+func (s *Service) enqueue(f func()) bool {
+	select {
+	case s.queue <- f:
+		return true
+	default:
+		return false
+	}
+}
+
+// Notify queues an engine event without blocking. It is an engine listener;
+// events that do not concern approvers are ignored.
+func (s *Service) Notify(ev engine.Event) {
+	switch ev.Name {
+	case engine.EventApprovalRequested, engine.EventSubmissionRequested, engine.EventRunFinished:
+	default:
+		return
+	}
+	if !s.enqueue(func() { s.handle(ev) }) {
+		s.log.Error("push queue full, event dropped", "event", ev.Name, "run", ev.RunID)
+	}
+}
+
+func clip(s string) string {
+	if utf8.RuneCountInString(s) <= maxActionRunes {
+		return s
+	}
+	return string([]rune(s)[:maxActionRunes-1]) + "…"
+}
+
+// message turns an event into a notification, or nil when nobody needs to
+// hear about it (already decided, or a run that ended well).
+func (s *Service) message(ev engine.Event) (*Message, time.Duration) {
+	ts := s.Now().Unix()
+	switch ev.Name {
+	case engine.EventSubmissionRequested:
+		v, err := s.st.SavedVersionByID(ev.SubmissionID)
+		if err != nil || v.State != store.VersionPending {
+			return nil, 0
+		}
+		return &Message{Title: "Action review needed", Body: clip(v.ActionID), URL: "/submissions/" + v.ID,
+			Tag: KindReview + ":" + v.ID, Kind: KindReview, TS: ts}, s.o.ApprovalTTL
+	case engine.EventApprovalRequested:
+		r, err := s.st.GetRun(ev.RunID)
+		if err != nil {
+			return nil, 0
+		}
+		ap, err := s.st.ApprovalByRun(r.ID)
+		if err != nil || ap.State != "pending" {
+			return nil, 0
+		}
+		return &Message{Title: "Approval needed", Body: clip(r.ActionID), URL: "/approvals/" + ap.ID,
+			Tag: KindApproval + ":" + ap.ID, Kind: KindApproval, TS: ts}, s.o.ApprovalTTL
+	case engine.EventRunFinished:
+		r, err := s.st.GetRun(ev.RunID)
+		if err != nil {
+			return nil, 0
+		}
+		kind, title := "", ""
+		switch r.State {
+		case store.StateHalted:
+			kind, title = KindHalted, "Run halted"
+		case store.StateReverted, store.StateInterrupted, store.StateQueuedTimeout:
+			kind, title = KindFailed, "Run failed"
+		default:
+			return nil, 0
+		}
+		return &Message{Title: title, Body: clip(r.ActionID), URL: "/runs/" + r.ID,
+			Tag: kind + ":" + r.ID, Kind: kind, TS: ts}, runEventTTL
+	}
+	return nil, 0
+}
+
+// wants reports whether a user with these choices gets a notification of
+// this kind. New approvals and reviews always notify approvers.
+func wants(kind string, p store.PushPrefs) bool {
+	switch kind {
+	case KindHalted:
+		return p.OnHalted
+	case KindFailed:
+		return p.OnFailed
+	}
+	return true
+}
+
+func (s *Service) handle(ev engine.Event) {
+	msg, ttl := s.message(ev)
+	if msg == nil {
+		return
+	}
+	targets, err := s.st.PushTargets()
+	if err != nil {
+		s.log.Error("push: list devices", "error", err)
+		return
+	}
+	for _, t := range targets {
+		if wants(msg.Kind, t.Prefs) {
+			s.dispatch(t.Sub, msg, ttl, webpush.UrgencyHigh)
+		}
+	}
+}
+
+// dispatch hands one delivery to the worker pool. It waits for a free slot
+// only on the delivery loop, never on a request.
+func (s *Service) dispatch(sub *store.PushSubscription, msg *Message, ttl time.Duration, urgency webpush.Urgency) {
+	body, err := json.Marshal(msg)
+	if err != nil {
+		s.log.Error("push: encode message", "error", err)
+		return
+	}
+	select {
+	case s.sem <- struct{}{}:
+	case <-s.ctx.Done():
+		return
+	}
+	s.wg.Go(func() {
+		defer func() { <-s.sem }()
+		s.deliver(sub, body, ttl, urgency)
+	})
+}
+
+// SendTest queues a test notification to one device of the user (endpoint
+// set) or to all of them. It returns how many devices will get it. It does
+// not wait for the delivery.
+func (s *Service) SendTest(userID, endpoint string) (int, error) {
+	var subs []*store.PushSubscription
+	if endpoint != "" {
+		sub, err := s.st.PushSubscriptionByEndpoint(userID, endpoint)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return 0, ErrNoDevice
+			}
+			return 0, err
+		}
+		subs = append(subs, sub)
+	} else {
+		var err error
+		if subs, err = s.st.PushSubscriptions(userID); err != nil {
+			return 0, err
+		}
+	}
+	if len(subs) == 0 {
+		return 0, ErrNoDevice
+	}
+	s.mu.Lock()
+	now := s.Now()
+	if last, ok := s.lastTest[userID]; ok && now.Sub(last) < testInterval {
+		s.mu.Unlock()
+		return 0, ErrRateLimited
+	}
+	s.lastTest[userID] = now
+	s.mu.Unlock()
+	msg := &Message{Title: "Test notification", Body: "Notifications work on this device.", URL: "/account",
+		Tag: KindTest, Kind: KindTest, TS: now.Unix()}
+	if !s.enqueue(func() {
+		for _, sub := range subs {
+			s.dispatch(sub, msg, testTTL, webpush.UrgencyHigh)
+		}
+	}) {
+		return 0, ErrBusy
+	}
+	return len(subs), nil
+}
+
+// deliver sends one notification with retries on server errors, timeouts
+// and rate limiting, and removes the device when the push service says the
+// subscription is gone.
+func (s *Service) deliver(sub *store.PushSubscription, body []byte, ttl time.Duration, urgency webpush.Urgency) {
+	host := EndpointHost(sub.Endpoint)
+	delay := s.o.Backoff
+	var last string
+	for attempt := 1; attempt <= s.o.Attempts; attempt++ {
+		status, retryAfter, err := s.send(sub, body, ttl, urgency)
+		switch {
+		case err != nil:
+			last = err.Error()
+		case status >= 200 && status < 300:
+			if err := s.st.TouchPushSubscription(sub.ID); err != nil {
+				s.log.Warn("push: record delivery", "error", err)
+			}
+			return
+		case status == http.StatusNotFound || status == http.StatusGone:
+			if ok, err := s.st.DeletePushSubscription("", sub.ID); err != nil {
+				s.log.Error("push: remove dead device", "error", err)
+			} else if ok {
+				s.audit("push_device_removed", fmt.Sprintf("device=%s user=%s host=%s reason=HTTP %d", sub.ID, sub.UserID, host, status))
+			}
+			return
+		default:
+			last = "HTTP " + strconv.Itoa(status)
+			if !retryable(status) {
+				s.log.Warn("push: delivery refused", "device", sub.ID, "host", host, "status", status)
+				return
+			}
+		}
+		if attempt < s.o.Attempts {
+			wait := delay
+			if retryAfter > wait {
+				wait = min(retryAfter, maxRetryAfter)
+			}
+			if s.Sleep(s.ctx, wait) != nil {
+				return
+			}
+			delay *= 4
+		}
+	}
+	s.log.Warn("push: delivery failed", "device", sub.ID, "host", host, "error", last)
+}
+
+func retryable(status int) bool {
+	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
+}
+
+func (s *Service) send(sub *store.PushSubscription, body []byte, ttl time.Duration, urgency webpush.Urgency) (int, time.Duration, error) {
+	ctx, cancel := context.WithTimeout(s.ctx, s.o.Timeout)
+	defer cancel()
+	subject := strings.TrimPrefix(s.o.Subject, "mailto:") // the library adds the scheme itself
+	if strings.HasPrefix(s.o.Subject, "https://") {
+		subject = s.o.Subject
+	}
+	resp, err := webpush.SendNotificationWithContext(ctx, body,
+		&webpush.Subscription{Endpoint: sub.Endpoint, Keys: webpush.Keys{P256dh: sub.P256dh, Auth: sub.Auth}},
+		&webpush.Options{
+			HTTPClient: s.o.Client, Subscriber: subject, TTL: int(ttl.Seconds()), Urgency: urgency,
+			VAPIDPublicKey: s.o.Keys.public, VAPIDPrivateKey: s.o.Keys.private,
+		})
+	if err != nil {
+		return 0, 0, redact(err, sub.Endpoint)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	return resp.StatusCode, parseRetryAfter(resp.Header.Get("Retry-After"), s.Now()), nil
+}
+
+// redact keeps the endpoint (its path is a bearer secret of the
+// subscription) out of error text that ends up in logs.
+func redact(err error, endpoint string) error {
+	return errors.New(strings.ReplaceAll(err.Error(), endpoint, EndpointHost(endpoint)))
+}
+
+// EndpointHost is the host of a push endpoint. The rest of the endpoint is a
+// secret of the subscription and stays out of logs and the audit log.
+func EndpointHost(endpoint string) string {
+	if u, err := url.Parse(endpoint); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return "unknown"
+}
+
+func parseRetryAfter(v string, now time.Time) time.Duration {
+	if v == "" {
+		return 0
+	}
+	if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		return time.Duration(n) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil && t.After(now) {
+		return t.Sub(now)
+	}
+	return 0
+}
+
+func (s *Service) audit(event, details string) {
+	if err := s.st.Audit("system", event, "", "", details); err != nil {
+		s.log.Error("audit write failed", "error", err)
+	}
+}

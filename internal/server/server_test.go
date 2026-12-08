@@ -37,9 +37,13 @@ var extraExecutors func(t *testing.T, cfg *config.Config) map[string]executor.Ex
 // beforeStart, when set, runs before the engine starts (to add listeners).
 var beforeStart func(*engine.Engine, *config.Config, *store.Store)
 
+// afterNew, when set, runs on the server before it serves (SetPusher).
+var afterNew func(*Server)
+
 type env struct {
 	t   *testing.T
 	srv *httptest.Server
+	s   *Server
 	e   *engine.Engine
 	st  *store.Store
 	cfg *config.Config
@@ -89,6 +93,9 @@ executors:
 	if err != nil {
 		t.Fatal(err)
 	}
+	if afterNew != nil {
+		afterNew(s)
+	}
 	srv := httptest.NewServer(s)
 	t.Cleanup(func() {
 		srv.Close()
@@ -100,7 +107,7 @@ executors:
 			t.Fatal(err)
 		}
 	}
-	return &env{t: t, srv: srv, e: e, st: st, cfg: cfg}
+	return &env{t: t, srv: srv, s: s, e: e, st: st, cfg: cfg}
 }
 
 func (en *env) client(name string, perms store.Permissions) string {
@@ -117,6 +124,7 @@ type caller struct {
 	token string
 	csrf  string
 	hc    *http.Client
+	ua    string // User-Agent, when set
 }
 
 func (en *env) bearer(tok string) *caller {
@@ -144,6 +152,9 @@ func (c *caller) req(method, path string, body io.Reader, ctype string) *http.Re
 	}
 	if c.token != "" {
 		r.Header.Set("Authorization", "Bearer "+c.token)
+	}
+	if c.ua != "" {
+		r.Header.Set("User-Agent", c.ua)
 	}
 	if c.csrf != "" && method != "GET" && ctype != "application/x-www-form-urlencoded" {
 		r.Header.Set("X-CSRF-Token", c.csrf)

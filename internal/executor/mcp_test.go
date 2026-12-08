@@ -233,6 +233,26 @@ func TestMCPCallMakesTheConfiguredCall(t *testing.T) {
 	}
 }
 
+// The client info names approk and its real version, not a placeholder.
+func TestMCPClientInfoCarriesTheVersion(t *testing.T) {
+	for _, tc := range []struct{ opt, want string }{{"1.2.3", "1.2.3"}, {"", "dev"}} {
+		s := newMCPFake(t, mcpfake.Options{})
+		t.Setenv("APPROK_TEST_MCP_TOKEN", mcpToken)
+		ex, err := New("ops", mcpConfig(s.URL), Options{Version: tc.opt})
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := ex.(*MCP)
+		if res, log, err := mcpExec(t, m, ModeRun, "call echo", params("text", "x"), 5*time.Second); err != nil || !res.OK() {
+			t.Fatalf("%+v %v\n%s", res, err, log)
+		}
+		got := s.ClientInfos()
+		if len(got) == 0 || got[0].Name != "approk" || got[0].Version != tc.want {
+			t.Fatalf("client info for Options.Version %q: %+v, want approk %s", tc.opt, got, tc.want)
+		}
+	}
+}
+
 // Parameter values are data: they fill one string value and cannot add
 // arguments, change the tool or expand further placeholders.
 func TestMCPParametersAreData(t *testing.T) {

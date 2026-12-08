@@ -372,3 +372,44 @@ executors:
 		t.Errorf("probes on a script executor: %v", err)
 	}
 }
+
+func TestPushConfig(t *testing.T) {
+	c, err := Parse([]byte(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Push.Disabled || c.Push.Attempts != 4 || c.Push.Timeout.D() != 10*time.Second || c.Push.Backoff.D() != 2*time.Second {
+		t.Fatalf("push defaults: %+v", c.Push)
+	}
+	if got := c.PushSubject(); got != "" {
+		t.Fatalf("an http base_url must not become the subject: %q", got)
+	}
+	c, err = Parse([]byte(`server: { base_url: "https://approk.example.com/" }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.PushSubject(); got != "https://approk.example.com" {
+		t.Fatalf("https base_url is the default subject: %q", got)
+	}
+	c, err = Parse([]byte(`
+server: { base_url: "https://approk.example.com" }
+push: { subject: "mailto:ops@example.org", vapid_key_file: keys/vapid.pem }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.PushSubject() != "mailto:ops@example.org" || !filepath.IsAbs(c.Push.VAPIDKeyFile) {
+		t.Fatalf("explicit subject and absolute key file: %q %q", c.PushSubject(), c.Push.VAPIDKeyFile)
+	}
+	for _, bad := range []string{
+		"push: { subject: ops@example.org }\n",
+		"push: { subject: 'http://x' }\n",
+		"push: { attempts: -1 }\n",
+		"push: { attempts: 11 }\n",
+		"push: { bogus: 1 }\n",
+	} {
+		if _, err := Parse([]byte(bad)); err == nil || !strings.Contains(err.Error(), "config") {
+			t.Errorf("accepted %q: %v", bad, err)
+		}
+	}
+}

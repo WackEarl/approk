@@ -76,6 +76,23 @@ type Config struct {
 		// (off by default, useful for tests and single-host setups).
 		AllowLoopback bool `yaml:"allow_loopback"`
 	} `yaml:"callbacks"`
+	// Push configures Web Push notifications to the PWA (docs/push.md).
+	Push struct {
+		// Disabled turns Web Push off. The Notifications section of the
+		// account page then says so.
+		Disabled bool `yaml:"disabled"`
+		// Subject is the contact the push services get with every message
+		// (RFC 8292), "mailto:ops@example.org" or an https:// URL. It
+		// defaults to server.base_url when that is https://; without
+		// either, push stays off.
+		Subject string `yaml:"subject"`
+		// VAPIDKeyFile is a PEM file with the P-256 private key. Default:
+		// vapid.pem in the data directory, created on first start (0600).
+		VAPIDKeyFile string   `yaml:"vapid_key_file"`
+		Timeout      Duration `yaml:"timeout"`  // per delivery attempt
+		Attempts     int      `yaml:"attempts"` // attempts per notification and device
+		Backoff      Duration `yaml:"backoff"`  // first retry delay, quadrupled each time
+	} `yaml:"push"`
 	Documents struct {
 		MaxBytes  int      `yaml:"max_bytes"`
 		Retention Duration `yaml:"retention"`
@@ -336,6 +353,7 @@ func (c *Config) absPaths() error {
 	abs(&c.Paths.Data)
 	abs(&c.Paths.Actions)
 	abs(&c.Paths.Archive)
+	abs(&c.Push.VAPIDKeyFile)
 	for name, e := range c.Executors {
 		abs(&e.WorkDir)
 		abs(&e.KeyFile)
@@ -411,6 +429,9 @@ func (c *Config) defaults() {
 	dflt(&c.Callbacks.Timeout, Duration(10*time.Second))
 	dflt(&c.Callbacks.Attempts, 5)
 	dflt(&c.Callbacks.Backoff, Duration(5*time.Second))
+	dflt(&c.Push.Timeout, Duration(10*time.Second))
+	dflt(&c.Push.Attempts, 4)
+	dflt(&c.Push.Backoff, Duration(2*time.Second))
 	dflt(&c.Documents.MaxBytes, 1<<20)
 	dflt(&c.Documents.Retention, Duration(180*24*time.Hour))
 	if c.UI.SafePatterns == nil {
@@ -511,6 +532,12 @@ func (c *Config) check() error {
 	if c.Callbacks.Attempts < 1 || c.Callbacks.Attempts > 20 {
 		problems = append(problems, "callbacks.attempts must be between 1 and 20")
 	}
+	if c.Push.Attempts < 1 || c.Push.Attempts > 10 {
+		problems = append(problems, "push.attempts must be between 1 and 10")
+	}
+	if sub := c.Push.Subject; sub != "" && !strings.HasPrefix(sub, "mailto:") && !strings.HasPrefix(sub, "https://") {
+		problems = append(problems, "push.subject must start with mailto: or https://")
+	}
 	if len(problems) > 0 {
 		return fmt.Errorf("config: %s", strings.Join(problems, "; "))
 	}
@@ -570,4 +597,16 @@ func (c *Config) ValidateOptions(linter action.Linter) action.Options {
 		SafePatterns:       c.SafeRegexps,
 		WarnPaths:          c.UI.WarnPaths,
 	}
+}
+
+// PushSubject returns the contact sent to the push services: push.subject,
+// else server.base_url when it is https://, else "" (push stays off).
+func (c *Config) PushSubject() string {
+	if c.Push.Subject != "" {
+		return c.Push.Subject
+	}
+	if strings.HasPrefix(c.Server.BaseURL, "https://") {
+		return strings.TrimRight(c.Server.BaseURL, "/")
+	}
+	return ""
 }
