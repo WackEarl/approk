@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/WackEarl/approk/internal/config"
@@ -142,6 +143,22 @@ func sandboxWarnings(cfg *config.Config, so executor.SandboxOptions, abi int) []
 	return w
 }
 
+// dockerWarnings flags docker executors that talk to the raw Docker socket
+// instead of a socket proxy: the raw socket grants root on the host.
+func dockerWarnings(cfg *config.Config) []string {
+	var w []string
+	for _, alias := range sortedAliases(cfg) {
+		e := cfg.Executors[alias]
+		if e.Type != "docker" {
+			continue
+		}
+		if p, ok := strings.CutPrefix(e.Endpoint, "unix://"); ok && filepath.Base(p) == "docker.sock" {
+			w = append(w, fmt.Sprintf("executor %s: endpoint %s looks like the raw Docker socket; use a socket proxy that only allows the needed endpoints (docs/docker-executor.md)", alias, e.Endpoint))
+		}
+	}
+	return w
+}
+
 // protectData tightens the permissions of approk's own files when scripts
 // run as a separate user. The script executor makes the data directory
 // searchable (not listable) for the work directories below it.
@@ -206,7 +223,7 @@ func (a *app) doctor(args []string) error {
 		}
 		fmt.Fprintf(out, "  enforced: %s\n", got)
 	}
-	w := sandboxWarnings(cfg, so, abi)
+	w := append(sandboxWarnings(cfg, so, abi), dockerWarnings(cfg)...)
 	if testMode {
 		fmt.Fprintln(out, "WARNING:", testmode.Warning)
 	}

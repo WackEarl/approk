@@ -40,7 +40,10 @@ func writeArchive(dir string, a *action.Action) error {
 		if err := os.MkdirAll(pd, 0o700); err != nil {
 			return err
 		}
-		_, ext, _ := executor.Interpreter(p.Language)
+		_, ext, err := executor.Interpreter(p.Language)
+		if err != nil {
+			ext = p.Language // a declarative language, e.g. code.docker
+		}
 		files := map[string]string{"code": p.Code, "precheck": p.Precheck}
 		if p.Test != nil {
 			files["test"] = p.Test.Run

@@ -64,3 +64,20 @@ executors:
     allow_adhoc: false
     sandbox: workdir   # none, workdir (write out/, tmp/ and sandbox.write_paths) or readonly (write only out/ and tmp/)
     network: allow     # allow or deny (deny needs Landlock ABI 4 or later and a profile other than none)
+  web-docker:
+    type: docker
+    allow_adhoc: false
+    endpoint: "tcp://docker-proxy:2375"  # a Docker socket proxy, never the raw /var/run/docker.sock
+    api_version: ""      # empty: negotiate with the daemon; or pin, e.g. "1.47"
+    connect_timeout: 10s
+    stop_timeout: 30s    # grace period for stop and restart before Docker kills the container
+    # tls:               # only for an https endpoint or a proxy that wants client certificates
+    #   ca_file: "/certs/ca.pem"
+    #   cert_file: "/certs/cert.pem"
+    #   key_file: "/certs/key.pem"
+    containers:          # the only containers this alias may touch, with the allowed operations
+      web: [status, restart]
+    commands:            # the only commands an action may exec, by name (argv, no shell)
+      nginx-test:
+        container: web
+        command: ["nginx", "-t"]

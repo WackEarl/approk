@@ -1,0 +1,212 @@
+# docker executor
+
+The `docker` executor starts, stops and restarts containers and runs
+configured commands in them, through the
+[Docker Engine API](https://docs.docker.com/reference/api/engine/). It does
+not run scripts: parts on a docker executor use the language `docker`, a
+short list of operations on containers and commands that the executor
+configuration allowlists. Nothing from a run request (parameters,
+environment) can pick another container or command.
+
+## Never mount the raw Docker socket
+
+Access to `/var/run/docker.sock` is root on the host: whoever can talk to it
+can start a privileged container that mounts `/`. Do not mount it into the
+approk container. Put a **socket proxy** in between that only forwards the
+API endpoints approk needs, and point the executor at the proxy.
+`approk doctor` warns when an endpoint looks like the raw socket.
+
+Keep the proxy reachable only from approk: an internal Docker network
+without published ports, or a unix socket in a volume that only the proxy
+and approk share.
+
+```yaml
+# compose.yaml (excerpt)
+services:
+  docker-proxy:
+    image: ghcr.io/tecnativa/docker-socket-proxy:latest
+    environment:
+      CONTAINERS: 1   # inspect; also start/stop/restart and exec create (see below)
+      POST: 1         # any write; without it the proxy is read-only
+      EXEC: 1         # only if an alias has commands
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks: [docker-api]
+  approk:
+    # ...
+    networks: [default, docker-api]
+
+networks:
+  docker-api:
+    internal: true
+```
+
+## Permissions per operation
+
+Every operation first looks the container up by name. approk checks that the
+answer has exactly that name, because Docker also resolves ID prefixes.
+
+| Operation | Docker API requests | docker-socket-proxy variables |
+|---|---|---|
+| every operation | `GET /_ping` (skipped when `api_version` is set), `GET /containers/{name}/json` | `PING` (on by default), `CONTAINERS` |
+| `status`, `running`, `healthy` | only the lookup | `CONTAINERS` |
+| `start` | `POST /containers/{name}/start` | `POST`, `CONTAINERS` (or `ALLOW_START`) |
+| `stop` | `POST /containers/{name}/stop?t=…` | `POST`, `CONTAINERS` (or `ALLOW_STOP`) |
+| `restart` | `POST /containers/{name}/restart?t=…` | `POST`, `CONTAINERS` (or `ALLOW_RESTARTS`) |
+| `exec` | `POST /containers/{name}/exec`, `POST /exec/{id}/start`, `GET /exec/{id}/json` | `POST`, `CONTAINERS`, `EXEC` |
+| dry run | only the lookup | `CONTAINERS` |
+
+Proxies that filter by path prefix cannot tell a restart from a container
+create once `CONTAINERS` and `POST` are on, and `EXEC` allows commands in
+every container. approk's allowlist is then the layer that keeps actions to
+the configured containers and commands. For a tighter proxy use one that
+allows exact methods and paths per regular expression, for example:
+
+```
+GET  ^/(v1\.[0-9]+/)?(_ping|containers/(web|worker)/json|exec/[0-9a-f]{64}/json)$
+POST ^/(v1\.[0-9]+/)?(containers/(web|worker)/(start|stop|restart)|containers/web/exec|exec/[0-9a-f]{64}/start)$
+```
+
+## Configuration
+
+```yaml
+executors:
+  web-docker:
+    type: docker
+    endpoint: "tcp://docker-proxy:2375"   # tcp://, http://, https:// or unix:///path of the proxy
+    api_version: ""                       # empty: negotiate (1.40 to 1.57); or pin, e.g. "1.47"
+    connect_timeout: 10s
+    stop_timeout: 30s                     # grace period for stop and restart, then Docker kills
+    tls:                                  # optional; files stay on approk's side
+      ca_file: "/certs/ca.pem"
+      cert_file: "/certs/cert.pem"
+      key_file: "/certs/key.pem"
+    containers:                           # container name: allowed operations
+      web: [status, restart]
+      worker: [status, start, stop]
+    commands:                             # the only commands an action can exec
+      nginx-test:
+        container: web
+        command: ["timeout", "20", "nginx", "-t"]   # argv; no shell unless you name one
+        user: "www-data"                  # optional, name or UID, optionally :group
+        work_dir: "/etc/nginx"            # optional, absolute
+```
+
+| Field | Meaning |
+|---|---|
+| `endpoint` | Socket proxy address. `tcp://` means plain HTTP, or HTTPS when `tls` is set. No credentials in the URL. |
+| `api_version` | Docker API version. Empty asks the daemon (`/_ping`) and uses the highest version both sides know. |
+| `tls` | CA for the server certificate and an optional client certificate and key (both or neither). |
+| `stop_timeout` | Seconds Docker waits after the stop signal before it kills the container (default 10s). |
+| `containers` | Containers the alias may touch. Operations: `start`, `stop`, `restart`, `status` (also allows the checks `running` and `healthy`). |
+| `commands` | Named commands for `exec`, each with its container, argv, and optional user and working directory. A command's container does not need an entry in `containers`. |
+
+There is no `env` for commands on purpose: put fixed values into the argv,
+and keep secrets out of the configuration of commands, because the approval
+view shows the argv.
+
+## The `docker` language
+
+A part on a docker executor uses `language: docker`. Its `code`, `precheck`,
+`test`, `revert` and `backup` are lists of operations, one per line. Blank
+lines and lines starting with `#` are ignored.
+
+| Line | Does | Exit code |
+|---|---|---|
+| `start <container>` | starts the container (no-op if it runs) | 0 |
+| `stop <container>` | stops it, killing it after `stop_timeout` (no-op if stopped) | 0 |
+| `restart <container>` | restarts it | 0 |
+| `status <container>` | prints state, image and health | 0 |
+| `running <container>` | checks that it runs | 0 or 1 |
+| `healthy <container>` | checks that it runs and its healthcheck reports `healthy` | 0 or 1 |
+| `exec <command>` | runs the configured command and copies its output to the run log | the command's |
+
+The operations run in order and stop at the first one that does not exit
+with 0. API failures (container not found, refused by the proxy, daemon
+errors) fail the part with a message that names the operation and the HTTP
+status; bodies that are not Docker's JSON error (for example a proxy's HTML
+page) are not repeated.
+
+Validation refuses a part when a line names a container or command that is
+not allowlisted, an operation the container does not allow, or anything
+that is not `<operation> <name>`. Parameters and `${…}` are not expanded in
+docker code; they still work in `targets` for locking. Docker parts cannot
+have `inputs` or `outputs`.
+
+```yaml
+parts:
+  - id: restart
+    title: Restart the container and wait until it is healthy
+    purpose: Start the web server with the new configuration
+    category: safe
+    executor: web-docker
+    language: docker
+    targets: ["container:web"]
+    timeout: 60s
+    code: |
+      restart web
+    test:
+      run: |
+        healthy web
+      retries: 12
+      interval: 5s
+      timeout: 90s
+```
+
+A complete action is in
+[`examples/actions/restart-web.yaml`](../examples/actions/restart-web.yaml).
+
+## Approval view
+
+Every script of a docker part shows, above the code, what it will do with
+the configured details, for example:
+
+1. run command nginx-test in container web as user www-data in /etc/nginx: timeout 20 nginx -t
+2. restart container web (killed after 30s if it does not stop)
+
+The sandbox line of the part names the endpoint and a short hash of the
+alias configuration.
+
+## Dry run
+
+In a dry run, `start`, `stop`, `restart` and `exec` only look the container
+up and print what they would do and the current state; an `exec` on a
+container that does not run fails, as it would in the real run. The checks
+(`status`, `running`, `healthy`) run as usual; they change nothing.
+
+## Timeouts and cancellation
+
+The timeout of a script (part, test, revert, backup) bounds all of its
+operations together, including the time to connect.
+When it expires or the run is cancelled, approk stops waiting and the part
+ends as timed out or cancelled. The Docker API has no way to stop a running
+`exec`, so the command may go on inside the container: bound long commands
+yourself, for example with `timeout` in the argv.
+
+## Approval binding
+
+The alias configuration that changes what an operation does (endpoint,
+`api_version`, whether TLS is on, `stop_timeout`, `containers`, `commands`)
+is part of the binding hash of every part on the alias. Changing it closes
+open approvals as `stale`, and a run that is under way halts before its next
+part.
+Reordering the operations of a container does not count as a change, and
+neither does replacing certificate files or changing `connect_timeout`.
+
+## Credentials
+
+TLS files are read from approk's configuration mount at startup. Clients
+never see them, they are not part of logs, error messages or the approval
+view, and a request cannot change them. approk does not read `DOCKER_HOST`,
+`DOCKER_CERT_PATH` or proxy variables (`HTTP_PROXY`) for the Docker API, and
+it does not follow redirects.
+
+## Not in this version
+
+- **One-off containers** (`docker run`): creating a container means choosing
+  an image, mounts, networks, capabilities and the user, which is close to
+  root on the host. A safe allowlist for that is larger than the rest of the
+  executor, so it is left out; use an `exec` in a long-running container or a
+  `start` of a prepared, stopped container instead.
+- Pulling images, reading container logs, `kill`, `pause`, removing
+  containers.

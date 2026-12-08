@@ -1,0 +1,425 @@
+package executor
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+
+	"github.com/WackEarl/approk/internal/config"
+)
+
+// Docker Engine API versions approk speaks. Everything it uses exists in
+// every version of this range; the highest version both sides support is
+// negotiated through /_ping unless api_version pins one.
+const (
+	dockerMinAPI = 40 // 1.40, the oldest version current engines accept
+	dockerMaxAPI = 57 // 1.57, Docker Engine 29.10
+)
+
+const maxAPIBody = 1 << 20 // JSON responses and error bodies
+
+// dockerAPI is a small client for the documented Docker Engine API. It only
+// knows the handful of endpoints the docker executor needs.
+type dockerAPI struct {
+	base   string // scheme and host, e.g. "http://docker" for a unix socket
+	client *http.Client
+
+	mu      sync.Mutex
+	version string // "1.N"; fixed by config or negotiated once
+}
+
+// apiError is a non-success answer of the Docker API.
+type apiError struct {
+	Op      string // what approk tried, e.g. "restart container web"
+	Status  int
+	Message string // the daemon's message, sanitized and shortened
+}
+
+func (e *apiError) Error() string {
+	switch e.Status {
+	case http.StatusNotFound:
+		return fmt.Sprintf("%s: not found (404)%s", e.Op, e.suffix())
+	case http.StatusConflict:
+		return fmt.Sprintf("%s: conflict (409)%s", e.Op, e.suffix())
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return fmt.Sprintf("%s: refused by the endpoint (%d): the socket proxy does not allow this request, see the permissions in docs/docker-executor.md", e.Op, e.Status)
+	}
+	return fmt.Sprintf("%s: Docker API answered %d%s", e.Op, e.Status, e.suffix())
+}
+
+func (e *apiError) suffix() string {
+	if e.Message == "" {
+		return ""
+	}
+	return ": " + e.Message
+}
+
+func newDockerAPI(alias string, c config.Executor, connectTimeout time.Duration) (*dockerAPI, error) {
+	u, err := url.Parse(c.Endpoint)
+	if err != nil || c.Endpoint == "" {
+		return nil, fmt.Errorf("executor %s: endpoint must be tcp://host:port, http(s)://host:port or unix:///path", alias)
+	}
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return nil, fmt.Errorf("executor %s: endpoint must not contain credentials, a query or a fragment", alias)
+	}
+	dialer := &net.Dialer{Timeout: connectTimeout}
+	tr := &http.Transport{
+		Proxy:                 nil, // never route the Docker API through HTTP_PROXY
+		TLSHandshakeTimeout:   connectTimeout,
+		ResponseHeaderTimeout: 0, // exec streams; the part timeout bounds every call
+		IdleConnTimeout:       30 * time.Second,
+		MaxIdleConnsPerHost:   2,
+		DisableCompression:    true,
+		// The exec stream is a hijacked HTTP/1.1 connection; HTTP/2 would break it.
+		TLSNextProto: map[string]func(string, *tls.Conn) http.RoundTripper{},
+	}
+	d := &dockerAPI{client: &http.Client{
+		Transport: tr,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return errors.New("the Docker API endpoint must not redirect")
+		},
+	}, version: c.APIVersion}
+	useTLS := false
+	switch u.Scheme {
+	case "unix":
+		if u.Host != "" || !strings.HasPrefix(u.Path, "/") {
+			return nil, fmt.Errorf("executor %s: unix endpoint must be unix:///absolute/path", alias)
+		}
+		if c.TLS.Enabled() {
+			return nil, fmt.Errorf("executor %s: tls does not apply to a unix socket", alias)
+		}
+		path := u.Path
+		tr.DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "unix", path)
+		}
+		d.base = "http://docker"
+	case "tcp", "http", "https":
+		if u.Host == "" || u.Port() == "" || (u.Path != "" && u.Path != "/") {
+			return nil, fmt.Errorf("executor %s: endpoint must be %s://host:port", alias, u.Scheme)
+		}
+		if u.Scheme == "http" && c.TLS.Enabled() {
+			return nil, fmt.Errorf("executor %s: tls needs a tcp:// or https:// endpoint", alias)
+		}
+		useTLS = u.Scheme == "https" || c.TLS.Enabled()
+		tr.DialContext = dialer.DialContext
+		scheme := "http"
+		if useTLS {
+			scheme = "https"
+		}
+		d.base = scheme + "://" + u.Host
+	default:
+		return nil, fmt.Errorf("executor %s: endpoint scheme must be tcp, http, https or unix", alias)
+	}
+	if useTLS {
+		tc, err := dockerTLS(c.TLS)
+		if err != nil {
+			return nil, fmt.Errorf("executor %s: tls: %w", alias, err)
+		}
+		tr.TLSClientConfig = tc
+	}
+	return d, nil
+}
+
+// dockerTLS builds the client TLS configuration. Errors name the setting,
+// never the file content.
+func dockerTLS(t config.DockerTLS) (*tls.Config, error) {
+	tc := &tls.Config{MinVersion: tls.VersionTLS12}
+	if t.CAFile != "" {
+		pem, err := os.ReadFile(t.CAFile)
+		if err != nil {
+			return nil, fmt.Errorf("ca_file: %w", err)
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(pem) {
+			return nil, errors.New("ca_file: no PEM certificate found")
+		}
+		tc.RootCAs = pool
+	}
+	if (t.CertFile == "") != (t.KeyFile == "") {
+		return nil, errors.New("cert_file and key_file must be set together")
+	}
+	if t.CertFile != "" {
+		cert, err := tls.LoadX509KeyPair(t.CertFile, t.KeyFile)
+		if err != nil {
+			return nil, errors.New("cert_file/key_file: cannot load the key pair")
+		}
+		tc.Certificates = []tls.Certificate{cert}
+	}
+	return tc, nil
+}
+
+// parseAPIVersion returns N of "1.N".
+func parseAPIVersion(v string) (int, bool) {
+	minor, ok := strings.CutPrefix(v, "1.")
+	if !ok {
+		return 0, false
+	}
+	n, err := strconv.Atoi(minor)
+	return n, err == nil && n >= 0
+}
+
+// apiVersion returns the API version to use, negotiating it on first use.
+func (d *dockerAPI) apiVersion(ctx context.Context) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.version != "" {
+		return d.version, nil
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.base+"/_ping", nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return "", fmt.Errorf("docker API: %w", err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxAPIBody))
+	if resp.StatusCode != http.StatusOK {
+		return "", &apiError{Op: "ping the Docker API", Status: resp.StatusCode}
+	}
+	n, ok := parseAPIVersion(resp.Header.Get("Api-Version"))
+	switch {
+	case !ok:
+		n = dockerMaxAPI // no header (some proxies drop it): assume a current engine
+	case n < dockerMinAPI:
+		return "", fmt.Errorf("docker API 1.%d is older than the supported 1.%d", n, dockerMinAPI)
+	}
+	d.version = "1." + strconv.Itoa(min(n, dockerMaxAPI))
+	return d.version, nil
+}
+
+// do sends one request. A non-2xx status (other than 304) becomes an
+// *apiError; the caller closes the body of a successful response.
+func (d *dockerAPI) do(ctx context.Context, op, method, path string, query url.Values, body any) (*http.Response, error) {
+	v, err := d.apiVersion(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
+		rd = bytes.NewReader(b)
+	}
+	u := d.base + "/v" + v + path
+	if len(query) > 0 {
+		u += "?" + query.Encode()
+	}
+	req, err := http.NewRequestWithContext(ctx, method, u, rd)
+	if err != nil {
+		return nil, err
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := d.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", op, err)
+	}
+	if resp.StatusCode/100 == 2 || resp.StatusCode == http.StatusNotModified {
+		return resp, nil
+	}
+	defer resp.Body.Close()
+	return nil, &apiError{Op: op, Status: resp.StatusCode, Message: apiMessage(resp)}
+}
+
+// apiMessage extracts {"message": "..."} from an error response. Other
+// bodies (for example a proxy's HTML page) are not repeated.
+func apiMessage(resp *http.Response) string {
+	var e struct {
+		Message string `json:"message"`
+	}
+	if json.NewDecoder(io.LimitReader(resp.Body, maxAPIBody)).Decode(&e) != nil {
+		return ""
+	}
+	msg := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, strings.TrimSpace(e.Message))
+	if r := []rune(msg); len(r) > 300 {
+		msg = string(r[:300]) + "…"
+	}
+	return msg
+}
+
+func (d *dockerAPI) getJSON(ctx context.Context, op, path string, out any) error {
+	resp, err := d.do(ctx, op, http.MethodGet, path, nil, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAPIBody)).Decode(out); err != nil {
+		return fmt.Errorf("%s: invalid answer: %w", op, err)
+	}
+	return nil
+}
+
+// containerInfo is the part of GET /containers/{name}/json approk uses.
+type containerInfo struct {
+	ID     string `json:"Id"`
+	Name   string `json:"Name"` // with a leading slash
+	Config struct {
+		Image string `json:"Image"`
+	} `json:"Config"`
+	State struct {
+		Status  string `json:"Status"`
+		Running bool   `json:"Running"`
+		Health  *struct {
+			Status string `json:"Status"`
+		} `json:"Health"`
+	} `json:"State"`
+}
+
+// health returns the health status or "none" without a healthcheck.
+func (c containerInfo) health() string {
+	if c.State.Health == nil || c.State.Health.Status == "" {
+		return "none"
+	}
+	return c.State.Health.Status
+}
+
+// inspect looks a container up by its exact name. Docker also resolves ID
+// prefixes; checking the returned name makes sure an allowlisted name never
+// reaches a different container.
+func (d *dockerAPI) inspect(ctx context.Context, name string) (containerInfo, error) {
+	var c containerInfo
+	op := "inspect container " + name
+	if err := d.getJSON(ctx, op, "/containers/"+url.PathEscape(name)+"/json", &c); err != nil {
+		return c, err
+	}
+	if strings.TrimPrefix(c.Name, "/") != name {
+		return c, &apiError{Op: op, Status: http.StatusNotFound, Message: "no container with exactly this name"}
+	}
+	return c, nil
+}
+
+// containerAction posts start, stop or restart. changed is false when
+// Docker reports 304 (already started or stopped).
+func (d *dockerAPI) containerAction(ctx context.Context, verb, name string, stopTimeout time.Duration) (changed bool, err error) {
+	var q url.Values
+	if verb != "start" {
+		q = url.Values{"t": {strconv.Itoa(int((stopTimeout + time.Second - 1) / time.Second))}}
+	}
+	resp, err := d.do(ctx, verb+" container "+name, http.MethodPost, "/containers/"+url.PathEscape(name)+"/"+verb, q, nil)
+	if err != nil {
+		return false, err
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxAPIBody))
+	return resp.StatusCode != http.StatusNotModified, nil
+}
+
+// execCreate creates an exec instance for a configured command.
+func (d *dockerAPI) execCreate(ctx context.Context, cmd config.DockerCommand) (string, error) {
+	body := map[string]any{
+		"AttachStdin": false, "AttachStdout": true, "AttachStderr": true, "Tty": false,
+		"Cmd": cmd.Command, "User": cmd.User, "WorkingDir": cmd.WorkDir,
+	}
+	op := "create exec in container " + cmd.Container
+	resp, err := d.do(ctx, op, http.MethodPost, "/containers/"+url.PathEscape(cmd.Container)+"/exec", nil, body)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	var out struct {
+		ID string `json:"Id"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxAPIBody)).Decode(&out); err != nil || !execIDRE.MatchString(out.ID) {
+		return "", fmt.Errorf("%s: invalid answer", op)
+	}
+	return out.ID, nil
+}
+
+// execStart starts an exec instance and copies its output to w until the
+// command ends or ctx is done.
+func (d *dockerAPI) execStart(ctx context.Context, id string, w io.Writer) error {
+	resp, err := d.do(ctx, "start exec", http.MethodPost, "/exec/"+id+"/start", nil, map[string]bool{"Detach": false, "Tty": false})
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if err := demux(w, resp.Body); err != nil && ctx.Err() == nil {
+		return fmt.Errorf("exec output: %w", err)
+	}
+	return ctx.Err()
+}
+
+// execResult reads the exit code of a finished exec instance. The stream can
+// end a moment before Docker records the exit code, so it waits briefly.
+func (d *dockerAPI) execResult(ctx context.Context, id string) (int, error) {
+	for i := 0; ; i++ {
+		var st struct {
+			Running  bool `json:"Running"`
+			ExitCode *int `json:"ExitCode"`
+		}
+		if err := d.getJSON(ctx, "inspect exec", "/exec/"+id+"/json", &st); err != nil {
+			return -1, err
+		}
+		if !st.Running && st.ExitCode != nil {
+			return *st.ExitCode, nil
+		}
+		if i == 20 {
+			return -1, errors.New("exec output ended but the command still runs")
+		}
+		select {
+		case <-ctx.Done():
+			return -1, ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+// demux copies a multiplexed exec stream (8-byte frame headers: stream type,
+// three zero bytes, big-endian length) to w. A stream that does not start
+// with a frame header (a TTY stream) is copied as is.
+func demux(w io.Writer, r io.Reader) error {
+	var hdr [8]byte
+	for first := true; ; first = false {
+		n, err := io.ReadFull(r, hdr[:])
+		switch {
+		case errors.Is(err, io.EOF):
+			return nil
+		case errors.Is(err, io.ErrUnexpectedEOF):
+			if first { // less than a header: short TTY output
+				_, _ = w.Write(hdr[:n])
+			}
+			return nil
+		case err != nil:
+			return err
+		}
+		if hdr[0] > 2 || hdr[1] != 0 || hdr[2] != 0 || hdr[3] != 0 {
+			if !first {
+				return errors.New("invalid stream frame")
+			}
+			_, _ = w.Write(hdr[:])
+			_, err = io.Copy(w, r)
+			return err
+		}
+		if _, err := io.CopyN(w, r, int64(binary.BigEndian.Uint32(hdr[4:]))); err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+	}
+}

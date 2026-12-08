@@ -28,6 +28,13 @@ type Linter interface {
 // ExecutorInfo describes a configured executor alias for validation.
 type ExecutorInfo struct {
 	AllowAdhoc bool
+	// Language and Plan are set for executors that do not run scripts but
+	// a small declarative language of their own (for example docker).
+	// Every script of such a part must use Language; Plan checks it and is
+	// used instead of the linter. Such parts cannot pass values (inputs,
+	// outputs).
+	Language string
+	Plan     func(code string) ([]string, error)
 }
 
 // Options configure validation.
@@ -100,6 +107,9 @@ type validator struct {
 	o        Options
 	problems []string
 	res      *Result
+	// plan checks the scripts of the current part when its executor has a
+	// declarative language (ExecutorInfo.Plan).
+	plan func(code string) ([]string, error)
 }
 
 func (v *validator) bad(format string, args ...any) {
@@ -282,8 +292,20 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 	case a.Kind == KindAdhoc && !info.AllowAdhoc:
 		v.bad("%s: executor %q does not allow ad-hoc scripts", label, p.Executor)
 	}
-	if _, ok := Languages[p.Language]; !ok {
-		v.bad("%s: language must be bash, sh or python", label)
+	defer func() { v.plan = nil }()
+	switch {
+	case info.Plan != nil:
+		v.plan = info.Plan
+		if p.Language != info.Language {
+			v.bad("%s: executor %q needs language %s", label, p.Executor, info.Language)
+		}
+		if len(p.Inputs) > 0 || len(p.Outputs) > 0 {
+			v.bad("%s: executor %q cannot pass inputs or outputs", label, p.Executor)
+		}
+	default:
+		if _, ok := Languages[p.Language]; !ok {
+			v.bad("%s: language must be bash, sh or python", label)
+		}
 	}
 	p.Timeout = v.timeout(label+": timeout", p.Timeout)
 
@@ -291,7 +313,7 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 		v.bad("%s: code is required", label)
 	}
 	v.script(label+": code", p.Language, p.Code)
-	if !hasHeading(p.Code) {
+	if v.plan == nil && !hasHeading(p.Code) {
 		v.warn("%s: code has no block heading (# --- heading ---)", label)
 	}
 	if p.Precheck != "" {
@@ -412,6 +434,12 @@ func (v *validator) script(label, lang, code string) {
 		v.warn("%s: %d characters exceeds the soft limit of %d", label, n, v.o.SoftLimitChars)
 	}
 	v.pathHits(label, code)
+	if v.plan != nil {
+		if _, err := v.plan(code); err != nil {
+			v.bad("%s: %v", label, err)
+		}
+		return
+	}
 	if v.o.Linter == nil || code == "" {
 		return
 	}

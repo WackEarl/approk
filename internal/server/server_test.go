@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
@@ -28,6 +29,10 @@ import (
 )
 
 const password = "correct horse battery"
+
+// extraExecutors, when set, adds executor aliases to the configuration and
+// returns their executors.
+var extraExecutors func(t *testing.T, cfg *config.Config) map[string]executor.Executor
 
 // beforeStart, when set, runs before the engine starts (to add listeners).
 var beforeStart func(*engine.Engine, *config.Config, *store.Store)
@@ -68,7 +73,11 @@ executors:
 		t.Fatal(err)
 	}
 	log := slog.New(slog.DiscardHandler)
-	e := engine.New(cfg, st, map[string]executor.Executor{"local": ex}, nil, secretbox.New("k"), log)
+	execs := map[string]executor.Executor{"local": ex}
+	if extraExecutors != nil {
+		maps.Copy(execs, extraExecutors(t, cfg))
+	}
+	e := engine.New(cfg, st, execs, nil, secretbox.New("k"), log)
 	e.SweepInterval, e.ReloadPoll = time.Hour, time.Hour
 	if beforeStart != nil {
 		beforeStart(e, cfg, st)

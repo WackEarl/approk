@@ -1,0 +1,318 @@
+// Package dockerfake is a fake Docker Engine API for tests. It implements
+// the few endpoints the docker executor uses and records every request.
+package dockerfake
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// Container is the state of one fake container.
+type Container struct {
+	ID      string
+	Image   string
+	Running bool
+	Health  string // "" means no healthcheck
+}
+
+// Result is what an exec of a command produces.
+type Result struct {
+	Stdout, Stderr string
+	Exit           int
+	// Hang keeps the output stream open until the client goes away.
+	Hang bool
+}
+
+// Server is a fake Docker Engine API.
+type Server struct {
+	*httptest.Server
+
+	mu sync.Mutex
+	// APIVersion is sent in the Api-Version header of /_ping ("" sends none).
+	APIVersion string
+	Containers map[string]*Container
+	// Exec returns the result of an exec; nil exits with 0 and no output.
+	Exec func(cmd []string) Result
+	// Status forces an answer for "METHOD /path" (without the version
+	// prefix), for example to simulate a proxy that refuses a request.
+	Status map[string]int
+	// Body is the body sent with a forced status.
+	Body string
+
+	requests  []string
+	execs     map[string]execInstance
+	execBody  []map[string]any
+	versioned []string
+}
+
+type execInstance struct {
+	container string
+	cmd       []string
+	exit      int
+}
+
+var (
+	versionRE = regexp.MustCompile(`^/v(1\.[0-9]+)(/.*)$`)
+	routeRE   = regexp.MustCompile(`^/(containers|exec)/([^/]+)/([a-z]+)$`)
+)
+
+// New starts a fake API on a local TCP port.
+func New(tb testing.TB) *Server {
+	tb.Helper()
+	s := newServer()
+	s.Server = httptest.NewServer(s)
+	tb.Cleanup(s.Close)
+	return s
+}
+
+// NewUnix starts a fake API on a unix socket at path.
+func NewUnix(tb testing.TB, path string) *Server {
+	tb.Helper()
+	s := newServer()
+	var lc net.ListenConfig
+	l, err := lc.Listen(context.Background(), "unix", path)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	s.Server = httptest.NewUnstartedServer(s)
+	s.Listener.Close()
+	s.Listener = l
+	s.Start()
+	tb.Cleanup(s.Close)
+	return s
+}
+
+// NewTLS starts a fake API with TLS (httptest's certificate).
+func NewTLS(tb testing.TB) *Server {
+	tb.Helper()
+	s := newServer()
+	s.Server = httptest.NewTLSServer(s)
+	tb.Cleanup(s.Close)
+	return s
+}
+
+func newServer() *Server {
+	return &Server{APIVersion: "1.57", Containers: map[string]*Container{}, execs: map[string]execInstance{}}
+}
+
+// Add creates a container.
+func (s *Server) Add(name string, c Container) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if c.ID == "" {
+		c.ID = newID()
+	}
+	s.Containers[name] = &c
+}
+
+// Get returns a copy of a container's state.
+func (s *Server) Get(name string) Container {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return *s.Containers[name]
+}
+
+// Requests lists every request as "METHOD /path?query" without the
+// version prefix.
+func (s *Server) Requests() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.requests...)
+}
+
+// Versions lists the API version prefix of every versioned request.
+func (s *Server) Versions() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.versioned...)
+}
+
+// ExecBodies returns the bodies of all exec create requests.
+func (s *Server) ExecBodies() []map[string]any {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]map[string]any(nil), s.execBody...)
+}
+
+func newID() string {
+	b := make([]byte, 32)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func msg(w http.ResponseWriter, status int, m string) {
+	writeJSON(w, status, map[string]string{"message": m})
+}
+
+// lookup resolves a name like Docker does: exact name, then ID prefix.
+func (s *Server) lookup(ref string) (string, *Container) {
+	if c, ok := s.Containers[ref]; ok {
+		return ref, c
+	}
+	for name, c := range s.Containers {
+		if strings.HasPrefix(c.ID, ref) {
+			return name, c
+		}
+	}
+	return "", nil
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	path := r.URL.Path
+	s.mu.Lock()
+	if m := versionRE.FindStringSubmatch(path); m != nil {
+		s.versioned = append(s.versioned, m[1])
+		path = m[2]
+	}
+	key := r.Method + " " + path
+	rec := key
+	if r.URL.RawQuery != "" {
+		rec += "?" + r.URL.RawQuery
+	}
+	s.requests = append(s.requests, rec)
+	if code, ok := s.Status[key]; ok {
+		body := s.Body
+		s.mu.Unlock()
+		w.WriteHeader(code)
+		_, _ = w.Write([]byte(body))
+		return
+	}
+	if key == "GET /_ping" {
+		v := s.APIVersion
+		s.mu.Unlock()
+		if v != "" {
+			w.Header().Set("Api-Version", v)
+		}
+		_, _ = w.Write([]byte("OK"))
+		return
+	}
+	m := routeRE.FindStringSubmatch(path)
+	if m == nil {
+		s.mu.Unlock()
+		msg(w, http.StatusNotFound, "page not found")
+		return
+	}
+	kind, ref, verb := m[1], m[2], m[3]
+	if kind == "exec" {
+		s.execRoute(w, r, ref, verb) // unlocks
+		return
+	}
+	name, c := s.lookup(ref)
+	if c == nil {
+		s.mu.Unlock()
+		msg(w, http.StatusNotFound, "No such container: "+ref)
+		return
+	}
+	defer s.mu.Unlock()
+	switch r.Method + " " + verb {
+	case "GET json":
+		st := map[string]any{"Status": map[bool]string{true: "running", false: "exited"}[c.Running], "Running": c.Running}
+		if c.Health != "" {
+			st["Health"] = map[string]string{"Status": c.Health}
+		}
+		writeJSON(w, 200, map[string]any{"Id": c.ID, "Name": "/" + name, "Config": map[string]string{"Image": c.Image}, "State": st})
+	case "POST start":
+		if c.Running {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		c.Running = true
+		w.WriteHeader(http.StatusNoContent)
+	case "POST stop":
+		if !c.Running {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
+		c.Running = false
+		w.WriteHeader(http.StatusNoContent)
+	case "POST restart":
+		c.Running = true
+		w.WriteHeader(http.StatusNoContent)
+	case "POST exec":
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			msg(w, http.StatusBadRequest, "bad body")
+			return
+		}
+		s.execBody = append(s.execBody, body)
+		if !c.Running {
+			msg(w, http.StatusConflict, "container "+c.ID+" is not running")
+			return
+		}
+		var cmd []string
+		for _, a := range body["Cmd"].([]any) {
+			cmd = append(cmd, a.(string))
+		}
+		id := newID()
+		s.execs[id] = execInstance{container: name, cmd: cmd, exit: -1}
+		writeJSON(w, http.StatusCreated, map[string]string{"Id": id})
+	default:
+		msg(w, http.StatusNotFound, "page not found")
+	}
+}
+
+func (s *Server) execRoute(w http.ResponseWriter, r *http.Request, id, verb string) {
+	inst, ok := s.execs[id]
+	run := s.Exec
+	if !ok {
+		s.mu.Unlock()
+		msg(w, http.StatusNotFound, "No such exec instance: "+id)
+		return
+	}
+	switch r.Method + " " + verb {
+	case "GET json":
+		s.mu.Unlock()
+		res := map[string]any{"Running": inst.exit < 0, "ExitCode": inst.exit}
+		writeJSON(w, 200, res)
+	case "POST start":
+		s.mu.Unlock()
+		res := Result{}
+		if run != nil {
+			res = run(inst.cmd)
+		}
+		w.Header().Set("Content-Type", "application/vnd.docker.multiplexed-stream")
+		w.WriteHeader(http.StatusOK)
+		frame(w, 1, res.Stdout)
+		frame(w, 2, res.Stderr)
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+		if res.Hang {
+			<-r.Context().Done()
+			return
+		}
+		s.mu.Lock()
+		inst.exit = res.Exit
+		s.execs[id] = inst
+		s.mu.Unlock()
+	default:
+		s.mu.Unlock()
+		msg(w, http.StatusNotFound, "page not found")
+	}
+}
+
+func frame(w http.ResponseWriter, stream byte, data string) {
+	if data == "" {
+		return
+	}
+	hdr := make([]byte, 8)
+	hdr[0] = stream
+	binary.BigEndian.PutUint32(hdr[4:], uint32(len(data))) //nolint:gosec // test output is far below 4 GiB
+	_, _ = w.Write(append(hdr, data...))
+}

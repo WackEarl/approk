@@ -1,0 +1,35 @@
+id: restart-web
+title: Check the web server configuration and restart it
+description: Runs the configuration test inside the web container and restarts it when the test passes.
+group: maintenance
+approval: required
+rate_limit: { max: 6, per: 1h }
+
+parts:
+  - id: check-config
+    title: Test the configuration
+    purpose: Make sure the new configuration loads before restarting
+    category: safe
+    executor: web-docker
+    language: docker           # operations of the docker executor, one per line
+    targets: ["container:web"]
+    timeout: 30s
+    code: |
+      exec nginx-test
+
+  - id: restart
+    title: Restart the container and wait until it is healthy
+    purpose: Start the web server with the new configuration
+    category: safe
+    executor: web-docker
+    language: docker
+    targets: ["container:web"]
+    timeout: 60s
+    code: |
+      restart web
+    test:
+      run: |
+        healthy web
+      retries: 12
+      interval: 5s
+      timeout: 90s
