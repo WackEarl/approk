@@ -195,3 +195,30 @@ executors:
 		}
 	}
 }
+
+// http executors with an http:// base_url get a plaintext warning that
+// mentions secret headers when there are any; https:// gets none.
+func TestDoctorWarnsAboutPlaintextHTTPTarget(t *testing.T) {
+	cfg, err := config.Parse([]byte(`
+executors:
+  plain: { type: http, base_url: "http://app.internal:8080", requests: { a: { method: GET, path: / } } }
+  plainsecret:
+    type: http
+    base_url: "http://app.internal:8080"
+    requests: { a: { method: GET, path: /, headers: { Authorization: { env: TOKEN } } } }
+  secure: { type: http, base_url: "https://app.internal", headers: { X-Key: { env: TOKEN } }, requests: { a: { method: GET, path: / } } }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httpWarnings(cfg)
+	if len(w) != 2 {
+		t.Fatalf("warnings %q", w)
+	}
+	if !strings.Contains(w[0], "executor plain:") || strings.Contains(w[0], "secret") || !strings.Contains(w[0], "unencrypted") {
+		t.Errorf("plain: %q", w[0])
+	}
+	if !strings.Contains(w[1], "executor plainsecret:") || !strings.Contains(w[1], "and the secret headers") {
+		t.Errorf("plainsecret: %q", w[1])
+	}
+}

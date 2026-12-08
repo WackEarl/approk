@@ -165,6 +165,42 @@ func dockerWarnings(cfg *config.Config) []string {
 	return w
 }
 
+// httpWarnings flags http executors whose base_url is unencrypted
+// (http://): requests, parameters and secret headers cross the network in
+// clear text. Such targets stay allowed, like plaintext docker endpoints,
+// because a service on an internal network is a normal setup.
+func httpWarnings(cfg *config.Config) []string {
+	var w []string
+	for _, alias := range sortedAliases(cfg) {
+		e := cfg.Executors[alias]
+		if e.Type != "http" || !strings.HasPrefix(strings.ToLower(e.BaseURL), "http://") {
+			continue
+		}
+		msg := fmt.Sprintf("executor %s: base_url %s is unencrypted (no TLS); anyone on the way can read the requests", alias, e.BaseURL)
+		if httpHasSecretHeaders(e) {
+			msg += " and the secret headers"
+		}
+		w = append(w, msg+"; use https:// or keep the target on an internal network (docs/http-executor.md)")
+	}
+	return w
+}
+
+func httpHasSecretHeaders(e config.Executor) bool {
+	for _, h := range e.Headers {
+		if h.Secret() {
+			return true
+		}
+	}
+	for _, r := range e.Requests {
+		for _, h := range r.Headers {
+			if h.Secret() {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // plaintextDockerEndpoint reports whether the endpoint uses tcp:// without
 // tls or http://. https:// and tcp:// with tls are encrypted.
 func plaintextDockerEndpoint(e config.Executor) bool {
@@ -246,6 +282,7 @@ func (a *app) doctor(args []string) error {
 		fmt.Fprintf(out, "  enforced: %s\n", got)
 	}
 	w := append(sandboxWarnings(cfg, so, abi), dockerWarnings(cfg)...)
+	w = append(w, httpWarnings(cfg)...)
 	if testMode {
 		fmt.Fprintln(out, "WARNING:", testmode.Warning)
 	}

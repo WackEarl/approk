@@ -1,0 +1,53 @@
+id: enable-maintenance
+title: Put the app into maintenance mode
+description: Checks that the app is healthy and turns on its maintenance mode through its HTTP API, with a reason that users see.
+group: maintenance
+approval: required
+rate_limit: { max: 6, per: 1h }
+
+params:
+  - name: reason
+    type: string
+    pattern: '^[A-Za-z0-9 .,:-]{1,120}$'
+    description: Reason shown to users
+    required: true
+
+parts:
+  - id: check-health
+    title: Check that the app is healthy
+    purpose: Do not touch an app that is already failing
+    category: safe
+    executor: app-api
+    language: http             # requests of the http executor, one "call <request>" per line
+    targets: ["app:health"]
+    timeout: 15s
+    code: |
+      call health
+
+  - id: maintenance-on
+    title: Turn on the maintenance mode
+    purpose: Stop users from changing data while the app is maintained
+    category: reversible
+    executor: app-api
+    language: http
+    targets: ["app:maintenance"]
+    timeout: 30s
+    precheck: |
+      call maintenance-status
+    code: |
+      call maintenance-on
+    test:
+      run: |
+        call maintenance-status
+      retries: 3
+      interval: 2s
+      timeout: 20s
+    revert:
+      run: |
+        call maintenance-off
+      test:
+        run: |
+          call maintenance-off-status
+        retries: 3
+        interval: 2s
+        timeout: 20s

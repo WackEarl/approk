@@ -87,7 +87,7 @@ flowchart LR
 - A few short parts per action (limit configurable with `limits.parts.max_count`)
 - Categories `safe`, `reversible`, `irreversible`
 - Test, revert and backup per part
-- Code in bash, sh or Python, or allowlisted container operations for the `docker` executor
+- Code in bash, sh or Python, allowlisted container operations for the `docker` executor, or configured requests for the `http` executor
 
 </td>
 </tr>
@@ -217,7 +217,7 @@ curl -s -X POST http://localhost:8080/api/v1/actions/hello/runs \
 
 Open the `approval_url` in your browser, sign in as `admin` with the bootstrap password from above, review the code and approve it. The run then finishes with the log `Hello from approk`.
 
-For remote targets, see the [ssh executor](docs/ssh-executor.md). To start, stop or restart containers and run fixed commands in them, use the [docker executor](docs/docker-executor.md) behind a Docker socket proxy. A larger action with parameters, tests and revert is in [`examples/actions/set-log-level.yaml`](examples/actions/set-log-level.yaml), and all options are in [`examples/config.yaml`](examples/config.yaml).
+For remote targets, see the [ssh executor](docs/ssh-executor.md). To start, stop or restart containers and run fixed commands in them, use the [docker executor](docs/docker-executor.md) behind a Docker socket proxy. For fixed calls to an HTTP API with checks on the response, use the [http executor](docs/http-executor.md). A larger action with parameters, tests and revert is in [`examples/actions/set-log-level.yaml`](examples/actions/set-log-level.yaml), and all options are in [`examples/config.yaml`](examples/config.yaml).
 
 ### Container
 
@@ -306,6 +306,7 @@ The tool list follows the client's permissions: `approk_list_actions`, one typed
 - **Secrets stay protected.** Tokens are stored as hashes, passwords with argon2id, and TOTP and callback secrets are encrypted. Secrets are masked in logs.
 - **Sandboxed local scripts.** Scripts of the `script` executor can run as a separate unprivileged user (`sandbox.run_as`) and, where the kernel supports it, under Landlock. The approval and run pages show the isolation of every part. Details: [Deployment, Hardening](docs/deployment.md#hardening).
 - **No raw Docker socket.** The `docker` executor talks to a socket proxy and only touches allowlisted containers and configured commands; parameters cannot change either.
+- **Fixed HTTP targets.** The `http` executor only sends configured requests to the origin of its `base_url`; parameters fill placeholders as data, redirects to other hosts are refused, certificates are verified and secret headers come from the environment or a file.
 - **Hardened web and SSH.** Secure session cookies, CSRF protection, a strict Content Security Policy and a login rate limit; SSH host key checks and a forced-command wrapper on the target.
 - **Safe documents.** Shared documents are sanitized and only visible to signed-in users.
 
@@ -347,11 +348,13 @@ What does not change: approvals work exactly as without test mode. They are boun
 | [Deployment](docs/deployment.md) | Container, environment variables, reverse proxy, backup |
 | [ssh executor](docs/ssh-executor.md) | Target host setup and the forced-command wrapper |
 | [docker executor](docs/docker-executor.md) | Socket proxy, permissions, allowlists and the `docker` operations |
+| [http executor](docs/http-executor.md) | Configured requests, placeholders, response checks, secrets and network limits |
 | [REST API](docs/api.md) | Endpoints, authentication, live log, documents |
 | [MCP server](docs/mcp.md) | Tools, permissions, `wait_seconds` |
 | [Callbacks](docs/callbacks.md) | Events, signature format, verification, delivery rules |
 | [Example action](examples/actions/set-log-level.yaml) | Fixed action with parameters, tests and revert |
 | [Docker example action](examples/actions/restart-web.yaml) | Configuration test and restart through the `docker` executor |
+| [HTTP example action](examples/actions/enable-maintenance.yaml) | Health check, maintenance mode with test and revert through the `http` executor |
 | [Ad-hoc submission](examples/adhoc.json) | JSON body for `POST /api/v1/runs` |
 | [Example configuration](examples/config.yaml) | Every configuration option |
 
@@ -363,7 +366,7 @@ What does not change: approvals work exactly as without test mode. They are boun
 
 **Stage 2 (in progress):**
 - Executor `docker` (implemented): start, stop, restart, status checks and allowlisted `exec` through a socket proxy
-- Executor `http`
+- Executor `http` (implemented): configured HTTP requests with parameters, checked by status code and JSON values
 - Live status next to fixed actions
 - PWA polish
 - Button "Start remaining revert" after a halted run

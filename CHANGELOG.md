@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The `http` executor: parts with `language: http` send requests that the executor configuration defines (`call <request>`) to the origin of its `base_url` and check the status code and values of a JSON response. Action parameters fill `${name}` placeholders in the path, query, form and JSON body as data; secret headers come from the environment or a file and are never shown. Redirects are refused unless configured, certificates are verified, response size is limited, and `approk doctor` warns about `http://` targets. Guide: `docs/http-executor.md`, example: `examples/actions/enable-maintenance.yaml`.
+
 ## [1.0.0-rc3] - 2026-12-08
 
 Third release candidate: fixes the display findings of the rc2 test and warns about unencrypted docker endpoints.
