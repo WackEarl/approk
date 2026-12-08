@@ -91,7 +91,8 @@ func TestDockerExampleActionRuns(t *testing.T) {
 	if r.State != store.StateSucceeded {
 		t.Fatalf("state %s: %s", r.State, r.Message)
 	}
-	want := []string{"POST /containers/web/exec", "POST /exec/", "POST /containers/web/restart?t=30"}
+	web := "/containers/" + f.Get("web").ID
+	want := []string{"POST " + web + "/exec", "POST /exec/", "POST " + web + "/restart?t=30"}
 	got := posts(f)
 	if len(got) != 3 || got[0] != want[0] || !strings.HasPrefix(got[1], want[1]) || got[2] != want[2] {
 		t.Fatalf("requests %q, want %q", got, want)
@@ -170,4 +171,28 @@ func TestDockerPartValidation(t *testing.T) {
 			t.Errorf("%s: %v, want %q", name, err, tc.want)
 		}
 	}
+}
+
+// D8: the restart part of the docker example action is reversible, not safe:
+// a restart interrupts the service.
+func TestDockerExampleRestartIsReversible(t *testing.T) {
+	en, _ := newDockerEnv(t)
+	addExampleAction(t, en, "restart-web.yaml")
+	a, ok := en.e.Catalog().Actions["restart-web"]
+	if !ok {
+		t.Fatal("example action not loaded")
+	}
+	for _, p := range a.Parts {
+		if p.ID != "restart" {
+			continue
+		}
+		if p.Category != action.Reversible {
+			t.Errorf("part restart: category %s, want reversible", p.Category)
+		}
+		if p.Revert == nil {
+			t.Error("part restart: reversible part without a revert")
+		}
+		return
+	}
+	t.Fatal("part restart not found")
 }

@@ -6,6 +6,8 @@ import (
 	"encoding/binary"
 	"encoding/pem"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -168,7 +170,8 @@ func TestDockerRestart(t *testing.T) {
 	if err != nil || !res.OK() {
 		t.Fatalf("res %+v, err %v, log %s", res, err, log)
 	}
-	want := []string{"GET /_ping", "GET /containers/web/json", "POST /containers/web/restart?t=10", "GET /containers/web/json"}
+	id := f.Get("web").ID
+	want := []string{"GET /_ping", "GET /containers/web/json", "POST /containers/" + id + "/restart?t=10", "GET /containers/" + id + "/json"}
 	if got := f.Requests(); !slices.Equal(got, want) {
 		t.Fatalf("requests %q, want %q", got, want)
 	}
@@ -198,7 +201,7 @@ func TestDockerStartStop(t *testing.T) {
 	if err != nil || !res.OK() || f.Get("worker").Running {
 		t.Fatalf("stop: res %+v, err %v", res, err)
 	}
-	if !slices.Contains(f.Requests(), "POST /containers/worker/stop?t=10") {
+	if !slices.Contains(f.Requests(), "POST /containers/"+f.Get("worker").ID+"/stop?t=10") {
 		t.Fatalf("stop timeout not sent: %q", f.Requests())
 	}
 }
@@ -241,7 +244,7 @@ func TestDockerExecCapturesOutputAndExitCode(t *testing.T) {
 	if err != nil || res.ExitCode != 3 || !strings.Contains(log, "boom") {
 		t.Fatalf("res %+v, err %v, log %s", res, err, log)
 	}
-	if slices.Contains(f.Requests(), "POST /containers/web/restart?t=10") {
+	if slices.Contains(f.Requests(), "POST /containers/"+f.Get("web").ID+"/restart?t=10") {
 		t.Fatal("restart ran after the failed exec")
 	}
 }
@@ -259,9 +262,10 @@ func TestDockerRequestCannotChangeContainerOrCommand(t *testing.T) {
 	if err != nil || !res.OK() {
 		t.Fatalf("res %+v, err %v", res, err)
 	}
+	webID := f.Get("web").ID
 	for _, r := range f.Requests() {
 		_, path, _ := strings.Cut(r, " ")
-		if c, ok := strings.CutPrefix(path, "/containers/"); ok && !strings.HasPrefix(c, "web/") {
+		if c, ok := strings.CutPrefix(path, "/containers/"); ok && !strings.HasPrefix(c, "web/") && !strings.HasPrefix(c, webID+"/") {
 			t.Fatalf("request reached a container that is not in the code: %s", r)
 		}
 	}
@@ -370,10 +374,10 @@ func TestDockerErrorMapping(t *testing.T) {
 	}{
 		{name: "missing container", code: "restart web", setup: func(f *dockerfake.Server) { delete(f.Containers, "web") },
 			want: "inspect container web: not found (404): No such container: web"},
-		{name: "proxy refuses", code: "restart web", status: map[string]int{"POST /containers/web/restart": 403},
+		{name: "proxy refuses", code: "restart web", status: map[string]int{"POST /containers/{web}/restart": 403},
 			body: "<html><body>403 Forbidden secret-ish proxy page</body></html>",
 			want: "restart container web: refused by the endpoint (403)", not: "html"},
-		{name: "daemon error", code: "restart web", status: map[string]int{"POST /containers/web/restart": 500},
+		{name: "daemon error", code: "restart web", status: map[string]int{"POST /containers/{web}/restart": 500},
 			body: `{"message":"cannot restart:\n\u001b[31mdisk full"}`, want: "Docker API answered 500: cannot restart:  [31mdisk full"},
 		{name: "exec on stopped container", code: "exec reload", setup: func(f *dockerfake.Server) { f.Containers["web"].Running = false },
 			want: ""},
@@ -382,7 +386,11 @@ func TestDockerErrorMapping(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			f, d := newDockerFake(t)
-			f.Status, f.Body = tc.status, tc.body
+			status := map[string]int{}
+			for k, v := range tc.status {
+				status[strings.ReplaceAll(k, "{web}", f.Get("web").ID)] = v
+			}
+			f.Status, f.Body = status, tc.body
 			if tc.setup != nil {
 				tc.setup(f)
 			}
@@ -550,10 +558,23 @@ func TestDemux(t *testing.T) {
 	if err := demux(&out, strings.NewReader("hi")); err != nil || out.String() != "hi" {
 		t.Fatalf("short raw stream = %q, %v", out.String(), err)
 	}
+	// D5: a frame that announces more bytes than arrive is an error, not a
+	// silent end of the output.
 	truncated := frame(1, "abcdef")[:10]
 	out.Reset()
-	if err := demux(&out, bytes.NewReader(truncated)); err != nil || out.String() != "ab" {
+	if err := demux(&out, bytes.NewReader(truncated)); !errors.Is(err, errTruncatedStream) || out.String() != "ab" {
 		t.Fatalf("truncated = %q, %v", out.String(), err)
+	}
+	// A partial frame header after a complete frame is cut off too.
+	partial := append(frame(1, "ok"), 1, 0, 0)
+	out.Reset()
+	if err := demux(&out, bytes.NewReader(partial)); !errors.Is(err, errTruncatedStream) || out.String() != "ok" {
+		t.Fatalf("partial header = %q, %v", out.String(), err)
+	}
+	// A complete frame followed by a clean end is fine.
+	out.Reset()
+	if err := demux(&out, bytes.NewReader(frame(2, "done"))); err != nil || out.String() != "done" {
+		t.Fatalf("complete = %q, %v", out.String(), err)
 	}
 }
 
@@ -571,5 +592,138 @@ func TestDockerSessionHasNoValues(t *testing.T) {
 	}
 	if running, _, err := d.Status(context.Background(), "run1"); running || err != nil {
 		t.Errorf("status %v %v", running, err)
+	}
+}
+
+// D1: the container "abc" is removed right after the lookup and a container
+// "victim" whose ID starts with "abc" is created. Docker resolves a full ID,
+// then a name, then an ID prefix, so an action sent by name would hit victim.
+// Every action after the lookup must use the full ID from the inspect
+// instead.
+func TestDockerActionUsesInspectedIDAfterRecreate(t *testing.T) {
+	for _, code := range []string{"restart abc", "exec touch"} {
+		t.Run(code, func(t *testing.T) {
+			f := dockerfake.New(t)
+			abcID := "abc" + strings.Repeat("1", 61)
+			f.Add("abc", dockerfake.Container{ID: abcID, Running: true})
+			swapped := false
+			f.AfterInspect = func() {
+				if swapped {
+					return
+				}
+				swapped = true
+				delete(f.Containers, "abc")
+				f.Containers["victim"] = &dockerfake.Container{ID: "abc" + strings.Repeat("0", 61), Running: true}
+			}
+			c := dockerConfig(tcpEndpoint(f))
+			c.Containers = map[string][]string{"abc": {"restart"}}
+			c.Commands = map[string]config.DockerCommand{"touch": {Container: "abc", Command: []string{"true"}}}
+			ex, err := New("dock", c, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			res, log, err := dockerExec(t, ex.(*Docker), ModeRun, code, nil, 5*time.Second)
+			if !swapped {
+				t.Fatal("the inspect hook did not run")
+			}
+			if err == nil || !strings.Contains(err.Error(), "not found (404)") {
+				t.Errorf("run on a removed container: err %v, res %+v, log %s; want 404", err, res, log)
+			}
+			containerPosts := 0
+			for _, r := range posts(f) {
+				if !strings.HasPrefix(r, "POST /containers/") {
+					continue // exec start and inspect of an exec instance use the exec ID
+				}
+				containerPosts++
+				if !strings.HasPrefix(r, "POST /containers/"+abcID+"/") {
+					t.Errorf("action not addressed to the inspected container ID: %s", r)
+				}
+			}
+			if containerPosts == 0 {
+				t.Errorf("no action sent at all: %q", f.Requests())
+			}
+		})
+	}
+}
+
+// D2: a proxy that accepts connections but never answers /_ping must not make
+// a parallel run wait past its own timeout, and the ping itself is bounded by
+// connect_timeout.
+func TestDockerHangingPingDoesNotBlockOtherRuns(t *testing.T) {
+	hang := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(hang.Close)
+	c := dockerConfig("tcp://" + strings.TrimPrefix(hang.URL, "http://"))
+	c.ConnectTimeout = config.Duration(10 * time.Second)
+	ex, err := New("dock", c, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := ex.(*Docker)
+
+	firstDone := make(chan time.Duration, 1)
+	go func() {
+		start := time.Now()
+		_, _, _ = dockerExec(t, d, ModeRun, "status web", nil, 3*time.Second)
+		firstDone <- time.Since(start)
+	}()
+	time.Sleep(200 * time.Millisecond)
+	start := time.Now()
+	res, _, err := dockerExec(t, d, ModeRun, "status web", nil, 300*time.Millisecond)
+	second := time.Since(start)
+	if err == nil && !res.TimedOut {
+		t.Errorf("second run on a hanging proxy did not fail: %+v", res)
+	}
+	if second > 1500*time.Millisecond {
+		t.Errorf("second run took %s, want about its 300ms timeout", second)
+	}
+	if first := <-firstDone; first > 5*time.Second {
+		t.Errorf("first run took %s", first)
+	}
+}
+
+func TestDockerPingHasItsOwnTimeout(t *testing.T) {
+	hang := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	t.Cleanup(hang.Close)
+	c := dockerConfig("tcp://" + strings.TrimPrefix(hang.URL, "http://"))
+	c.ConnectTimeout = config.Duration(300 * time.Millisecond)
+	ex, err := New("dock", c, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	_, _, err = dockerExec(t, ex.(*Docker), ModeRun, "status web", nil, 10*time.Second)
+	if took := time.Since(start); err == nil || took > 2*time.Second {
+		t.Errorf("ping on a hanging proxy: err %v after %s, want a failure after about connect_timeout (300ms)", err, took)
+	}
+}
+
+// D6: work_dir is shown quoted in the approval view like argv, so spaces,
+// quotes or control characters in the path cannot blur the line.
+func TestDockerPlanQuotesWorkDir(t *testing.T) {
+	for dir, want := range map[string]string{
+		"/srv":             "in /srv:",
+		"/srv: echo ok":    `in "/srv: echo ok":`,
+		"/srv/\"quoted\"":  `in "/srv/\"quoted\"":`,
+		"/srv/line\nbreak": `in "/srv/line\nbreak":`,
+		"/srv/tab\there":   `in "/srv/tab\there":`,
+		"/srv/back\\slash": `in "/srv/back\\slash":`,
+	} {
+		c := dockerConfig("tcp://docker-proxy:2375")
+		c.Commands["reload"] = config.DockerCommand{Container: "web", Command: []string{"nginx", "-s", "reload"}, WorkDir: dir}
+		ex, err := New("dock", c, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lines, err := ex.(Declarative).Plan("exec reload")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(lines) != 1 || !strings.Contains(lines[0], want) {
+			t.Errorf("work_dir %q: plan %q, want it to contain %q", dir, lines, want)
+		}
 	}
 }

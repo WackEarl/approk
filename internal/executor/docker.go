@@ -258,7 +258,7 @@ func (d *Docker) describe(st dockerStep) string {
 		s += " as user " + cmd.User
 	}
 	if cmd.WorkDir != "" {
-		s += " in " + cmd.WorkDir
+		s += " in " + quoteArgv([]string{cmd.WorkDir})
 	}
 	return s + ": " + quoteArgv(cmd.Command)
 }
@@ -393,7 +393,7 @@ func (s *dockerSession) step(ctx context.Context, st dockerStep, dry bool, log i
 		return 1, nil
 	case "exec":
 		fmt.Fprintln(log, desc)
-		id, err := api.execCreate(ctx, s.d.commands[st.name])
+		id, err := api.execCreate(ctx, c.ID, s.d.commands[st.name])
 		if err != nil {
 			return -1, err
 		}
@@ -407,7 +407,7 @@ func (s *dockerSession) step(ctx context.Context, st dockerStep, dry bool, log i
 		return code, nil
 	}
 	fmt.Fprintln(log, desc)
-	changed, err := api.containerAction(ctx, st.verb, container, s.d.stopTimeout)
+	changed, err := api.containerAction(ctx, st.verb, c.ID, container, s.d.stopTimeout)
 	if err != nil {
 		return -1, err
 	}
@@ -415,7 +415,7 @@ func (s *dockerSession) step(ctx context.Context, st dockerStep, dry bool, log i
 		fmt.Fprintf(log, "nothing to do: container %s was already %s\n", container, map[string]string{"start": "running", "stop": "stopped"}[st.verb])
 		return 0, nil
 	}
-	if after, err := api.inspect(ctx, container); err == nil {
+	if after, err := api.inspectID(ctx, c.ID, container); err == nil {
 		fmt.Fprintf(log, "done: container %s is %s (image %s, health %s)\n", container, after.State.Status, after.Config.Image, after.health())
 	}
 	return 0, nil

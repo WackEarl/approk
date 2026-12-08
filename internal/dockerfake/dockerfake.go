@@ -48,6 +48,10 @@ type Server struct {
 	Status map[string]int
 	// Body is the body sent with a forced status.
 	Body string
+	// AfterInspect, if set, runs after a container inspect was answered and
+	// before the handler returns, while the mutex is held. Tests use it to
+	// replace a container between the lookup and the following action.
+	AfterInspect func()
 
 	requests  []string
 	execs     map[string]execInstance
@@ -160,8 +164,16 @@ func msg(w http.ResponseWriter, status int, m string) {
 	writeJSON(w, status, map[string]string{"message": m})
 }
 
-// lookup resolves a name like Docker does: exact name, then ID prefix.
+// lookup resolves a reference like Docker does: full ID, then exact name,
+// then ID prefix.
 func (s *Server) lookup(ref string) (string, *Container) {
+	if len(ref) == 64 {
+		for name, c := range s.Containers {
+			if c.ID == ref {
+				return name, c
+			}
+		}
+	}
 	if c, ok := s.Containers[ref]; ok {
 		return ref, c
 	}
@@ -227,6 +239,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			st["Health"] = map[string]string{"Status": c.Health}
 		}
 		writeJSON(w, 200, map[string]any{"Id": c.ID, "Name": "/" + name, "Config": map[string]string{"Image": c.Image}, "State": st})
+		if s.AfterInspect != nil {
+			s.AfterInspect()
+		}
 	case "POST start":
 		if c.Running {
 			w.WriteHeader(http.StatusNotModified)

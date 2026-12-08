@@ -39,6 +39,8 @@ type dockerAPI struct {
 	base   string // scheme and host, e.g. "http://docker" for a unix socket
 	client *http.Client
 
+	pingTimeout time.Duration // bounds the version negotiation through /_ping
+
 	mu      sync.Mutex
 	version string // "1.N"; fixed by config or negotiated once
 }
@@ -93,7 +95,7 @@ func newDockerAPI(alias string, c config.Executor, connectTimeout time.Duration)
 		CheckRedirect: func(*http.Request, []*http.Request) error {
 			return errors.New("the Docker API endpoint must not redirect")
 		},
-	}, version: c.APIVersion}
+	}, version: c.APIVersion, pingTimeout: connectTimeout}
 	useTLS := false
 	switch u.Scheme {
 	case "unix":
@@ -174,13 +176,21 @@ func parseAPIVersion(v string) (int, bool) {
 }
 
 // apiVersion returns the API version to use, negotiating it on first use.
+// The mutex only protects the stored version: the ping runs outside it, so a
+// proxy that accepts the connection but never answers cannot make other runs
+// wait past their own timeout. Concurrent first calls may ping more than
+// once, which is harmless. The ping itself is bounded by pingTimeout (the
+// connect timeout) as well as by ctx.
 func (d *dockerAPI) apiVersion(ctx context.Context) (string, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.version != "" {
-		return d.version, nil
+	if v := d.knownVersion(); v != "" {
+		return v, nil
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, d.base+"/_ping", nil)
+	pctx, cancel := ctx, context.CancelFunc(func() {})
+	if d.pingTimeout > 0 {
+		pctx, cancel = context.WithTimeout(ctx, d.pingTimeout)
+	}
+	defer cancel()
+	req, err := http.NewRequestWithContext(pctx, http.MethodGet, d.base+"/_ping", nil)
 	if err != nil {
 		return "", err
 	}
@@ -200,8 +210,19 @@ func (d *dockerAPI) apiVersion(ctx context.Context) (string, error) {
 	case n < dockerMinAPI:
 		return "", fmt.Errorf("docker API 1.%d is older than the supported 1.%d", n, dockerMinAPI)
 	}
-	d.version = "1." + strconv.Itoa(min(n, dockerMaxAPI))
+	v := "1." + strconv.Itoa(min(n, dockerMaxAPI))
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.version == "" {
+		d.version = v
+	}
 	return d.version, nil
+}
+
+func (d *dockerAPI) knownVersion() string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.version
 }
 
 // do sends one request. A non-2xx status (other than 304) becomes an
@@ -300,27 +321,51 @@ func (c containerInfo) health() string {
 
 // inspect looks a container up by its exact name. Docker also resolves ID
 // prefixes; checking the returned name makes sure an allowlisted name never
-// reaches a different container.
+// reaches a different container. The returned info carries the full
+// container ID, which later calls use so that they reach exactly this
+// container even if it is removed or renamed in between.
 func (d *dockerAPI) inspect(ctx context.Context, name string) (containerInfo, error) {
-	var c containerInfo
-	op := "inspect container " + name
-	if err := d.getJSON(ctx, op, "/containers/"+url.PathEscape(name)+"/json", &c); err != nil {
+	c, err := d.inspectRef(ctx, name, name)
+	if err != nil {
 		return c, err
 	}
 	if strings.TrimPrefix(c.Name, "/") != name {
-		return c, &apiError{Op: op, Status: http.StatusNotFound, Message: "no container with exactly this name"}
+		return c, &apiError{Op: "inspect container " + name, Status: http.StatusNotFound, Message: "no container with exactly this name"}
+	}
+	if !execIDRE.MatchString(c.ID) {
+		return c, fmt.Errorf("inspect container %s: invalid answer: no full container ID", name)
 	}
 	return c, nil
 }
 
-// containerAction posts start, stop or restart. changed is false when
-// Docker reports 304 (already started or stopped).
-func (d *dockerAPI) containerAction(ctx context.Context, verb, name string, stopTimeout time.Duration) (changed bool, err error) {
+// inspectID looks a container up by the full ID from an earlier inspect and
+// checks that the answer is that container. name is only used in messages.
+func (d *dockerAPI) inspectID(ctx context.Context, id, name string) (containerInfo, error) {
+	c, err := d.inspectRef(ctx, id, name)
+	if err != nil {
+		return c, err
+	}
+	if c.ID != id {
+		return c, fmt.Errorf("inspect container %s: invalid answer: different container ID", name)
+	}
+	return c, nil
+}
+
+func (d *dockerAPI) inspectRef(ctx context.Context, ref, name string) (containerInfo, error) {
+	var c containerInfo
+	err := d.getJSON(ctx, "inspect container "+name, "/containers/"+url.PathEscape(ref)+"/json", &c)
+	return c, err
+}
+
+// containerAction posts start, stop or restart to the container with the
+// full ID id. name is only used in messages. changed is false when Docker
+// reports 304 (already started or stopped).
+func (d *dockerAPI) containerAction(ctx context.Context, verb, id, name string, stopTimeout time.Duration) (changed bool, err error) {
 	var q url.Values
 	if verb != "start" {
 		q = url.Values{"t": {strconv.Itoa(int((stopTimeout + time.Second - 1) / time.Second))}}
 	}
-	resp, err := d.do(ctx, verb+" container "+name, http.MethodPost, "/containers/"+url.PathEscape(name)+"/"+verb, q, nil)
+	resp, err := d.do(ctx, verb+" container "+name, http.MethodPost, "/containers/"+url.PathEscape(id)+"/"+verb, q, nil)
 	if err != nil {
 		return false, err
 	}
@@ -329,14 +374,15 @@ func (d *dockerAPI) containerAction(ctx context.Context, verb, name string, stop
 	return resp.StatusCode != http.StatusNotModified, nil
 }
 
-// execCreate creates an exec instance for a configured command.
-func (d *dockerAPI) execCreate(ctx context.Context, cmd config.DockerCommand) (string, error) {
+// execCreate creates an exec instance for a configured command in the
+// container with the full ID id.
+func (d *dockerAPI) execCreate(ctx context.Context, id string, cmd config.DockerCommand) (string, error) {
 	body := map[string]any{
 		"AttachStdin": false, "AttachStdout": true, "AttachStderr": true, "Tty": false,
 		"Cmd": cmd.Command, "User": cmd.User, "WorkingDir": cmd.WorkDir,
 	}
 	op := "create exec in container " + cmd.Container
-	resp, err := d.do(ctx, op, http.MethodPost, "/containers/"+url.PathEscape(cmd.Container)+"/exec", nil, body)
+	resp, err := d.do(ctx, op, http.MethodPost, "/containers/"+url.PathEscape(id)+"/exec", nil, body)
 	if err != nil {
 		return "", err
 	}
@@ -389,9 +435,14 @@ func (d *dockerAPI) execResult(ctx context.Context, id string) (int, error) {
 	}
 }
 
+// errTruncatedStream means the exec stream ended inside a frame, so the
+// output in the log is incomplete.
+var errTruncatedStream = errors.New("output cut off: the stream ended inside a frame")
+
 // demux copies a multiplexed exec stream (8-byte frame headers: stream type,
 // three zero bytes, big-endian length) to w. A stream that does not start
-// with a frame header (a TTY stream) is copied as is.
+// with a frame header (a TTY stream) is copied as is. A stream that ends
+// inside a frame returns errTruncatedStream.
 func demux(w io.Writer, r io.Reader) error {
 	var hdr [8]byte
 	for first := true; ; first = false {
@@ -402,8 +453,9 @@ func demux(w io.Writer, r io.Reader) error {
 		case errors.Is(err, io.ErrUnexpectedEOF):
 			if first { // less than a header: short TTY output
 				_, _ = w.Write(hdr[:n])
+				return nil
 			}
-			return nil
+			return errTruncatedStream
 		case err != nil:
 			return err
 		}
@@ -416,8 +468,8 @@ func demux(w io.Writer, r io.Reader) error {
 			return err
 		}
 		if _, err := io.CopyN(w, r, int64(binary.BigEndian.Uint32(hdr[4:]))); err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
+			if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+				return errTruncatedStream
 			}
 			return err
 		}

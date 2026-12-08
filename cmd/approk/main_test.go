@@ -211,3 +211,54 @@ func TestCheckSecretKeyWarnsOnWeakKeys(t *testing.T) {
 		}
 	}
 }
+
+// D3: the warning about a raw Docker socket appears in the log when the
+// service starts, not only in approk doctor.
+func TestServeWarnsAboutRawDockerSocket(t *testing.T) {
+	for endpoint, warn := range map[string]bool{
+		"unix:///var/run/docker.sock":         true,
+		"unix:///run/docker-proxy/proxy.sock": false,
+		"tcp://docker-proxy:2375":             false,
+	} {
+		t.Run(endpoint, func(t *testing.T) {
+			addr := freePort(t)
+			cfg, _ := writeConfig(t, addr)
+			f, err := os.OpenFile(cfg, os.O_APPEND|os.O_WRONLY, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, err = f.WriteString("  raw: { type: docker, endpoint: \"" + endpoint + "\", containers: { web: [status] } }\n")
+			f.Close()
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan int, 1)
+			var errb bytes.Buffer
+			go func() { done <- run([]string{"-config", cfg, "serve"}, strings.NewReader(""), io.Discard, &errb) }()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			for {
+				resp, err := http.Get("http://" + addr + "/readyz")
+				if err == nil {
+					resp.Body.Close()
+					break
+				}
+				select {
+				case <-ctx.Done():
+					t.Fatal("server did not start: ", errb.String())
+				case <-time.After(50 * time.Millisecond):
+				}
+			}
+			syscall.Kill(os.Getpid(), syscall.SIGTERM)
+			select {
+			case <-done:
+			case <-time.After(20 * time.Second):
+				t.Fatal("no graceful shutdown")
+			}
+			got := strings.Contains(errb.String(), "docker: executor raw") && strings.Contains(errb.String(), "raw Docker socket")
+			if got != warn {
+				t.Errorf("startup log warning = %v, want %v; log:\n%s", got, warn, errb.String())
+			}
+		})
+	}
+}

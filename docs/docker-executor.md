@@ -44,16 +44,20 @@ networks:
 ## Permissions per operation
 
 Every operation first looks the container up by name. approk checks that the
-answer has exactly that name, because Docker also resolves ID prefixes.
+answer has exactly that name, because Docker also resolves ID prefixes. The
+requests that follow (`start`, `stop`, `restart`, `exec` and the lookup after
+a change) address the container by the full ID from that answer, so they
+reach exactly the container that was checked, even if it is removed or
+renamed in between.
 
 | Operation | Docker API requests | docker-socket-proxy variables |
 |---|---|---|
 | every operation | `GET /_ping` (skipped when `api_version` is set), `GET /containers/{name}/json` | `PING` (on by default), `CONTAINERS` |
 | `status`, `running`, `healthy` | only the lookup | `CONTAINERS` |
-| `start` | `POST /containers/{name}/start` | `POST`, `CONTAINERS` (or `ALLOW_START`) |
-| `stop` | `POST /containers/{name}/stop?t=…` | `POST`, `CONTAINERS` (or `ALLOW_STOP`) |
-| `restart` | `POST /containers/{name}/restart?t=…` | `POST`, `CONTAINERS` (or `ALLOW_RESTARTS`) |
-| `exec` | `POST /containers/{name}/exec`, `POST /exec/{id}/start`, `GET /exec/{id}/json` | `POST`, `CONTAINERS`, `EXEC` |
+| `start` | `POST /containers/{id}/start` | `POST`, `CONTAINERS` (or `ALLOW_START`) |
+| `stop` | `POST /containers/{id}/stop?t=…` | `POST`, `CONTAINERS` (or `ALLOW_STOP`) |
+| `restart` | `POST /containers/{id}/restart?t=…` | `POST`, `CONTAINERS` (or `ALLOW_RESTARTS`) |
+| `exec` | `POST /containers/{id}/exec`, `POST /exec/{id}/start`, `GET /exec/{id}/json` | `POST`, `CONTAINERS`, `EXEC` |
 | dry run | only the lookup | `CONTAINERS` |
 
 Proxies that filter by path prefix cannot tell a restart from a container
@@ -64,8 +68,12 @@ allows exact methods and paths per regular expression, for example:
 
 ```
 GET  ^/(v1\.[0-9]+/)?(_ping|containers/(web|worker)/json|exec/[0-9a-f]{64}/json)$
-POST ^/(v1\.[0-9]+/)?(containers/(web|worker)/(start|stop|restart)|containers/web/exec|exec/[0-9a-f]{64}/start)$
+POST ^/(v1\.[0-9]+/)?(containers/[0-9a-f]{64}/(start|stop|restart|exec)|exec/[0-9a-f]{64}/start)$
 ```
+
+`{id}` is the full container ID, which changes when a container is
+recreated, so a path filter cannot pin the containers of the requests after
+the lookup by name; the `GET …/json` lookup itself still uses the name.
 
 ## Configuration
 
@@ -138,7 +146,9 @@ parts:
   - id: restart
     title: Restart the container and wait until it is healthy
     purpose: Start the web server with the new configuration
-    category: safe
+    category: reversible
+    # A restart interrupts the service, so it is not "safe". A restart cannot
+    # be undone; the revert restarts the container again and checks it.
     executor: web-docker
     language: docker
     targets: ["container:web"]
@@ -151,6 +161,15 @@ parts:
       retries: 12
       interval: 5s
       timeout: 90s
+    revert:
+      run: |
+        restart web
+      test:
+        run: |
+          healthy web
+        retries: 12
+        interval: 5s
+        timeout: 90s
 ```
 
 A complete action is in
