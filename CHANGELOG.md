@@ -7,17 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc3] - 2026-12-08
+
+Third release candidate: fixes the display findings of the rc2 test and warns about unencrypted docker endpoints.
+
 ### Changed
 
-- Approval and run page: once an approval is approved, the category chips and the overall risk show the categories the approver confirmed. Before, both pages kept showing the categories of the archived action, while the change was only in the audit log.
-- Approval and run page: before a part has run, its sandbox line adds what the script executor will enforce on this host, for example "landlock unavailable: files and network NOT enforced".
-- Narrow screens (up to 40rem): the logo link in the header is a touch target of at least 44 px high. The logo looks as before.
-- `approk doctor` and the start-up log also warn when a `docker` executor uses an unencrypted endpoint (`tcp://` without `tls`, or `http://`). Such endpoints stay allowed.
-- The UI cache version is raised to `approk-ui-v11`, so installed clients load the new stylesheet.
+- Approval and run page: once an approval is approved, the category chips and the overall risk show the categories the approver confirmed. Before, both pages kept showing the categories of the archived action, while the change was only in the audit log. (#18)
+- Approval and run page: before a part has run, its sandbox line adds what the script executor will enforce on this host, for example "landlock unavailable: files and network NOT enforced". (#18)
+- Narrow screens (up to 40rem): the logo link in the header is a touch target of at least 44 px high. The logo looks as before. (#18)
+- `approk doctor` and the start-up log also warn when a `docker` executor uses an unencrypted endpoint (`tcp://` without `tls`, or `http://`). Such endpoints stay allowed. (#18)
+- The UI cache version is raised to `approk-ui-v11`, so installed clients load the new stylesheet. (#18)
 
 ### Documentation
 
-- Test mode: the README and `docs/deployment.md` say that users and clients created while test mode was on stay in the database after it is turned off, and that `/admin` shows the disabled reserved user `test-mode`.
+- Test mode: the README and `docs/deployment.md` say that users and clients created while test mode was on stay in the database after it is turned off, and that `/admin` shows the disabled reserved user `test-mode`. (#18)
 
 ## [1.0.0-rc2] - 2026-12-08
 
@@ -81,5 +85,6 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
+[1.0.0-rc3]: https://github.com/WackEarl/approk/compare/v1.0.0-rc2...v1.0.0-rc3
 [1.0.0-rc2]: https://github.com/WackEarl/approk/compare/v1.0.0-rc1...v1.0.0-rc2
 [1.0.0-rc1]: https://github.com/WackEarl/approk/releases/tag/v1.0.0-rc1
