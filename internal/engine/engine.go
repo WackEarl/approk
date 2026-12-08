@@ -633,6 +633,16 @@ func (e *Engine) isolationOf(alias string) string {
 	return ""
 }
 
+// EnforcedIsolation returns what the executor of an alias will enforce on
+// this host, or "" if it cannot tell in advance (see
+// executor.EnforcementPreview).
+func (e *Engine) EnforcedIsolation(alias string) string {
+	if ex, ok := e.execs[alias]; ok {
+		return executor.EnforcedIsolation(ex)
+	}
+	return ""
+}
+
 // isolation maps each part ID to the configured confinement of its executor.
 func (e *Engine) isolation(a *action.Action) map[string]string {
 	m := map[string]string{}

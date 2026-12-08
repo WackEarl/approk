@@ -106,6 +106,14 @@ func (s *Script) Isolation() string {
 		s.spec.Profile, s.spec.Network, s.runAs, s.spec.Required, list(s.spec.ReadPaths), write, s.spec.Limits)
 }
 
+// EnforcedIsolation implements EnforcementPreview. It predicts the sandbox
+// line of a run on this host (for example that Landlock is unavailable).
+func (s *Script) EnforcedIsolation() string {
+	spec := s.spec
+	spec.RunAs = s.runAs
+	return sandbox.Expected(spec).Summary()
+}
+
 var workSubdirs = []string{"in", "out", "files", "code", "pids", "logs", "tmp"}
 
 // Prepare implements Executor.

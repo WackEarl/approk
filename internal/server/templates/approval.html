@@ -1,4 +1,4 @@
-{{define "content"}}{{$d := .Data.D}}{{$csrf := .CSRF}}{{$pending := .Data.Pending}}{{$decide := and $pending .Approve}}{{$parts := .Data.Parts}}{{$risk := str $d.Action.Category}}
+{{define "content"}}{{$d := .Data.D}}{{$csrf := .CSRF}}{{$pending := .Data.Pending}}{{$decide := and $pending .Approve}}{{$parts := .Data.Parts}}{{$risk := str .Data.Risk}}
 <section class="summary cat-{{$risk}}">
   <h1>{{$d.Run.Title}}</h1>
   {{template "riskline" (dict "Risk" $risk "Parts" (len $parts) "Confirm" $pending)}}
@@ -38,7 +38,7 @@
 <input type="hidden" name="csrf" value="{{$csrf}}">
 {{range $i, $p := $parts}}
 {{/* While a decision is open, every script is expanded: nothing can be approved unseen. */}}
-{{template "partcard" (dict "P" $p.Part "N" (inc $i) "Total" (len $parts) "Open" (or $pending (eq (str $p.Category) "irreversible")) "Select" $decide "Run" $p.Run "RunID" "")}}
+{{template "partcard" (dict "P" $p.Part "N" (inc $i) "Total" (len $parts) "Open" (or $pending (eq (str $p.Category) "irreversible")) "Select" $decide "Run" $p.Run "Enforced" $p.Enforced "RunID" "")}}
 {{end}}
 {{template "files" $d.Action.Files}}
 {{if and $decide .Data.HasBackup}}<label class="check"><input type="checkbox" name="backup" checked> Run the backup before irreversible parts</label>{{end}}

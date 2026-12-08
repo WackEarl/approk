@@ -14,7 +14,7 @@ Access to `/var/run/docker.sock` is root on the host: whoever can talk to it
 can start a privileged container that mounts `/`. Do not mount it into the
 approk container. Put a **socket proxy** in between that only forwards the
 API endpoints approk needs, and point the executor at the proxy.
-`approk doctor` warns when an endpoint looks like the raw socket.
+`approk doctor` and the start-up log warn when an endpoint looks like the raw socket. They also warn when an endpoint is unencrypted (`tcp://` without `tls`, or `http://`). Such an endpoint stays allowed, because a socket proxy on an internal network is a normal setup.
 
 Keep the proxy reachable only from approk: an internal Docker network
 without published ports, or a unix socket in a volume that only the proxy

@@ -106,6 +106,23 @@ type Isolator interface {
 	Isolation() string
 }
 
+// EnforcementPreview is implemented by executors that can tell in advance
+// what they will enforce on this host (the script executor: its Landlock
+// status depends on the kernel). The text has the form of the sandbox line
+// a run records.
+type EnforcementPreview interface {
+	EnforcedIsolation() string
+}
+
+// EnforcedIsolation returns what ex will enforce on this host, or "" if ex
+// cannot tell in advance.
+func EnforcedIsolation(ex Executor) string {
+	if p, ok := ex.(EnforcementPreview); ok {
+		return p.EnforcedIsolation()
+	}
+	return ""
+}
+
 // Isolation returns the configured confinement of ex, or "" if ex does not
 // confine scripts (for example ssh, which runs on another host).
 func Isolation(ex Executor) string {

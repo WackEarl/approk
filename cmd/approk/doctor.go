@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -144,7 +145,9 @@ func sandboxWarnings(cfg *config.Config, so executor.SandboxOptions, abi int) []
 }
 
 // dockerWarnings flags docker executors that talk to the raw Docker socket
-// instead of a socket proxy: the raw socket grants root on the host.
+// (the raw socket grants root on the host) and endpoints that carry the
+// Docker API unencrypted: tcp:// without tls and http://. Such endpoints stay
+// allowed, because a socket proxy on an internal network is a normal setup.
 func dockerWarnings(cfg *config.Config) []string {
 	var w []string
 	for _, alias := range sortedAliases(cfg) {
@@ -155,8 +158,27 @@ func dockerWarnings(cfg *config.Config) []string {
 		if p, ok := strings.CutPrefix(e.Endpoint, "unix://"); ok && filepath.Base(p) == "docker.sock" {
 			w = append(w, fmt.Sprintf("executor %s: endpoint %s looks like the raw Docker socket; use a socket proxy that only allows the needed endpoints (docs/docker-executor.md)", alias, e.Endpoint))
 		}
+		if plaintextDockerEndpoint(e) {
+			w = append(w, fmt.Sprintf("executor %s: endpoint %s is unencrypted (no TLS); anyone on the way to the socket proxy can read the Docker API traffic; use https:// or tcp:// with tls, or a unix socket, or keep it on an internal network (docs/docker-executor.md)", alias, e.Endpoint))
+		}
 	}
 	return w
+}
+
+// plaintextDockerEndpoint reports whether the endpoint uses tcp:// without
+// tls or http://. https:// and tcp:// with tls are encrypted.
+func plaintextDockerEndpoint(e config.Executor) bool {
+	u, err := url.Parse(e.Endpoint)
+	if err != nil {
+		return false
+	}
+	switch u.Scheme {
+	case "http":
+		return true
+	case "tcp":
+		return !e.TLS.Enabled()
+	}
+	return false
 }
 
 // protectData tightens the permissions of approk's own files when scripts

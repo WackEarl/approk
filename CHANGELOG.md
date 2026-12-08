@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Approval and run page: once an approval is approved, the category chips and the overall risk show the categories the approver confirmed. Before, both pages kept showing the categories of the archived action, while the change was only in the audit log.
+- Approval and run page: before a part has run, its sandbox line adds what the script executor will enforce on this host, for example "landlock unavailable: files and network NOT enforced".
+- Narrow screens (up to 40rem): the logo link in the header is a touch target of at least 44 px high. The logo looks as before.
+- `approk doctor` and the start-up log also warn when a `docker` executor uses an unencrypted endpoint (`tcp://` without `tls`, or `http://`). Such endpoints stay allowed.
+- The UI cache version is raised to `approk-ui-v11`, so installed clients load the new stylesheet.
+
+### Documentation
+
+- Test mode: the README and `docs/deployment.md` say that users and clients created while test mode was on stay in the database after it is turned off, and that `/admin` shows the disabled reserved user `test-mode`.
+
 ## [1.0.0-rc2] - 2026-12-08
 
 Second release candidate: adds the `docker` executor (the first stage 2 feature), an opt-in test mode and a compact mobile header.

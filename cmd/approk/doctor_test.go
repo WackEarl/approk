@@ -152,8 +152,46 @@ executors:
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := dockerWarnings(cfg)
-	if len(w) != 1 || !strings.Contains(w[0], "executor raw") || !strings.Contains(w[0], "raw Docker socket") {
-		t.Fatalf("warnings %q", w)
+	var raw []string
+	for _, w := range dockerWarnings(cfg) {
+		if strings.Contains(w, "raw Docker socket") {
+			raw = append(raw, w)
+		}
+	}
+	if len(raw) != 1 || !strings.Contains(raw[0], "executor raw") {
+		t.Fatalf("raw socket warnings %q", raw)
+	}
+}
+
+// rc2 D3 rest: besides the raw socket, dockerWarnings flags endpoints that
+// carry the Docker API unencrypted (tcp:// without tls, http://). Encrypted
+// endpoints (https://, tcp:// with tls) and unix proxy sockets get no warning.
+func TestDoctorWarnsAboutPlaintextDockerEndpoint(t *testing.T) {
+	cfg, err := config.Parse([]byte(`
+executors:
+  plain: { type: docker, endpoint: "tcp://docker-proxy:2375", containers: { web: [status] } }
+  plainhttp: { type: docker, endpoint: "http://docker-proxy:2375", containers: { web: [status] } }
+  secure: { type: docker, endpoint: "https://docker-proxy:2376", containers: { web: [status] } }
+  tcptls: { type: docker, endpoint: "tcp://docker-proxy:2376", tls: { ca_file: "/certs/ca.pem" }, containers: { web: [status] } }
+  proxied: { type: docker, endpoint: "unix:///run/docker-proxy/proxy.sock", containers: { web: [status] } }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, w := range dockerWarnings(cfg) {
+		if !strings.Contains(w, "unencrypted") {
+			t.Errorf("unexpected warning %q", w)
+		}
+		for _, alias := range []string{"plain", "plainhttp", "secure", "tcptls", "proxied"} {
+			if strings.Contains(w, "executor "+alias+":") {
+				got[alias] = true
+			}
+		}
+	}
+	for alias, want := range map[string]bool{"plain": true, "plainhttp": true, "secure": false, "tcptls": false, "proxied": false} {
+		if got[alias] != want {
+			t.Errorf("executor %s: plaintext warning = %v, want %v", alias, got[alias], want)
+		}
 	}
 }

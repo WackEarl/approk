@@ -438,10 +438,14 @@ func (s *Server) webInbox(w http.ResponseWriter, r *http.Request, p *principal) 
 	return nil
 }
 
-// partView pairs an archived part with its run state.
+// partView pairs an archived part with its run state. Category is the
+// effective category: the archived one until an approver confirms another.
+// Enforced is what the part's executor will enforce on this host, shown
+// before the part has run.
 type partView struct {
 	action.Part
-	Run *store.RunPart
+	Run      *store.RunPart
+	Enforced string
 }
 
 func partViews(a *action.Action, r *store.Run) []partView {
@@ -456,6 +460,44 @@ func partViews(a *action.Action, r *store.Run) []partView {
 		out = append(out, pv)
 	}
 	return out
+}
+
+// runPartViews is partViews with the categories the approver confirmed: once
+// the approval is approved, run_parts holds them (the store writes them in
+// the approval transaction). Before the decision, and after a denial or
+// expiry, the archived categories stay.
+func (s *Server) runPartViews(a *action.Action, r *store.Run) []partView {
+	out := partViews(a, r)
+	approved := false
+	if ap, err := s.st.ApprovalByRun(r.ID); err == nil && ap.State == "approved" {
+		approved = true
+	}
+	for i := range out {
+		rp := out[i].Run
+		if rp == nil {
+			continue
+		}
+		if approved && rp.Category != "" {
+			out[i].Category = action.Category(rp.Category)
+		}
+		if rp.Sandbox == "" {
+			out[i].Enforced = s.e.EnforcedIsolation(rp.Executor)
+		}
+	}
+	return out
+}
+
+// overallRisk is the strictest effective category of the parts, or fallback
+// when there are no parts.
+func overallRisk(parts []partView, fallback string) string {
+	if len(parts) == 0 {
+		return fallback
+	}
+	cs := make([]action.Category, len(parts))
+	for i, p := range parts {
+		cs[i] = p.Category
+	}
+	return string(action.Strictest(cs...))
 }
 
 func hasIrreversible(a *action.Action) bool {
@@ -482,8 +524,9 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 		return err
 	}
 	dryLog, _, _ := readLog(d.Run, d.Action, "", 300, true)
+	parts := s.runPartViews(d.Action, d.Run)
 	s.render(w, r, p, 200, "approval", "Approval", map[string]any{
-		"D": d, "Parts": partViews(d.Action, d.Run), "Requester": s.requesterName(d.Run.ClientID, d.Run.UserID),
+		"D": d, "Parts": parts, "Risk": overallRisk(parts, string(d.Action.Category())), "Requester": s.requesterName(d.Run.ClientID, d.Run.UserID),
 		"HasBackup": hasBackup(d.Action), "DryRunLog": dryLog, "CodeHash": d.Run.CodeHash,
 		"Pending": d.Approval.State == "pending",
 	})
@@ -681,11 +724,13 @@ func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) er
 		return err
 	}
 	a, aerr := engine.LoadArchivedAction(run)
-	data := map[string]any{"R": run, "Requester": s.requesterName(run.ClientID, run.UserID)}
+	data := map[string]any{"R": run, "Risk": run.Category, "Requester": s.requesterName(run.ClientID, run.UserID)}
 	if aerr != nil {
 		data["ArchiveError"] = aerr.Error()
 	} else {
-		data["Parts"] = partViews(a, run)
+		parts := s.runPartViews(a, run)
+		data["Parts"] = parts
+		data["Risk"] = overallRisk(parts, run.Category)
 		part := r.URL.Query().Get("part")
 		log, truncated, err := readLog(run, a, part, 1000, false)
 		if err == nil {
