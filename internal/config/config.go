@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -123,7 +124,36 @@ func Parse(data []byte) (*Config, error) {
 		return nil, fmt.Errorf("config: %w", err)
 	}
 	c.defaults()
+	if err := c.absPaths(); err != nil {
+		return nil, err
+	}
 	return &c, c.check()
+}
+
+// absPaths resolves every local path against the working directory, so a
+// relative path in the file means the same thing for every component.
+// Executor wrapper paths are paths on the target host and stay as written.
+func (c *Config) absPaths() error {
+	var err error
+	abs := func(p *string) {
+		if *p == "" || err != nil {
+			return
+		}
+		*p, err = filepath.Abs(*p)
+	}
+	abs(&c.Paths.Data)
+	abs(&c.Paths.Actions)
+	abs(&c.Paths.Archive)
+	for name, e := range c.Executors {
+		abs(&e.WorkDir)
+		abs(&e.KeyFile)
+		abs(&e.KnownHosts)
+		c.Executors[name] = e
+	}
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	return nil
 }
 
 func dflt[T comparable](v *T, d T) {

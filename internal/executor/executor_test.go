@@ -308,3 +308,29 @@ func startSSH(t *testing.T) Executor {
 	}
 	return ex
 }
+
+// A relative data directory must not break the script executor: the code file
+// path must not be resolved a second time relative to the working directory.
+func TestScriptExecutorWithRelativeDataDir(t *testing.T) {
+	t.Chdir(t.TempDir())
+	ex, err := New("local", config.Executor{Type: "script"}, Options{DataDir: "data", KillGrace: grace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	s, err := ex.Prepare(ctx, "01RELATIVE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var log syncBuf
+	res, err := s.Exec(ctx, ExecRequest{Mode: ModeRun, Part: "p1", Language: "bash", Code: "echo hello\n", Timeout: 10 * time.Second}, &log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.OK() || strings.TrimSpace(log.String()) != "hello" {
+		t.Fatalf("result %+v log %q", res, log.String())
+	}
+	if !filepath.IsAbs(s.Workdir()) {
+		t.Fatalf("workdir %q is not absolute", s.Workdir())
+	}
+}
