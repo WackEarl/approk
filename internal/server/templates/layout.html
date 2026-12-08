@@ -69,7 +69,7 @@
 {{define "script"}}{{with .Plan}}<div class="plan"><p class="muted">{{$.Label}} will:</p><ol>{{range .}}<li>{{.}}</li>{{end}}</ol></div>{{end}}<details class="code"{{if .Open}} open{{end}}><summary>{{.Label}}{{with .Note}} <small class="muted">{{.}}</small>{{end}}</summary>{{template "code" .Code}}</details>{{end}}
 
 {{/* A part as a card. Data: P (the part), N and Total (position), Open (scripts expanded), Select (category selector, inside Details: the category itself is only shown by the header chip), Run (result of the part, optional), RunID (for the log link, optional). */}}
-{{define "partcard"}}{{$p := .P}}{{$open := .Open}}
+{{define "partcard"}}{{$p := .P}}{{$open := .Open}}{{$enforced := .Enforced}}
 <section class="card part cat-{{str $p.Category}}" id="part-{{$p.ID}}">
   <header class="part-head">
     <div class="part-title"><span class="step muted">Part {{.N}} of {{.Total}}</span><h2>{{$p.Title}}</h2></div>
@@ -79,7 +79,7 @@
     {{with $p.Purpose}}<p class="purpose">{{.}}</p>{{end}}
     {{with $p.Targets}}<p class="targets"><span class="muted">Targets</span> {{range .}}<code>{{.}}</code> {{end}}</p>{{end}}
     {{with .Run}}{{if ne .State "pending"}}<p class="runres"><span class="state {{.State}}">{{.State}}</span> <span class="muted">exit {{deref .ExitCode}} · test {{deref .TestPassed}} ({{count .TestAttempts "attempt" "attempts"}}){{if .Reverted}} · reverted{{end}}{{with .Message}} · {{.}}{{end}}</span>{{with $.RunID}} · <a href="/runs/{{.}}?part={{$p.ID}}#log">log</a>{{end}}</p>{{end}}{{end}}
-    {{with .Run}}<p class="muted sandbox">Sandbox: {{if .Sandbox}}{{.Sandbox}}{{else if .Isolation}}configured {{.Isolation}}, not started yet{{else}}none (this executor does not confine scripts){{end}}</p>{{end}}
+    {{with .Run}}<p class="muted sandbox">Sandbox: {{if .Sandbox}}{{.Sandbox}}{{else if .Isolation}}configured {{.Isolation}}, not started yet{{with $enforced}}; enforced on this host: {{.}}{{end}}{{else}}none (this executor does not confine scripts){{end}}</p>{{end}}
     {{template "script" (dict "Label" "Code" "Note" (count (lines $p.Code) "line" "lines") "Code" $p.Code "Open" $open "Plan" (plan $p.Executor $p.Code))}}
     {{with $p.Precheck}}{{template "script" (dict "Label" "Precheck" "Code" . "Open" $open "Plan" (plan $p.Executor .))}}{{end}}
     {{with $p.Test}}{{template "script" (dict "Label" "Test" "Note" (printf "tries: %d, every %s, timeout %s" .Retries .Interval .Timeout) "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{end}}

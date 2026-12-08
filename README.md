@@ -333,6 +333,8 @@ What changes:
 - A banner that cannot be dismissed is shown on every page, in light and dark mode and on narrow screens.
 - `GET /healthz`, `/livez`, `/readyz` and `/version` carry `"test_mode": true` and a `"warning"`, and keep their status codes. `approk doctor` prints a warning, and the start-up log has a warning line.
 
+Turning test mode off again does not clean up the database: users and clients (tokens) created while it was on stay there, and `/admin` lists the reserved user `test-mode` as disabled. It cannot sign in, and the button to enable it does not change that, because its password matches nothing. Run a test instance that should go back to normal with a fresh database.
+
 What does not change: approvals work exactly as without test mode. They are bound to the code and the decisions (`binding_hash`), go stale when the sandbox configuration changes, expire, need the second confirmation for irreversible parts, and CSRF checks stay on. Test mode does not check where the server listens, so restrict who can reach the port.
 
 <a id="documentation"></a>

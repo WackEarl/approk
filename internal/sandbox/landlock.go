@@ -114,6 +114,50 @@ func enforce(spec Spec, abi int) (Status, error) {
 	return st, nil
 }
 
+// Expected describes the confinement a script gets on this kernel without
+// applying any rules and without starting the helper. It follows the same
+// decisions as enforce (profile none: Landlock off; no ABI: unavailable;
+// network deny below ABI 4: not enforced), so the approval view can show
+// before a run what will be enforced. Rules that fail only at run time (for
+// example a limit that cannot be set) are not predicted.
+func Expected(spec Spec) Status {
+	abi := ABI()
+	st := Status{Profile: spec.Profile, Network: spec.Network, Net: "allowed", Landlock: "off"}
+	if spec.Network == NetDeny {
+		st.Net = "NOT enforced"
+	}
+	if spec.Profile != None {
+		st.ABI = abi
+		switch {
+		case abi == 0:
+			st.Landlock = "unavailable"
+		case spec.Network == NetDeny && abi < 4 && spec.Required:
+			st.Landlock = "unavailable"
+		default:
+			st.Landlock, st.FS = "enforced", true
+			st.UnixSockets = abi >= 9
+			st.Scoped = abi >= 6
+			if spec.Network == NetDeny {
+				switch {
+				case abi >= 10:
+					st.Net = "denied (TCP and UDP)"
+				case abi >= 4:
+					st.Net = "denied (TCP)"
+				default:
+					st.Net = "NOT enforced (ABI < 4)"
+				}
+			}
+		}
+	}
+	// The helper reports the user of its confined second stage, which runs
+	// as the script user when one is configured.
+	st.UID, st.GID = os.Getuid(), os.Getgid()
+	if spec.RunAs.Set {
+		st.UID, st.GID = int(spec.RunAs.UID), int(spec.RunAs.GID)
+	}
+	return st
+}
+
 // pathRules turns configured paths into Landlock rules. A directory grants
 // its whole tree, a file only itself; missing paths are skipped (approk
 // doctor reports them).

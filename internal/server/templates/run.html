@@ -1,7 +1,7 @@
 {{define "content"}}{{$r := .Data.R}}
-<section class="summary{{with $r.Category}} cat-{{.}}{{end}}">
+<section class="summary{{with .Data.Risk}} cat-{{.}}{{end}}">
   <h1>{{$r.Title}}</h1>
-  {{if .Data.Parts}}{{template "riskline" (dict "Risk" (str $r.Category) "Parts" (len .Data.Parts))}}{{end}}
+  {{if .Data.Parts}}{{template "riskline" (dict "Risk" (str .Data.Risk) "Parts" (len .Data.Parts))}}{{end}}
   <dl class="kv">
     <dt>State</dt><dd><span class="state {{$r.State}}" id="run-state">{{$r.State}}</span>{{with $r.Message}} – {{.}}{{end}}</dd>
     <dt>Requested by</dt><dd>{{.Data.Requester}}</dd>
@@ -36,7 +36,7 @@
 {{with .Data.Status}}<h3>Target status</h3><dl class="kv">{{range $k, $v := .}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}</dl>{{end}}
 <h2 class="section">Parts</h2>
 {{$all := .Data.Parts}}{{range $i, $p := $all}}
-{{template "partcard" (dict "P" $p.Part "N" (inc $i) "Total" (len $all) "Open" (eq (str $p.Category) "irreversible") "Select" false "Run" $p.Run "RunID" $r.ID)}}
+{{template "partcard" (dict "P" $p.Part "N" (inc $i) "Total" (len $all) "Open" (eq (str $p.Category) "irreversible") "Select" false "Run" $p.Run "Enforced" $p.Enforced "RunID" $r.ID)}}
 {{end}}
 <h2 id="log">Log{{with .Data.Part}} of {{.}}{{end}}</h2>
 {{if .Data.Truncated}}<p class="muted">Showing the last lines only.</p>{{end}}
