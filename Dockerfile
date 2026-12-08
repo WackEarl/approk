@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.25@sha256:373193bcdbf03ded14f4fce730caddd5fd877bebf719d7829c50a75589e45c8d AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
@@ -10,7 +10,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/approk ./cmd/approk
 
-FROM alpine:3.25.0
+FROM alpine:3.25.0@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc
 # approk starts as root inside the container so that it can run scripts of
 # the script executor as the unprivileged user approk-run (sandbox.run_as).
 # Scripts never get root: see docs/deployment.md for the capability set.

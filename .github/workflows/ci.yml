@@ -13,8 +13,8 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
       - name: Install sshd and shellcheck
@@ -42,13 +42,13 @@ jobs:
           APPROK_DOCKER_READONLY_ENDPOINT: tcp://127.0.0.1:2376
           APPROK_DOCKER_CONTAINER: approk-it-target
         run: |
-          docker run -d --name approk-it-target --health-cmd true --health-interval 1s busybox:latest sleep 3600
+          docker run -d --name approk-it-target --health-cmd true --health-interval 1s busybox:1.38.0@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4 sleep 3600
           docker run -d --name approk-it-proxy -p 127.0.0.1:2375:2375 -v /var/run/docker.sock:/var/run/docker.sock:ro \
-            -e CONTAINERS=1 -e POST=1 -e EXEC=1 ghcr.io/tecnativa/docker-socket-proxy:latest
+            -e CONTAINERS=1 -e POST=1 -e EXEC=1 ghcr.io/tecnativa/docker-socket-proxy:latest@sha256:2f1c79c16e1fb537eefaa200fb0a849a2c0356b73222f94cde252fa9de8dcfc4
           docker run -d --name approk-it-proxy-ro -p 127.0.0.1:2376:2375 -v /var/run/docker.sock:/var/run/docker.sock:ro \
-            -e CONTAINERS=1 ghcr.io/tecnativa/docker-socket-proxy:latest
+            -e CONTAINERS=1 ghcr.io/tecnativa/docker-socket-proxy:latest@sha256:2f1c79c16e1fb537eefaa200fb0a849a2c0356b73222f94cde252fa9de8dcfc4
           for port in 2375 2376; do timeout 60 sh -c "until curl -fsS http://127.0.0.1:$port/_ping; do sleep 1; done"; done
-          go test -race -count=1 -v -run '^TestDockerIntegration$' ./internal/executor
+          go test -race -count=1 -v -run '^TestDockerIntegration' ./internal/executor
       - name: Sandbox tests as root (separate script user)
         run: sudo env "PATH=$PATH" "HOME=$HOME" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" APPROK_REQUIRE_LANDLOCK=1 go test -race -count=1 -v -run 'RunAs|Landlock|SandboxWithout|Detached|ResourceLimits|Symlink|InsideRoot|CannotKillSupervisor' ./internal/executor
       - name: shellcheck wrapper
@@ -63,11 +63,11 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v7
-      - uses: docker/setup-qemu-action@v4
-      - uses: docker/setup-buildx-action@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/${{ github.repository }}
           tags: |
@@ -76,12 +76,12 @@ jobs:
             type=ref,event=pr
             type=sha
       - if: startsWith(github.ref, 'refs/tags/v')
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: docker/build-push-action@v7
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           platforms: linux/amd64,linux/arm64
@@ -95,10 +95,10 @@ jobs:
   lint:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - uses: golangci/golangci-lint-action@v9
+      - uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.15.0

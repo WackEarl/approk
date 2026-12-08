@@ -107,6 +107,9 @@ func New(cfg *config.Config, st *store.Store, execs map[string]executor.Executor
 			if pu, ok := ex.(executor.ParamUser); ok {
 				info.Params = pu.Params
 			}
+			if tu, ok := ex.(executor.TargetUser); ok {
+				info.Containers = tu.Containers
+			}
 			e.opts.Executors[alias] = info
 		}
 	}

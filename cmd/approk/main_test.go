@@ -218,7 +218,9 @@ func TestServeWarnsAboutRawDockerSocket(t *testing.T) {
 	for endpoint, warn := range map[string]bool{
 		"unix:///var/run/docker.sock":         true,
 		"unix:///run/docker-proxy/proxy.sock": false,
-		"tcp://docker-proxy:2375":             false,
+		"tcp://docker-proxy:2375":             true,
+		"https://docker-proxy:2376":           false,
+		"unix:///run/docker-proxy/other.sock": false,
 	} {
 		t.Run(endpoint, func(t *testing.T) {
 			addr := freePort(t)
@@ -255,7 +257,7 @@ func TestServeWarnsAboutRawDockerSocket(t *testing.T) {
 			case <-time.After(20 * time.Second):
 				t.Fatal("no graceful shutdown")
 			}
-			got := strings.Contains(errb.String(), "docker: executor raw") && strings.Contains(errb.String(), "raw Docker socket")
+			got := strings.Contains(errb.String(), "docker: executor raw") && (strings.Contains(errb.String(), "raw Docker socket") || strings.Contains(errb.String(), "unencrypted"))
 			if got != warn {
 				t.Errorf("startup log warning = %v, want %v; log:\n%s", got, warn, errb.String())
 			}

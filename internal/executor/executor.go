@@ -265,3 +265,10 @@ func checkRequest(req ExecRequest) error {
 	}
 	return nil
 }
+
+// TargetUser is implemented by declarative executors whose code names the
+// things it acts on (for docker: containers). Containers lists them, so
+// validation can check the part's targets (the lock keys) against the code.
+type TargetUser interface {
+	Containers(code string) []string
+}

@@ -137,8 +137,21 @@ page) are not repeated.
 
 Validation refuses a part when a line names a container or command that is
 not allowlisted, an operation the container does not allow, or anything
-that is not `<operation> <name>`. Parameters and `${…}` are not expanded in
-docker code; they still work in `targets` for locking. Docker parts cannot
+that is not `<operation> <name>`.
+
+It also checks the `targets` of a docker part (the lock keys) against the
+containers its code touches, including the code, precheck, test, revert and
+backup of the part. Every touched container must be listed as
+`container:<name>`, and every `container:<name>` target must be a container
+the code touches. `exec <command>` counts as the container of the configured
+command. Targets with another prefix (for example `file:/etc/nginx`) are not
+checked. A target `container:${parameter}` cannot be checked when the action
+loads and is refused. This keeps two runs that act on the same container
+from running at the same time, and keeps the lock from being taken on the
+wrong target. Parameters and `${…}` are not expanded in
+docker code; they still work in `targets` for locking, except
+in `container:<name>` targets of docker parts, which must be written out
+(see above). Docker parts cannot
 have `inputs` or `outputs`.
 
 ```yaml

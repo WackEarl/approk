@@ -777,3 +777,60 @@ func TestDockerProbeChecks(t *testing.T) {
 		t.Fatalf("checking probes talked to Docker: %q", f.Requests())
 	}
 }
+
+// D5: a proxy that ends the exec stream inside a frame must fail the part,
+// with the "output cut off" message in the error, instead of ending quietly.
+func TestDockerExecWithTruncatedStreamFails(t *testing.T) {
+	f, d := newDockerFake(t)
+	f.Exec = func([]string) dockerfake.Result {
+		return dockerfake.Result{Stdout: "only-part", Truncate: 100}
+	}
+	res, log, err := dockerExec(t, d, ModeRun, "exec reload", nil, 5*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "output cut off") {
+		t.Fatalf("truncated stream: err %v, res %+v, log %q", err, res, log)
+	}
+	if !strings.Contains(log, "only-part") {
+		t.Errorf("the output that did arrive is missing from the log: %q", log)
+	}
+
+	// The same when the stream ends inside a frame header.
+	f.Exec = func([]string) dockerfake.Result {
+		return dockerfake.Result{Stdout: "whole", CutAfterFrames: 3}
+	}
+	_, _, err = dockerExec(t, d, ModeRun, "exec reload", nil, 5*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "output cut off") {
+		t.Fatalf("partial header: err %v", err)
+	}
+}
+
+// D1 (names): an allowlisted name only reaches a container with exactly this
+// name. A container whose name differs only in case, or whose ID starts with
+// the name, is not the allowlisted container.
+func TestDockerNameIsNotMatchedByCaseOrIDPrefix(t *testing.T) {
+	for name, other := range map[string]dockerfake.Container{
+		"different case": {ID: strings.Repeat("b", 64), Running: true},
+		"ID prefix":      {ID: "web" + strings.Repeat("c", 61), Running: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := dockerfake.New(t)
+			otherName := "WEB"
+			if name == "ID prefix" {
+				otherName = "other"
+			}
+			f.Add(otherName, other)
+			c := dockerConfig(tcpEndpoint(f))
+			c.Containers = map[string][]string{"web": {"restart"}}
+			ex, err := New("dock", c, Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _, err = dockerExec(t, ex.(*Docker), ModeRun, "restart web", nil, time.Second)
+			if err == nil {
+				t.Fatal("restart on a container that is not exactly web succeeded")
+			}
+			if p := posts(f); len(p) != 0 {
+				t.Fatalf("restart sent: %q", p)
+			}
+		})
+	}
+}

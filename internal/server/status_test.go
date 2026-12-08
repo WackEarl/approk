@@ -46,7 +46,7 @@ func statusEnv(t *testing.T) (*env, *dockerfake.Server) {
 	}
 	t.Cleanup(func() { extraExecutors = nil })
 	p := action.Part{ID: "restart", Title: "Restart web", Purpose: "restart", Category: action.Irreversible, Executor: "dock",
-		Language: "docker", Code: "restart web", Test: script("healthy web")}
+		Language: "docker", Targets: []string{"container:web"}, Code: "restart web", Test: script("healthy web")}
 	show := action.Action{ID: "show-web", Title: "Restart web", Status: []string{"dock/web-healthy", "dock/web-running", "dead/web"}, Parts: []action.Part{p}}
 	plain := action.Action{ID: "plain", Title: "Plain action", Parts: []action.Part{part("p", action.Safe, "echo hi")}}
 	return newEnv(t, show, plain), f

@@ -97,3 +97,36 @@ func TestDockerIntegration(t *testing.T) {
 		}
 	}
 }
+
+// TestDockerIntegrationNames checks against a real Docker Engine that an
+// allowlisted name only reaches a container with exactly this name (review
+// finding D1): not a container whose name differs in case. The ID prefix
+// case is covered by the fake API tests, because a real engine assigns the
+// IDs.
+func TestDockerIntegrationNames(t *testing.T) {
+	endpoint, target := os.Getenv("APPROK_DOCKER_ENDPOINT"), os.Getenv("APPROK_DOCKER_CONTAINER")
+	if endpoint == "" || target == "" {
+		t.Skip("set APPROK_DOCKER_ENDPOINT and APPROK_DOCKER_CONTAINER to run against a real Docker Engine")
+	}
+	d := func(containers map[string][]string) *Docker {
+		ex, err := New("dock", config.Executor{
+			Type: "docker", Endpoint: endpoint, StopTimeout: config.Duration(2 * time.Second),
+			Containers: containers,
+		}, Options{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ex.(*Docker)
+	}
+	upper := strings.ToUpper(target)
+	if upper == target {
+		t.Skip("the target name has no lower case letters")
+	}
+	// The engine knows the target; the same name in upper case is another name.
+	if _, _, err := dockerExec(t, d(map[string][]string{upper: {"status"}}), ModeTest, "status "+upper, nil, 10*time.Second); err == nil || (!strings.Contains(err.Error(), "not found") && !strings.Contains(err.Error(), "no container with exactly this name")) {
+		t.Errorf("upper case name %q: %v, want refused", upper, err)
+	}
+	if _, _, err := dockerExec(t, d(map[string][]string{target: {"status"}}), ModeTest, "status "+target, nil, 10*time.Second); err != nil {
+		t.Errorf("exact name %q: %v", target, err)
+	}
+}

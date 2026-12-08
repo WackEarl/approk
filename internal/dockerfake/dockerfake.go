@@ -31,6 +31,12 @@ type Result struct {
 	Exit           int
 	// Hang keeps the output stream open until the client goes away.
 	Hang bool
+	// Truncate announces a stdout frame of this many bytes but sends only
+	// Stdout and then ends the stream, like a proxy that cuts the output.
+	Truncate int
+	// CutAfterFrames ends the stream after the complete frames, with the
+	// first n bytes of one more frame header (a partial header).
+	CutAfterFrames int
 }
 
 // Server is a fake Docker Engine API.
@@ -315,8 +321,18 @@ func (s *Server) execRoute(w http.ResponseWriter, r *http.Request, id, verb stri
 		}
 		w.Header().Set("Content-Type", "application/vnd.docker.multiplexed-stream")
 		w.WriteHeader(http.StatusOK)
-		frame(w, 1, res.Stdout)
+		if res.Truncate > 0 {
+			hdr := make([]byte, 8)
+			hdr[0] = 1
+			binary.BigEndian.PutUint32(hdr[4:], uint32(res.Truncate)) //nolint:gosec // test value is small
+			_, _ = w.Write(append(hdr, res.Stdout...))
+		} else {
+			frame(w, 1, res.Stdout)
+		}
 		frame(w, 2, res.Stderr)
+		if res.CutAfterFrames > 0 {
+			_, _ = w.Write(make([]byte, res.CutAfterFrames))
+		}
 		if f, ok := w.(http.Flusher); ok {
 			f.Flush()
 		}
