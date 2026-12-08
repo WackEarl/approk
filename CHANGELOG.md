@@ -7,18 +7,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc2] - 2026-12-08
+
+Second release candidate: adds the `docker` executor (the first stage 2 feature), an opt-in test mode and a compact mobile header.
+
 ### Added
 
-- Test mode for throw-away test instances: `APPROK_TEST_MODE=1` or `approk serve --test-mode` turns off sign-in, and requests without credentials act as a full-rights test user. It cannot be set in the configuration file or the UI. A permanent banner, `"test_mode": true` in `/healthz`, `/livez`, `/readyz` and `/version`, a warning in `approk doctor` and a start-up warning announce it. Approval rules are unchanged. The service worker cache is now `approk-ui-v8` so installed clients get the banner style. See the README section "Test mode (never in production)".
-
-### Fixed
-
-- Dark mode: the logo in the header is an inline SVG coloured by CSS instead of an inverted image, so "ok" keeps the brand green and "appr" turns light. This applies to the system dark preference and to the explicit dark theme, on every page including sign-in. (#14)
+- Executor `docker`: starts, stops and restarts containers, checks their state (`status`, `running`, `healthy`) and runs fixed, named commands in them (`exec`) through the Docker Engine API. It is meant to talk to a Docker socket proxy and never needs the raw `docker.sock`. Each executor lists the allowed containers, operations and commands; anything else is refused when an action is validated and again at run time, and run parameters cannot change the container or the command. Parts use the language `docker` with one operation per line. The approval page shows a "Code will:" plan of what a declarative part does, and the whole executor configuration is part of the binding hash, so a configuration change closes open approvals as `stale`. `approk doctor` and the start-up log warn when an endpoint looks like the raw Docker socket. TLS and API version pinning are optional. See [docs/docker-executor.md](docs/docker-executor.md). (#10)
+- Test mode for throw-away test instances: `APPROK_TEST_MODE=1` or `approk serve --test-mode` turns off sign-in, and requests without credentials act as a full-rights test user. It cannot be set in the configuration file or the UI. A permanent banner, `"test_mode": true` in `/healthz`, `/livez`, `/readyz` and `/version`, a warning in `approk doctor` and a start-up warning announce it. Approval rules are unchanged. See the README section "Test mode (never in production)". (#15)
 
 ### Changed
 
 - Narrow screens (up to 40rem): the header is one row with the logo, the inbox count and a menu button. Navigation and the theme switch open below it. The menu button is a disclosure with `aria-expanded` and `aria-controls`, works with the keyboard (Enter, Space, Escape) and has touch targets of at least 44 px. Without JavaScript the header keeps the previous wrapped layout. On the sign-in page the theme switch stays in the row. Wide screens are unchanged. (#14)
-- The service worker cache is `approk-ui-v7`, so installed clients load the new stylesheet and scripts. (#14)
+- Approval page: the category of a part is shown once, as the chip in the card header. The "Category" select no longer repeats it in the card body; the control to change the category is now "Change category" in the card's Details. (#17)
+- The UI cache version is raised, so installed clients load the new stylesheet and scripts. (#10, #14, #15, #17)
+
+### Fixed
+
+- Dark mode: the logo in the header is an inline SVG coloured by CSS instead of an inverted image, so "ok" keeps the brand green and "appr" turns light. This applies to the system dark preference and to the explicit dark theme, on every page including sign-in. (#14)
 
 ## [1.0.0-rc1] - 2026-12-08
 
@@ -63,4 +69,5 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
+[1.0.0-rc2]: https://github.com/WackEarl/approk/compare/v1.0.0-rc1...v1.0.0-rc2
 [1.0.0-rc1]: https://github.com/WackEarl/approk/releases/tag/v1.0.0-rc1
