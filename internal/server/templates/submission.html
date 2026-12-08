@@ -41,7 +41,7 @@
 </div>
 {{end}}
 {{end}}
-{{define "paramdefs"}}<table><tr><th>Name</th><th>Type</th><th>Rules</th></tr>
+{{define "paramdefs"}}<table><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Rules</th></tr>
 {{range .}}<tr><td><code>{{.Name}}</code>{{if .Required}} *{{end}}{{if .Secret}} <span class="chip">secret</span>{{end}}</td><td>{{.Type}}</td>
 <td>{{with .Values}}{{join . ", "}}{{end}}{{with .Pattern}}<code>{{.}}</code>{{end}}{{with deref .Min}} min {{.}}{{end}}{{with deref .Max}} max {{.}}{{end}}{{with deref .MinLen}} min length {{.}}{{end}}{{with deref .MaxLen}} max length {{.}}{{end}}</td></tr>{{end}}
 </table>{{end}}

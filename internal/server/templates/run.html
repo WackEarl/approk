@@ -52,7 +52,7 @@
 {{end}}
 <h2 id="log">Log{{with .Data.Part}} of {{.}}{{end}}</h2>
 {{if .Data.Truncated}}<p class="muted">Showing the last lines only.</p>{{end}}
-{{if and (not .Data.Part) (not (final $r.State))}}<pre class="log" id="live-log" data-stream="/api/v1/runs/{{$r.ID}}/stream">{{.Data.Log}}</pre>
+{{if and (not .Data.Part) (not (final $r.State))}}<pre class="log" id="live-log" role="log" aria-live="off" aria-label="Live log" tabindex="0" data-stream="/api/v1/runs/{{$r.ID}}/stream">{{.Data.Log}}</pre>
 <p class="muted" id="live-note">Live log</p>{{else}}<pre class="log">{{.Data.Log}}</pre>{{end}}
 {{if .Data.Part}}<p><a href="/runs/{{$r.ID}}#log">Whole run log</a></p>{{end}}
 {{end}}

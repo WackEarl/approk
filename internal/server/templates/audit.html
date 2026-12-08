@@ -10,7 +10,7 @@
   <button>Search</button>
 </form>
 <table class="audit">
-<tr><th>Time</th><th>Actor</th><th>Event</th><th>Run / action</th><th>Details</th></tr>
+<tr><th scope="col">Time</th><th scope="col">Actor</th><th scope="col">Event</th><th scope="col">Run / action</th><th scope="col">Details</th></tr>
 {{range .Data.Entries}}
 <tr><td>{{when .At}}</td><td>{{.Actor}}</td><td>{{.Event}}</td><td>{{with .RunID}}<a href="/runs/{{.}}">{{short .}}</a>{{end}} {{.ActionID}}</td><td>{{.Details}}</td></tr>
 {{else}}<tr><td colspan="5" class="muted">No entries.</td></tr>{{end}}
