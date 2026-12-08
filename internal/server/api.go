@@ -94,6 +94,7 @@ func (s *Server) routesAPI() {
 		writeJSON(w, 202, map[string]string{"status": "dry run started"})
 		return nil
 	}))
+	m.HandleFunc("POST /api/v1/runs/{id}/revert", s.api(approverReq, s.apiRevert))
 	m.HandleFunc("GET /api/v1/runs/{id}/target-status", s.api(userOnly, s.apiTargetStatus))
 	m.HandleFunc("POST /api/v1/runs/{id}/release-locks", s.api(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		if err := s.e.ReleaseLocks(r.PathValue("id"), p.user); err != nil {
@@ -456,6 +457,9 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, p *principal) er
 		return err
 	}
 	out := map[string]any{"run": run}
+	if plan := s.e.RemainingRevert(run); len(plan.Parts) > 0 {
+		out["remaining_revert"] = plan
+	}
 	if ap, err := s.st.ApprovalByRun(run.ID); err == nil {
 		out["approval"] = ap
 		out["approval_url"] = strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/approvals/" + ap.ID

@@ -187,5 +187,8 @@ details.code pre.code { margin: .3rem 0; max-height: 28rem; overflow: auto; }
 .status .probe-list li:first-child { border-top: 0; }
 .status .probe { font-size: 1rem; }
 .probe-detail, .probe-time { font-size: .85rem; overflow-wrap: anywhere; }
+.revert { margin: 1rem 0; }
+.revert-parts { padding-left: 1.4rem; overflow-wrap: anywhere; }
+.revert-start { min-height: 2.75rem; min-width: 2.75rem; padding: .5rem 1.4rem; }
 .probe-refresh { min-height: 2.75rem; min-width: 2.75rem; padding: .5rem 1.2rem; margin-top: .5rem; }
 .probe-refresh[hidden] { display: none; }
