@@ -221,7 +221,7 @@ func TestHTTPSecretSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ex.(*HTTP).secrets["Authorization"]; got != "Token "+testToken {
+	if got, err := ex.(*HTTP).secrets.get("Authorization"); err != nil || got != "Token "+testToken {
 		t.Fatalf("secret from file %q", got)
 	}
 	c.Headers["Authorization"] = config.HTTPHeader{File: filepath.Join(dir, "missing")}
@@ -650,5 +650,83 @@ func TestHTTPIsolationIgnoresStatusOrder(t *testing.T) {
 	}
 	if len(ra.Expect.Status) != 2 || ra.Expect.Status[0] != 200 || rb.Expect.Status[0] != 204 {
 		t.Error("the configuration was modified")
+	}
+}
+
+// Review nit: a secret in a file is read again when the file changes, so
+// rotating a token needs no restart. The value is never logged, the old one
+// stays masked, and a file that can no longer be read is not used from memory.
+func TestHTTPSecretFileIsReadAgainWhenItChanges(t *testing.T) {
+	ht := newHTTPTarget(t, false)
+	f := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(f, []byte("old-token-value-1\n"), 0o600)
+	c := httpConfig(ht.URL)
+	c.Headers["Authorization"] = config.HTTPHeader{File: f, Prefix: "Bearer "}
+	t.Setenv("APPROK_TEST_HTTP_TOKEN", testToken)
+	ex, err := New("api", c, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := ex.(*HTTP)
+	auth := func() string {
+		rs := ht.requests()
+		return rs[len(rs)-1].Header.Get("Authorization")
+	}
+	if _, _, err := httpExec(t, h, ModeRun, "call status", params("server", "wiki"), 5*time.Second); err != nil || auth() != "Bearer old-token-value-1" {
+		t.Fatalf("first request: %v %q", err, auth())
+	}
+
+	// Rotation: the next request uses the new value, without a restart.
+	os.WriteFile(f, []byte("new-token-value-22\n"), 0o600)
+	future := time.Now().Add(2 * time.Second)
+	os.Chtimes(f, future, future) // a coarse file system clock must not hide the change
+	if _, _, err := httpExec(t, h, ModeRun, "call status", params("server", "wiki"), 5*time.Second); err != nil || auth() != "Bearer new-token-value-22" {
+		t.Fatalf("after rotation: %v %q", err, auth())
+	}
+	// An unchanged file is not read again (same value, no error).
+	if _, _, err := httpExec(t, h, ModeRun, "call status", params("server", "wiki"), 5*time.Second); err != nil || auth() != "Bearer new-token-value-22" {
+		t.Fatalf("unchanged: %v %q", err, auth())
+	}
+
+	// Both the new and the earlier value are masked in the log, even if a server echoes them.
+	ht.setHandler(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"ok":true,"server":{"name":%q,"state":"x"},"items":[{"id":7}]}`, r.Header.Get("Authorization")+" old-token-value-1")
+	})
+	_, log, err := httpExec(t, h, ModeRun, "call unlock", params("server", "wiki", "minutes", "1"), 5*time.Second)
+	if err != nil || strings.Contains(log, "new-token-value-22") || strings.Contains(log, "old-token-value-1") || !strings.Contains(log, "[secret]") {
+		t.Fatalf("log %v %s", err, log)
+	}
+
+	// A file that is gone or empty fails the request (naming the file, no value) instead of using the old token.
+	os.WriteFile(f, nil, 0o600)
+	later := future.Add(2 * time.Second)
+	os.Chtimes(f, later, later)
+	before := len(ht.requests())
+	_, _, err = httpExec(t, h, ModeRun, "call status", params("server", "wiki"), 5*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "is empty") || strings.Contains(err.Error(), "token-value") || len(ht.requests()) != before {
+		t.Fatalf("empty file: %v (requests %d -> %d)", err, before, len(ht.requests()))
+	}
+	os.Remove(f)
+	_, _, err = httpExec(t, h, ModeRun, "call status", params("server", "wiki"), 5*time.Second)
+	if err == nil || !strings.Contains(err.Error(), "cannot read file "+f) || len(ht.requests()) != before {
+		t.Fatalf("removed file: %v", err)
+	}
+	// Writing it back brings it back.
+	os.WriteFile(f, []byte("third-token-value-333\n"), 0o600)
+	if _, _, err := httpExec(t, h, ModeRun, "call status", params("server", "wiki"), 5*time.Second); err != nil || auth() != "Bearer third-token-value-333" {
+		t.Fatalf("restored: %v %q", err, auth())
+	}
+}
+
+// A secret from the environment stays what it was at startup.
+func TestHTTPEnvSecretIsFixedAtStartup(t *testing.T) {
+	ht := newHTTPTarget(t, false)
+	h := newHTTPExec(t, httpConfig(ht.URL))
+	t.Setenv("APPROK_TEST_HTTP_TOKEN", "changed-after-start")
+	if _, _, err := httpExec(t, h, ModeRun, "call status", params("server", "wiki"), 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if got := ht.requests()[0].Header.Get("Authorization"); got != "Bearer "+testToken {
+		t.Fatalf("Authorization %q", got)
 	}
 }

@@ -169,7 +169,7 @@ func TestMCPSecretSources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := ex.(*MCP).secrets["Authorization"]; got != "Bearer "+mcpToken {
+	if got, err := ex.(*MCP).secrets.get("Authorization"); err != nil || got != "Bearer "+mcpToken {
 		t.Fatalf("secret from file %q", got)
 	}
 }
@@ -851,5 +851,47 @@ func TestMCPRequestCheckIsShortAndSkippedWhileTheServerIsDown(t *testing.T) {
 	m2.mu.Unlock()
 	if !cleared {
 		t.Fatal("a successful check must end the pause")
+	}
+}
+
+// Review nit: the token file of an MCP alias is read again when it changes.
+func TestMCPSecretFileIsReadAgainWhenItChanges(t *testing.T) {
+	s := newMCPFake(t, mcpfake.Options{})
+	f := filepath.Join(t.TempDir(), "token")
+	os.WriteFile(f, []byte(mcpToken+"\n"), 0o600)
+	c := mcpConfig(s.URL)
+	c.Headers["Authorization"] = config.HTTPHeader{File: f, Prefix: "Bearer "}
+	m := newMCPExec(t, c)
+	if _, log, err := mcpExec(t, m, ModeRun, "call status", nil, 5*time.Second); err != nil {
+		t.Fatalf("first: %v %s", err, log)
+	}
+
+	// The server now wants another token. Before the file changes, the old one is refused.
+	s.SetToken("rotated-mcp-token-9")
+	if _, _, err := mcpExec(t, m, ModeRun, "call status", nil, 5*time.Second); err == nil {
+		t.Fatal("the server accepted the old token")
+	}
+	os.WriteFile(f, []byte("rotated-mcp-token-9\n"), 0o600)
+	future := time.Now().Add(2 * time.Second)
+	os.Chtimes(f, future, future)
+	if _, log, err := mcpExec(t, m, ModeRun, "call status\ncall whoami", nil, 5*time.Second); err != nil || strings.Contains(log, "rotated-mcp-token-9") || !strings.Contains(log, "[secret]") {
+		t.Fatalf("after rotation: %v %s", err, log)
+	}
+	// The request-time check uses the new token as well.
+	if w, err := m.CheckCalls(context.Background(), "call status", nil); err != nil || w != "" {
+		t.Fatalf("CheckCalls: %q %v", w, err)
+	}
+	// The earlier token stays masked.
+	os.WriteFile(f, []byte("rotated-again-mcp-token-10\n"), 0o600)
+	later := future.Add(2 * time.Second)
+	os.Chtimes(f, later, later)
+	s.SetToken("rotated-again-mcp-token-10")
+	if _, log, err := mcpExec(t, m, ModeRun, "call whoami", nil, 5*time.Second); err != nil || strings.Contains(log, "rotated-again-mcp-token-10") || strings.Contains(log, mcpToken) {
+		t.Fatalf("second rotation: %v %s", err, log)
+	}
+	// An unreadable file fails the call without the old token being used.
+	os.Remove(f)
+	if _, _, err := mcpExec(t, m, ModeRun, "call status", nil, 5*time.Second); err == nil || !strings.Contains(err.Error(), "cannot read file") {
+		t.Fatalf("removed file: %v", err)
 	}
 }

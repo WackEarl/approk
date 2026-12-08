@@ -71,10 +71,9 @@ type MCP struct {
 	client    *http.Client
 	headers   map[string]config.HTTPHeader
 	calls     map[string]config.MCPCall
-	secrets   map[string]string // header name -> value
+	secrets   *secretSet // header name -> value; files are re-read when they change
 	maxResp   int
 	isolation string
-	mask      *strings.Replacer
 	version   string // approk's version, sent as the client version
 
 	// checkTimeout and downFor are fields so tests can shorten them.
@@ -124,28 +123,19 @@ func newMCP(alias string, c config.Executor, opts Options) (Executor, error) {
 	}
 	m := &MCP{
 		alias: alias, endpoint: u, headers: c.Headers, calls: c.Calls,
-		maxResp: c.MaxResponseBytes, secrets: map[string]string{}, version: cmp.Or(opts.Version, "dev"),
+		maxResp: c.MaxResponseBytes, secrets: newSecretSet(), version: cmp.Or(opts.Version, "dev"),
 		checkTimeout: mcpCheckTimeout, downFor: mcpDownFor,
 	}
 	if m.maxResp == 0 {
 		m.maxResp = mcpDefaultMaxResponse
 	}
-	// Secrets are read once at startup; errors name the source, never a value.
-	var values []string
+	// Secrets are read at startup (an unreadable source stops the start) and
+	// again when a file changes; errors name the source, never a value.
 	for k, hd := range c.Headers {
-		if !hd.Secret() {
-			continue
-		}
-		v, err := readSecret(hd)
-		if err != nil {
+		if err := m.secrets.add(k, hd); err != nil {
 			return nil, fmt.Errorf("executor %s: header %s: %w", alias, k, err)
 		}
-		m.secrets[k] = v
-		if len(v) >= 4 {
-			values = append(values, v, "[secret]")
-		}
 	}
-	m.mask = strings.NewReplacer(values...)
 	timeout := c.ConnectTimeout.D()
 	if timeout == 0 {
 		timeout = 10 * time.Second
@@ -410,7 +400,10 @@ func (t *mcpTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	for k, hd := range m.headers {
 		v := hd.Value
 		if hd.Secret() {
-			v = m.secrets[k]
+			var err error
+			if v, err = m.secrets.get(k); err != nil {
+				return nil, err
+			}
 		}
 		req.Header.Set(k, v)
 	}
@@ -685,7 +678,7 @@ func (m *MCP) CheckCalls(ctx context.Context, code string, env map[string]string
 		return "", err
 	}
 	if m.checkSkipped() {
-		return m.mask.Replace(fmt.Sprintf("executor %s: tool schemas not checked: the server did not answer a moment ago; they are checked before each call", m.alias)), nil
+		return m.secrets.Replace(fmt.Sprintf("executor %s: tool schemas not checked: the server did not answer a moment ago; they are checked before each call", m.alias)), nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, m.checkTimeout)
 	defer cancel()
@@ -709,7 +702,7 @@ func (m *MCP) CheckCalls(ctx context.Context, code string, env map[string]string
 			return "", fmt.Errorf("executor %s: %w", m.alias, err)
 		}
 		if _, err := m.arguments(n, env, tool); err != nil {
-			return "", errors.New(m.mask.Replace(fmt.Sprintf("executor %s: %v", m.alias, err)))
+			return "", errors.New(m.secrets.Replace(fmt.Sprintf("executor %s: %v", m.alias, err)))
 		}
 	}
 	return "", nil
@@ -725,7 +718,7 @@ func (m *MCP) checkFailed(err error) string {
 	m.mu.Lock()
 	m.downUntil = time.Now().Add(m.downFor)
 	m.mu.Unlock()
-	return m.mask.Replace(fmt.Sprintf("executor %s: tool schemas not checked: %v", m.alias, err))
+	return m.secrets.Replace(fmt.Sprintf("executor %s: tool schemas not checked: %v", m.alias, err))
 }
 
 func (m *MCP) markUp() {
@@ -785,7 +778,7 @@ func (s *mcpSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) (
 	if err != nil {
 		return res, err
 	}
-	log = &maskWriter{w: log, m: m.mask}
+	log = &maskWriter{w: log, m: m.secrets}
 	tctx, cancel := ctx, context.CancelFunc(func() {})
 	if req.Timeout > 0 {
 		tctx, cancel = context.WithTimeout(ctx, req.Timeout)
@@ -814,7 +807,7 @@ func (s *mcpSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) (
 		if tctx.Err() != nil {
 			return stopped("the MCP server")
 		}
-		return res, errors.New(m.mask.Replace(err.Error()))
+		return res, errors.New(m.secrets.Replace(err.Error()))
 	}
 	defer func() {
 		if cs != nil {
@@ -826,7 +819,7 @@ func (s *mcpSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) (
 		if tctx.Err() != nil {
 			return stopped("the tool list")
 		}
-		return res, errors.New(m.mask.Replace(err.Error()))
+		return res, errors.New(m.secrets.Replace(err.Error()))
 	}
 	// Every call is checked before the first one is made.
 	args := make([]map[string]any, len(names))
@@ -837,10 +830,10 @@ func (s *mcpSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) (
 			return res, fmt.Errorf("call %s: the server does not offer tool %s; nothing called", n, c.Tool)
 		}
 		if args[i], err = m.arguments(n, req.Env, tool); err != nil {
-			return res, errors.New(m.mask.Replace(err.Error() + "; nothing called"))
+			return res, errors.New(m.secrets.Replace(err.Error() + "; nothing called"))
 		}
 		if err := m.checkReadOnly(n, tool); err != nil {
-			return res, errors.New(m.mask.Replace(err.Error() + "; nothing called"))
+			return res, errors.New(m.secrets.Replace(err.Error() + "; nothing called"))
 		}
 	}
 	for i, n := range names {
@@ -849,7 +842,7 @@ func (s *mcpSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) (
 			return stopped("tool call " + n)
 		}
 		if err != nil {
-			return res, errors.New(m.mask.Replace(err.Error()))
+			return res, errors.New(m.secrets.Replace(err.Error()))
 		}
 		res.ExitCode = code
 		if code != 0 {
