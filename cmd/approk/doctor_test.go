@@ -105,3 +105,38 @@ func TestSandboxWarnsAboutIgnoredWritePaths(t *testing.T) {
 		t.Fatal(w)
 	}
 }
+
+// R1: without a separate user, only Landlock ABI 6 keeps a script from
+// killing the supervisor. Doctor warns, and says when parts are refused.
+func TestSandboxWarnsAboutUnscopedSignals(t *testing.T) {
+	c, err := config.Parse([]byte("executors:\n  local: { type: script, network: deny }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sep := sandbox.RunAs{UID: 1, GID: 1, Set: true}
+	for name, tc := range map[string]struct {
+		so   executor.SandboxOptions
+		abi  int
+		want string
+	}{
+		"warn below 6":          {executor.SandboxOptions{}, 3, "nothing scopes signals"},
+		"refused below 6":       {executor.SandboxOptions{Required: true}, 3, "cannot scope signals (needs 6) and sandbox.required is on: script parts are refused"},
+		"warn without landlock": {executor.SandboxOptions{}, 0, "nothing scopes signals"},
+		"network refused":       {executor.SandboxOptions{Required: true, RunAs: sep}, 3, "network deny cannot be enforced (Landlock ABI 3 < 4) and sandbox.required is on: script parts are refused"},
+	} {
+		if w := strings.Join(sandboxWarnings(c, tc.so, tc.abi), "\n"); !strings.Contains(w, tc.want) {
+			t.Errorf("%s: missing %q in:\n%s", name, tc.want, w)
+		}
+	}
+	for name, tc := range map[string]struct {
+		so  executor.SandboxOptions
+		abi int
+	}{
+		"separate user":  {executor.SandboxOptions{RunAs: sep}, 3},
+		"abi 6 enforced": {executor.SandboxOptions{}, 6},
+	} {
+		if w := strings.Join(sandboxWarnings(c, tc.so, tc.abi), "\n"); strings.Contains(w, "scopes signals") || strings.Contains(w, "scope signals") {
+			t.Errorf("%s: unexpected signal warning:\n%s", name, w)
+		}
+	}
+}

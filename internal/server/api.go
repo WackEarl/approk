@@ -512,7 +512,11 @@ type approvalDetail struct {
 }
 
 func (s *Server) approvalDetail(id string) (*approvalDetail, error) {
-	_ = s.e.CheckApproval(id) // closes a pending approval as stale if its isolation changed
+	// Closes a pending approval as stale if its isolation changed. A failure
+	// is logged; the approval itself is still shown and approving rechecks.
+	if err := s.e.CheckApproval(id); err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.log.Warn("approval check failed", "approval", id, "error", err)
+	}
 	ap, err := s.st.GetApproval(id)
 	if err != nil {
 		return nil, err

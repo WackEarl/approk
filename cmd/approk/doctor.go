@@ -80,7 +80,21 @@ func sandboxWarnings(cfg *config.Config, so executor.SandboxOptions, abi int) []
 	}
 	for _, alias := range sortedAliases(cfg) {
 		e := cfg.Executors[alias]
-		if e.Type != "script" || e.Sandbox == string(sandbox.None) {
+		if e.Type != "script" {
+			continue
+		}
+		// Without a separate user the script is the supervisor's user and
+		// only Landlock ABI 6 keeps it from killing the supervisor, which
+		// would leave detached processes behind.
+		refused := so.Required && e.Sandbox != string(sandbox.None) && abi > 0
+		switch {
+		case so.RunAs.Set || (e.Sandbox != string(sandbox.None) && abi >= 6):
+		case refused:
+			w = append(w, fmt.Sprintf("executor %s: scripts run as the supervisor's user and Landlock ABI %d cannot scope signals (needs 6) and sandbox.required is on: script parts are refused; run approk as root with sandbox.run_as", alias, abi))
+		case e.Sandbox == string(sandbox.None) || abi > 0 || !so.Required:
+			w = append(w, fmt.Sprintf("executor %s: scripts run as the supervisor's user and nothing scopes signals (profile %s, Landlock ABI %d, needs 6): a script can kill the supervisor and leave processes behind; run approk as root with sandbox.run_as", alias, e.Sandbox, abi))
+		}
+		if e.Sandbox == string(sandbox.None) {
 			continue
 		}
 		switch {
@@ -92,6 +106,8 @@ func sandboxWarnings(cfg *config.Config, so executor.SandboxOptions, abi int) []
 				guard = "only the separate user protects approk's files"
 			}
 			w = append(w, fmt.Sprintf("executor %s: Landlock is not available in this kernel: profile %s is NOT enforced (%s)", alias, e.Sandbox, guard))
+		case e.Network == string(sandbox.NetDeny) && abi < 4 && so.Required:
+			w = append(w, fmt.Sprintf("executor %s: network deny cannot be enforced (Landlock ABI %d < 4) and sandbox.required is on: script parts are refused", alias, abi))
 		case e.Network == string(sandbox.NetDeny) && abi < 4:
 			w = append(w, fmt.Sprintf("executor %s: network deny is NOT enforced (Landlock ABI %d < 4)", alias, abi))
 		}

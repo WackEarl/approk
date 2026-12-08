@@ -11,13 +11,14 @@ import (
 
 func TestArgsRoundTrip(t *testing.T) {
 	in := Spec{Profile: ReadOnly, Network: NetDeny, Required: true, Workdir: "/w/run",
-		ReadPaths: []string{"/opt/tools"}, WritePaths: []string{"/srv/cache", "/srv/b"}}
+		ReadPaths: []string{"/opt/tools"}, WritePaths: []string{"/srv/cache", "/srv/b"},
+		RunAs: RunAs{UID: 10001, GID: 10002, Set: true}}
 	got, cmd, err := ParseArgs(append(in.Args(), "--", "/bin/sh", "x.sh"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Profile != in.Profile || got.Network != in.Network || !got.Required || got.Workdir != in.Workdir ||
-		!slices.Equal(got.ReadPaths, in.ReadPaths) || !slices.Equal(got.WritePaths, in.WritePaths) {
+		got.RunAs != in.RunAs || !slices.Equal(got.ReadPaths, in.ReadPaths) || !slices.Equal(got.WritePaths, in.WritePaths) {
 		t.Fatalf("got %+v, want %+v", got, in)
 	}
 	if !slices.Equal(cmd, []string{"/bin/sh", "x.sh"}) {
@@ -33,6 +34,8 @@ func TestParseArgsRefusesBadInput(t *testing.T) {
 		"no command":    {"-profile", "workdir", "-workdir", "/w"},
 		"unknown flag":  {"-bogus", "--", "sh"},
 		"none and deny": {"-profile", "none", "-network", "deny", "--", "sh"},
+		"uid only":      {"-uid", "10001", "-workdir", "/w", "--", "sh"},
+		"uid zero":      {"-uid", "0", "-gid", "0", "-workdir", "/w", "--", "sh"},
 	} {
 		if _, _, err := ParseArgs(args); err == nil {
 			t.Errorf("%s: accepted", name)
@@ -164,5 +167,17 @@ func TestTestABIOverride(t *testing.T) {
 	t.Setenv(TestABIEnv, "0")
 	if ABI() != 0 {
 		t.Fatal("override ignored")
+	}
+}
+
+// N-a: with sandbox.required, a network deny that the kernel cannot enforce
+// is refused instead of only noted.
+func TestRequiredRefusesNetworkDenyBelowABI4(t *testing.T) {
+	for _, abi := range []int{1, 2, 3} {
+		spec := Spec{Profile: Workdir, Network: NetDeny, Required: true, Workdir: "/w"}
+		st, err := enforce(spec, abi)
+		if err == nil || !strings.Contains(err.Error(), "network") || st.FS {
+			t.Fatalf("abi %d: %+v %v", abi, st, err)
+		}
 	}
 }

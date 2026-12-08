@@ -78,6 +78,11 @@ type Spec struct {
 	ReadPaths  []string
 	WritePaths []string
 	Limits     Limits
+	// RunAs is the user of the script. The supervisor runs as the user that
+	// started the helper (approk's own user) and drops to RunAs only for the
+	// second stage, so the script cannot signal the supervisor at any
+	// Landlock ABI.
+	RunAs RunAs
 	// Grace is how long the supervisor waits between SIGTERM and SIGKILL
 	// when it stops leftover processes. It does not change the confinement.
 	Grace time.Duration
@@ -97,6 +102,9 @@ func (s Spec) Args() []string {
 	}
 	for _, p := range s.WritePaths {
 		a = append(a, "-write", p)
+	}
+	if s.RunAs.Set {
+		a = append(a, "-uid", fmt.Sprint(s.RunAs.UID), "-gid", fmt.Sprint(s.RunAs.GID))
 	}
 	if s.Grace > 0 {
 		a = append(a, "-grace", s.Grace.String())
@@ -123,6 +131,8 @@ func ParseArgs(args []string) (Spec, []string, error) {
 	fs.Var(&read, "read", "")
 	fs.Var(&write, "write", "")
 	fs.DurationVar(&s.Grace, "grace", 5*time.Second, "")
+	uid := fs.Int("uid", -1, "")
+	gid := fs.Int("gid", -1, "")
 	fs.IntVar(&s.Limits.Processes, "nproc", 0, "")
 	fs.IntVar(&s.Limits.OpenFiles, "nofile", 0, "")
 	fs.IntVar(&s.Limits.FileSizeMB, "fsize-mb", 0, "")
@@ -131,6 +141,12 @@ func ParseArgs(args []string) (Spec, []string, error) {
 	}
 	s.Profile, s.Network = Profile(*profile), Network(*network)
 	s.ReadPaths, s.WritePaths = read, write
+	if *uid >= 0 || *gid >= 0 {
+		if *uid <= 0 || *gid <= 0 {
+			return s, nil, errors.New("-uid and -gid must both be set and not 0")
+		}
+		s.RunAs = RunAs{UID: uint32(*uid), GID: uint32(*gid), Set: true}
+	}
 	if !s.Profile.Valid() {
 		return s, nil, fmt.Errorf("unknown profile %q", s.Profile)
 	}

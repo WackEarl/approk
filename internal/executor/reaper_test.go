@@ -165,3 +165,95 @@ func newSboxGrace(t *testing.T, cfg config.Executor, so SandboxOptions, g time.D
 	t.Cleanup(func() { s.Close(context.Background(), true) })
 	return &sbox{t: t, root: root, s: s}
 }
+
+// killSupervisorScript starts a detached process (own session, ignores
+// TERM) and then tries to kill its parent, the sandbox supervisor.
+const killSupervisorScript = `setsid sh -c 'echo $$ > "$APPROK_OUT/daemon"; trap "" TERM; exec sleep 300' </dev/null >/dev/null 2>&1 &
+for i in $(seq 50); do [ -s "$APPROK_OUT/daemon" ] && break; sleep 0.05; done
+kill -KILL $PPID 2>/dev/null && echo KILLED-SUPERVISOR
+echo after-kill
+`
+
+func detachedPID(t *testing.T, s Session) int {
+	t.Helper()
+	v, err := s.Get(context.Background(), "out/daemon", 32)
+	if err != nil {
+		t.Fatalf("daemon pid: %v", err)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(v)))
+	if pid <= 1 {
+		t.Fatalf("daemon pid %q", v)
+	}
+	return pid
+}
+
+// R1: with a separate script user the supervisor runs as another user, so
+// a script cannot signal it at any Landlock ABI. It stays alive and stops
+// the detached process when the run ends.
+func TestScriptCannotKillSupervisor(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("needs root to run the script as a separate user; CI runs this test with sudo")
+	}
+	for _, abi := range []string{"0", "3"} {
+		t.Run("abi "+abi, func(t *testing.T) {
+			t.Setenv(sandbox.TestABIEnv, abi)
+			so := SandboxOptions{RunAs: sandbox.RunAs{UID: sandbox.DefaultUID, GID: sandbox.DefaultGID, Set: true}, Helper: copyHelper(t)}
+			b := newSbox(t, config.Executor{Sandbox: "workdir"}, so)
+			res, out, err := b.run(killSupervisorScript, nil)
+			if err != nil || res.ExitCode != 0 || strings.Contains(out, "KILLED-SUPERVISOR") || !strings.Contains(out, "after-kill") {
+				t.Fatalf("exit %d err %v: %q", res.ExitCode, err, out)
+			}
+			pid := detachedPID(t, b.s)
+			for i := 0; i < 50 && running(pid); i++ {
+				time.Sleep(20 * time.Millisecond)
+			}
+			if running(pid) {
+				syscall.Kill(pid, syscall.SIGKILL)
+				t.Fatalf("detached process %d survived the run", pid)
+			}
+		})
+	}
+}
+
+// R1, defense in depth: without a separate user a script below ABI 6 can
+// still kill the supervisor. The run must then fail (never report success)
+// and approk stops what is left in the process group.
+func TestSupervisorLostFailsTheRun(t *testing.T) {
+	t.Setenv(sandbox.TestABIEnv, "3")
+	b := newSbox(t, config.Executor{Sandbox: "workdir"}, SandboxOptions{Helper: copyHelper(t)})
+	res, _, err := b.run(`sleep 300 & echo $! > "$APPROK_OUT/plain"
+kill -KILL $PPID
+sleep 0.2
+exit 0
+`, nil)
+	if err == nil || res.OK() {
+		t.Fatalf("the run reports success after the supervisor was killed: exit %d err %v", res.ExitCode, err)
+	}
+	v, rerr := b.s.Get(context.Background(), "out/plain", 32)
+	if rerr != nil {
+		t.Fatal(rerr)
+	}
+	pid, _ := strconv.Atoi(strings.TrimSpace(string(v)))
+	for i := 0; i < 50 && pid > 1 && running(pid); i++ {
+		time.Sleep(20 * time.Millisecond) // SIGKILL is delivered asynchronously
+	}
+	if pid > 1 && running(pid) {
+		syscall.Kill(pid, syscall.SIGKILL)
+		t.Fatalf("process %d of the process group survived", pid)
+	}
+}
+
+// R1: sandbox.required refuses scripts that share the supervisor's user
+// when Landlock cannot scope signals, before the script starts.
+func TestRequiredRefusesUnscopedSignals(t *testing.T) {
+	t.Setenv(sandbox.TestABIEnv, "3")
+	b := newSbox(t, config.Executor{Sandbox: "workdir"}, SandboxOptions{Required: true, Helper: copyHelper(t)})
+	marker := filepath.Join(b.root, "marker")
+	_, _, err := b.run(`touch "$MARKER"`, map[string]string{"MARKER": marker})
+	if err == nil || !strings.Contains(err.Error(), "sandbox refused") || !strings.Contains(err.Error(), "cannot scope signals") {
+		t.Fatalf("err %v", err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the script ran although the sandbox refused")
+	}
+}

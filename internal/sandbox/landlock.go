@@ -65,6 +65,10 @@ func enforce(spec Spec, abi int) (Status, error) {
 		}
 		return st, nil
 	}
+	if spec.Network == NetDeny && abi < 4 && spec.Required {
+		st.Landlock = "unavailable"
+		return st, fmt.Errorf("sandbox.required: network: deny cannot be enforced, Landlock ABI %d has no network rules (needs ABI 4)", abi)
+	}
 	cfg := versions[min(abi, len(versions)-1)]
 	rules := []landlock.Rule{
 		landlock.RODirs(SystemReadDirs...).IgnoreIfMissing(),

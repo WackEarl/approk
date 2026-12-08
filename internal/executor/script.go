@@ -235,25 +235,32 @@ func (ss *scriptSession) Exec(ctx context.Context, req ExecRequest, log io.Write
 	spec := ss.s.spec
 	spec.Workdir = ss.wd
 	spec.Grace = ss.s.grace
+	spec.RunAs = ss.s.runAs
 	args := append(append([]string{"sandbox-exec"}, spec.Args()...), "--", bin, file)
 	cmd := exec.Command(ss.s.helper, args...)
 	cmd.Dir = ss.wd
-	// Fixed variables come last so that they win over the request.
-	cmd.Env = nil
+	// One entry per name: the variables approk sets overwrite those of the
+	// request, so no duplicate is left for a reader to pick the wrong one.
+	env := make(map[string]string, len(req.Env)+8)
 	for k, v := range req.Env {
+		env[k] = v
+	}
+	env["PATH"], env["LANG"], env["HOME"] = os.Getenv("PATH"), "C.UTF-8", ss.wd
+	env["TMPDIR"] = filepath.Join(ss.wd, "tmp")
+	env["APPROK_WORKDIR"], env["APPROK_OUT"] = ss.wd, filepath.Join(ss.wd, "out")
+	env[sandbox.HelperEnv] = "1"
+	if v, ok := os.LookupEnv(sandbox.TestABIEnv); ok && testing.Testing() {
+		env[sandbox.TestABIEnv] = v
+	}
+	cmd.Env = make([]string, 0, len(env))
+	for k, v := range env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	cmd.Env = append(cmd.Env, "PATH="+os.Getenv("PATH"), "LANG=C.UTF-8", "HOME="+ss.wd,
-		"TMPDIR="+filepath.Join(ss.wd, "tmp"),
-		"APPROK_WORKDIR="+ss.wd, "APPROK_OUT="+filepath.Join(ss.wd, "out"), sandbox.HelperEnv+"=1")
-	if v, ok := os.LookupEnv(sandbox.TestABIEnv); ok && testing.Testing() {
-		cmd.Env = append(cmd.Env, sandbox.TestABIEnv+"="+v)
-	}
 	cmd.Stdout, cmd.Stderr = log, log
+	// The helper keeps approk's own user. Only its second stage drops to the
+	// script user (see sandbox.Spec.RunAs), so the script cannot signal the
+	// supervisor.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if ss.s.runAs.Set {
-		cmd.SysProcAttr.Credential = &syscall.Credential{Uid: ss.s.runAs.UID, Gid: ss.s.runAs.GID, Groups: []uint32{}}
-	}
 	cmd.WaitDelay = 2 * time.Second
 	statusR, statusW, err := os.Pipe()
 	if err != nil {
@@ -264,9 +271,6 @@ func (ss *scriptSession) Exec(ctx context.Context, req ExecRequest, log io.Write
 	err = cmd.Start()
 	statusW.Close()
 	if err != nil {
-		if ss.s.runAs.Set && errors.Is(err, os.ErrPermission) {
-			return ExecResult{}, fmt.Errorf("the script user %s cannot execute %s or enter the work directory: %w", ss.s.runAs, ss.s.helper, err)
-		}
 		return ExecResult{}, err
 	}
 	pid := cmd.Process.Pid
@@ -289,11 +293,14 @@ func (ss *scriptSession) Exec(ctx context.Context, req ExecRequest, log io.Write
 	// The supervisor reports the exit of the script itself before it stops
 	// leftovers. From then on the part deadline no longer applies.
 	scriptExited := make(chan struct{})
+	reported := make(chan bool, 1) // did the supervisor report the exit?
 	go func() {
 		var ex sandbox.ExitReport
-		if err := dec.Decode(&ex); err == nil && ex.Exited {
+		ok := dec.Decode(&ex) == nil && ex.Exited
+		if ok {
 			close(scriptExited)
 		}
+		reported <- ok
 	}()
 	var timeout <-chan time.Time
 	if req.Timeout > 0 {
@@ -325,6 +332,13 @@ loop:
 		}
 	}
 	_ = ss.root.Remove(pidFile)
+	// The supervisor reports the exit of the script before it ends. If it
+	// ended without a report, it was killed or crashed and did not clean up:
+	// stop what is left in the process group and fail the run.
+	if !res.TimedOut && !res.Canceled && !supervisorReported(reported) {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		return ExecResult{Sandbox: res.Sandbox, ExitCode: -1}, errSupervisorLost
+	}
 	var ee *exec.ExitError
 	switch {
 	case err == nil:
@@ -343,7 +357,20 @@ loop:
 	return res, nil
 }
 
-// readStatus reads the helper's report from the status pipe.
+// errSupervisorLost is returned when the sandbox supervisor ended without
+// reporting the exit of the script.
+var errSupervisorLost = errors.New("the sandbox supervisor ended unexpectedly; the run is not trusted and was stopped")
+
+// supervisorReported waits briefly for the decoder goroutine's verdict.
+func supervisorReported(reported <-chan bool) bool {
+	select {
+	case ok := <-reported:
+		return ok
+	case <-time.After(2 * time.Second):
+		return false
+	}
+}
+
 func closed(ch <-chan struct{}) bool {
 	select {
 	case <-ch:
@@ -353,6 +380,7 @@ func closed(ch <-chan struct{}) bool {
 	}
 }
 
+// readStatus reads the helper's report from the status pipe.
 func readStatus(dec *json.Decoder, r *os.File) (sandbox.Status, error) {
 	var st sandbox.Status
 	_ = r.SetReadDeadline(time.Now().Add(statusTimeout))

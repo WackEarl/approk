@@ -21,8 +21,12 @@ const (
 	prSetChildSubreaper = 36
 )
 
-// supervise is the first stage of the helper. It stays outside the
-// Landlock domain, becomes a child subreaper and starts the second stage.
+// supervise is the first stage of the helper. It runs as the user that
+// started the helper (approk's own user, root in the container) and stays
+// outside the Landlock domain. It becomes a child subreaper and starts the
+// second stage as the script user, so the script cannot signal the
+// supervisor whatever the Landlock ABI is (Landlock scopes signals only
+// from ABI 6).
 // Processes that leave the process group (setsid, double fork) are
 // reparented to it, so when the script ends or approk sends SIGTERM it can
 // find and stop every descendant: SIGTERM, then SIGKILL after the grace
@@ -51,7 +55,17 @@ func supervise(args []string, report func(Status)) int {
 	}
 	// Not dumpable: a script running as the same user cannot ptrace the
 	// supervisor or read its memory.
-	_ = prctl(prSetDumpable, 0)
+	if err := prctl(prSetDumpable, 0); err != nil {
+		fmt.Fprintln(os.Stderr, "approk sandbox-exec: warning: cannot make the supervisor non-dumpable:", err)
+	}
+	// Without a separate script user the script runs as the supervisor's
+	// user. Only Landlock scopes signals (ABI 6), so below that the script
+	// can kill the supervisor and leave processes behind. sandbox.required
+	// refuses that; otherwise approk doctor warns and approk fails the run
+	// if the supervisor ends without reporting.
+	if abi := ABI(); spec.Required && spec.Profile != None && !spec.RunAs.Set && abi > 0 && abi < 6 {
+		return fail(fmt.Errorf("sandbox.required: the script would share its user with the sandbox supervisor and Landlock ABI %d cannot scope signals (needs ABI 6); run approk as root with a separate script user (sandbox.run_as)", abi))
+	}
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 
@@ -64,9 +78,17 @@ func supervise(args []string, report func(Status)) int {
 			status = nil
 		}
 	}
-	p, err := os.StartProcess(exe, append([]string{exe, "sandbox-exec", confineArg}, args...),
-		&os.ProcAttr{Env: os.Environ(), Files: files})
+	attr := &os.ProcAttr{Env: os.Environ(), Files: files}
+	if spec.RunAs.Set {
+		// Drop to the script user (no supplementary groups) before the
+		// second stage executes, so Landlock and the limits apply to it.
+		attr.Sys = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: spec.RunAs.UID, Gid: spec.RunAs.GID, Groups: []uint32{}}}
+	}
+	p, err := os.StartProcess(exe, append([]string{exe, "sandbox-exec", confineArg}, args...), attr)
 	if err != nil {
+		if spec.RunAs.Set && errors.Is(err, os.ErrPermission) {
+			return fail(fmt.Errorf("the script user %s cannot execute %s or enter the work directory: %w", spec.RunAs, exe, err))
+		}
 		return fail(err)
 	}
 	// The supervisor keeps the status pipe: after stage 2 reported and

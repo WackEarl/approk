@@ -404,3 +404,17 @@ func TestIsolationMarksIgnoredWritePaths(t *testing.T) {
 		t.Errorf("workdir: %q", got)
 	}
 }
+
+// N-c: the variables approk sets must win over those of the request.
+func TestFixedEnvironmentWinsOverRequest(t *testing.T) {
+	b := newSbox(t, config.Executor{Sandbox: "workdir"}, SandboxOptions{Helper: copyHelper(t)})
+	evil := map[string]string{"HOME": "/evil", "PATH": "/evil", "APPROK_OUT": "/evil", "APPROK_WORKDIR": "/evil",
+		"TMPDIR": "/evil", "LANG": "evil", "APPROK_PARAM_X": "kept"}
+	res, out, err := b.run(`echo "home=$HOME path=$PATH out=$APPROK_OUT wd=$APPROK_WORKDIR tmp=$TMPDIR lang=$LANG x=$APPROK_PARAM_X"`, evil)
+	if err != nil || res.ExitCode != 0 {
+		t.Fatalf("exit %d err %v: %q", res.ExitCode, err, out)
+	}
+	if strings.Contains(out, "evil") || !strings.Contains(out, "x=kept") || !strings.Contains(out, "lang=C.UTF-8") {
+		t.Fatalf("request overrode a fixed variable: %q", out)
+	}
+}

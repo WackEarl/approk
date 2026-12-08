@@ -154,7 +154,10 @@ What is enforced depends on the ABI:
 `sandbox.required: false` (default) runs scripts without Landlock when the
 kernel lacks it and records "landlock unavailable: files and network NOT
 enforced" for the part. Set `sandbox.required: true` to refuse script parts
-instead. The run view shows the effective sandbox of every part.
+instead. The same applies to `network: deny` when the kernel's ABI is below
+4: with `sandbox.required: true` the part is refused, otherwise the run view
+and `approk doctor` say that the rule is not enforced. The run view shows
+the effective sandbox of every part.
 
 ### Local scripts: processes and resource limits
 
@@ -168,6 +171,17 @@ approk and kills them with `SIGKILL` right away. The part deadline only
 counts until the script itself exits, so cleaning up leftovers never turns
 a finished script into a timeout. The supervisor itself is not
 confined by Landlock and not dumpable, so the script cannot trace it.
+
+The supervisor runs as the user that started the helper (root in the
+container). Only the second stage drops to the separate script user, before
+Landlock and the interpreter start. So the script cannot signal the
+supervisor, whatever the Landlock ABI is (Landlock scopes signals only from
+ABI 6). Without a separate script user the script and the supervisor share
+one user: from ABI 6 Landlock protects the supervisor, below that a script
+can kill it and leave detached processes behind. `approk doctor` warns about
+that, and `sandbox.required: true` refuses the part. If the supervisor ends
+without reporting the exit of the script, approk kills what is left in the
+process group and fails the run; it never reports success.
 
 `sandbox.limits` sets resource limits (soft and hard, so a script cannot
 raise them); `0` or unset means the default, `-1` no limit:
@@ -194,6 +208,11 @@ There is no CPU limit: the part timeout bounds the run time.
   container bounds it.
 - Without Landlock and without a separate user, scripts can read approk's
   files and signal its processes.
+- Without a separate user and below Landlock ABI 6 a script can kill the
+  supervisor. approk then fails the run and stops the process group, but a
+  process that left it with `setsid` is not found. Use a separate user, or
+  `sandbox.required: true` to refuse such setups. A per-run cgroup is not
+  used.
 
 ## Reverse proxy
 
