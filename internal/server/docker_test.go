@@ -29,7 +29,7 @@ func TestApprovalShowsDockerPlan(t *testing.T) {
 	}
 	t.Cleanup(func() { extraExecutors = nil })
 	p := action.Part{ID: "bounce", Title: "Bounce web", Purpose: "reload and restart", Category: action.Safe, Executor: "dock",
-		Language: "docker", Code: "exec reload\nrestart web\n", Test: script("healthy web")}
+		Language: "docker", Targets: []string{"container:web"}, Code: "exec reload\nrestart web\n", Test: script("healthy web")}
 	en := newEnv(t, action.Action{ID: "bounce", Title: "Bounce", Parts: []action.Part{p}})
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	var rr runResponse

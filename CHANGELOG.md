@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Docker executor: validation refuses a docker part whose `targets` do not match the containers its code touches (review finding D4). Every container that the code, precheck, test, revert or backup of the part touches must be listed as `container:<name>`, and every `container:<name>` target must be one of them. `exec <command>` counts as the container of the configured command. Targets with another prefix are not checked. The refusal names the container and the missing target. Existing docker parts without matching `targets` are refused when they load and need `container:<name>` added to `targets`.
+- Docker executor: tests for the review findings that were only checked statically (D7). A truncated exec stream fails the part (D5), the start-up log warns about unencrypted endpoints as `approk doctor` does (D3), and an integration test against a real Docker Engine checks that an allowlisted name only reaches a container with exactly this name (D1). The existing tests for D1, D2, D6 and D8 stay.
 - Live status next to fixed actions (`docs/live-status.md`): executors of type `docker` and `http` define read-only `probes`, and YAML actions list them in `status: [alias/probe]`. The action list and the action page show `ok`, `not ok` or `unknown` (with the reason) for each probe; the page does not wait for a target, a script fills in the current state (every 30 s while visible, and a "Check again" button). Results are cached (default 15 s), refreshed at most every 5 s, shared by all callers, and limited to 4 probes at a time. `GET /probes/<alias>/<probe>` returns the state as JSON for signed-in users.
 - Validation refuses an action whose http code uses a `${parameter}` that the action does not define, and warns when such a parameter is optional without a default. Before, this only failed in the run.
 - Button "Start remaining revert" on the run page of a `halted` run (`POST /runs/{id}/revert`, `remaining_revert` in `GET /runs/{id}`). It reverts, backwards, the reversible parts that were left changed, each with its revert test and the outputs of the earlier parts. It needs a signed-in approver or admin and a second confirmation that shows the exact parts; API tokens cannot use it. It cannot start twice, takes the locks of the run, is refused when the configuration changed since the run or the work directory is gone, and is written to the audit log.
@@ -18,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The GitHub Actions in CI are pinned to full commit SHAs of their latest stable releases (with the version as a comment), and the base images of the `Dockerfile` and the test images in CI (`busybox`, `docker-socket-proxy`) are pinned by digest. The build image is `golang:1.27.5-alpine3.25`.
 - The status text of a `stale` run is shorter and says the state once: "sandbox configuration changed since the request, request the run again".
 - The UI cache version is raised from `approk-ui-v11` to `approk-ui-v14`, so installed clients load the new script and stylesheets. `/sw.js` and `/manifest.webmanifest` are always revalidated.
 - http executor: reordering `expect.status` no longer counts as a change of the executor configuration (open approvals stay valid).

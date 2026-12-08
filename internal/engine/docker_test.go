@@ -150,7 +150,7 @@ func TestDockerConfigChangeMakesApprovalStale(t *testing.T) {
 func TestDockerPartValidation(t *testing.T) {
 	en, _ := newDockerEnv(t)
 	base := func() action.Action {
-		p := action.Part{ID: "p", Title: "p", Purpose: "x", Category: action.Safe, Executor: "web-docker", Language: "docker", Code: "restart web"}
+		p := action.Part{ID: "p", Title: "p", Purpose: "x", Category: action.Safe, Executor: "web-docker", Language: "docker", Targets: []string{"container:web"}, Code: "restart web"}
 		return action.Action{ID: "act", Title: "t", Kind: action.KindFixed, Parts: []action.Part{p}}
 	}
 	ok := base()

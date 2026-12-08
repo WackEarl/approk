@@ -4,7 +4,9 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"maps"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -37,6 +39,10 @@ type ExecutorInfo struct {
 	Plan     func(code string) ([]string, error)
 	// Params lists the action parameters that code uses (optional).
 	Params func(code string) []string
+	// Containers lists the containers that code touches (optional, docker).
+	// When set, the part's targets must name exactly these containers as
+	// "container:<name>".
+	Containers func(code string) []string
 	// Probes are the names of the status probes of the alias.
 	Probes map[string]bool
 }
@@ -118,6 +124,9 @@ type validator struct {
 	paramsUsed func(code string) []string
 	// declared are the parameters of the action by name.
 	declared map[string]Param
+	// containers lists the containers that code of the current part touches
+	// (docker), or nil when its executor does not report them.
+	containers func(code string) []string
 }
 
 func (v *validator) bad(format string, args ...any) {
@@ -305,10 +314,12 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 	case a.Kind == KindAdhoc && !info.AllowAdhoc:
 		v.bad("%s: executor %q does not allow ad-hoc scripts", label, p.Executor)
 	}
-	defer func() { v.plan, v.paramsUsed = nil, nil }()
+	defer func() { v.plan, v.paramsUsed, v.containers = nil, nil, nil }()
+	v.containers = nil
 	switch {
 	case info.Plan != nil:
 		v.plan, v.paramsUsed = info.Plan, info.Params
+		v.containers = info.Containers
 		if p.Language != info.Language {
 			v.bad("%s: executor %q needs language %s", label, p.Executor, info.Language)
 		}
@@ -374,6 +385,7 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 			v.bad("%s: target %q: use ${name}, not APPROK_PARAM_<NAME>", label, t)
 		}
 	}
+	v.dockerTargets(label, p)
 	for _, in := range p.Inputs {
 		owner, name := splitInput(in)
 		prod, ok := outputOwner[name]
@@ -545,4 +557,54 @@ func RequiredFieldsFor(p Part, c Category) error {
 		return fmt.Errorf("part %s: reversible needs a revert", p.ID)
 	}
 	return nil
+}
+
+// dockerTargets checks the targets (the lock keys) of a docker part against
+// the containers its code touches (review finding D4). Every container that
+// the code, precheck, test, revert or backup of the part touches must be
+// listed as "container:<name>", and every "container:<name>" target must be
+// one of them. Targets with another prefix are not about containers and are
+// not checked.
+func (v *validator) dockerTargets(label string, p *Part) {
+	if v.containers == nil {
+		return
+	}
+	touched := map[string]bool{}
+	codes := []string{p.Code, p.Precheck}
+	if p.Test != nil {
+		codes = append(codes, p.Test.Run)
+	}
+	for _, st := range []*Step{p.Revert, p.Backup} {
+		if st != nil {
+			codes = append(codes, st.Run)
+			if st.Test != nil {
+				codes = append(codes, st.Test.Run)
+			}
+		}
+	}
+	for _, code := range codes {
+		for _, c := range v.containers(code) {
+			touched[c] = true
+		}
+	}
+	if len(touched) == 0 {
+		// The code does not parse; that error is reported on its own.
+		return
+	}
+	declared := map[string]bool{}
+	for _, t := range p.Targets {
+		if name, ok := strings.CutPrefix(t, "container:"); ok {
+			declared[name] = true
+		}
+	}
+	for _, c := range slices.Sorted(maps.Keys(touched)) {
+		if !declared[c] {
+			v.bad("%s: code touches container %q, but targets does not list %q", label, c, "container:"+c)
+		}
+	}
+	for _, c := range slices.Sorted(maps.Keys(declared)) {
+		if !touched[c] {
+			v.bad("%s: target %q names a container that the code does not touch (code touches: %s)", label, "container:"+c, strings.Join(slices.Sorted(maps.Keys(touched)), ", "))
+		}
+	}
 }
