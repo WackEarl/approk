@@ -29,6 +29,8 @@
 :root[data-theme="light"] { color-scheme: light; }
 * { box-sizing: border-box; }
 body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
+/* Test mode banner: fixed colours on purpose (same in light and dark theme, about 13:1), always visible, wraps on narrow screens. */
+.testmode-banner { position: sticky; top: 0; z-index: 30; padding: .35rem 1rem; background: #ffdd00; color: #1a1a1a; border-bottom: 3px solid #1a1a1a; font-size: .9rem; line-height: 1.35; text-align: center; overflow-wrap: anywhere; }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: .6rem 1rem; border-bottom: 1px solid var(--line); }
 .brand .logo { height: 2rem; width: auto; display: block; }
 /* Logo: "appr" in grey (light on dark backgrounds), "ok" always in the brand green. No inversion filter. */

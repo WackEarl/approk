@@ -308,6 +308,30 @@ The tool list follows the client's permissions: `approk_list_actions`, one typed
 
 Details: [SPEC.md, section 16](SPEC.md#16-security).
 
+<a id="test-mode"></a>
+
+## 🧪 Test mode (never in production)
+
+Test mode turns off sign-in, so automated UI and API tests on a **throw-away test instance** can reach the approval screens without handling a password. Do not enable it on an instance that holds real data or real executors.
+
+Enable it with the environment variable or the flag. Nothing else switches it on: not the configuration file (a `test_mode` key is rejected like any unknown key), not the UI.
+
+```sh
+APPROK_TEST_MODE=1 approk serve      # environment variable
+approk serve --test-mode             # flag (also accepted by `approk doctor`)
+```
+
+Only `1` turns it on. Unset, empty and `0` mean off, and any other value is an error. A flag on the command line wins over the variable.
+
+What changes:
+
+- Requests without credentials act as the user `test-mode` with the role `admin`. The account is stored disabled with a password that matches nothing, so nobody can sign in as it. Audit entries and approvals show `user:test-mode`.
+- Requests that bring a client token or a session cookie are handled as usual, and an invalid token is still refused. The MCP endpoint still needs a client token. `GET /api/v1/me` returns the CSRF token that state-changing requests must send.
+- A banner that cannot be dismissed is shown on every page, in light and dark mode and on narrow screens.
+- `GET /healthz`, `/livez`, `/readyz` and `/version` carry `"test_mode": true` and a `"warning"`, and keep their status codes. `approk doctor` prints a warning, and the start-up log has a warning line.
+
+What does not change: approvals work exactly as without test mode. They are bound to the code and the decisions (`binding_hash`), go stale when the sandbox configuration changes, expire, need the second confirmation for irreversible parts, and CSRF checks stay on. Test mode does not check where the server listens, so restrict who can reach the port.
+
 <a id="documentation"></a>
 
 ## 📚 Documentation

@@ -147,10 +147,12 @@ type view struct {
 	Flash   string
 	Error   string
 	Data    any
+	// TestMode shows the permanent test mode banner.
+	TestMode bool
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, p *principal, status int, page, title string, data any) {
-	v := view{Title: title, Data: data, Flash: r.URL.Query().Get("msg")}
+	v := view{Title: title, Data: data, Flash: r.URL.Query().Get("msg"), TestMode: s.test != nil}
 	if p != nil && p.user != nil {
 		v.User, v.CSRF, v.Admin, v.Approve = p.user, p.session.CSRF, p.isAdmin(), p.canApprove()
 		if items, err := s.inbox(); err == nil {

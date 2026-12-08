@@ -29,6 +29,7 @@ import (
 	"github.com/WackEarl/approk/internal/secretbox"
 	"github.com/WackEarl/approk/internal/server"
 	"github.com/WackEarl/approk/internal/store"
+	"github.com/WackEarl/approk/internal/testmode"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -37,7 +38,7 @@ var version = "dev"
 const usage = `approk – action service with human approval
 
 Usage:
-  approk serve                          run the service
+  approk serve [--test-mode]            run the service (test mode: no sign-in, never for production)
   approk validate                       check the configuration and all action files
   approk user add <name> <role>         add a user (role: admin, approver, viewer); password from stdin
   approk user reset-password <name>     set a new password, read from stdin
@@ -50,7 +51,7 @@ Usage:
   approk client revoke <name|id>
   approk client callback <name|id> <url|->  set the callback URL (prints a new signing secret) or remove it
   approk backup <file>                  write a consistent copy of the database
-  approk doctor                         show what the script sandbox enforces on this host
+  approk doctor [--test-mode]           show what the script sandbox enforces on this host
   approk sandbox-exec [flags] -- cmd    internal: confine and run one script (used by the script executor)
   approk version
 
@@ -100,7 +101,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var err error
 	switch rest[0] {
 	case "serve":
-		err = a.serve()
+		err = a.serve(rest[1:])
 	case "validate":
 		err = a.validate()
 	case "user":
@@ -114,7 +115,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			err = a.withStore(func(_ *config.Config, st *store.Store) error { return st.Backup(rest[1]) })
 		}
 	case "doctor":
-		err = a.doctor()
+		err = a.doctor(rest[1:])
 	case "sandbox-exec":
 		return sandbox.Main(rest[1:])
 	case "version":
@@ -237,7 +238,24 @@ func bootstrap(st *store.Store, log *slog.Logger) error {
 	return nil
 }
 
-func (a *app) serve() error {
+// testModeFlag parses the flags of a command that knows --test-mode and
+// reports whether test mode is on (flag or APPROK_TEST_MODE=1).
+func (a *app) testModeFlag(name string, args []string) (bool, error) {
+	fs, merge := testmode.FlagSet(name, a.errOut, os.Getenv)
+	if err := fs.Parse(args); err != nil {
+		return false, errUsage
+	}
+	if fs.NArg() > 0 {
+		return false, errUsage
+	}
+	return merge()
+}
+
+func (a *app) serve(args []string) error {
+	testMode, err := a.testModeFlag("serve", args)
+	if err != nil {
+		return err
+	}
 	cfg, err := a.config()
 	if err != nil {
 		return err
@@ -286,6 +304,12 @@ func (a *app) serve() error {
 	h, err := server.New(e, version, a.log)
 	if err != nil {
 		return err
+	}
+	if testMode {
+		if err := h.EnableTestMode(); err != nil {
+			return err
+		}
+		a.log.Warn(strings.ToUpper(testmode.Warning))
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
