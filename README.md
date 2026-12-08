@@ -371,7 +371,7 @@ What does not change: approvals work exactly as without test mode. They are boun
 - Executor `http` (implemented): configured HTTP requests with parameters, checked by status code and JSON values
 - Live status next to fixed actions (implemented): read-only `docker` and `http` probes shown on the action list and page
 - PWA polish
-- Button "Start remaining revert" after a halted run
+- Button "Start remaining revert" after a halted run (implemented, see [Runs and halting](docs/api.md#start-the-remaining-revert))
 
 **Later (outlook):**
 - **Webhook triggers for fixed actions:** one signed endpoint per fixed action that accepts calls from outside.

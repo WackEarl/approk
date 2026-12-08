@@ -32,6 +32,7 @@ approve.
 | `GET /runs/{id}/stream` | any | live run log as Server-Sent Events (see below) |
 | `POST /runs/{id}/cancel` | client with `cancel` (own runs), approver | cancel |
 | `POST /runs/{id}/dry-run` | approver | start a dry run of a pending run |
+| `POST /runs/{id}/revert` | approver | start the remaining revert of a halted run `{plan, confirm: true}` (see below) |
 | `GET /runs/{id}/target-status` | user | are processes of the run still alive |
 | `POST /runs/{id}/release-locks` | approver | release locks of an interrupted run |
 | `GET /approvals`, `GET /approvals/{id}` | user | open approvals (runs and storage reviews) |
@@ -54,6 +55,20 @@ or 200 with `deduped: true` when an identical request is already pending).
 Rate limits and cooldowns answer HTTP 429.
 
 ## Live log
+
+### Start the remaining revert
+
+When a run ends as `halted` (the way back stopped at an irreversible part, or a revert did not pass), parts that changed something can be left without their revert. `GET /runs/{id}` then reports them in `remaining_revert`:
+
+```json
+{ "parts": ["b", "a"], "irreversible": ["c"], "plan": "9f2c41d07b6a1e33", "blocked": "" }
+```
+
+`parts` are the parts that are reverted, in the order of the revert (the last part first). `irreversible` lists irreversible parts that changed something: they stay as they are. `blocked` says why the revert cannot start (the configuration changed since the run, the work directory was cleaned up, an executor is gone); then the run page shows the reason instead of the button.
+
+`POST /runs/{id}/revert` with `{"plan": "<plan>", "confirm": true}` starts it and answers `202`. It needs a **user session of an approver or admin** (with the CSRF token); API tokens of clients are refused. The `plan` must be the one that `GET` reported, so a confirmation never applies to a run that changed in between (`409`). A second call while it runs, or after it ended, also answers `409`: it never starts twice. In the web UI the run page has the button "Start remaining revert"; it first shows the parts and asks for the confirmation.
+
+The revert runs the revert and the revert test of every listed part, one after the other, with the outputs of the earlier parts. It takes the locks of the run like any run (and waits for them). If a revert does not pass, it stops there and leaves the parts after it as they are; the button is offered again. The run ends as `reverted` when nothing is left and no irreversible part changed something, otherwise as `halted` again. Start, refusal and end are in the audit log (`revert_started`, `revert_refused`, `run_finished`).
 
 `GET /runs/{id}/stream` sends the combined run log as Server-Sent Events:
 

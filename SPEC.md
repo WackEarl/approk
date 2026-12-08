@@ -342,6 +342,7 @@ stateDiagram-v2
     reverting --> reverted: everything changed was reverted
     reverting --> reverted: nothing changed (only safe parts)
     reverting --> halted: irreversible part or revert failed
+    halted --> reverting: button remaining revert (7.2)
     running --> interrupted: service restarted
     succeeded --> [*]
     reverted --> [*]
@@ -370,7 +371,12 @@ Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted
 - The revert runs **backwards**. If the failed part is `reversible`, its own revert runs first (it may be half done; its revert must also clean up that state). The completed parts before it follow.
 - Skipped and `safe` parts are not reverted and do not stop the way back.
 - Every revert has its own test. If it does not pass, the run stops as `halted` with a message.
-- If the way back reaches an `irreversible` part (the failed one or a completed one before it), **the run stops** (`halted`). The message states exactly what was reverted, what was not, and (if a backup ran) where it is. Parts before the irreversible part are not reverted automatically. **Decided (2026-12-08):** The button "Start remaining revert" comes only in stage 2. In stage 1 the exact message is enough; whoever wants to revert submits that as a new ad-hoc script with approval.
+- If the way back reaches an `irreversible` part (the failed one or a completed one before it), **the run stops** (`halted`). The message states exactly what was reverted, what was not, and (if a backup ran) where it is. Parts before the irreversible part are not reverted automatically. **Decided (2026-12-08):** The button "Start remaining revert" comes in stage 2 (implemented, see below); in stage 1 the exact message is enough.
+- **Button "Start remaining revert" (stage 2):** on the run page of a `halted` run that has parts which changed something and were not reverted (`not_reverted`, or `revert_failed` after a revert that did not pass). It reverts exactly those reversible parts, backwards, each with its revert test and the outputs of the earlier parts. Irreversible parts are never touched; they stay as they are. If a revert does not pass, the run stops there and the parts after it stay as they are; the button is then offered again.
+  - **Approval:** the human who presses it is the approval. Only a signed-in user with the approver or admin role can start it (user session with CSRF token; API tokens of clients cannot), and only after a **second confirmation** that shows the exact parts, in order, and the irreversible parts that stay. The confirmation carries a plan identifier; if the remaining parts changed in between, it is refused (409).
+  - **Safety:** the state changes atomically from `halted` to `reverting`, so it can never run twice at once, and a repeated request answers 409 (the web UI shows "already running"). It takes the locks of the run like any run and waits `locks.wait_timeout`; if they stay taken the run is `halted` as before and the button comes back. Before it starts, the binding of the run (code, parameters, targets, isolation, categories) is checked against the current configuration; if it changed, or the work directory was cleaned up, or an executor is gone, it is refused and the page says why (**stale handling**). Start, refusal and end are in the audit log (`revert_started`, `revert_refused`, `run_finished`).
+  - **End state:** `reverted` when nothing is left and no irreversible part changed something; otherwise `halted` again with a message that names what was reverted, what was not and which irreversible parts stay.
+  - **Not covered:** `interrupted` runs (the process on the target may still be running) and clients; reverting those stays a new ad-hoc script with approval.
 - Cancellation by a user or an authorized client: the running process receives SIGTERM, after 10 s SIGKILL, and is then treated like a failure (**Decided (2026-12-08)**). With SSH the **whole process group on the target** is terminated, not only the local SSH client. A run waiting in `queued` for a lock can also be cancelled.
 - After a restart of the service, runs in `running` or `reverting` are marked `interrupted` and not continued automatically. The human sees the state per part and can trigger the revert (**Proposal**). **Decided (2026-12-08):** The wrapper on the target writes a PID file into the working directory. For `interrupted` runs approk uses it to check whether the process on the target is still running and shows this in the UI.
 
@@ -683,7 +689,7 @@ JSON, bearer token or session cookie. Errors as JSON `{error, code, details}`.
 | `GET /runs/{id}/logs?part=` | log; `GET /runs/{id}/stream` as SSE |
 | `POST /runs/{id}/cancel` | cancel |
 | `POST /runs/{id}/dry-run` | start a dry run afterwards (9.2) |
-| `POST /runs/{id}/revert` | trigger a revert after `halted` or `interrupted` (Proposal, approval needed) |
+| `POST /runs/{id}/revert` | start the remaining revert of a `halted` run `{plan, confirm: true}` (user session of an approver or admin, 7.2) |
 | `GET /approvals` | approvals of runs and storage reviews, marked by type (users only) |
 | `GET /approvals/{id}` | approval of a run (users only) |
 | `POST /approvals/{id}/approve` | approve `{categories, backup, double_confirm}` (user session only) |
@@ -875,7 +881,7 @@ A callback failure never changes the result of the run. Retries with backoff (Pr
 - Executors `docker` and `http` (both implemented)
 - Live status next to fixed actions (implemented, 10.5)
 - PWA polish
-- Button "Start remaining revert" (7.2)
+- Button "Start remaining revert" (implemented, 7.2)
 
 **Stage 2 or 3:** push notifications to the phone, goal a dedicated app, browser notifications only as an interim solution.
 
@@ -895,7 +901,7 @@ All points were settled in the review and approved by the owner on 2026-12-08.
 3. **Dry run before approval for ad-hoc code – decided:** no automatic dry run before approval for ad-hoc scripts, not even with the permission and alias allowance. Only the button "Start dry run" after the code has been reviewed. For fixed actions from the admin it runs automatically (9.2).
 4. **Code delivery over SSH – decided:** through standard input with a header (mode, IDs, language, length, env), no shared visible directory (10.2).
 5. **Executor extension – decided:** compiled in through a registry in stage 1. External processes later only if needed, over stdio with JSON, no gRPC (10).
-6. **Revert after `halted` – decided:** stop at the irreversible part. The button "Start remaining revert" comes in stage 2. In stage 1 the exact message is enough; reverting is done through a new ad-hoc script with approval (7.2).
+6. **Revert after `halted` – decided:** stop at the irreversible part. The button "Start remaining revert" comes in stage 2 (implemented, 7.2). In stage 1 the exact message was enough; reverting was done through a new ad-hoc script with approval.
 7. **Cancellation and restart – decided:** SIGTERM, after 10 s SIGKILL, then revert. With SSH the whole process group on the target is terminated. The wrapper writes a PID file so that the UI shows for `interrupted` runs whether the process is still running. No automatic resume (7.2).
 8. **Approval deadline and resubmission – decided:** `approvals.ttl` default 24 h. Dedup instead of `superseded`: an identical open request returns the existing run (9.1).
 9. **`approval: none` for fixed actions – Decided (2026-12-08):** `none` is allowed for fixed actions (YAML and saved) for all categories (`safe`, `reversible`, `irreversible`). Condition: every parameter is limited to a fixed list of values or a strict, anchored pattern, no free text; otherwise validation refuses (4.6). Ad-hoc scripts always stay `required`. With `none` there is no approval and no double confirmation; `irreversible` parts then also run without confirmation. This is the owner's explicit decision, and the UI marks such actions clearly (4.1, 8).

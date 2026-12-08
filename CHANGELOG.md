@@ -11,10 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Live status next to fixed actions (`docs/live-status.md`): executors of type `docker` and `http` define read-only `probes`, and YAML actions list them in `status: [alias/probe]`. The action list and the action page show `ok`, `not ok` or `unknown` (with the reason) for each probe; the page does not wait for a target, a script fills in the current state (every 30 s while visible, and a "Check again" button). Results are cached (default 15 s), refreshed at most every 5 s, shared by all callers, and limited to 4 probes at a time. `GET /probes/<alias>/<probe>` returns the state as JSON for signed-in users.
 - Validation refuses an action whose http code uses a `${parameter}` that the action does not define, and warns when such a parameter is optional without a default. Before, this only failed in the run.
+- Button "Start remaining revert" on the run page of a `halted` run (`POST /runs/{id}/revert`, `remaining_revert` in `GET /runs/{id}`). It reverts, backwards, the reversible parts that were left changed, each with its revert test and the outputs of the earlier parts. It needs a signed-in approver or admin and a second confirmation that shows the exact parts; API tokens cannot use it. It cannot start twice, takes the locks of the run, is refused when the configuration changed since the run or the work directory is gone, and is written to the audit log.
 
 ### Changed
 
-- The UI cache version is raised to `approk-ui-v12`, so installed clients load the new script and stylesheet.
+- The UI cache version is raised from `approk-ui-v11` to `approk-ui-v13`, so installed clients load the new script and stylesheets.
 - http executor: reordering `expect.status` no longer counts as a change of the executor configuration (open approvals stay valid).
 
 ### Added

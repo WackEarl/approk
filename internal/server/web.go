@@ -315,6 +315,7 @@ func (s *Server) routesWeb() {
 		redirect(w, r, "/approvals/"+ap.ID, "Dry run started.")
 		return nil
 	}))
+	m.HandleFunc("POST /runs/{id}/revert", s.web(approverReq, s.webRevert))
 	m.HandleFunc("POST /runs/{id}/release-locks", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		if err := s.e.ReleaseLocks(r.PathValue("id"), p.user); err != nil {
 			return err
@@ -746,6 +747,9 @@ func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) er
 	}
 	if locks, err := s.st.LocksOf(run.ID); err == nil {
 		data["Locks"] = locks
+	}
+	if run.State == store.StateHalted {
+		data["Revert"] = s.revertView(run, a)
 	}
 	if r.URL.Query().Get("status") == "1" {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)

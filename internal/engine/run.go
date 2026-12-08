@@ -412,28 +412,11 @@ func (e *Engine) execute(runID string) {
 
 	// Take all locks in sorted order, waiting up to locks.wait_timeout.
 	_, all, _ := e.resolveTargets(rc.act, rc.params)
-	waitUntil := time.Now().Add(e.cfg.Locks.WaitTimeout.D())
-	for {
-		holder, err := e.store.TryLock(runID, all)
-		if err != nil {
-			finish(store.StateHalted, "lock error: "+err.Error())
-			return
-		}
-		if holder == "" {
-			break
-		}
-		if time.Now().After(waitUntil) {
-			finish(store.StateQueuedTimeout, "lock held by run "+holder)
-			return
-		}
-		select {
-		case <-ctx.Done():
-			finish(store.StateCancelled, "cancelled while waiting for locks")
-			return
-		case <-e.ctx.Done():
-			return
-		case <-time.After(e.LockPoll):
-		}
+	if state, msg, quit := e.lockAll(ctx, runID, all); quit {
+		return
+	} else if state != "" {
+		finish(state, msg)
+		return
 	}
 	if ok, _ := e.store.SetRunState(runID, []string{store.StateQueued}, store.StateRunning, ""); !ok {
 		_ = e.store.Unlock(runID)
@@ -451,6 +434,33 @@ func (e *Engine) execute(runID string) {
 	}
 	_ = e.store.Unlock(runID)
 	finish(state, msg)
+}
+
+// lockAll takes the locks of a run, waiting up to locks.wait_timeout. It
+// returns an empty state when the locks are held. Otherwise state and msg
+// are the final state of the run, or quit is set when the service is
+// shutting down and the run must stay as it is.
+func (e *Engine) lockAll(ctx context.Context, runID string, all []string) (state, msg string, quit bool) {
+	waitUntil := time.Now().Add(e.cfg.Locks.WaitTimeout.D())
+	for {
+		holder, err := e.store.TryLock(runID, all)
+		if err != nil {
+			return store.StateHalted, "lock error: " + err.Error(), false
+		}
+		if holder == "" {
+			return "", "", false
+		}
+		if time.Now().After(waitUntil) {
+			return store.StateQueuedTimeout, "lock held by run " + holder, false
+		}
+		select {
+		case <-ctx.Done():
+			return store.StateCancelled, "cancelled while waiting for locks", false
+		case <-e.ctx.Done():
+			return "", "", true
+		case <-time.After(e.LockPoll):
+		}
+	}
 }
 
 // partResult tracks what happened to a part for the revert path.

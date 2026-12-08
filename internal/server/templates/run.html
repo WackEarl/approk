@@ -32,6 +32,17 @@
   {{if .Data.Locks}}{{if eq $r.State "interrupted"}}<form method="post" action="/runs/{{$r.ID}}/release-locks" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button data-confirm="Release the locks of this interrupted run?">Release locks</button></form>{{end}}{{end}}
 </div>
 {{end}}
+{{with .Data.Revert}}{{if .Offered}}
+<section class="revert" aria-labelledby="revert-h">
+  <h2 id="revert-h">Remaining revert</h2>
+  <p>The run stopped before everything was reverted. These parts are still changed and have a revert, listed in the order in which they would be reverted:</p>
+  <ol class="revert-parts">{{range .Parts}}<li><code>{{.ID}}</code>{{with .Title}} – {{.}}{{end}}</li>{{end}}</ol>
+  {{if .Stay}}<p class="muted">Irreversible parts that stay as they are: {{range $i, $p := .Stay}}{{if $i}}, {{end}}<code>{{$p.ID}}</code>{{end}}.</p>{{end}}
+  {{if .Blocked}}<p class="warn">The revert cannot be started: {{.Blocked}}.</p>
+  {{else if $.Approve}}<form method="post" action="/runs/{{$r.ID}}/revert" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger revert-start">Start remaining revert</button></form>
+  {{else}}<p class="muted">Only approvers can start it.</p>{{end}}
+</section>
+{{end}}{{end}}
 {{with .Data.StatusError}}<p class="error">{{.}}</p>{{end}}
 {{with .Data.Status}}<h3>Target status</h3><dl class="kv">{{range $k, $v := .}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}</dl>{{end}}
 <h2 class="section">Parts</h2>
