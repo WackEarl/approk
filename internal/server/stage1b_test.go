@@ -371,6 +371,50 @@ func (en *env) login(user, pw, code string) (int, map[string]any) {
 	return st, out
 }
 
+// Guessing the password or the code while disabling or confirming TOTP with a
+// valid session is throttled like a login, without locking the real login.
+func TestTOTPChangesAreThrottled(t *testing.T) {
+	en := newEnv(t)
+	alice := en.session("alice")
+	var setup totpSetup
+	if st := alice.do("POST", "/api/v1/me/totp", map[string]any{}, &setup); st != 200 {
+		t.Fatal(st)
+	}
+	var e map[string]any
+	for i := 0; i < 5; i++ {
+		if st := alice.do("POST", "/api/v1/me/totp/confirm", map[string]string{"code": "000000"}, &e); st != 400 {
+			t.Fatalf("attempt %d: %d", i, st)
+		}
+	}
+	good := code(t, setup.Secret, time.Now())
+	if st := alice.do("POST", "/api/v1/me/totp/confirm", map[string]string{"code": good}, &e); st != 429 {
+		t.Fatalf("confirm not throttled: %d", st)
+	}
+
+	admin := en.session("admin")
+	if st := admin.do("POST", "/api/v1/me/totp", map[string]any{}, &setup); st != 200 {
+		t.Fatal(st)
+	}
+	var conf struct {
+		Codes []string `json:"recovery_codes"`
+	}
+	if st := admin.do("POST", "/api/v1/me/totp/confirm", map[string]string{"code": code(t, setup.Secret, time.Now())}, &conf); st != 200 {
+		t.Fatal(st)
+	}
+	for i := 0; i < 5; i++ {
+		if st := admin.do("DELETE", "/api/v1/me/totp", map[string]string{"password": "wrong", "code": conf.Codes[0]}, &e); st != 403 {
+			t.Fatalf("attempt %d: %d", i, st)
+		}
+	}
+	if st := admin.do("DELETE", "/api/v1/me/totp", map[string]string{"password": password, "code": conf.Codes[1]}, &e); st != 429 {
+		t.Fatalf("disable not throttled: %d", st)
+	}
+	// The sign-in itself is not locked by these attempts.
+	if st, out := en.login("admin", password, conf.Codes[2]); st != 200 {
+		t.Fatal(st, out)
+	}
+}
+
 func TestTOTPFlow(t *testing.T) {
 	en := newEnv(t)
 	alice := en.session("alice")
