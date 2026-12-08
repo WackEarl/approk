@@ -17,8 +17,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/microcosm-cc/bluemonday"
-	"github.com/yuin/goldmark"
-	"github.com/yuin/goldmark/extension"
+	"github.com/yuin/goldmark/v2/extension"
+	"github.com/yuin/goldmark/v2/parser"
+	htmlrender "github.com/yuin/goldmark/v2/renderer/html"
 
 	"github.com/WackEarl/approk/internal/store"
 	"github.com/WackEarl/approk/internal/ulid"
@@ -184,7 +185,10 @@ func (s *Store) Remove(d *store.Document) error {
 	return s.st.RemoveDocument(d.ID)
 }
 
-var md = goldmark.New(goldmark.WithExtensions(extension.GFM))
+var (
+	mdParser   = parser.New(parser.WithExtensions(extension.NewGFMParser()))
+	mdRenderer = htmlrender.New(htmlrender.WithExtensions(extension.NewGFMHTMLRenderer()))
+)
 
 // policy allows the usual formatting, links with http(s)/mailto and images
 // that point at the document's own files (rewritten before sanitizing).
@@ -208,7 +212,7 @@ var (
 // (unsafe mode off) and the result is sanitized again.
 func RenderMarkdown(src []byte, files []store.DocFile, fileURL func(string) string) (template.HTML, error) {
 	var buf bytes.Buffer
-	if err := md.Convert(src, &buf); err != nil {
+	if err := mdRenderer.Render(&buf, src, mdParser.Parse(src)); err != nil {
 		return "", err
 	}
 	known := map[string]bool{}

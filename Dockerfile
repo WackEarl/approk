@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine AS build
 ARG TARGETOS
 ARG TARGETARCH
 ARG VERSION=dev
@@ -10,7 +10,7 @@ COPY . .
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
     go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" -o /out/approk ./cmd/approk
 
-FROM alpine:3.23
+FROM alpine:3.25.0
 RUN apk add --no-cache bash openssh-client shellcheck python3 ca-certificates tzdata coreutils \
  && addgroup -S approk && adduser -S -G approk -h /data approk \
  && mkdir -p /data /actions /archive /config \
