@@ -28,7 +28,11 @@
 </p>
 
 <p align="center">
-  <img src="docs/assets/approval-view.png" alt="approk approval view: who requested the run, why, the parameters, and the complete code of the part with its test and revert, followed by Approve and Deny" width="900">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/approval-view-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/approval-view.png">
+    <img src="docs/assets/approval-view.png" alt="approk approval view: who requested the run, why, the parameters, and the complete code of the part with its test and revert, followed by Approve and Deny" width="900">
+  </picture>
 </p>
 
 ## 💡 Why approk?
