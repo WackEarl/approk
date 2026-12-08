@@ -25,6 +25,7 @@ import (
 	"github.com/WackEarl/approk/internal/engine"
 	"github.com/WackEarl/approk/internal/executor"
 	"github.com/WackEarl/approk/internal/lint"
+	"github.com/WackEarl/approk/internal/sandbox"
 	"github.com/WackEarl/approk/internal/secretbox"
 	"github.com/WackEarl/approk/internal/server"
 	"github.com/WackEarl/approk/internal/store"
@@ -49,6 +50,8 @@ Usage:
   approk client revoke <name|id>
   approk client callback <name|id> <url|->  set the callback URL (prints a new signing secret) or remove it
   approk backup <file>                  write a consistent copy of the database
+  approk doctor                         show what the script sandbox enforces on this host
+  approk sandbox-exec [flags] -- cmd    internal: confine and run one script (used by the script executor)
   approk version
 
 Global flag:
@@ -102,6 +105,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		} else {
 			err = a.withStore(func(_ *config.Config, st *store.Store) error { return st.Backup(rest[1]) })
 		}
+	case "doctor":
+		err = a.doctor()
+	case "sandbox-exec":
+		return sandbox.Main(rest[1:])
 	case "version":
 		fmt.Fprintln(stdout, version)
 	case "help", "-h", "--help":
@@ -175,9 +182,13 @@ func checkSecretKey(log *slog.Logger, key string) {
 }
 
 func buildEngine(cfg *config.Config, st *store.Store, log *slog.Logger) (*engine.Engine, error) {
+	so, err := sandboxOptions(cfg)
+	if err != nil {
+		return nil, err
+	}
 	execs := map[string]executor.Executor{}
 	for alias, ec := range cfg.Executors {
-		ex, err := executor.New(alias, ec, executor.Options{DataDir: cfg.Paths.Data, KillGrace: cfg.Limits.KillGrace.D()})
+		ex, err := executor.New(alias, ec, executor.Options{DataDir: cfg.Paths.Data, KillGrace: cfg.Limits.KillGrace.D(), Sandbox: so})
 		if err != nil {
 			return nil, err
 		}
@@ -223,6 +234,13 @@ func (a *app) serve() error {
 	if err != nil {
 		return err
 	}
+	so, err := sandboxOptions(cfg)
+	if err != nil {
+		return err
+	}
+	if so.RunAs.Set {
+		syscall.Umask(0o077) // new database and archive files stay private
+	}
 	for _, d := range []string{cfg.Paths.Actions, cfg.Paths.Archive} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
@@ -233,6 +251,16 @@ func (a *app) serve() error {
 		return err
 	}
 	defer st.Close()
+	if so.RunAs.Set {
+		protectData(cfg, a.log)
+	}
+	if hasScriptExecutor(cfg) {
+		abi := sandbox.ABI()
+		a.log.Info("script sandbox", "landlock_abi", abi, "run_as", so.RunAs.String(), "required", so.Required)
+		for _, w := range sandboxWarnings(cfg, so, abi) {
+			a.log.Warn("sandbox: " + w)
+		}
+	}
 	if err := bootstrap(st, a.log); err != nil {
 		return err
 	}

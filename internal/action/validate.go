@@ -65,6 +65,7 @@ var (
 var deniedEnv = map[string]bool{
 	"PATH": true, "IFS": true, "ENV": true, "BASH_ENV": true, "SHELLOPTS": true,
 	"BASHOPTS": true, "PS4": true, "HOME": true, "PYTHONPATH": true, "PYTHONSTARTUP": true,
+	"TMPDIR": true, "GODEBUG": true,
 }
 
 // EnvNameAllowed reports whether an action may set the variable.

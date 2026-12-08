@@ -20,6 +20,7 @@ import (
 )
 
 type env struct {
+	execs map[string]executor.Executor
 	t     *testing.T
 	e     *Engine
 	st    *store.Store
@@ -62,6 +63,9 @@ func (en *env) open() {
 	}
 	en.st = st
 	execs := map[string]executor.Executor{"fake": en.fake, "noadhoc": en.fake}
+	if en.execs != nil {
+		execs = en.execs
+	}
 	en.e = New(en.cfg, st, execs, nil, secretbox.New("test-key"), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	en.e.LockPoll = 20 * time.Millisecond
 	en.e.SweepInterval = time.Hour

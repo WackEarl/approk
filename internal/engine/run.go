@@ -81,6 +81,8 @@ type runCtx struct {
 	masker   *strings.Replacer
 	approval *store.Approval
 	dryRun   bool
+	// sandbox is the enforced confinement reported per part ID.
+	sandbox map[string]string
 }
 
 func (rc *runCtx) partDir(i int) string { return partDir(rc.run.ArchivePath, i, rc.act.Parts[i]) }
@@ -178,6 +180,10 @@ func (rc *runCtx) logFor(i int, name string) (*logWriter, error) {
 
 func (rc *runCtx) exec(ctx context.Context, s executor.Session, p action.Part, mode executor.Mode, step, code string, env map[string]string, timeout time.Duration, lw *logWriter) executor.ExecResult {
 	res, err := s.Exec(ctx, executor.ExecRequest{Mode: mode, Part: p.ID, Step: step, Language: p.Language, Code: code, Env: env, Timeout: timeout}, lw)
+	if res.Sandbox != "" {
+		lw.Note("%s sandbox: %s", step, res.Sandbox)
+		rc.sandbox[p.ID] = res.Sandbox
+	}
 	if err != nil {
 		lw.Note("%s could not run: %v", step, err)
 		return executor.ExecResult{ExitCode: -1}
@@ -230,7 +236,7 @@ func (rc *runCtx) verify() error {
 			return errors.New("binding hash of run and approval differ")
 		}
 	}
-	got := action.BindingHash(rc.run.CodeHash, a, rc.params, rc.targets, action.Decision{Categories: rc.cats, BackupEnabled: rc.backup})
+	got := action.BindingHash(rc.run.CodeHash, a, rc.params, rc.targets, rc.e.isolation(a), action.Decision{Categories: rc.cats, BackupEnabled: rc.backup})
 	if got != expected {
 		return fmt.Errorf("binding hash mismatch (%s != %s)", got[:12], expected[:12])
 	}
@@ -268,7 +274,7 @@ func (e *Engine) prepareRun(r *store.Run, dry bool) (*runCtx, error) {
 	}
 	masker := newMasker(secrets)
 	rc := &runCtx{e: e, run: r, act: a, params: params, targets: targets, cats: map[string]action.Category{},
-		sessions: map[string]executor.Session{}, outputs: map[string][]byte{}, masker: masker, dryRun: dry,
+		sessions: map[string]executor.Session{}, outputs: map[string][]byte{}, masker: masker, dryRun: dry, sandbox: map[string]string{},
 		backup: r.BackupEnabled}
 	for _, p := range r.Parts {
 		rc.cats[p.PartID] = action.Category(p.Category)
@@ -331,7 +337,7 @@ func (e *Engine) dryRun(runID string) {
 			res.ExitCode = -1
 		}
 		lw.Close()
-		fmt.Fprintf(&plan, "== %s: exit %d\n%s", p.ID, res.ExitCode, lw.Tail())
+		fmt.Fprintf(&plan, "== %s: exit %d (plan reported by the script, not verified)\n%s", p.ID, res.ExitCode, lw.Tail())
 		if !res.OK() {
 			state = "failed"
 		}
@@ -506,6 +512,7 @@ func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partRe
 	rc.setPart(rp)
 	defer func() {
 		rp.FinishedAt = time.Now()
+		rp.Sandbox = rc.sandbox[p.ID]
 		rc.setPart(rp)
 	}()
 	fail := func(state, msg string) (bool, bool, string) {

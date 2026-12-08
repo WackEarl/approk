@@ -7,7 +7,7 @@
     {{with $d.Run.Reason}}<dt>Reason</dt><dd>{{.}}</dd>{{end}}
     {{with $d.Run.Ticket}}<dt>Ticket</dt><dd>{{.}}</dd>{{end}}
     <dt>Deadline</dt><dd>{{when $d.Approval.ExpiresAt}}{{if $pending}} <span class="muted">({{left $d.Approval.ExpiresAt}})</span>{{end}}</dd>
-    <dt>Status</dt><dd><span class="state {{$d.Run.State}}">{{$d.Run.State}}</span>{{if ne $d.Approval.State "pending"}} · approval {{$d.Approval.State}}{{end}}</dd>
+    <dt>Status</dt><dd><span class="state {{$d.Run.State}}">{{$d.Run.State}}</span>{{if ne $d.Approval.State "pending"}} · approval {{$d.Approval.State}}{{end}}{{if eq $d.Run.State "stale"}}{{with $d.Run.Message}} – {{.}}{{end}}{{end}}</dd>
   </dl>
   {{template "params" $d.Run.Params}}
   <details class="info">
@@ -26,6 +26,7 @@
 {{template "warnings" $d.Run.Warnings}}
 {{with $d.Run.DryRunState}}
 <h3>Dry run: {{.}}</h3>
+<p class="muted">Reported by the script: each part prints its own plan. approk does not verify that a dry run changes nothing.</p>
 {{with $d.Run.DryRunResult}}<p>{{.}}</p>{{end}}
 {{with $.Data.DryRunLog}}<pre class="log">{{.}}</pre>{{end}}
 {{end}}

@@ -65,6 +65,7 @@
     {{with $p.Purpose}}<p class="purpose">{{.}}</p>{{end}}
     {{with $p.Targets}}<p class="targets"><span class="muted">Targets</span> {{range .}}<code>{{.}}</code> {{end}}</p>{{end}}
     {{with .Run}}{{if ne .State "pending"}}<p class="runres"><span class="state {{.State}}">{{.State}}</span> <span class="muted">exit {{deref .ExitCode}} · test {{deref .TestPassed}} ({{count .TestAttempts "attempt" "attempts"}}){{if .Reverted}} · reverted{{end}}{{with .Message}} · {{.}}{{end}}</span>{{with $.RunID}} · <a href="/runs/{{.}}?part={{$p.ID}}#log">log</a>{{end}}</p>{{end}}{{end}}
+    {{with .Run}}<p class="muted sandbox">Sandbox: {{if .Sandbox}}{{.Sandbox}}{{else if .Isolation}}configured {{.Isolation}}, not started yet{{else}}none (this executor does not confine scripts){{end}}</p>{{end}}
     {{if .Select}}<label class="catsel">Category
       <select name="cat_{{$p.ID}}">{{range categories}}<option value="{{.}}"{{if eq . (str $p.Category)}} selected{{end}}>{{.}}</option>{{end}}</select>
     </label>{{end}}

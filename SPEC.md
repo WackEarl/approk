@@ -195,9 +195,9 @@ Otherwise validation refuses `approval: none`, when a YAML action is loaded and 
 **Decided (2026-12-08):** There are two hashes.
 
 - `code_hash` = SHA-256 over the canonical form of the submitted code of all parts (code, `precheck`, `test`, `revert`, `backup`, plus `files:` from 6.3). It is immutable from the moment the run is created.
-- `binding_hash` = SHA-256 over `code_hash`, action ID, executor, targets and time limits of the parts, the parameter values, the **confirmed categories**, the **backup choice** and the `dry_run` setting. It is computed **at approval**, because the human may change categories and turn off the backup in the approval.
+- `binding_hash` = SHA-256 over `code_hash`, action ID, executor, targets and time limits of the parts, the parameter values, the **confirmed categories**, the **backup choice**, the `dry_run` setting and the **configured isolation** of each part's executor (sandbox profile, network rule, script user, `sandbox.required`, `sandbox.read_paths`, `sandbox.write_paths` and `sandbox.limits`; 10.4). It is computed **at approval**, because the human may change categories and turn off the backup in the approval.
 
-The server only runs the code that it copied into the archive directory when the run was created. Before every part it checks `code_hash` against the archived copy and `binding_hash` against the approved decisions. If anything changed, the approval is invalid and the run ends without starting the part.
+The server only runs the code that it copied into the archive directory when the run was created. Before every part it checks `code_hash` against the archived copy and `binding_hash` against the approved decisions. If anything changed, the approval is invalid and the run ends without starting the part. Weakening the sandbox configuration after an approval therefore stops the run before the next part. The configured isolation of each part is also stored when the run is created and shown on the approval page. If it differs from the current configuration while the approval is still open, the approval is closed as `stale` (checked at startup, when the approval is viewed and before someone approves or starts a manual dry run), so nobody approves an isolation other than the one shown; the client requests the run again.
 
 ## 5. Action YAML
 
@@ -333,6 +333,7 @@ stateDiagram-v2
     submitted --> queued: approval = none
     pending_approval --> denied: denied
     pending_approval --> expired: deadline passed
+    pending_approval --> stale: sandbox configuration changed before the decision
     pending_approval --> queued: approved
     queued --> running: locks acquired
     queued --> queued_timeout: lock not free in time
@@ -354,7 +355,7 @@ stateDiagram-v2
 
 If the dry run fails, the run still proceeds to approval or to the queue; the error is shown in the plan in the approval view (Proposal).
 
-Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted` (run failed, way back stopped, a human must intervene), `denied`, `expired`, `invalid`, `queued_timeout` (lock not free in time), `interrupted`.
+Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted` (run failed, way back stopped, a human must intervene), `denied`, `expired`, `invalid`, `stale` (open approval closed because the configured isolation changed), `queued_timeout` (lock not free in time), `interrupted`.
 
 ### 7.1 Flow of a part
 
@@ -417,6 +418,8 @@ Rules:
 ### 9.2 Dry run
 
 The dry run is a separate mode: every part with `dry_run: true` runs with `APPROK_DRY_RUN=1` and prints its plan, but changes nothing. The result appears in the approval view. It runs **before the approval** (owner's decision).
+
+The plan is **reported by the script**: approk does not verify that a dry run changes nothing, and the approval view and the run log say so. The sandbox (10.4) applies to dry runs as to every other script.
 
 **Risk:** In a dry run, code runs that nobody has approved yet, and a part may ignore `APPROK_DRY_RUN`. **Decided (2026-12-08):** A dry run before approval runs automatically only for fixed actions maintained by the admin. For ad-hoc scripts **no** automatic dry run runs before approval, not even with the permission `dry_run_adhoc`. There is only the button "Start dry run" after a human has looked at the code. The dry run never uses backup, revert or test.
 
@@ -513,7 +516,7 @@ Go plugins are impractical. **Decided (2026-12-08):** Stage 1: executors are com
 
 ### 10.1 `script` (local)
 
-Starts the interpreters in the approk container (working directory below the data directory). Meant for tests, development and setups in which approk itself has the necessary rights.
+Starts the interpreters in the approk container (working directory below the data directory). Meant for tests, development and setups in which approk itself has the necessary rights. Every script runs through the sandbox helper (10.4).
 
 ### 10.2 `ssh`
 
@@ -524,6 +527,28 @@ Connects to a target over SSH. Configuration per alias: host, port, user, key fi
 ### 10.3 `docker` and `http` (stage 2)
 
 `docker`: start, stop and restart containers, image and status through the Docker API (through a socket proxy, not through the raw `docker.sock`). `http`: HTTP call with template parameters and an expectation on status code or JSON path. Both also serve the live status (stage 2).
+
+### 10.4 Sandbox of the `script` executor
+
+**Decided (2026-12-08):** Scripts of the `script` executor never run with approk's own access to its files. Two layers protect the data directory, the database, the archive, the secret key and the SSH keys:
+
+1. **Separate user** (works on every kernel). `sandbox.run_as` is `auto` (default), `none` or `UID:GID`. With `auto` and approk running as root, scripts run as `10001:10001` (the image has the user `approk-run`); approk sets the user, group and an empty supplementary group list when it starts the process. approk's files stay private to root (umask `077`, data files `0600`, archive `0700`); the data directory and the work root are only searchable (`0711`). In the work directory `in/`, `files/` and `code/` are readable, `out/` and `tmp/` belong to the script user, `pids/` and `logs/` stay private. An explicit `UID:GID` while approk does not run as root is a startup error; `auto` without root keeps the same user and logs a warning.
+2. **Landlock** (when the kernel offers it). approk re-executes itself as `approk sandbox-exec`, applies a Landlock rule set and then executes the interpreter. The ABI is detected at runtime with `landlock_create_ruleset(…, LANDLOCK_CREATE_RULESET_VERSION)` at startup, in `approk doctor` and before every script. Profiles per executor (`sandbox:`):
+   - `none`: no Landlock rules.
+   - `workdir` (default): read the system directories (`/bin`, `/sbin`, `/usr`, `/lib`, `/lib64`, `/etc`), a few device files, `sandbox.read_paths` and the run's work directory; write `out/` and `tmp/` of the work directory and `sandbox.write_paths`. The work directory itself, `in/`, `files/` and `code/` stay read-only, so a script cannot rename or replace them. Nothing else, in particular not `/proc`, the data directory, the archive, the keys or other work directories.
+   - `readonly`: like `workdir`, but `sandbox.write_paths` are not writable.
+   - Entries of `sandbox.read_paths` and `sandbox.write_paths` may be directories or files; missing paths are skipped and `approk doctor` warns.
+   - `network: deny` blocks TCP bind and connect from ABI 4 and UDP from ABI 10. Below ABI 4 the rule is reported as not enforced, and `sandbox.required: true` refuses the part. `sandbox: none` with `network: deny` is a configuration error.
+   - From ABI 6 signals and abstract unix sockets are scoped to the sandbox. Pathname unix sockets are limited only from ABI 9.
+
+3. **Work directory access by approk.** approk opens each work directory as an `os.Root` and refuses symbolic links and non-regular files when it writes inputs and code, reads `out/` or `pids/` and removes the directory, so a script cannot redirect approk outside its run, whatever user it runs as.
+4. **Processes and limits.** The helper has two stages: a supervisor that is a child subreaper (`PR_SET_CHILD_SUBREAPER`), not dumpable and not under Landlock, and a second stage that applies Landlock and the resource limits and executes the interpreter. The supervisor keeps the user that started the helper (approk's own, root in the container); only the second stage drops to the script user (group, empty supplementary groups, user) before Landlock and the interpreter start, so the script cannot signal the supervisor at any Landlock ABI. Without a separate script user both share a user and only Landlock ABI 6 (scoped signals) protects the supervisor: `sandbox.required: true` then refuses script parts below ABI 6 with a Landlock profile, `approk doctor` warns, and if the supervisor ends without reporting the script's exit approk kills the process group and fails the run. When the script exits, times out or is canceled, the supervisor stops every remaining descendant, also those that left the process group with `setsid`: `SIGTERM`, then `SIGKILL` after `limits.kill_grace`. approk sends the process group `SIGKILL` if the helper has not ended a short margin after that. `sandbox.limits` sets soft and hard `RLIMIT_NPROC` (`processes`, default 512 with a separate user, otherwise none), `RLIMIT_NOFILE` (`open_files`, default 1024) and `RLIMIT_FSIZE` (`file_size_mb`, default none); `0` means the default, `-1` no limit. There is no CPU limit; the part timeout bounds the run time.
+
+`sandbox.required` (default `false`) decides what happens without Landlock: `false` runs the script with the separate user only and records "landlock unavailable: files and network NOT enforced"; `true` refuses the part with a clear error before the script starts. The default is `false` so that a kernel without Landlock does not stop every script; startup and `approk doctor` warn about it.
+
+The helper reports what it enforced over a pipe before it executes the script. approk stores this effective sandbox per part (`run_parts.sandbox`) and shows it in the run view and the part log; the approval view shows the configured isolation. If the helper does not report, approk kills the process group and fails the part. `approk doctor` prints the ABI, the features it enforces, the script user, a probe run per `script` executor and warnings (same user as approk, Landlock missing, network rule not enforced, protected paths inside read paths or readable by the script user).
+
+Not covered: the `ssh` executor (the target confines scripts, e.g. with the wrapper), concurrent runs share the script user (Landlock separates their work directories, the user alone does not; `processes` counts all runs together), memory, total disk usage and CPU time (use container limits), and the Docker default seccomp profile is assumed to allow the Landlock system calls.
 
 ## 11. Storage, archive and audit
 
@@ -707,12 +732,21 @@ executors:
   local:
     type: script
     allow_adhoc: false
+    sandbox: workdir             # none | workdir | readonly (10.4)
+    network: allow               # allow | deny
+sandbox:
+  required: false              # refuse scripts when Landlock is missing
+  run_as: auto                 # auto | none | "<UID>:<GID>"
+  read_paths: []               # directories or files
+  write_paths: []              # directories or files (profile workdir)
+  limits: { processes: 0, open_files: 0, file_size_mb: 0 }   # 0 = default, -1 = no limit
 auth: { password_hash: argon2id, session_ttl: <DURATION> }
 ```
 
 ### 14.2 Container
 
 - One static Go binary, one minimal container image (the developer chooses the base and tools such as `bash`, `openssh-client`, optionally `shellcheck`, `ruff`).
+- The container starts as root so that scripts can run as the separate user `approk-run` (10.4); recommended capabilities: drop all, add `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, `SETGID`, `KILL`, plus `no-new-privileges`.
 - Volumes: data directory, actions directory, archive directory, SSH keys and `known_hosts` (read only). Ports and paths are placeholders (`<PORT>`, `<APPDATA>`). No `docker.sock` in the container.
 - Environment variables: configuration path, key for encrypting TOTP and callback secrets (`APPROK_SECRET_KEY`, Proposal), optional bootstrap credentials.
 - Health endpoint `/healthz`. TLS: **Decided (2026-12-08):** approk speaks HTTP and runs behind a reverse proxy; no certificate in the service. Passkeys (later versions) require HTTPS and a fixed domain.
@@ -726,7 +760,7 @@ Repository `WackEarl/approk`, MIT license, `SPEC.md` in the root. Layout: `cmd/a
 
 Every client has its own **callback URL** (webhook). approk sends a `POST` with JSON when a run reaches a state the client needs to know about.
 
-Events (Proposal): `approval_requested`, `approved`, `denied`, `expired`, `action_submission_approved`, `action_submission_denied`, `action_submission_expired`, `run_finished` (`succeeded`, `reverted`, `halted`, `queued_timeout`, `interrupted`).
+Events (Proposal): `approval_requested`, `approved`, `denied`, `expired`, `action_submission_approved`, `action_submission_denied`, `action_submission_expired`, `run_finished` (`succeeded`, `reverted`, `halted`, `denied`, `expired`, `stale`, `queued_timeout`, `interrupted`, `cancelled`).
 
 Content, **without script contents, without parameter values and without secrets**:
 
@@ -760,13 +794,14 @@ A callback failure never changes the result of the run. Retries with backoff (Pr
 - **No shell strings from parameters:** parameters only as environment variables, validated by type.
 - **Tokens** stored only as hashes, revocable one by one, with minimal permissions per client. Passwords with argon2id. TOTP and callback secrets stored encrypted.
 - **Web:** `HttpOnly`, `Secure`, `SameSite=Strict`, CSRF protection, strict Content Security Policy, login rate limit.
+- **Local scripts:** the `script` executor runs scripts as a separate user and, when the kernel offers it, under Landlock (10.4), so a script cannot read approk's database, secret key, SSH keys or process environment. Without Landlock only the separate user protects these files, and `approk doctor` says so.
 - **SSH:** host key verification mandatory, forced-command wrapper with name check, symlink block and time limit, keys read-only in the container.
 - **Protected paths:** whether bots may read or write certain drives or paths is up to the operator. approk does not enforce this technically (a script with the executor's rights could read them). The control is the approval: the human sees every path in the code. **Decided (2026-12-08):** There is a general, configurable list of path patterns (`ui.warn_paths`), empty by default. A match produces a warning in the approval view and an audit entry, not a block.
 - **Wrong category:** without a deny list (owner's decision), a part wrongly classified as `safe` is only noticed by the human or after the run. Countermeasures in the first version: note in the approval view (section 8) and audit.
 - **Saved actions:** a bot can submit a definition that, after a single review, runs permanently as a fixed action. Countermeasures: every version needs its own storage review with complete, never shortened code; the active version is bound to `code_hash` and `version` and checked before every run; deleting and disabling only by a human in the UI; audit for submission, decision and state changes; limit of open approvals per client (3.1).
 - **`approval: none`:** runs of fixed and saved actions with `approval: none` run without a human, even with `irreversible` parts. For YAML actions only whoever maintains the file sees the code; for saved actions the human reviews it once in the storage review. Countermeasures: `none` only with restricted parameters (fixed list of values or a strict, anchored pattern, 4.6), check of the pinned `code_hash` before every run, marking in the UI, an audit entry for every run without approval, rate limit and cooldown per action.
 - **Document view:** shared documents are not executable but may contain harmful HTML. Countermeasures: HTML sanitizing when rendering, strict Content Security Policy, signed-in users only (3.2).
-- **Dry run before approval** runs unreviewed code (9.2): for ad-hoc scripts therefore only through the button after review (18, item 3).
+- **Dry run before approval** runs unreviewed code (9.2); its plan is labelled as reported by the script: for ad-hoc scripts therefore only through the button after review (18, item 3).
 - **Denial of service:** rate limits, limit of open approvals per client, upper limits for code size, number of parts and logs (Proposal: log size per part limited, then truncated with a note).
 - **Retention:** archived code and logs may contain sensitive content. Access only for users and for clients with read permission.
 
@@ -851,6 +886,7 @@ Acceptance criteria for stage 1 (**Proposal**):
 
 **Decided (2026-12-08):**
 
+- **Sandbox:** real Landlock tests run where the kernel supports it and are skipped with the reason otherwise (CI requires them). They cover both profiles, the network rule against a local listener and a regression test: a script cannot read a private key file or `/proc/<approk>/environ`, while a control run without sandbox can. The same regression runs as root with the separate user and Landlock turned off. Without Landlock, `sandbox.required` refuses before the script starts. Weakening the isolation after an approval stops the run.
 - In tests the engine runs against a **fake executor** that dictates exit codes, output, timeouts and cancellations, without real processes or SSH.
 - **Table tests** for the engine cover: life cycle and state transitions, order of the revert, stop at the `irreversible` part (`halted`), skipped part with failed test (no revert), locks per target, dedup of open approvals, and `code_hash` and `binding_hash` (also after the human changes the category or the backup choice).
 - Validation of the action YAML and the ad-hoc format with example files, including the examples from section 5.

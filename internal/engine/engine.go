@@ -176,6 +176,7 @@ func (e *Engine) Start() error {
 		_ = e.store.SetDryRun(r.ID, "failed", "dry run interrupted by a restart")
 		e.afterDryRun(r.ID)
 	}
+	e.staleApprovals()
 	e.bg.Add(1)
 	go e.background()
 	return nil
@@ -463,7 +464,8 @@ func (e *Engine) create(req Requester, a *action.Action, params map[string]strin
 	}
 	hasBackup := false
 	for i, p := range a.Parts {
-		r.Parts = append(r.Parts, &store.RunPart{Idx: i, PartID: p.ID, Category: string(p.Category), Executor: p.Executor, State: "pending"})
+		r.Parts = append(r.Parts, &store.RunPart{Idx: i, PartID: p.ID, Category: string(p.Category), Executor: p.Executor, State: "pending",
+			Isolation: e.isolationOf(p.Executor)})
 		hasBackup = hasBackup || (p.Category == action.Irreversible && p.Backup != nil)
 	}
 	autoDryRun := dryRun && a.Kind == action.KindFixed && anyDryRun(a)
@@ -475,7 +477,7 @@ func (e *Engine) create(req Requester, a *action.Action, params map[string]strin
 	default:
 		r.State = store.StateQueued
 		r.BackupEnabled = hasBackup
-		r.BindingHash = action.BindingHash(codeHash, a, params, targets, action.Decision{BackupEnabled: hasBackup})
+		r.BindingHash = action.BindingHash(codeHash, a, params, targets, e.isolation(a), action.Decision{BackupEnabled: hasBackup})
 	}
 	if autoDryRun {
 		r.State = store.StateDryRun
@@ -595,7 +597,24 @@ func (e *Engine) Decide(r *store.Run, a *action.Action, in ApprovalInput) (actio
 	if err != nil {
 		return action.Decision{}, "", nil, err
 	}
-	return d, action.BindingHash(r.CodeHash, a, params, targets, d), notes, nil
+	return d, action.BindingHash(r.CodeHash, a, params, targets, e.isolation(a), d), notes, nil
+}
+
+// isolationOf is the configured confinement of an executor alias.
+func (e *Engine) isolationOf(alias string) string {
+	if ex, ok := e.execs[alias]; ok {
+		return executor.Isolation(ex)
+	}
+	return ""
+}
+
+// isolation maps each part ID to the configured confinement of its executor.
+func (e *Engine) isolation(a *action.Action) map[string]string {
+	m := map[string]string{}
+	for _, p := range a.Parts {
+		m[p.ID] = e.isolationOf(p.Executor)
+	}
+	return m
 }
 
 func catRank(c action.Category) int {
@@ -627,6 +646,13 @@ func (e *Engine) Approve(approvalID string, u *store.User, in ApprovalInput) err
 	if err != nil {
 		return err
 	}
+	if r.State == store.StatePendingApproval {
+		if stale, err := e.staleIfIsolationChanged(r); err != nil {
+			return fmt.Errorf("%w: %v", ErrConflict, err)
+		} else if stale {
+			return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
+		}
+	}
 	if r.State != store.StatePendingApproval || r.DryRunState == "running" {
 		return fmt.Errorf("%w: run is %s (dry run %s)", ErrConflict, r.State, r.DryRunState)
 	}
@@ -656,6 +682,31 @@ func (e *Engine) Approve(approvalID string, u *store.User, in ApprovalInput) err
 	e.emit(Event{Name: EventApproved, RunID: r.ID})
 	e.writeRunJSON(r.ID)
 	e.goExecute(r.ID)
+	return nil
+}
+
+// CheckApproval closes a pending approval whose configured isolation
+// changed since the request (state stale) and reports it. Callers use it
+// before they show or record a decision.
+func (e *Engine) CheckApproval(approvalID string) error {
+	ap, err := e.store.GetApproval(approvalID)
+	if err != nil {
+		return err
+	}
+	if ap.State != "pending" {
+		return nil
+	}
+	r, err := e.store.GetRun(ap.RunID)
+	if err != nil {
+		return err
+	}
+	if r.State == store.StatePendingApproval {
+		if stale, err := e.staleIfIsolationChanged(r); err != nil {
+			return fmt.Errorf("%w: %v", ErrConflict, err)
+		} else if stale {
+			return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
+		}
+	}
 	return nil
 }
 
@@ -757,6 +808,13 @@ func (e *Engine) StartDryRun(runID string, u *store.User) error {
 		return ErrNotFound
 	} else if err != nil {
 		return err
+	}
+	if r.State == store.StatePendingApproval {
+		if stale, err := e.staleIfIsolationChanged(r); err != nil {
+			return fmt.Errorf("%w: %v", ErrConflict, err)
+		} else if stale {
+			return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
+		}
 	}
 	if r.State != store.StatePendingApproval || r.DryRunState == "running" {
 		return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
@@ -879,4 +937,60 @@ func AllowedAction(patterns []string, a *action.Action) bool {
 		}
 	}
 	return false
+}
+
+// isolationChanges lists the parts of r whose configured isolation differs
+// from the one stored when the run was created.
+func (e *Engine) isolationChanges(r *store.Run) []string {
+	var out []string
+	for _, p := range r.Parts {
+		if now := e.isolationOf(p.Executor); now != p.Isolation {
+			out = append(out, fmt.Sprintf("part %s: %q when requested, now %q", p.PartID, p.Isolation, now))
+		}
+	}
+	return out
+}
+
+const staleMsg = "sandbox configuration changed since the request: approval stale, request the run again"
+
+// staleIfIsolationChanged closes a pending approval whose stored isolation
+// differs from the current configuration. It reports whether the action
+// must be refused: true on a mismatch, even if closing the approval as
+// stale failed (fail closed), and true with an error if the approval could
+// not be loaded. Callers reject on true or on an error.
+func (e *Engine) staleIfIsolationChanged(r *store.Run) (bool, error) {
+	changes := e.isolationChanges(r)
+	if len(changes) == 0 {
+		return false, nil
+	}
+	ap, err := e.store.ApprovalByRun(r.ID)
+	if err != nil {
+		return true, fmt.Errorf("isolation changed, approval not loaded: %w", err)
+	}
+	if ap.State != "pending" {
+		return true, nil // already closed (for example stale); never proceed
+	}
+	if err := e.store.CloseApproval(ap.ID, store.StateStale, "system", staleMsg, store.StateStale, staleMsg); err != nil {
+		e.log.Error("close stale approval", "run", r.ID, "error", err)
+		return true, nil
+	}
+	e.audit("system", "approval_stale", r.ID, r.ActionID, strings.Join(changes, "; "))
+	e.emit(Event{Name: EventRunFinished, RunID: r.ID})
+	e.writeRunJSON(r.ID)
+	return true, nil
+}
+
+// staleApprovals closes every open approval whose isolation changed, for
+// example by a configuration change before a restart.
+func (e *Engine) staleApprovals() {
+	list, err := e.store.PendingApprovals()
+	if err != nil {
+		e.log.Error("check open approvals", "error", err)
+		return
+	}
+	for _, ap := range list {
+		if r, err := e.store.GetRun(ap.RunID); err == nil && r.State == store.StatePendingApproval {
+			_, _ = e.staleIfIsolationChanged(r)
+		}
+	}
 }

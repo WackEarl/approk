@@ -512,6 +512,11 @@ type approvalDetail struct {
 }
 
 func (s *Server) approvalDetail(id string) (*approvalDetail, error) {
+	// Closes a pending approval as stale if its isolation changed. A failure
+	// is logged; the approval itself is still shown and approving rechecks.
+	if err := s.e.CheckApproval(id); err != nil && !errors.Is(err, store.ErrNotFound) {
+		s.log.Warn("approval check failed", "approval", id, "error", err)
+	}
 	ap, err := s.st.GetApproval(id)
 	if err != nil {
 		return nil, err
@@ -543,6 +548,9 @@ func (s *Server) apiApprove(w http.ResponseWriter, r *http.Request, p *principal
 		DoubleConfirm bool                       `json:"double_confirm"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	if err := s.e.CheckApproval(r.PathValue("id")); err != nil {
 		return err
 	}
 	if err := s.e.Approve(r.PathValue("id"), p.user, engine.ApprovalInput{Categories: in.Categories, BackupEnabled: in.Backup, DoubleConfirm: in.DoubleConfirm}); err != nil {

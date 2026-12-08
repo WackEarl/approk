@@ -22,15 +22,18 @@ const (
 	StateHalted          = "halted"
 	StateDenied          = "denied"
 	StateExpired         = "expired"
-	StateQueuedTimeout   = "queued_timeout"
-	StateInterrupted     = "interrupted"
-	StateCancelled       = "cancelled"
+	// StateStale: an open approval was closed because the configured
+	// isolation of a part changed before the decision.
+	StateStale         = "stale"
+	StateQueuedTimeout = "queued_timeout"
+	StateInterrupted   = "interrupted"
+	StateCancelled     = "cancelled"
 )
 
 // Final reports whether a run state is terminal.
 func Final(state string) bool {
 	switch state {
-	case StateSucceeded, StateReverted, StateHalted, StateDenied, StateExpired, StateQueuedTimeout, StateInterrupted, StateCancelled:
+	case StateSucceeded, StateReverted, StateHalted, StateDenied, StateExpired, StateStale, StateQueuedTimeout, StateInterrupted, StateCancelled:
 		return true
 	}
 	return false
@@ -69,18 +72,22 @@ type Run struct {
 
 // RunPart is the state of one part of a run.
 type RunPart struct {
-	Idx          int       `json:"idx"`
-	PartID       string    `json:"id"`
-	Category     string    `json:"category"`
-	Executor     string    `json:"executor"`
-	State        string    `json:"state"`
-	ExitCode     *int      `json:"exit_code"`
-	TestPassed   *bool     `json:"test_passed"`
-	TestAttempts int       `json:"test_attempts"`
-	Reverted     bool      `json:"reverted"`
-	Message      string    `json:"message,omitempty"`
-	StartedAt    time.Time `json:"started_at"`
-	FinishedAt   time.Time `json:"finished_at"`
+	Idx          int    `json:"idx"`
+	PartID       string `json:"id"`
+	Category     string `json:"category"`
+	Executor     string `json:"executor"`
+	State        string `json:"state"`
+	ExitCode     *int   `json:"exit_code"`
+	TestPassed   *bool  `json:"test_passed"`
+	TestAttempts int    `json:"test_attempts"`
+	Reverted     bool   `json:"reverted"`
+	Message      string `json:"message,omitempty"`
+	// Isolation is the configured confinement of the part's executor when
+	// the run was created; Sandbox is what was actually enforced.
+	Isolation  string    `json:"isolation,omitempty"`
+	Sandbox    string    `json:"sandbox,omitempty"`
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at"`
 }
 
 // Approval is a human decision about exactly one run.
@@ -148,8 +155,8 @@ func (s *Store) CreateRun(r *Run, a *Approval) error {
 		return err
 	}
 	for _, p := range r.Parts {
-		if _, err := tx.Exec(`INSERT INTO run_parts (run_id, idx, part_id, category, executor, state) VALUES (?, ?, ?, ?, ?, ?)`,
-			r.ID, p.Idx, p.PartID, p.Category, p.Executor, p.State); err != nil {
+		if _, err := tx.Exec(`INSERT INTO run_parts (run_id, idx, part_id, category, executor, state, isolation) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			r.ID, p.Idx, p.PartID, p.Category, p.Executor, p.State, p.Isolation); err != nil {
 			return err
 		}
 	}
@@ -169,7 +176,7 @@ func (s *Store) GetRun(id string) (*Run, error) {
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT idx, part_id, category, executor, state, exit_code, test_passed, test_attempts, reverted, message, started_at, finished_at FROM run_parts WHERE run_id = ? ORDER BY idx`, id)
+	rows, err := s.db.Query(`SELECT idx, part_id, category, executor, state, exit_code, test_passed, test_attempts, reverted, message, isolation, sandbox, started_at, finished_at FROM run_parts WHERE run_id = ? ORDER BY idx`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +187,7 @@ func (s *Store) GetRun(id string) (*Run, error) {
 		var passed sql.NullBool
 		var reverted int
 		var started, finished string
-		if err := rows.Scan(&p.Idx, &p.PartID, &p.Category, &p.Executor, &p.State, &exit, &passed, &p.TestAttempts, &reverted, &p.Message, &started, &finished); err != nil {
+		if err := rows.Scan(&p.Idx, &p.PartID, &p.Category, &p.Executor, &p.State, &exit, &passed, &p.TestAttempts, &reverted, &p.Message, &p.Isolation, &p.Sandbox, &started, &finished); err != nil {
 			return nil, err
 		}
 		if exit.Valid {
@@ -344,8 +351,8 @@ func (s *Store) UpdatePart(runID string, p *RunPart) error {
 		passed = b2i(*p.TestPassed)
 	}
 	_, err := s.db.Exec(`UPDATE run_parts SET category = ?, state = ?, exit_code = ?, test_passed = ?, test_attempts = ?,
-		reverted = ?, message = ?, started_at = ?, finished_at = ? WHERE run_id = ? AND idx = ?`,
-		p.Category, p.State, exit, passed, p.TestAttempts, b2i(p.Reverted), p.Message, ts(p.StartedAt), ts(p.FinishedAt), runID, p.Idx)
+		reverted = ?, message = ?, sandbox = ?, started_at = ?, finished_at = ? WHERE run_id = ? AND idx = ?`,
+		p.Category, p.State, exit, passed, p.TestAttempts, b2i(p.Reverted), p.Message, p.Sandbox, ts(p.StartedAt), ts(p.FinishedAt), runID, p.Idx)
 	return err
 }
 

@@ -7,10 +7,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/sandbox"
 	"gopkg.in/yaml.v3"
 )
 
@@ -78,10 +80,39 @@ type Config struct {
 		MaxBytes  int      `yaml:"max_bytes"`
 		Retention Duration `yaml:"retention"`
 	} `yaml:"documents"`
+	Sandbox   Sandbox             `yaml:"sandbox"`
 	Executors map[string]Executor `yaml:"executors"`
 
 	// SafeRegexps is compiled from UI.SafePatterns.
 	SafeRegexps []*regexp.Regexp `yaml:"-"`
+}
+
+// Sandbox configures how the script executor confines scripts.
+type Sandbox struct {
+	// Required refuses script parts whose Landlock profile the kernel
+	// cannot enforce. Off by default: many kernels ship without Landlock,
+	// and the separate user (RunAs) still protects approk's own files.
+	Required bool `yaml:"required"`
+	// RunAs is "auto" (default), "none" or "UID:GID" (see sandbox.ParseRunAs).
+	RunAs string `yaml:"run_as"`
+	// ReadPaths and WritePaths extend the Landlock rules.
+	// Files or directories; missing paths are skipped (approk doctor warns).
+	ReadPaths  []string `yaml:"read_paths"`
+	WritePaths []string `yaml:"write_paths"`
+	// Limits are resource limits for every script.
+	Limits SandboxLimits `yaml:"limits"`
+}
+
+// SandboxLimits are setrlimit values for scripts. 0 (or unset) means the
+// default, -1 means no limit (see sandbox.ResolveLimits).
+type SandboxLimits struct {
+	// Processes (RLIMIT_NPROC) counts all processes of the script user.
+	// Default 512 with a separate script user, otherwise no limit.
+	Processes int `yaml:"processes"`
+	// OpenFiles (RLIMIT_NOFILE), default 1024.
+	OpenFiles int `yaml:"open_files"`
+	// FileSizeMB (RLIMIT_FSIZE) caps each written file, default no limit.
+	FileSizeMB int `yaml:"file_size_mb"`
 }
 
 // Executor configures one executor alias. Fields are type specific.
@@ -90,6 +121,8 @@ type Executor struct {
 	AllowAdhoc bool   `yaml:"allow_adhoc"`
 	// script
 	WorkDir string `yaml:"work_dir"`
+	Sandbox string `yaml:"sandbox"` // none, workdir (default), readonly
+	Network string `yaml:"network"` // allow (default), deny
 	// ssh
 	Host           string   `yaml:"host"`
 	Port           int      `yaml:"port"`
@@ -198,8 +231,16 @@ func (c *Config) defaults() {
 	if c.UI.SafePatterns == nil {
 		c.UI.SafePatterns = DefaultSafePatterns
 	}
+	dflt(&c.Sandbox.RunAs, "auto")
 	if c.Executors == nil {
 		c.Executors = map[string]Executor{}
+	}
+	for name, e := range c.Executors {
+		if e.Type == "script" {
+			dflt(&e.Sandbox, string(sandbox.Workdir))
+			dflt(&e.Network, string(sandbox.NetAllow))
+			c.Executors[name] = e
+		}
 	}
 }
 
@@ -230,6 +271,29 @@ func (c *Config) check() error {
 		}
 		if e.Type == "" {
 			problems = append(problems, fmt.Sprintf("executors.%s: type is required", name))
+		}
+		if e.Type != "script" && (e.Sandbox != "" || e.Network != "") {
+			problems = append(problems, fmt.Sprintf("executors.%s: sandbox and network only apply to the script executor", name))
+		}
+		if e.Type == "script" && !sandbox.Profile(e.Sandbox).Valid() {
+			problems = append(problems, fmt.Sprintf("executors.%s: sandbox must be none, workdir or readonly", name))
+		}
+		if e.Type == "script" && !sandbox.Network(e.Network).Valid() {
+			problems = append(problems, fmt.Sprintf("executors.%s: network must be allow or deny", name))
+		}
+		if e.Type == "script" && e.Sandbox == string(sandbox.None) && e.Network == string(sandbox.NetDeny) {
+			problems = append(problems, fmt.Sprintf("executors.%s: network deny needs sandbox workdir or readonly (Landlock enforces it, sandbox none turns Landlock off)", name))
+		}
+	}
+	if l := c.Sandbox.Limits; l.Processes < -1 || l.OpenFiles < -1 || l.FileSizeMB < -1 {
+		problems = append(problems, "sandbox.limits: values must be -1 (no limit), 0 (default) or positive")
+	}
+	if _, err := sandbox.ParseRunAs(c.Sandbox.RunAs, 0); err != nil {
+		problems = append(problems, err.Error())
+	}
+	for _, p := range append(slices.Clone(c.Sandbox.ReadPaths), c.Sandbox.WritePaths...) {
+		if !filepath.IsAbs(p) {
+			problems = append(problems, fmt.Sprintf("sandbox: path %q must be absolute", p))
 		}
 	}
 	if !strings.HasPrefix(c.Server.BaseURL, "http://") && !strings.HasPrefix(c.Server.BaseURL, "https://") {

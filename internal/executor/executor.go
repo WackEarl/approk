@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/WackEarl/approk/internal/config"
+	"github.com/WackEarl/approk/internal/sandbox"
 )
 
 // Mode says which script of a part runs.
@@ -61,6 +62,9 @@ type ExecResult struct {
 	ExitCode int
 	TimedOut bool
 	Canceled bool
+	// Sandbox summarizes the confinement that was actually enforced (script
+	// executor only; empty for executors that do not confine).
+	Sandbox string
 }
 
 // OK reports whether the script exited with 0 in time.
@@ -91,6 +95,22 @@ type Session interface {
 	Close(ctx context.Context, remove bool) error
 }
 
+// Isolator is implemented by executors that confine scripts. Isolation
+// describes the configured confinement; it is part of the binding hash, so
+// weakening it after an approval stops the run.
+type Isolator interface {
+	Isolation() string
+}
+
+// Isolation returns the configured confinement of ex, or "" if ex does not
+// confine scripts (for example ssh, which runs on another host).
+func Isolation(ex Executor) string {
+	if i, ok := ex.(Isolator); ok {
+		return i.Isolation()
+	}
+	return ""
+}
+
 // Factory creates an executor for an alias.
 type Factory func(alias string, cfg config.Executor, opts Options) (Executor, error)
 
@@ -98,6 +118,20 @@ type Factory func(alias string, cfg config.Executor, opts Options) (Executor, er
 type Options struct {
 	DataDir   string
 	KillGrace time.Duration
+	Sandbox   SandboxOptions
+}
+
+// SandboxOptions are the server-wide sandbox settings (config sandbox.*).
+type SandboxOptions struct {
+	Required   bool
+	RunAs      sandbox.RunAs
+	ReadPaths  []string
+	WritePaths []string
+	// Limits are the effective resource limits of every script.
+	Limits sandbox.Limits
+	// Helper is the binary started as "<helper> sandbox-exec"; empty means
+	// the running executable.
+	Helper string
 }
 
 var (
