@@ -125,3 +125,22 @@ func TestDockerTargetsWithAParameterAreRefused(t *testing.T) {
 		t.Fatalf("parameterized container target: %v", err)
 	}
 }
+
+// Only the docker executor reports the containers its code touches; the
+// interface says so in its name (review nit: TargetUser.Containers).
+func TestOnlyDockerReportsTouchedContainers(t *testing.T) {
+	var _ executor.ContainerUser = (*executor.Docker)(nil)
+	for name, ex := range map[string]any{"http": (*executor.HTTP)(nil), "mcp": (*executor.MCP)(nil)} {
+		if _, ok := ex.(executor.ContainerUser); ok {
+			t.Errorf("%s executor must not implement ContainerUser", name)
+		}
+	}
+	opts := twoContainerEnv(t)
+	if opts.Executors["web-docker"].TouchedContainers == nil {
+		t.Fatal("the engine does not hand the docker executor's touched containers to validation")
+	}
+	got := opts.Executors["web-docker"].TouchedContainers("exec nginx-test\nrestart worker")
+	if len(got) != 2 || got[0] != "web" || got[1] != "worker" {
+		t.Fatalf("TouchedContainers = %v, want [web worker]", got)
+	}
+}

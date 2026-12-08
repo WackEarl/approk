@@ -39,10 +39,10 @@ type ExecutorInfo struct {
 	Plan     func(code string) ([]string, error)
 	// Params lists the action parameters that code uses (optional).
 	Params func(code string) []string
-	// Containers lists the containers that code touches (optional, docker).
-	// When set, the part's targets must name exactly these containers as
-	// "container:<name>".
-	Containers func(code string) []string
+	// TouchedContainers lists the containers that code touches (optional,
+	// docker). When set, the part's targets must name exactly these
+	// containers as "container:<name>".
+	TouchedContainers func(code string) []string
 	// Probes are the names of the status probes of the alias.
 	Probes map[string]bool
 }
@@ -124,9 +124,9 @@ type validator struct {
 	paramsUsed func(code string) []string
 	// declared are the parameters of the action by name.
 	declared map[string]Param
-	// containers lists the containers that code of the current part touches
-	// (docker), or nil when its executor does not report them.
-	containers func(code string) []string
+	// touchedContainers lists the containers that code of the current part
+	// touches (docker), or nil when its executor does not report them.
+	touchedContainers func(code string) []string
 }
 
 func (v *validator) bad(format string, args ...any) {
@@ -314,12 +314,12 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 	case a.Kind == KindAdhoc && !info.AllowAdhoc:
 		v.bad("%s: executor %q does not allow ad-hoc scripts", label, p.Executor)
 	}
-	defer func() { v.plan, v.paramsUsed, v.containers = nil, nil, nil }()
-	v.containers = nil
+	defer func() { v.plan, v.paramsUsed, v.touchedContainers = nil, nil, nil }()
+	v.touchedContainers = nil
 	switch {
 	case info.Plan != nil:
 		v.plan, v.paramsUsed = info.Plan, info.Params
-		v.containers = info.Containers
+		v.touchedContainers = info.TouchedContainers
 		if p.Language != info.Language {
 			v.bad("%s: executor %q needs language %s", label, p.Executor, info.Language)
 		}
@@ -566,12 +566,12 @@ func RequiredFieldsFor(p Part, c Category) error {
 // one of them. Targets with another prefix are not about containers and are
 // not checked.
 func (v *validator) dockerTargets(label string, p *Part) {
-	if v.containers == nil {
+	if v.touchedContainers == nil {
 		return
 	}
 	touched := map[string]bool{}
 	for _, code := range p.Scripts() {
-		for _, c := range v.containers(code) {
+		for _, c := range v.touchedContainers(code) {
 			touched[c] = true
 		}
 	}

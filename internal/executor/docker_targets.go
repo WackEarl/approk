@@ -4,11 +4,11 @@ import (
 	"slices"
 )
 
-// Containers implements TargetUser: the containers that docker code touches.
+// TouchedContainers implements ContainerUser: the containers that docker code touches.
 // An operation names its container directly, "exec <command>" runs in the
 // container of the configured command. Code that does not parse yields nil;
 // validation reports the parse error itself.
-func (d *Docker) Containers(code string) []string {
+func (d *Docker) TouchedContainers(code string) []string {
 	steps, err := d.parse(code)
 	if err != nil {
 		return nil
