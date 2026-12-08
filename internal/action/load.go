@@ -3,6 +3,7 @@ package action
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -40,6 +41,9 @@ func ParseDefinition(data []byte) (*Action, error) {
 		return nil, fmt.Errorf("parse: %w", err)
 	}
 	a.Kind = KindFixed
+	if len(a.Status) > 0 {
+		return nil, errors.New("status is not allowed in submissions: live status probes are set in YAML actions")
+	}
 	for _, f := range a.Files {
 		if f.Path != "" {
 			return nil, fmt.Errorf("file %q: path is not allowed in submissions, send content", f.Name)

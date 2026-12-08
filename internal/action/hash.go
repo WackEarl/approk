@@ -20,6 +20,7 @@ func sum(v any) string {
 func Version(a *Action) string {
 	c := *a
 	c.Version, c.Source, c.VersionNo = "", "", 0
+	c.Status = nil // live status needs no approval and is not part of the version
 	return sum(c)
 }
 

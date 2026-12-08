@@ -275,6 +275,7 @@ func (s *Server) routesWeb() {
 
 	m.HandleFunc("GET /actions", s.web(userOnly, s.webActions))
 	m.HandleFunc("GET /actions/{id}", s.web(userOnly, s.webAction))
+	m.HandleFunc("GET /probes/{alias}/{name}", s.web(userOnly, s.webProbe))
 	m.HandleFunc("POST /actions/{id}/run", s.web(approverReq, s.webRunAction))
 	m.HandleFunc("POST /actions/{id}/state", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		state := r.PostFormValue("state")
@@ -610,6 +611,7 @@ func (s *Server) webActions(w http.ResponseWriter, r *http.Request, p *principal
 		Name    string
 		Actions []actionSummary
 	}
+	probes := map[string][]probeView{}
 	var groups []*group
 	idx := map[string]*group{}
 	for _, a := range visibleActions(p, c) {
@@ -620,6 +622,7 @@ func (s *Server) webActions(w http.ResponseWriter, r *http.Request, p *principal
 			groups = append(groups, g)
 		}
 		g.Actions = append(g.Actions, summarize(a, c))
+		probes[a.ID] = s.probeViews(a)
 	}
 	var broken int
 	for _, l := range c.Loaded {
@@ -627,7 +630,7 @@ func (s *Server) webActions(w http.ResponseWriter, r *http.Request, p *principal
 			broken++
 		}
 	}
-	s.render(w, r, p, 200, "actions", "Actions", map[string]any{"Groups": groups, "Broken": broken})
+	s.render(w, r, p, 200, "actions", "Actions", map[string]any{"Groups": groups, "Broken": broken, "Probes": probes})
 	return nil
 }
 
@@ -639,6 +642,7 @@ func (s *Server) webAction(w http.ResponseWriter, r *http.Request, p *principal)
 	if ok {
 		data["A"], data["S"], data["CodeHash"] = a, summarize(a, c), action.CodeHash(a)
 		data["DryRunnable"] = anyDryRun(a)
+		data["Probes"] = s.probeViews(a)
 	} else {
 		sa, err := s.st.SavedActionByID(id)
 		if err != nil || sa.State == store.SavedDeleted {

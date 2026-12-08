@@ -59,3 +59,62 @@ if (live && window.EventSource) {
 
   narrow.addEventListener("change", () => setOpen(false));
 })();
+
+// Live status next to fixed actions: every probe is asked on its own, so a slow
+// target does not hold back the others. The server caches the answers; "Check
+// again" asks for a newer one but never causes a probe within 5 s of the last.
+(() => {
+  const marks = document.querySelectorAll("[data-probe]");
+  if (!marks.length || !window.fetch) return;
+  const text = { ok: "ok", failed: "not ok", unknown: "unknown", pending: "checking…" };
+  const keys = [...new Set([...marks].map((el) => el.dataset.probe))];
+
+  function show(key, r) {
+    const state = r.state in text ? r.state : "unknown";
+    document.querySelectorAll("[data-probe]").forEach((el) => {
+      if (el.dataset.probe !== key) return;
+      el.dataset.state = state;
+      const st = el.querySelector(".probe-state");
+      if (st) st.className = "probe-state " + state;
+      const tx = el.querySelector(".probe-text");
+      if (tx) tx.textContent = text[state];
+      const row = el.closest("[data-probe-row]");
+      if (!row) return;
+      const detail = row.querySelector(".probe-detail");
+      if (detail) detail.textContent = r.detail || "";
+      const when = row.querySelector(".probe-time");
+      if (when) {
+        const t = r.checked_at ? new Date(r.checked_at) : null;
+        when.textContent = t && !isNaN(t) ? "Checked " + t.toLocaleTimeString() : "";
+      }
+    });
+  }
+
+  async function load(key, refresh) {
+    try {
+      const resp = await fetch("/probes/" + key.split("/").map(encodeURIComponent).join("/") + (refresh ? "?refresh=1" : ""), {
+        credentials: "same-origin",
+        headers: { Accept: "application/json" },
+      });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      show(key, await resp.json());
+    } catch (err) {
+      show(key, { state: "unknown", detail: "The status could not be loaded (" + err.message + ")." });
+    }
+  }
+
+  const loadAll = (refresh) => Promise.all(keys.map((k) => load(k, refresh)));
+  loadAll(false);
+  setInterval(() => { if (!document.hidden) loadAll(false); }, 30000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) loadAll(false); });
+
+  const again = document.querySelector(".probe-refresh");
+  if (again) {
+    again.hidden = false;
+    again.addEventListener("click", async () => {
+      again.disabled = true;
+      await loadAll(true);
+      again.disabled = false;
+    });
+  }
+})();

@@ -140,6 +140,10 @@ type Action struct {
 	MCP         *MCPOptions       `yaml:"mcp,omitempty" json:"mcp,omitempty"`
 	Env         map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
 	Files       []File            `yaml:"files,omitempty" json:"files,omitempty"`
+	// Status lists the live status probes shown next to the action, as
+	// "alias/probe" of the executor configuration. Only YAML actions have
+	// them; they are not part of the approved code and not of Version.
+	Status []string `yaml:"status,omitempty" json:"status,omitempty"`
 	// Version is a hash over the canonical definition (set by Validate).
 	Version string `yaml:"-" json:"version,omitempty"`
 	// Source is "yaml" or "saved" for fixed actions; VersionNo is the
@@ -148,6 +152,9 @@ type Action struct {
 	Source    string `yaml:"-" json:"source,omitempty"`
 	VersionNo int    `yaml:"-" json:"version_no,omitempty"`
 }
+
+// MaxStatusProbes is the most probes one action can show.
+const MaxStatusProbes = 6
 
 // Sources of fixed actions.
 const (

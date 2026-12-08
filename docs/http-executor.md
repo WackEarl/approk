@@ -8,6 +8,9 @@ of the executor configuration. Action parameters can only fill `${name}`
 placeholders in those requests; they cannot pick another host, method,
 header or request.
 
+Requests with `read_only: true` and no parameters can also serve as
+[live status](live-status.md) next to fixed actions.
+
 Typical uses are a fixed call to an internal API (turn on a maintenance
 mode, flush a cache, trigger a job, grant a time-limited permission) and a
 check of its result, with the test and revert of a part as further requests.
@@ -236,5 +239,5 @@ halts before its next part. Secret values, certificate files and
 - Templates in headers, raw (non-JSON, non-form) bodies and URLs chosen by
   an action.
 - Passing values from a response to later parts (`outputs`).
-- Live status of a target through a request (planned with the live status
-  next to fixed actions).
+- Live status needs its own `probes` (see [Live status](live-status.md)); a
+  part cannot be shown as status.

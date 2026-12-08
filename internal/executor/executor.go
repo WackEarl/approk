@@ -141,6 +141,20 @@ type Declarative interface {
 	Plan(code string) ([]string, error)
 }
 
+// ReadOnlyChecker is implemented by declarative executors that can limit
+// code to read-only checks. Status probes (config executors.*.probes) only
+// accept code that passes: it never changes anything on the target.
+type ReadOnlyChecker interface {
+	CheckReadOnly(code string) error
+}
+
+// ParamUser is implemented by declarative executors whose code can use
+// action parameters (placeholders). Params lists the names the code uses,
+// so validation can refuse a name the action does not define.
+type ParamUser interface {
+	Params(code string) []string
+}
+
 // Factory creates an executor for an alias.
 type Factory func(alias string, cfg config.Executor, opts Options) (Executor, error)
 

@@ -169,3 +169,23 @@ details.code pre.code { margin: .3rem 0; max-height: 28rem; overflow: auto; }
   .actionbar .bar-risk { margin-right: 0; flex: none; }
   main { padding-bottom: .5rem; }
 }
+
+/* Live status next to fixed actions: text first, the mark and colour only add to it. */
+.probes { display: flex; flex-wrap: wrap; gap: .25rem .75rem; margin-top: .35rem; font-size: .85rem; }
+.probe { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; }
+.probe-label { color: var(--muted); }
+.probe-state { display: inline-flex; align-items: center; gap: .3rem; font-weight: 600; }
+.probe-mark::before { content: "…"; }
+.probe-state.ok { color: var(--cat-safe); }
+.probe-state.ok .probe-mark::before { content: "✓"; }
+.probe-state.failed { color: var(--cat-irreversible); }
+.probe-state.failed .probe-mark::before { content: "✗"; }
+.probe-state.unknown { color: var(--cat-reversible); }
+.probe-state.unknown .probe-mark::before { content: "?"; }
+.status .probe-list { list-style: none; margin: 0; padding: 0; }
+.status .probe-list li { padding: .4rem 0; border-top: 1px solid var(--line); }
+.status .probe-list li:first-child { border-top: 0; }
+.status .probe { font-size: 1rem; }
+.probe-detail, .probe-time { font-size: .85rem; overflow-wrap: anywhere; }
+.probe-refresh { min-height: 2.75rem; min-width: 2.75rem; padding: .5rem 1.2rem; margin-top: .5rem; }
+.probe-refresh[hidden] { display: none; }

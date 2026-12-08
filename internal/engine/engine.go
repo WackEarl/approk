@@ -80,6 +80,7 @@ type Engine struct {
 	listen  []func(Event)
 	lmu     sync.RWMutex
 	catMu   sync.Mutex
+	probes  *probes
 
 	// Tunables (tests shorten them).
 	LockPoll      time.Duration
@@ -96,13 +97,16 @@ func New(cfg *config.Config, st *store.Store, execs map[string]executor.Executor
 	e := &Engine{
 		cfg: cfg, store: st, execs: execs, opts: cfg.ValidateOptions(linter), box: box, log: log,
 		sem: make(chan struct{}, cfg.Limits.MaxParallelRuns), ctx: ctx, stop: stop,
-		active:   map[string]context.CancelFunc{},
+		active: map[string]context.CancelFunc{}, probes: newProbes(),
 		LockPoll: 500 * time.Millisecond, SweepInterval: 30 * time.Second, ReloadPoll: 5 * time.Second,
 	}
 	for alias, ex := range execs {
 		if d, ok := ex.(executor.Declarative); ok {
 			info := e.opts.Executors[alias]
 			info.Language, info.Plan = d.Language(), d.Plan
+			if pu, ok := ex.(executor.ParamUser); ok {
+				info.Params = pu.Params
+			}
 			e.opts.Executors[alias] = info
 		}
 	}

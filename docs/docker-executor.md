@@ -210,6 +210,12 @@ view, and a request cannot change them. approk does not read `DOCKER_HOST`,
 `DOCKER_CERT_PATH` or proxy variables (`HTTP_PROXY`) for the Docker API, and
 it does not follow redirects.
 
+## Live status
+
+`status`, `running` and `healthy` can also be defined as `probes` of the
+alias, so that fixed actions show the state of a container next to them,
+without an approval. See [Live status](live-status.md).
+
 ## Not in this version
 
 - **One-off containers** (`docker run`): creating a container means choosing

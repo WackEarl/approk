@@ -35,6 +35,10 @@ type ExecutorInfo struct {
 	// outputs).
 	Language string
 	Plan     func(code string) ([]string, error)
+	// Params lists the action parameters that code uses (optional).
+	Params func(code string) []string
+	// Probes are the names of the status probes of the alias.
+	Probes map[string]bool
 }
 
 // Options configure validation.
@@ -110,6 +114,10 @@ type validator struct {
 	// plan checks the scripts of the current part when its executor has a
 	// declarative language (ExecutorInfo.Plan).
 	plan func(code string) ([]string, error)
+	// paramsUsed lists the parameters that code of the current part uses.
+	paramsUsed func(code string) []string
+	// declared are the parameters of the action by name.
+	declared map[string]Param
 }
 
 func (v *validator) bad(format string, args ...any) {
@@ -154,6 +162,11 @@ func (v *validator) action(a *Action) {
 	}
 
 	v.params(a)
+	v.declared = map[string]Param{}
+	for _, p := range a.Params {
+		v.declared[p.Name] = p
+	}
+	v.status(a)
 	for name := range a.Env {
 		if !EnvNameAllowed(name) {
 			v.bad("env %q is not an allowed variable name", name)
@@ -292,10 +305,10 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 	case a.Kind == KindAdhoc && !info.AllowAdhoc:
 		v.bad("%s: executor %q does not allow ad-hoc scripts", label, p.Executor)
 	}
-	defer func() { v.plan = nil }()
+	defer func() { v.plan, v.paramsUsed = nil, nil }()
 	switch {
 	case info.Plan != nil:
-		v.plan = info.Plan
+		v.plan, v.paramsUsed = info.Plan, info.Params
 		if p.Language != info.Language {
 			v.bad("%s: executor %q needs language %s", label, p.Executor, info.Language)
 		}
@@ -437,7 +450,9 @@ func (v *validator) script(label, lang, code string) {
 	if v.plan != nil {
 		if _, err := v.plan(code); err != nil {
 			v.bad("%s: %v", label, err)
+			return
 		}
+		v.usedParams(label, code)
 		return
 	}
 	if v.o.Linter == nil || code == "" {
@@ -452,6 +467,50 @@ func (v *validator) script(label, lang, code string) {
 	}
 	for _, w := range warnings {
 		v.warn("%s: %s", label, w)
+	}
+}
+
+// usedParams checks that the parameters which declarative code uses are
+// defined by the action, so a typo shows up on load and not in the run.
+func (v *validator) usedParams(label, code string) {
+	if v.paramsUsed == nil {
+		return
+	}
+	for _, n := range v.paramsUsed(code) {
+		d, ok := v.declared[n]
+		switch {
+		case !ok:
+			v.bad("%s: uses parameter ${%s}, which the action does not define", label, n)
+		case !d.Required && d.Default == nil:
+			v.warn("%s: parameter %q is optional without a default, but the code needs a value", label, n)
+		}
+	}
+}
+
+// status checks the live status references of a fixed action: "alias/name"
+// of a probe in the executor configuration. Ad-hoc actions have none.
+func (v *validator) status(a *Action) {
+	if len(a.Status) == 0 {
+		return
+	}
+	if a.Kind != KindFixed {
+		v.bad("status is only for fixed actions")
+		return
+	}
+	seen := map[string]bool{}
+	for _, ref := range a.Status {
+		alias, name, _ := strings.Cut(ref, "/")
+		info, ok := v.o.Executors[alias]
+		switch {
+		case seen[ref]:
+			v.bad("status: %q is listed twice", ref)
+		case !ok || !info.Probes[name]:
+			v.bad("status: %q is not a probe of the executor configuration (use alias/probe)", ref)
+		}
+		seen[ref] = true
+	}
+	if len(a.Status) > MaxStatusProbes {
+		v.bad("status: at most %d probes per action", MaxStatusProbes)
 	}
 }
 

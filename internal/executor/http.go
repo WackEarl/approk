@@ -177,7 +177,74 @@ func newHTTP(alias string, c config.Executor, _ Options) (Executor, error) {
 	}
 	h.client = &http.Client{Transport: tr, CheckRedirect: h.checkRedirect}
 	h.isolation = h.describeConfig(c)
+	var pp []string
+	for _, name := range slices.Sorted(maps.Keys(c.Probes)) {
+		if err := h.CheckReadOnly(c.Probes[name].Code); err != nil {
+			pp = append(pp, fmt.Sprintf("probes.%s: %v", name, err))
+		}
+	}
+	if len(pp) > 0 {
+		return nil, fmt.Errorf("executor %s: %s", alias, strings.Join(pp, "; "))
+	}
 	return h, nil
+}
+
+// CheckReadOnly implements ReadOnlyChecker: a probe may only call requests
+// that are read_only (GET or HEAD) and do not use parameters, because a
+// probe has none.
+func (h *HTTP) CheckReadOnly(code string) error {
+	names, err := h.parse(code)
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		r := h.requests[n]
+		if !r.ReadOnly {
+			return fmt.Errorf("request %q is not read_only; a probe only calls read-only GET or HEAD requests", n)
+		}
+		if len(requestParams(r)) > 0 {
+			return fmt.Errorf("request %q uses parameters; a probe has none", n)
+		}
+	}
+	return nil
+}
+
+// Params implements ParamUser: the parameters that the requests called in
+// code use in their path, query, form, JSON body and expectations.
+func (h *HTTP) Params(code string) []string {
+	names, err := h.parse(code)
+	if err != nil {
+		return nil
+	}
+	set := map[string]bool{}
+	for _, n := range names {
+		for _, p := range requestParams(h.requests[n]) {
+			set[p] = true
+		}
+	}
+	return slices.Sorted(maps.Keys(set))
+}
+
+// requestParams lists the placeholder names of a request.
+func requestParams(r config.HTTPRequest) []string {
+	set := map[string]bool{}
+	add := func(s string) {
+		for _, m := range placeholderRE.FindAllStringSubmatch(s, -1) {
+			set[m[1]] = true
+		}
+	}
+	add(r.Path)
+	for _, v := range r.Query {
+		add(v)
+	}
+	for _, v := range r.Form {
+		add(v)
+	}
+	walkJSON(r.JSON, add)
+	for _, ck := range r.Expect.JSON {
+		walkJSON(ck.Equals, add)
+	}
+	return slices.Sorted(maps.Keys(set))
 }
 
 func checkHeaders(label string, hs map[string]config.HTTPHeader, bad func(string, ...any)) {
@@ -344,6 +411,12 @@ func readSecret(hd config.HTTPHeader) (string, error) {
 func (h *HTTP) describeConfig(c config.Executor) string {
 	redirects := slices.Clone(c.RedirectHosts)
 	slices.Sort(redirects)
+	// Reordering accepted status codes is not a change.
+	reqs := make(map[string]config.HTTPRequest, len(c.Requests))
+	for n, r := range c.Requests {
+		r.Expect.Status = slices.Sorted(slices.Values(r.Expect.Status))
+		reqs[n] = r
+	}
 	b, _ := json.Marshal(struct {
 		BaseURL   string                        `json:"base_url"`
 		TLS       bool                          `json:"tls"`
@@ -352,7 +425,7 @@ func (h *HTTP) describeConfig(c config.Executor) string {
 		MaxResp   int                           `json:"max_response_bytes"`
 		Headers   map[string]config.HTTPHeader  `json:"headers"`
 		Requests  map[string]config.HTTPRequest `json:"requests"`
-	}{c.BaseURL, c.TLS.Enabled(), c.FollowRedirects, redirects, h.maxResp, c.Headers, c.Requests})
+	}{c.BaseURL, c.TLS.Enabled(), c.FollowRedirects, redirects, h.maxResp, c.Headers, reqs})
 	sum := sha256.Sum256(b)
 	return fmt.Sprintf("http API at %s, allowlist %s", h.base.Redacted(), hex.EncodeToString(sum[:6]))
 }
