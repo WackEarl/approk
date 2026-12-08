@@ -290,6 +290,9 @@ func (a *app) serve(args []string) error {
 	for _, w := range dockerWarnings(cfg) {
 		a.log.Warn("docker: " + w)
 	}
+	for _, w := range httpWarnings(cfg) {
+		a.log.Warn("http: " + w)
+	}
 	if err := bootstrap(st, a.log); err != nil {
 		return err
 	}

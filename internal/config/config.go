@@ -130,17 +130,92 @@ type Executor struct {
 	KeyFile        string   `yaml:"key_file"`
 	KnownHosts     string   `yaml:"known_hosts"`
 	Wrapper        string   `yaml:"wrapper"`
-	ConnectTimeout Duration `yaml:"connect_timeout"` // ssh and docker
+	ConnectTimeout Duration `yaml:"connect_timeout"` // ssh, docker and http
+	// TLS applies to docker and http.
+	TLS DockerTLS `yaml:"tls"`
 	// docker
-	Endpoint    string    `yaml:"endpoint"`    // socket proxy: tcp://, http://, https:// or unix://
-	APIVersion  string    `yaml:"api_version"` // e.g. "1.47"; empty negotiates with the daemon
-	TLS         DockerTLS `yaml:"tls"`
-	StopTimeout Duration  `yaml:"stop_timeout"` // grace period for stop and restart
+	Endpoint    string   `yaml:"endpoint"`     // socket proxy: tcp://, http://, https:// or unix://
+	APIVersion  string   `yaml:"api_version"`  // e.g. "1.47"; empty negotiates with the daemon
+	StopTimeout Duration `yaml:"stop_timeout"` // grace period for stop and restart
 	// Containers maps each container name to the operations allowed on it
 	// (start, stop, restart, status).
 	Containers map[string][]string `yaml:"containers"`
 	// Commands are the only commands an action can exec, by name.
 	Commands map[string]DockerCommand `yaml:"commands"`
+	// http
+	// BaseURL is the origin (and optional path prefix) of every request.
+	BaseURL string `yaml:"base_url"`
+	// Headers are sent with every request of the alias.
+	Headers map[string]HTTPHeader `yaml:"headers"`
+	// Requests are the only requests an action can send, by name.
+	Requests map[string]HTTPRequest `yaml:"requests"`
+	// FollowRedirects follows redirects to the origin of BaseURL and to
+	// RedirectHosts; any other redirect is refused. Off by default: a
+	// redirect is then the response.
+	FollowRedirects bool     `yaml:"follow_redirects"`
+	RedirectHosts   []string `yaml:"redirect_hosts"`
+	// MaxResponseBytes caps how much of a response body is read.
+	MaxResponseBytes int `yaml:"max_response_bytes"`
+}
+
+// HTTPHeader is a header value of the http executor: either a plain Value
+// (shown in the approval view) or a secret read from approk's environment
+// (Env) or from a file (File), optionally after a Prefix such as "Bearer ".
+// A plain string in YAML is a Value.
+type HTTPHeader struct {
+	Value  string `yaml:"value" json:"value,omitempty"`
+	Env    string `yaml:"env" json:"env,omitempty"`
+	File   string `yaml:"file" json:"file,omitempty"`
+	Prefix string `yaml:"prefix" json:"prefix,omitempty"`
+}
+
+// Secret reports whether the header value comes from env or a file.
+func (h HTTPHeader) Secret() bool { return h.Env != "" || h.File != "" }
+
+// UnmarshalYAML accepts a plain string as a Value.
+func (h *HTTPHeader) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		h.Value = n.Value
+		return nil
+	}
+	type plain HTTPHeader
+	var p plain
+	if err := n.Decode(&p); err != nil {
+		return err
+	}
+	*h = HTTPHeader(p)
+	return nil
+}
+
+// HTTPRequest is a request an action may send through the http executor.
+// Path, query values, form values and string values of the JSON body may
+// contain ${name} placeholders for action parameters.
+type HTTPRequest struct {
+	Method  string                `yaml:"method" json:"method"`
+	Path    string                `yaml:"path" json:"path"`
+	Query   map[string]string     `yaml:"query" json:"query,omitempty"`
+	Headers map[string]HTTPHeader `yaml:"headers" json:"headers,omitempty"`
+	JSON    any                   `yaml:"json" json:"json,omitempty"`
+	Form    map[string]string     `yaml:"form" json:"form,omitempty"`
+	// ReadOnly marks a GET or HEAD request that changes nothing; only
+	// such requests are sent in a dry run.
+	ReadOnly bool       `yaml:"read_only" json:"read_only,omitempty"`
+	Expect   HTTPExpect `yaml:"expect" json:"expect"`
+}
+
+// HTTPExpect is what a response must look like for the call to succeed.
+type HTTPExpect struct {
+	// Status lists accepted status codes; empty means any 2xx.
+	Status []int           `yaml:"status" json:"status,omitempty"`
+	JSON   []HTTPJSONCheck `yaml:"json" json:"json,omitempty"`
+}
+
+// HTTPJSONCheck checks one value of a JSON response: it must exist, or
+// equal a value.
+type HTTPJSONCheck struct {
+	Path   string `yaml:"path" json:"path"`
+	Equals any    `yaml:"equals" json:"equals,omitempty"`
+	Exists bool   `yaml:"exists" json:"exists,omitempty"`
 }
 
 // DockerTLS configures TLS to the Docker API endpoint. The files stay on
@@ -213,6 +288,29 @@ func (c *Config) absPaths() error {
 		abs(&e.TLS.CAFile)
 		abs(&e.TLS.CertFile)
 		abs(&e.TLS.KeyFile)
+		if e.Headers != nil {
+			hs := make(map[string]HTTPHeader, len(e.Headers))
+			for k, h := range e.Headers {
+				abs(&h.File)
+				hs[k] = h
+			}
+			e.Headers = hs
+		}
+		if e.Requests != nil {
+			rs := make(map[string]HTTPRequest, len(e.Requests))
+			for k, r := range e.Requests {
+				if r.Headers != nil {
+					hs := make(map[string]HTTPHeader, len(r.Headers))
+					for hk, h := range r.Headers {
+						abs(&h.File)
+						hs[hk] = h
+					}
+					r.Headers = hs
+				}
+				rs[k] = r
+			}
+			e.Requests = rs
+		}
 		c.Executors[name] = e
 	}
 	if err != nil {
@@ -307,8 +405,14 @@ func (c *Config) check() error {
 		if e.Type != "script" && (e.Sandbox != "" || e.Network != "") {
 			problems = append(problems, fmt.Sprintf("executors.%s: sandbox and network only apply to the script executor", name))
 		}
-		if e.Type != "docker" && (e.Endpoint != "" || e.APIVersion != "" || e.TLS.Enabled() || e.StopTimeout != 0 || e.Containers != nil || e.Commands != nil) {
-			problems = append(problems, fmt.Sprintf("executors.%s: endpoint, api_version, tls, stop_timeout, containers and commands only apply to the docker executor", name))
+		if e.Type != "docker" && (e.Endpoint != "" || e.APIVersion != "" || e.StopTimeout != 0 || e.Containers != nil || e.Commands != nil) {
+			problems = append(problems, fmt.Sprintf("executors.%s: endpoint, api_version, stop_timeout, containers and commands only apply to the docker executor", name))
+		}
+		if e.Type != "http" && (e.BaseURL != "" || e.Headers != nil || e.Requests != nil || e.FollowRedirects || e.RedirectHosts != nil || e.MaxResponseBytes != 0) {
+			problems = append(problems, fmt.Sprintf("executors.%s: base_url, headers, requests, follow_redirects, redirect_hosts and max_response_bytes only apply to the http executor", name))
+		}
+		if e.Type != "docker" && e.Type != "http" && e.TLS.Enabled() {
+			problems = append(problems, fmt.Sprintf("executors.%s: tls only applies to the docker and http executors", name))
 		}
 		if e.Type == "script" && !sandbox.Profile(e.Sandbox).Valid() {
 			problems = append(problems, fmt.Sprintf("executors.%s: sandbox must be none, workdir or readonly", name))

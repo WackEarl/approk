@@ -214,3 +214,63 @@ executors:
 		t.Error("script defaults applied to a docker executor")
 	}
 }
+
+func TestHTTPConfig(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	c, err := Parse([]byte(`
+executors:
+  api:
+    type: http
+    base_url: https://api.internal:8443/v1
+    tls: { ca_file: certs/ca.pem }
+    follow_redirects: true
+    redirect_hosts: ["cdn.internal:443"]
+    max_response_bytes: 4096
+    headers:
+      X-Client: approk
+      Authorization: { env: API_TOKEN, prefix: "Bearer " }
+    requests:
+      unlock:
+        method: POST
+        path: /servers/${server}/unlock
+        headers: { X-Key: { file: secrets/key } }
+        json: { server: "${server}", ttl: 15, tags: [a, b] }
+        expect: { status: [200], json: [{ path: ok, equals: true }, { path: id, exists: true }] }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := c.Executors["api"]
+	if e.Headers["X-Client"].Value != "approk" || e.Headers["X-Client"].Secret() {
+		t.Errorf("plain header: %+v", e.Headers["X-Client"])
+	}
+	if h := e.Headers["Authorization"]; h.Env != "API_TOKEN" || h.Prefix != "Bearer " || !h.Secret() {
+		t.Errorf("secret header: %+v", h)
+	}
+	r := e.Requests["unlock"]
+	if r.Headers["X-Key"].File != filepath.Join(dir, "secrets", "key") {
+		t.Errorf("header file not absolute: %q", r.Headers["X-Key"].File)
+	}
+	if e.TLS.CAFile != filepath.Join(dir, "certs", "ca.pem") {
+		t.Errorf("tls path not absolute: %q", e.TLS.CAFile)
+	}
+	body, ok := r.JSON.(map[string]any)
+	if !ok || body["server"] != "${server}" || body["ttl"] != 15 {
+		t.Errorf("json body %#v", r.JSON)
+	}
+	if len(r.Expect.JSON) != 2 || r.Expect.JSON[0].Equals != true || !r.Expect.JSON[1].Exists {
+		t.Errorf("expect %+v", r.Expect)
+	}
+	for in, want := range map[string]string{
+		"executors:\n  local: { type: script, base_url: \"https://x\" }\n":                "only apply to the http executor",
+		"executors:\n  local: { type: script, requests: { a: { method: GET } } }\n":       "only apply to the http executor",
+		"executors:\n  local: { type: ssh, tls: { ca_file: /ca.pem } }\n":                 "tls only applies to the docker and http executors",
+		"executors:\n  api: { type: http, endpoint: \"tcp://x:1\" }\n":                    "only apply to the docker executor",
+		"executors:\n  api: { type: http, requests: { a: { method: GET, bogus: 1 } } }\n": "field bogus not found",
+	} {
+		if _, err := Parse([]byte(in)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", in, err, want)
+		}
+	}
+}

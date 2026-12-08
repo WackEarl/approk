@@ -81,3 +81,41 @@ executors:
       nginx-test:
         container: web
         command: ["nginx", "-t"]
+  app-api:
+    type: http
+    allow_adhoc: false
+    base_url: "https://app.internal:8443/api"  # every request goes to this origin, below this path
+    connect_timeout: 10s
+    max_response_bytes: 65536   # read at most this much of a response (default 64 KiB, max 1 MiB)
+    follow_redirects: false     # true follows redirects to the same origin (and redirect_hosts) only
+    # tls:                      # optional: a private CA and/or a client certificate
+    #   ca_file: "/certs/app-ca.pem"
+    headers:                    # sent with every request; secrets only from env or file, never inline
+      Authorization: { env: APP_API_TOKEN, prefix: "Bearer " }
+      X-Client: approk          # a plain value, shown in the approval view
+    requests:                   # the only requests an action may send, by name
+      health:
+        method: GET
+        path: /health
+        read_only: true         # GET or HEAD that changes nothing: also sent in dry runs
+        expect: { status: [200], json: [{ path: status, equals: ok }] }
+      maintenance-on:
+        method: PUT
+        path: /settings/maintenance
+        json: { enabled: true, reason: "${reason}" }   # ${name}: an action parameter, inserted as a JSON string
+        expect: { status: [200, 204] }
+      maintenance-off:
+        method: PUT
+        path: /settings/maintenance
+        json: { enabled: false }
+        expect: { status: [200, 204] }
+      maintenance-status:
+        method: GET
+        path: /settings/maintenance
+        read_only: true
+        expect: { json: [{ path: enabled, equals: true }] }
+      maintenance-off-status:
+        method: GET
+        path: /settings/maintenance
+        read_only: true
+        expect: { json: [{ path: enabled, equals: false }] }

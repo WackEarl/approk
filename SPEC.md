@@ -540,6 +540,17 @@ Connects to a target over SSH. Configuration per alias: host, port, user, key fi
 - **Binding:** the alias configuration is the part's configured isolation (4.7); a change closes open approvals as `stale`.
 - **Not in the first version:** one-off containers (`docker run`): choosing image, mounts, networks, capabilities and user needs an allowlist larger than the rest of the executor. Also no image pull, logs, `kill`, `pause` or removal.
 
+**`http` (implemented, Proposal for the details):**
+
+- **Target:** `base_url` (`http://` or `https://`, no credentials, query or placeholders) fixes the origin and path prefix of every request. TLS certificates are always verified, optionally against a configured CA, with an optional client certificate. No proxy environment variables. Redirects are not followed by default; with `follow_redirects` only to the same origin or `redirect_hosts`, never from https to http, and without the configured headers on another origin. `approk doctor` and the start-up log warn about an `http://` base URL.
+- **Allowlist per alias:** `requests` names the only requests an action can send: method, path, query, headers, a JSON or form body, and the expectation (`expect.status`, default any 2xx; `expect.json` with `equals` or `exists` on a simple JSON path). `read_only` marks a GET or HEAD that is also sent in dry runs.
+- **Parameters:** `${name}` placeholders in path, query values, form values and JSON strings take the action parameter `name`. Path values are one escaped segment (empty, `.`, `..`, `/` and `\` are refused), query and form values are encoded, JSON values are strings. Headers have no placeholders.
+- **Secrets:** header values from approk's environment (`env`) or a file (`file`), read at startup, never shown; the approval view names the source, and the run log masks a repeated value.
+- **Language `http`:** the scripts of an http part are `call <request>` lines. A call exits with 0 when the response matches the expectation and 1 when not; transport errors fail the part. Http parts have no `inputs` or `outputs`.
+- **Limits:** `connect_timeout` for connecting, the part timeout for all requests, response headers up to 64 KiB, bodies up to `max_response_bytes` (default 64 KiB, at most 1 MiB).
+- **Approval view and binding:** as for `docker`: each script lists the requests with method, URL template, body, headers (secrets by source) and expectation; the alias configuration without secret values is the part's configured isolation (4.7), and a change closes open approvals as `stale`.
+- **Later:** this executor is the basis for actions that only carry an approval to another system (a grant through a signed request or callback); not in this version.
+
 ### 10.4 Sandbox of the `script` executor
 
 **Decided (2026-12-08):** Scripts of the `script` executor never run with approk's own access to its files. Two layers protect the data directory, the database, the archive, the secret key and the SSH keys:
@@ -850,7 +861,7 @@ A callback failure never changes the result of the run. Retries with backoff (Pr
 - Document view (read only): documents from clients with the permission `share_document`, own URL for signed-in users (3.2)
 
 **Stage 2:**
-- Executors `docker` and `http`
+- Executors `docker` and `http` (both implemented)
 - Live status next to fixed actions
 - PWA polish
 - Button "Start remaining revert" (7.2)
