@@ -70,8 +70,12 @@ func TestCLI(t *testing.T) {
 	if code, _, _ := cli(t, "", "-config", cfg, "backup", filepath.Join(dir, "copy.db")); code != 0 {
 		t.Fatal(code)
 	}
-	if _, err := os.Stat(filepath.Join(dir, "copy.db")); err != nil {
-		t.Fatal(err)
+	// S5: the copy holds password hashes and sealed secrets: owner only.
+	if fi, err := os.Stat(filepath.Join(dir, "copy.db")); err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatal(fi.Mode(), err)
+	}
+	if code, _, _ := cli(t, "", "-config", cfg, "backup", filepath.Join(dir, "copy.db")); code == 0 {
+		t.Fatal("backup overwrote an existing file")
 	}
 
 	// validate: one good, one broken action file.

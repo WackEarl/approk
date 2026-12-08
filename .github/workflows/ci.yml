@@ -36,7 +36,7 @@ jobs:
           APPROK_REQUIRE_LANDLOCK: "1"
         run: go test -race -count=1 ./...
       - name: Sandbox tests as root (separate script user)
-        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" APPROK_REQUIRE_LANDLOCK=1 go test -race -count=1 -v -run 'RunAs|Landlock|SandboxWithout' ./internal/executor
+        run: sudo env "PATH=$PATH" "HOME=$HOME" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" APPROK_REQUIRE_LANDLOCK=1 go test -race -count=1 -v -run 'RunAs|Landlock|SandboxWithout|Detached|ResourceLimits|Symlink|InsideRoot' ./internal/executor
       - name: shellcheck wrapper
         run: shellcheck contrib/approk-wrapper.sh
       - name: govulncheck

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -62,9 +63,26 @@ func Open(path string) (*Store, error) {
 func (s *Store) Close() error { return s.db.Close() }
 
 // Backup writes a consistent copy of the database to path (VACUUM INTO).
+// The copy is created with mode 0600 (it holds password hashes and sealed
+// secrets) and never replaces an existing file.
 func (s *Store) Backup(path string) error {
-	_, err := s.db.Exec(`VACUUM INTO ?`, path)
-	return err
+	// VACUUM INTO accepts an empty file; creating it first fixes the mode
+	// independently of the umask.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	if err := f.Chmod(0o600); err != nil {
+		f.Close()
+		os.Remove(path)
+		return err
+	}
+	f.Close()
+	if _, err := s.db.Exec(`VACUUM INTO ?`, path); err != nil {
+		os.Remove(path)
+		return err
+	}
+	return os.Chmod(path, 0o600)
 }
 
 func b2i(b bool) int {

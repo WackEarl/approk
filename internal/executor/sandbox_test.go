@@ -125,25 +125,35 @@ func TestLandlockProfilesLimitWrites(t *testing.T) {
 	needLandlock(t, 1)
 	code := `
 echo x > "$OUTSIDE/escape" 2>/dev/null && echo WROTE-OUTSIDE
+echo x > "$EXTRA/granted" 2>/dev/null && echo WROTE-WRITE-PATH
 echo x > "$APPROK_WORKDIR/root-file" 2>/dev/null && echo WROTE-WORKDIR
+echo x > "$APPROK_WORKDIR/in/x" 2>/dev/null && echo WROTE-IN
+mv "$APPROK_WORKDIR/out" "$APPROK_WORKDIR/moved" 2>/dev/null && echo MOVED-OUT
 echo x > "$APPROK_OUT/result" && echo WROTE-OUT
 t=$(mktemp) && echo WROTE-TMP:$t
 echo finished
 `
-	for profile, wantWorkdir := range map[string]bool{"workdir": true, "readonly": false} {
+	// Both profiles keep the work directory itself, in/ and code/
+	// read-only; only workdir grants sandbox.write_paths.
+	for profile, wantWritePath := range map[string]bool{"workdir": true, "readonly": false} {
 		t.Run(profile, func(t *testing.T) {
-			b := newSbox(t, config.Executor{Sandbox: profile}, SandboxOptions{})
+			root := publicDir(t)
+			extra := filepath.Join(root, "extra")
+			os.Mkdir(extra, 0o777)
+			b := newSbox(t, config.Executor{Sandbox: profile}, SandboxOptions{WritePaths: []string{extra}})
 			outside := filepath.Join(b.root, "outside")
 			os.Mkdir(outside, 0o777)
-			_, out, err := b.run(code, map[string]string{"OUTSIDE": outside})
+			_, out, err := b.run(code, map[string]string{"OUTSIDE": outside, "EXTRA": extra})
 			if err != nil || !strings.Contains(out, "finished") {
 				t.Fatalf("%v %q", err, out)
 			}
-			if strings.Contains(out, "WROTE-OUTSIDE") {
-				t.Fatalf("wrote outside the work directory: %q", out)
+			for _, bad := range []string{"WROTE-OUTSIDE", "WROTE-WORKDIR", "WROTE-IN", "MOVED-OUT"} {
+				if strings.Contains(out, bad) {
+					t.Fatalf("%s: %q", bad, out)
+				}
 			}
-			if strings.Contains(out, "WROTE-WORKDIR") != wantWorkdir {
-				t.Fatalf("work directory write: %q", out)
+			if strings.Contains(out, "WROTE-WRITE-PATH") != wantWritePath {
+				t.Fatalf("write_paths: %q", out)
 			}
 			if !strings.Contains(out, "WROTE-OUT") || !strings.Contains(out, "WROTE-TMP:"+b.s.Workdir()+"/tmp/") {
 				t.Fatalf("out/ and tmp/ must stay writable: %q", out)
@@ -317,5 +327,59 @@ func TestGetRefusesSymlinkedOutput(t *testing.T) {
 	}
 	if v, err := b.s.Get(context.Background(), "out/x", 64); err == nil {
 		t.Fatalf("followed a symlink: %q", v)
+	}
+}
+
+// Regression (S6): sandbox.read_paths and write_paths may name single
+// files; only the named file becomes reachable, not its directory.
+func TestLandlockPathsMayBeFiles(t *testing.T) {
+	needLandlock(t, 1)
+	root := publicDir(t)
+	conf := filepath.Join(root, "conf")
+	os.Mkdir(conf, 0o755)
+	readable := filepath.Join(conf, "tool.conf")
+	sibling := filepath.Join(conf, "other.key")
+	writable := filepath.Join(conf, "state.txt")
+	os.WriteFile(readable, []byte("conf-ok\n"), 0o644)
+	os.WriteFile(sibling, []byte("sibling-secret\n"), 0o644)
+	os.WriteFile(writable, []byte("old\n"), 0o644)
+	b := newSbox(t, config.Executor{Sandbox: "workdir"},
+		SandboxOptions{ReadPaths: []string{readable}, WritePaths: []string{writable}})
+	res, out, err := b.run(`cat "$R"; cat "$S" 2>/dev/null; echo new > "$W" && echo WROTE; echo finished`,
+		map[string]string{"R": readable, "S": sibling, "W": writable})
+	if err != nil || !strings.Contains(out, "finished") {
+		t.Fatalf("%v %q (sandbox: %s)", err, out, res.Sandbox)
+	}
+	if !strings.Contains(out, "conf-ok") || !strings.Contains(out, "WROTE") || strings.Contains(out, "sibling-secret") {
+		t.Fatalf("file rules: %q", out)
+	}
+}
+
+// Regression (S4): every setting that widens or narrows the sandbox is part
+// of the isolation string, and so of binding_hash.
+func TestIsolationCoversEverySetting(t *testing.T) {
+	iso := func(cfg config.Executor, so SandboxOptions) string {
+		cfg.Type = "script"
+		ex, err := New("local", cfg, Options{DataDir: t.TempDir(), Sandbox: so})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return Isolation(ex)
+	}
+	base := iso(config.Executor{}, SandboxOptions{})
+	for name, so := range map[string]SandboxOptions{
+		"read_paths":  {ReadPaths: []string{"/srv"}},
+		"write_paths": {WritePaths: []string{"/"}},
+		"required":    {Required: true},
+		"limits":      {Limits: sandbox.Limits{Processes: 7}},
+	} {
+		if got := iso(config.Executor{}, so); got == base {
+			t.Errorf("%s does not change the isolation %q", name, got)
+		}
+	}
+	a := iso(config.Executor{}, SandboxOptions{WritePaths: []string{"/b", "/a"}})
+	b := iso(config.Executor{}, SandboxOptions{WritePaths: []string{"/a", "/b"}})
+	if a != b {
+		t.Errorf("order of paths must not matter: %q vs %q", a, b)
 	}
 }

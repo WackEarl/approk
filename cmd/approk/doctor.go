@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -22,8 +23,10 @@ func sandboxOptions(cfg *config.Config) (executor.SandboxOptions, error) {
 	if err != nil {
 		return executor.SandboxOptions{}, err
 	}
+	l := cfg.Sandbox.Limits
 	return executor.SandboxOptions{Required: cfg.Sandbox.Required, RunAs: runAs,
-		ReadPaths: cfg.Sandbox.ReadPaths, WritePaths: cfg.Sandbox.WritePaths}, nil
+		ReadPaths: cfg.Sandbox.ReadPaths, WritePaths: cfg.Sandbox.WritePaths,
+		Limits: sandbox.ResolveLimits(l.Processes, l.OpenFiles, l.FileSizeMB, runAs.Set)}, nil
 }
 
 // protectedPaths are files and directories scripts must never read.
@@ -93,6 +96,11 @@ func sandboxWarnings(cfg *config.Config, so executor.SandboxOptions, abi int) []
 			w = append(w, fmt.Sprintf("executor %s: network deny is NOT enforced (Landlock ABI %d < 4)", alias, abi))
 		}
 	}
+	for _, p := range append(slices.Clone(so.ReadPaths), so.WritePaths...) {
+		if _, err := os.Stat(p); err != nil {
+			w = append(w, fmt.Sprintf("sandbox path %s does not exist: Landlock skips it", p))
+		}
+	}
 	spec := sandbox.Spec{ReadPaths: so.ReadPaths}
 	for _, p := range protectedPaths(cfg) {
 		if abi > 0 {
@@ -152,6 +160,7 @@ func (a *app) doctor() error {
 	fmt.Fprintf(out, "Process: uid %d, gid %d\n", os.Geteuid(), os.Getegid())
 	fmt.Fprintf(out, "sandbox.run_as: %s -> scripts run as %s\n", cfg.Sandbox.RunAs, so.RunAs)
 	fmt.Fprintf(out, "sandbox.required: %v\n", so.Required)
+	fmt.Fprintf(out, "sandbox.limits: %s\n", so.Limits)
 	failed := false
 	for _, alias := range sortedAliases(cfg) {
 		ec := cfg.Executors[alias]

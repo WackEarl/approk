@@ -64,3 +64,34 @@ func TestSandboxWarnings(t *testing.T) {
 		t.Fatal("ssh only setups need no sandbox warnings", w)
 	}
 }
+
+// S6: paths that do not exist are skipped by Landlock; doctor says so.
+func TestSandboxWarnsAboutMissingPaths(t *testing.T) {
+	c, err := config.Parse([]byte("executors:\n  local: { type: script }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	so := executor.SandboxOptions{ReadPaths: []string{"/nonexistent-read"}, WritePaths: []string{t.TempDir(), "/nonexistent-write"}}
+	w := strings.Join(sandboxWarnings(c, so, 3), "\n")
+	if !strings.Contains(w, "/nonexistent-read does not exist") || !strings.Contains(w, "/nonexistent-write does not exist") || strings.Count(w, "does not exist") != 2 {
+		t.Fatal(w)
+	}
+}
+
+// S3: sandbox.limits resolve to defaults; NPROC only with a separate user.
+func TestSandboxOptionsResolveLimits(t *testing.T) {
+	c, err := config.Parse([]byte("sandbox: { run_as: none, limits: { file_size_mb: 10 } }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	so, err := sandboxOptions(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if so.Limits != (sandbox.Limits{OpenFiles: sandbox.DefaultOpenFiles, FileSizeMB: 10}) {
+		t.Fatalf("%+v", so.Limits)
+	}
+	if l := sandbox.ResolveLimits(0, -1, 0, true); l != (sandbox.Limits{Processes: sandbox.DefaultProcesses}) {
+		t.Fatalf("%+v", l)
+	}
+}

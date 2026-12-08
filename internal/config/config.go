@@ -96,8 +96,23 @@ type Sandbox struct {
 	// RunAs is "auto" (default), "none" or "UID:GID" (see sandbox.ParseRunAs).
 	RunAs string `yaml:"run_as"`
 	// ReadPaths and WritePaths extend the Landlock rules.
+	// Files or directories; missing paths are skipped (approk doctor warns).
 	ReadPaths  []string `yaml:"read_paths"`
 	WritePaths []string `yaml:"write_paths"`
+	// Limits are resource limits for every script.
+	Limits SandboxLimits `yaml:"limits"`
+}
+
+// SandboxLimits are setrlimit values for scripts. 0 (or unset) means the
+// default, -1 means no limit (see sandbox.ResolveLimits).
+type SandboxLimits struct {
+	// Processes (RLIMIT_NPROC) counts all processes of the script user.
+	// Default 512 with a separate script user, otherwise no limit.
+	Processes int `yaml:"processes"`
+	// OpenFiles (RLIMIT_NOFILE), default 1024.
+	OpenFiles int `yaml:"open_files"`
+	// FileSizeMB (RLIMIT_FSIZE) caps each written file, default no limit.
+	FileSizeMB int `yaml:"file_size_mb"`
 }
 
 // Executor configures one executor alias. Fields are type specific.
@@ -266,6 +281,12 @@ func (c *Config) check() error {
 		if e.Type == "script" && !sandbox.Network(e.Network).Valid() {
 			problems = append(problems, fmt.Sprintf("executors.%s: network must be allow or deny", name))
 		}
+		if e.Type == "script" && e.Sandbox == string(sandbox.None) && e.Network == string(sandbox.NetDeny) {
+			problems = append(problems, fmt.Sprintf("executors.%s: network deny needs sandbox workdir or readonly (Landlock enforces it, sandbox none turns Landlock off)", name))
+		}
+	}
+	if l := c.Sandbox.Limits; l.Processes < -1 || l.OpenFiles < -1 || l.FileSizeMB < -1 {
+		problems = append(problems, "sandbox.limits: values must be -1 (no limit), 0 (default) or positive")
 	}
 	if _, err := sandbox.ParseRunAs(c.Sandbox.RunAs, 0); err != nil {
 		problems = append(problems, err.Error())

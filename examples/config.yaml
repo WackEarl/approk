@@ -43,8 +43,12 @@ documents:
 sandbox:               # confinement of script executors (see docs/deployment.md)
   required: false      # true: refuse to run scripts when the kernel has no Landlock
   run_as: auto         # auto (10001:10001 when approk runs as root), none, or "UID:GID"
-  read_paths: []       # extra read-only paths for scripts, e.g. ["/opt/tools"]
-  write_paths: []      # extra writable paths for scripts
+  read_paths: []       # extra read-only paths (directories or files) for scripts, e.g. ["/opt/tools"]
+  write_paths: []      # extra writable paths (directories or files), profile workdir only
+  limits:              # setrlimit for scripts: 0 = default, -1 = no limit
+    processes: 0       # RLIMIT_NPROC; default 512 with a separate script user, otherwise none
+    open_files: 0      # RLIMIT_NOFILE; default 1024
+    file_size_mb: 0    # RLIMIT_FSIZE per written file; default none
 executors:
   host-ssh:
     type: ssh
@@ -58,5 +62,5 @@ executors:
   local:
     type: script
     allow_adhoc: false
-    sandbox: workdir   # none, workdir (write only the run directory) or readonly (write only out/ and tmp/)
-    network: allow     # allow or deny (deny needs Landlock ABI 4 or later)
+    sandbox: workdir   # none, workdir (write out/, tmp/ and sandbox.write_paths) or readonly (write only out/ and tmp/)
+    network: allow     # allow or deny (deny needs Landlock ABI 4 or later and a profile other than none)

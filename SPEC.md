@@ -195,7 +195,7 @@ Otherwise validation refuses `approval: none`, when a YAML action is loaded and 
 **Decided (2026-12-08):** There are two hashes.
 
 - `code_hash` = SHA-256 over the canonical form of the submitted code of all parts (code, `precheck`, `test`, `revert`, `backup`, plus `files:` from 6.3). It is immutable from the moment the run is created.
-- `binding_hash` = SHA-256 over `code_hash`, action ID, executor, targets and time limits of the parts, the parameter values, the **confirmed categories**, the **backup choice**, the `dry_run` setting and the **configured isolation** of each part's executor (sandbox profile, network rule, script user, `sandbox.required`; 10.4). It is computed **at approval**, because the human may change categories and turn off the backup in the approval.
+- `binding_hash` = SHA-256 over `code_hash`, action ID, executor, targets and time limits of the parts, the parameter values, the **confirmed categories**, the **backup choice**, the `dry_run` setting and the **configured isolation** of each part's executor (sandbox profile, network rule, script user, `sandbox.required`, `sandbox.read_paths`, `sandbox.write_paths` and `sandbox.limits`; 10.4). It is computed **at approval**, because the human may change categories and turn off the backup in the approval.
 
 The server only runs the code that it copied into the archive directory when the run was created. Before every part it checks `code_hash` against the archived copy and `binding_hash` against the approved decisions. If anything changed, the approval is invalid and the run ends without starting the part. Weakening the sandbox configuration after an approval therefore stops the run before the next part.
 
@@ -534,16 +534,20 @@ Connects to a target over SSH. Configuration per alias: host, port, user, key fi
 1. **Separate user** (works on every kernel). `sandbox.run_as` is `auto` (default), `none` or `UID:GID`. With `auto` and approk running as root, scripts run as `10001:10001` (the image has the user `approk-run`); approk sets the user, group and an empty supplementary group list when it starts the process. approk's files stay private to root (umask `077`, data files `0600`, archive `0700`); the data directory and the work root are only searchable (`0711`). In the work directory `in/`, `files/` and `code/` are readable, `out/` and `tmp/` belong to the script user, `pids/` and `logs/` stay private. An explicit `UID:GID` while approk does not run as root is a startup error; `auto` without root keeps the same user and logs a warning.
 2. **Landlock** (when the kernel offers it). approk re-executes itself as `approk sandbox-exec`, applies a Landlock rule set and then executes the interpreter. The ABI is detected at runtime with `landlock_create_ruleset(…, LANDLOCK_CREATE_RULESET_VERSION)` at startup, in `approk doctor` and before every script. Profiles per executor (`sandbox:`):
    - `none`: no Landlock rules.
-   - `workdir` (default): read the system directories (`/bin`, `/sbin`, `/usr`, `/lib`, `/lib64`, `/etc`), a few device files and `sandbox.read_paths`; read and write the run's work directory and `sandbox.write_paths`. Nothing else, in particular not `/proc`, the data directory, the archive, the keys or other work directories.
-   - `readonly`: like `workdir`, but only `out/` and `tmp/` of the work directory are writable.
-   - `network: deny` blocks TCP bind and connect from ABI 4 and UDP from ABI 10. Below ABI 4 the rule is reported as not enforced.
+   - `workdir` (default): read the system directories (`/bin`, `/sbin`, `/usr`, `/lib`, `/lib64`, `/etc`), a few device files, `sandbox.read_paths` and the run's work directory; write `out/` and `tmp/` of the work directory and `sandbox.write_paths`. The work directory itself, `in/`, `files/` and `code/` stay read-only, so a script cannot rename or replace them. Nothing else, in particular not `/proc`, the data directory, the archive, the keys or other work directories.
+   - `readonly`: like `workdir`, but `sandbox.write_paths` are not writable.
+   - Entries of `sandbox.read_paths` and `sandbox.write_paths` may be directories or files; missing paths are skipped and `approk doctor` warns.
+   - `network: deny` blocks TCP bind and connect from ABI 4 and UDP from ABI 10. Below ABI 4 the rule is reported as not enforced. `sandbox: none` with `network: deny` is a configuration error.
    - From ABI 6 signals and abstract unix sockets are scoped to the sandbox. Pathname unix sockets are limited only from ABI 9.
+
+3. **Work directory access by approk.** approk opens each work directory as an `os.Root` and refuses symbolic links and non-regular files when it writes inputs and code, reads `out/` or `pids/` and removes the directory, so a script cannot redirect approk outside its run, whatever user it runs as.
+4. **Processes and limits.** The helper has two stages: a supervisor that is a child subreaper (`PR_SET_CHILD_SUBREAPER`), not dumpable and not under Landlock, and a second stage that applies Landlock and the resource limits and executes the interpreter. When the script exits, times out or is canceled, the supervisor stops every remaining descendant, also those that left the process group with `setsid`: `SIGTERM`, then `SIGKILL` after `limits.kill_grace`. approk sends the process group `SIGKILL` if the helper has not ended a short margin after that. `sandbox.limits` sets soft and hard `RLIMIT_NPROC` (`processes`, default 512 with a separate user, otherwise none), `RLIMIT_NOFILE` (`open_files`, default 1024) and `RLIMIT_FSIZE` (`file_size_mb`, default none); `0` means the default, `-1` no limit. There is no CPU limit; the part timeout bounds the run time.
 
 `sandbox.required` (default `false`) decides what happens without Landlock: `false` runs the script with the separate user only and records "landlock unavailable: files and network NOT enforced"; `true` refuses the part with a clear error before the script starts. The default is `false` so that a kernel without Landlock does not stop every script; startup and `approk doctor` warn about it.
 
 The helper reports what it enforced over a pipe before it executes the script. approk stores this effective sandbox per part (`run_parts.sandbox`) and shows it in the run view and the part log; the approval view shows the configured isolation. If the helper does not report, approk kills the process group and fails the part. `approk doctor` prints the ABI, the features it enforces, the script user, a probe run per `script` executor and warnings (same user as approk, Landlock missing, network rule not enforced, protected paths inside read paths or readable by the script user).
 
-Not covered: the `ssh` executor (the target confines scripts, e.g. with the wrapper), concurrent runs share the script user (Landlock separates their work directories, the user alone does not), and the Docker default seccomp profile is assumed to allow the Landlock system calls.
+Not covered: the `ssh` executor (the target confines scripts, e.g. with the wrapper), concurrent runs share the script user (Landlock separates their work directories, the user alone does not; `processes` counts all runs together), memory, total disk usage and CPU time (use container limits), and the Docker default seccomp profile is assumed to allow the Landlock system calls.
 
 ## 11. Storage, archive and audit
 
@@ -732,8 +736,9 @@ executors:
 sandbox:
   required: false              # refuse scripts when Landlock is missing
   run_as: auto                 # auto | none | "<UID>:<GID>"
-  read_paths: []
-  write_paths: []
+  read_paths: []               # directories or files
+  write_paths: []              # directories or files (profile workdir)
+  limits: { processes: 0, open_files: 0, file_size_mb: 0 }   # 0 = default, -1 = no limit
 auth: { password_hash: argon2id, session_ttl: <DURATION> }
 ```
 

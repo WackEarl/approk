@@ -67,21 +67,20 @@ func enforce(spec Spec, abi int) (Status, error) {
 	}
 	cfg := versions[min(abi, len(versions)-1)]
 	rules := []landlock.Rule{
-		landlock.RODirs(spec.ReadDirs()...).IgnoreIfMissing(),
+		landlock.RODirs(SystemReadDirs...).IgnoreIfMissing(),
 		landlock.ROFiles(devReadFiles...).IgnoreIfMissing(),
 		landlock.RWFiles(devWriteFiles...).IgnoreIfMissing(),
+		// The work directory itself is read-only under both profiles: a
+		// script must not rename or replace in/, out/ or code/, because
+		// approk reads and writes there after the script has run.
+		landlock.RODirs(spec.Workdir),
 	}
-	switch spec.Profile {
-	case Workdir:
-		rules = append(rules, landlock.RWDirs(spec.Workdir))
-	case ReadOnly:
-		rules = append(rules, landlock.RODirs(spec.Workdir))
-		for _, d := range WritableSubdirs {
-			rules = append(rules, landlock.RWDirs(filepath.Join(spec.Workdir, d)).IgnoreIfMissing())
-		}
+	for _, d := range WritableSubdirs {
+		rules = append(rules, landlock.RWDirs(filepath.Join(spec.Workdir, d)))
 	}
-	if len(spec.WritePaths) > 0 {
-		rules = append(rules, landlock.RWDirs(spec.WritePaths...).IgnoreIfMissing())
+	rules = append(rules, pathRules(spec.ReadPaths, false)...)
+	if spec.Profile == Workdir {
+		rules = append(rules, pathRules(spec.WritePaths, true)...)
 	}
 	if err := cfg.RestrictPaths(rules...); err != nil {
 		return st, fmt.Errorf("landlock file rules: %w", err)
@@ -109,6 +108,40 @@ func enforce(spec Spec, abi int) (Status, error) {
 		}
 	}
 	return st, nil
+}
+
+// pathRules turns configured paths into Landlock rules. A directory grants
+// its whole tree, a file only itself; missing paths are skipped (approk
+// doctor reports them).
+func pathRules(paths []string, write bool) []landlock.Rule {
+	var dirs, files []string
+	for _, p := range paths {
+		fi, err := os.Stat(p)
+		switch {
+		case err != nil:
+			continue
+		case fi.IsDir():
+			dirs = append(dirs, p)
+		default:
+			files = append(files, p)
+		}
+	}
+	var rules []landlock.Rule
+	if len(dirs) > 0 {
+		if write {
+			rules = append(rules, landlock.RWDirs(dirs...).IgnoreIfMissing())
+		} else {
+			rules = append(rules, landlock.RODirs(dirs...).IgnoreIfMissing())
+		}
+	}
+	if len(files) > 0 {
+		if write {
+			rules = append(rules, landlock.RWFiles(files...).IgnoreIfMissing())
+		} else {
+			rules = append(rules, landlock.ROFiles(files...).IgnoreIfMissing())
+		}
+	}
+	return rules
 }
 
 // Feature is one Landlock capability and whether the kernel has it.

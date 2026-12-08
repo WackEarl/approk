@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 )
 
 // Profile names what a script may write.
@@ -32,7 +33,8 @@ type Profile string
 const (
 	// None applies no Landlock rules.
 	None Profile = "none"
-	// Workdir allows writing the whole work directory of the run.
+	// Workdir allows writing out/ and tmp/ of the work directory and the
+	// configured write paths.
 	Workdir Profile = "workdir"
 	// ReadOnly allows writing only out/ and tmp/ of the work directory.
 	ReadOnly Profile = "readonly"
@@ -75,6 +77,10 @@ type Spec struct {
 	Workdir    string
 	ReadPaths  []string
 	WritePaths []string
+	Limits     Limits
+	// Grace is how long the supervisor waits between SIGTERM and SIGKILL
+	// when it stops leftover processes. It does not change the confinement.
+	Grace time.Duration
 }
 
 // ReadDirs returns every path the script may read.
@@ -92,7 +98,10 @@ func (s Spec) Args() []string {
 	for _, p := range s.WritePaths {
 		a = append(a, "-write", p)
 	}
-	return a
+	if s.Grace > 0 {
+		a = append(a, "-grace", s.Grace.String())
+	}
+	return append(a, s.Limits.args()...)
 }
 
 type listFlag []string
@@ -113,6 +122,10 @@ func ParseArgs(args []string) (Spec, []string, error) {
 	fs.BoolVar(&s.Required, "required", false, "")
 	fs.Var(&read, "read", "")
 	fs.Var(&write, "write", "")
+	fs.DurationVar(&s.Grace, "grace", 5*time.Second, "")
+	fs.IntVar(&s.Limits.Processes, "nproc", 0, "")
+	fs.IntVar(&s.Limits.OpenFiles, "nofile", 0, "")
+	fs.IntVar(&s.Limits.FileSizeMB, "fsize-mb", 0, "")
 	if err := fs.Parse(args); err != nil {
 		return s, nil, err
 	}
@@ -123,6 +136,9 @@ func ParseArgs(args []string) (Spec, []string, error) {
 	}
 	if !s.Network.Valid() {
 		return s, nil, fmt.Errorf("unknown network setting %q", s.Network)
+	}
+	if s.Profile == None && s.Network == NetDeny {
+		return s, nil, errors.New("network deny needs a Landlock profile, not none")
 	}
 	if s.Profile != None && !filepath.IsAbs(s.Workdir) {
 		return s, nil, errors.New("-workdir must be an absolute path")
@@ -194,8 +210,9 @@ func init() {
 }
 
 // Main is the helper "approk sandbox-exec [flags] -- interpreter file".
-// It applies the profile to itself, reports the Status on StatusFD (when
-// open) and executes the command. It only returns on failure.
+// The first stage supervises (see supervise); the second stage applies the
+// profile and the resource limits to itself, reports the Status on StatusFD
+// (when open) and executes the command.
 func Main(args []string) int {
 	report := func(st Status) {
 		f := os.NewFile(StatusFD, "status")
@@ -208,7 +225,10 @@ func Main(args []string) int {
 		_ = json.NewEncoder(f).Encode(st)
 		f.Close()
 	}
-	spec, cmd, err := ParseArgs(args)
+	if len(args) == 0 || args[0] != confineArg {
+		return supervise(args, report)
+	}
+	spec, cmd, err := ParseArgs(args[1:])
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "approk sandbox-exec:", err)
 		report(Status{Error: err.Error()})
@@ -216,13 +236,13 @@ func Main(args []string) int {
 	}
 	st, err := Enforce(spec)
 	st.UID, st.GID = os.Getuid(), os.Getgid()
-	if err != nil {
-		st.Error = err.Error()
-		report(st)
-		fmt.Fprintln(os.Stderr, "approk sandbox-exec:", err)
-		return ExitRefused
+	if err == nil {
+		err = spec.Limits.apply()
 	}
-	bin, err := lookPath(cmd[0])
+	var bin string
+	if err == nil {
+		bin, err = lookPath(cmd[0])
+	}
 	if err != nil {
 		st.Error = err.Error()
 		report(st)

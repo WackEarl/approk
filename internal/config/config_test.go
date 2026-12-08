@@ -140,14 +140,21 @@ func TestSandboxConfig(t *testing.T) {
 	if err != nil || !c.Sandbox.Required || c.Executors["local"].Sandbox != "readonly" {
 		t.Fatalf("%+v %v", c, err)
 	}
+	c, err = Parse([]byte("sandbox: { limits: { processes: 64, open_files: -1, file_size_mb: 100 } }\n"))
+	if l := c.Sandbox.Limits; err != nil || l.Processes != 64 || l.OpenFiles != -1 || l.FileSizeMB != 100 {
+		t.Fatalf("limits: %+v %v", c.Sandbox.Limits, err)
+	}
 	for _, bad := range []string{
 		"executors: { local: { type: script, sandbox: open } }\n",
 		"executors: { local: { type: script, network: maybe } }\n",
+		// S2: network deny is enforced by Landlock, which profile none turns off.
+		"executors: { local: { type: script, sandbox: none, network: deny } }\n",
 		"executors: { r: { type: ssh, host: h, user: u, key_file: k, known_hosts: kh, wrapper: /w, sandbox: workdir } }\n",
 		"sandbox: { run_as: root }\n",
 		"sandbox: { run_as: \"0:0\" }\n",
 		"sandbox: { read_paths: [relative] }\n",
 		"sandbox: { write_paths: [tmp] }\n",
+		"sandbox: { limits: { open_files: -5 } }\n",
 	} {
 		if _, err := Parse([]byte(bad)); err == nil || !strings.Contains(err.Error(), "config") {
 			t.Errorf("accepted %q: %v", bad, err)

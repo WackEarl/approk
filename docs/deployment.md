@@ -30,8 +30,9 @@ The image will be published for `linux/amd64` and `linux/arm64` with the first r
 socket. The container starts approk as root, which lets approk run local
 scripts as the separate, unprivileged user `approk-run` (`10001:10001`,
 `sandbox.run_as: auto`, the default). If approk runs as a non-root user
-(e.g. `--user`), scripts run as that same user unless `sandbox.run_as` says
-otherwise. See [Hardening](#hardening).
+(e.g. `--user`), scripts run as that same user: `auto` and `none` both keep
+approk's user, and `UID:GID` needs root (approk refuses to start otherwise).
+See [Hardening](#hardening).
 
 ## Environment variables
 
@@ -79,7 +80,8 @@ docker exec approk approk doctor
   directory that is not world-readable. `approk doctor` warns when the script
   user could read one of them.
 - Scripts never inherit approk's environment: they get only `PATH`, `LANG`,
-  `HOME`, `TMPDIR`, the `APPROK_*` variables of the run and the parameters.
+  `HOME`, `TMPDIR`, the `APPROK_*` variables of the run, the parameters and
+  the `env:` values of the action file.
 
 ### Local scripts: separate user
 
@@ -96,8 +98,14 @@ script user), `DAC_OVERRIDE` (clean up work directories) and `KILL` (stop
 scripts on cancel or timeout). Drop all others.
 
 If approk does not run as root (e.g. `--user`), `auto` keeps scripts on
-approk's own user and approk logs a warning: such scripts can read approk's
-files unless Landlock hides them.
+approk's own user and approk logs a warning: such scripts can read and write
+everything approk's user can (database, keys, archive) unless Landlock hides
+it, and without Landlock nothing does.
+
+Whatever the user, approk itself only touches a work directory through a
+handle rooted at that directory: it never follows symbolic links when it
+writes inputs, reads `out/` or removes the directory, so a script cannot
+redirect approk to files outside its own run.
 
 ### Local scripts: Landlock
 
@@ -106,6 +114,20 @@ rule set (profiles `workdir` and `readonly`, option `network: deny`; see
 [`examples/config.yaml`](../examples/config.yaml)). A script can then read only
 the system directories, `sandbox.read_paths` and its own work directory, and
 not `/proc`, the data directory, the archive, the keys or other runs.
+
+Both profiles let a script write only `out/` and `tmp/` of its work
+directory; the work directory itself, `in/`, `files/` and `code/` stay
+read-only, so a script cannot replace them. `workdir` additionally allows
+writing `sandbox.write_paths`; `readonly` ignores them. Entries of
+`sandbox.read_paths` and `sandbox.write_paths` may be directories or single
+files; paths that do not exist are skipped and `approk doctor` warns about
+them. Changing a path, the profile, the network setting, the user or the
+limits changes the binding hash of pending approvals, so they must be
+approved again.
+
+`network: deny` is enforced by Landlock (ABI 4+), so it needs profile
+`workdir` or `readonly`: approk refuses `sandbox: none` together with
+`network: deny`.
 
 Landlock needs a kernel with `CONFIG_SECURITY_LANDLOCK` and `landlock` in the
 active LSM list (for example `lsm=landlock,…` on the kernel command line);
@@ -128,9 +150,40 @@ kernel lacks it and records "landlock unavailable: files and network NOT
 enforced" for the part. Set `sandbox.required: true` to refuse script parts
 instead. The run view shows the effective sandbox of every part.
 
-Not covered by the sandbox: scripts on `ssh` targets (confine them with the
-wrapper on the target), and concurrent local runs share the script user
-(Landlock separates their work directories, the user alone does not).
+### Local scripts: processes and resource limits
+
+Each script starts under a small supervisor (`approk sandbox-exec`) that is
+a child subreaper: processes that leave the process group (`setsid`,
+double fork) stay its descendants. When the script ends, times out or is
+canceled, the supervisor sends every remaining descendant `SIGTERM` and,
+after `limits.kill_grace`, `SIGKILL`. The supervisor itself is not
+confined by Landlock and not dumpable, so the script cannot trace it.
+
+`sandbox.limits` sets resource limits (soft and hard, so a script cannot
+raise them); `0` or unset means the default, `-1` no limit:
+
+| Option | Limit | Default |
+|---|---|---|
+| `processes` | `RLIMIT_NPROC`, all processes of the script user | 512 with a separate script user, otherwise none (it would count approk's own processes too) |
+| `open_files` | `RLIMIT_NOFILE` | 1024 |
+| `file_size_mb` | `RLIMIT_FSIZE`, size of each written file | none |
+
+There is no CPU limit: the part timeout bounds the run time.
+
+### Not covered
+
+- Scripts on `ssh` targets: confine them with the wrapper on the target.
+- Concurrent local runs share the script user: Landlock separates their
+  work directories, the user alone does not, and `processes` counts the
+  processes of all runs together.
+- Memory, disk usage of `out/` and `tmp/` as a whole, and CPU time are not
+  limited; use the container's limits (`--memory`, `--pids-limit`, a size
+  limited volume) for that.
+- A script that forks faster than the supervisor can kill (without a
+  `processes` limit) may delay the end of its part; `--pids-limit` on the
+  container bounds it.
+- Without Landlock and without a separate user, scripts can read approk's
+  files and signal its processes.
 
 ## Reverse proxy
 
@@ -147,6 +200,9 @@ Back up the actions directory and a consistent copy of the database:
 ```sh
 approk backup /data/backup/approk-$(date +%F).db
 ```
+
+The copy is created with mode `0600` (it contains password hashes and
+encrypted secrets) and an existing file is never overwritten.
 
 ## Configuration
 

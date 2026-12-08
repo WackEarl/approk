@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -51,7 +52,8 @@ func newScript(alias string, cfg config.Executor, o Options) (Executor, error) {
 	}
 	s := &Script{base: base, grace: g, runAs: o.Sandbox.RunAs, helper: o.Sandbox.Helper,
 		spec: sandbox.Spec{Profile: sandbox.Profile(cfg.Sandbox), Network: sandbox.Network(cfg.Network),
-			Required: o.Sandbox.Required, ReadPaths: o.Sandbox.ReadPaths, WritePaths: o.Sandbox.WritePaths}}
+			Required: o.Sandbox.Required, ReadPaths: o.Sandbox.ReadPaths, WritePaths: o.Sandbox.WritePaths,
+			Limits: o.Sandbox.Limits}}
 	if s.spec.Profile == "" {
 		s.spec.Profile = sandbox.Workdir
 	}
@@ -69,7 +71,8 @@ func newScript(alias string, cfg config.Executor, o Options) (Executor, error) {
 		// The separate user must reach its work directory but must not list
 		// or read anything else on the way. With the default work_dir this
 		// covers the data directory; a custom work_dir needs searchable
-		// parent directories (approk doctor checks it).
+		// parent directories, otherwise the script user cannot reach its
+		// work directory and the probe run of approk doctor fails.
 		dirs := []string{base}
 		if cfg.WorkDir == "" {
 			dirs = append(dirs, filepath.Dir(base), o.DataDir)
@@ -83,10 +86,19 @@ func newScript(alias string, cfg config.Executor, o Options) (Executor, error) {
 	return s, nil
 }
 
-// Isolation implements Isolator.
+// Isolation implements Isolator. It names every setting that changes what
+// a script can reach, so binding_hash changes with any of them.
 func (s *Script) Isolation() string {
-	return fmt.Sprintf("profile %s, network %s, run as %s, landlock required %v",
-		s.spec.Profile, s.spec.Network, s.runAs, s.spec.Required)
+	list := func(p []string) string {
+		if len(p) == 0 {
+			return "none"
+		}
+		p = slices.Clone(p)
+		slices.Sort(p)
+		return strings.Join(p, " ")
+	}
+	return fmt.Sprintf("profile %s, network %s, run as %s, landlock required %v, read paths %s, write paths %s, limits: %s",
+		s.spec.Profile, s.spec.Network, s.runAs, s.spec.Required, list(s.spec.ReadPaths), list(s.spec.WritePaths), s.spec.Limits)
 }
 
 var workSubdirs = []string{"in", "out", "files", "code", "pids", "logs", "tmp"}
@@ -97,32 +109,43 @@ func (s *Script) Prepare(_ context.Context, runID string) (Session, error) {
 		return nil, fmt.Errorf("invalid run id")
 	}
 	wd := filepath.Join(s.base, runID)
+	if err := os.Mkdir(wd, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	// Every later access of approk to the work directory goes through root,
+	// which never resolves a path outside wd, even if a script managed to
+	// replace a subdirectory with a symlink.
+	root, err := os.OpenRoot(wd)
+	if err != nil {
+		return nil, err
+	}
 	for _, d := range workSubdirs {
-		if err := os.MkdirAll(filepath.Join(wd, d), 0o700); err != nil {
+		if err := root.Mkdir(d, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+			root.Close()
 			return nil, err
 		}
 	}
 	if s.runAs.Set {
-		if err := s.shareWorkdir(wd); err != nil {
+		if err := s.shareWorkdir(root); err != nil {
+			root.Close()
 			return nil, err
 		}
 	}
-	return &scriptSession{s: s, wd: wd}, nil
+	return &scriptSession{s: s, wd: wd, root: root}, nil
 }
 
 // shareWorkdir sets the permissions for a separate script user: the work
 // directory and pids/ and logs/ stay with approk; in/, files/ and code/ are
 // readable; out/ and tmp/ belong to the script user.
-func (s *Script) shareWorkdir(wd string) error {
-	modes := map[string]os.FileMode{"": 0o711, "in": 0o755, "files": 0o755, "code": 0o755, "pids": 0o700, "logs": 0o700}
+func (s *Script) shareWorkdir(root *os.Root) error {
+	modes := map[string]os.FileMode{".": 0o711, "in": 0o755, "files": 0o755, "code": 0o755, "pids": 0o700, "logs": 0o700}
 	for d, m := range modes {
-		if err := os.Chmod(filepath.Join(wd, d), m); err != nil {
+		if err := root.Chmod(d, m); err != nil {
 			return err
 		}
 	}
 	for _, d := range sandbox.WritableSubdirs {
-		p := filepath.Join(wd, d)
-		if err := os.Lchown(p, int(s.runAs.UID), int(s.runAs.GID)); err != nil {
+		if err := root.Lchown(d, int(s.runAs.UID), int(s.runAs.GID)); err != nil {
 			return fmt.Errorf("sandbox: chown %s: %w (run_as needs CAP_CHOWN)", d, err)
 		}
 	}
@@ -142,15 +165,27 @@ func (s *Script) Status(_ context.Context, runID string) (bool, string, error) {
 	if !ValidName(runID) {
 		return false, "", fmt.Errorf("invalid run id")
 	}
-	entries, err := os.ReadDir(filepath.Join(s.base, runID, "pids"))
+	root, err := os.OpenRoot(filepath.Join(s.base, runID))
 	if errors.Is(err, os.ErrNotExist) {
 		return false, "no work directory", nil
 	} else if err != nil {
 		return false, "", err
 	}
+	defer root.Close()
+	dir, err := root.Open("pids")
+	if errors.Is(err, os.ErrNotExist) {
+		return false, "no work directory", nil
+	} else if err != nil {
+		return false, "", err
+	}
+	entries, err := dir.ReadDir(-1)
+	dir.Close()
+	if err != nil {
+		return false, "", err
+	}
 	var alive []string
 	for _, e := range entries {
-		b, err := os.ReadFile(filepath.Join(s.base, runID, "pids", e.Name()))
+		b, err := readRegular(root, "pids/"+e.Name(), 64)
 		if err != nil {
 			continue
 		}
@@ -166,8 +201,9 @@ func (s *Script) Status(_ context.Context, runID string) (bool, string, error) {
 }
 
 type scriptSession struct {
-	s  *Script
-	wd string
+	s    *Script
+	wd   string
+	root *os.Root // wd; see Prepare
 }
 
 func (ss *scriptSession) Workdir() string { return ss.wd }
@@ -187,12 +223,14 @@ func (ss *scriptSession) Exec(ctx context.Context, req ExecRequest, log io.Write
 	if err != nil {
 		return ExecResult{}, err
 	}
-	file := filepath.Join(ss.wd, "code", req.Key()+"."+ext)
-	if err := writeFile(file, []byte(req.Code), ss.s.fileMode()); err != nil {
+	rel := "code/" + req.Key() + "." + ext
+	file := filepath.Join(ss.wd, rel)
+	if err := writeFile(ss.root, rel, []byte(req.Code), ss.s.fileMode()); err != nil {
 		return ExecResult{}, err
 	}
 	spec := ss.s.spec
 	spec.Workdir = ss.wd
+	spec.Grace = ss.s.grace
 	args := append(append([]string{"sandbox-exec"}, spec.Args()...), "--", bin, file)
 	cmd := exec.Command(ss.s.helper, args...)
 	cmd.Dir = ss.wd
@@ -238,8 +276,8 @@ func (ss *scriptSession) Exec(ctx context.Context, req ExecRequest, log io.Write
 		}
 		return ExecResult{Sandbox: st.Summary()}, fmt.Errorf("sandbox refused to run the script: %s", st.Error)
 	}
-	pidFile := filepath.Join(ss.wd, "pids", req.Key()+".pid")
-	_ = os.WriteFile(pidFile, []byte(strconv.Itoa(pid)), 0o600)
+	pidFile := "pids/" + req.Key() + ".pid"
+	_ = writeFile(ss.root, pidFile, []byte(strconv.Itoa(pid)), 0o600)
 
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
@@ -259,7 +297,7 @@ func (ss *scriptSession) Exec(ctx context.Context, req ExecRequest, log io.Write
 		res.Canceled = true
 		err = ss.kill(pid, done)
 	}
-	_ = os.Remove(pidFile)
+	_ = ss.root.Remove(pidFile)
 	var ee *exec.ExitError
 	switch {
 	case err == nil:
@@ -288,12 +326,13 @@ func readStatus(r *os.File) (sandbox.Status, error) {
 	return st, nil
 }
 
-// writeFile replaces p without following a symlink at p.
-func writeFile(p string, data []byte, mode os.FileMode) error {
-	if fi, err := os.Lstat(p); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("refusing symlink %s", filepath.Base(p))
+// writeFile replaces name below root. It refuses a symlink at name, and
+// root keeps every path inside the work directory.
+func writeFile(root *os.Root, name string, data []byte, mode os.FileMode) error {
+	if fi, err := root.Lstat(name); err == nil && !fi.Mode().IsRegular() {
+		return fmt.Errorf("refusing %s: not a regular file", name)
 	}
-	f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, mode)
+	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC|syscall.O_NOFOLLOW, mode)
 	if err != nil {
 		return err
 	}
@@ -308,45 +347,28 @@ func writeFile(p string, data []byte, mode os.FileMode) error {
 	return f.Close()
 }
 
-// kill terminates the process group: SIGTERM, then SIGKILL after grace.
-func (ss *scriptSession) kill(pid int, done <-chan error) error {
-	_ = syscall.Kill(-pid, syscall.SIGTERM)
-	select {
-	case err := <-done:
-		_ = syscall.Kill(-pid, syscall.SIGKILL) // stray children
-		return err
-	case <-time.After(ss.s.grace):
-		_ = syscall.Kill(-pid, syscall.SIGKILL)
-		return <-done
-	}
-}
-
-func (ss *scriptSession) Put(_ context.Context, name string, data []byte) error {
-	dir, file, err := SplitPath(name, "in", "files")
-	if err != nil {
-		return err
-	}
-	return writeFile(filepath.Join(ss.wd, dir, file), data, ss.s.fileMode())
-}
-
-func (ss *scriptSession) Get(_ context.Context, name string, max int) ([]byte, error) {
-	dir, file, err := SplitPath(name, "out")
+// readRegular reads a regular file below root of at most max bytes. A
+// symlink is refused even when it points inside root: the file must be
+// the one the script wrote.
+func readRegular(root *os.Root, name string, max int) ([]byte, error) {
+	before, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
 	}
-	// O_NOFOLLOW and fstat: the script may own out/ and could swap the
-	// file for a symlink to something only approk can read.
-	f, err := os.OpenFile(filepath.Join(ss.wd, dir, file), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if !before.Mode().IsRegular() {
+		return nil, fmt.Errorf("%s is not a regular file", name)
+	}
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", name, err)
+		return nil, err
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, err
 	}
-	if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", name)
+	if !fi.Mode().IsRegular() || !os.SameFile(before, fi) {
+		return nil, fmt.Errorf("%s changed while it was opened", name)
 	}
 	if fi.Size() > int64(max) {
 		return nil, fmt.Errorf("%s exceeds %d bytes", name, max)
@@ -358,9 +380,55 @@ func (ss *scriptSession) Get(_ context.Context, name string, max int) ([]byte, e
 	return b, err
 }
 
-func (ss *scriptSession) Close(_ context.Context, remove bool) error {
-	if remove {
-		return os.RemoveAll(ss.wd)
+// kill terminates the process group: SIGTERM, then SIGKILL. The helper
+// at the head of the group stops every descendant itself, including those
+// that left the group, within the grace period; the extra margin gives it
+// time to do so before the group gets SIGKILL.
+const killMargin = 2 * time.Second
+
+func (ss *scriptSession) kill(pid int, done <-chan error) error {
+	_ = syscall.Kill(-pid, syscall.SIGTERM)
+	select {
+	case err := <-done:
+		_ = syscall.Kill(-pid, syscall.SIGKILL) // stray children
+		return err
+	case <-time.After(ss.s.grace + killMargin):
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
+		return <-done
 	}
-	return nil
+}
+
+func (ss *scriptSession) Put(_ context.Context, name string, data []byte) error {
+	dir, file, err := SplitPath(name, "in", "files")
+	if err != nil {
+		return err
+	}
+	return writeFile(ss.root, dir+"/"+file, data, ss.s.fileMode())
+}
+
+func (ss *scriptSession) Get(_ context.Context, name string, max int) ([]byte, error) {
+	dir, file, err := SplitPath(name, "out")
+	if err != nil {
+		return nil, err
+	}
+	b, err := readRegular(ss.root, dir+"/"+file, max)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", name, err)
+	}
+	return b, nil
+}
+
+func (ss *scriptSession) Close(_ context.Context, remove bool) error {
+	ss.root.Close()
+	if !remove {
+		return nil
+	}
+	// Through a root at the base directory: RemoveAll never follows a
+	// symlink a script left in its work directory.
+	base, err := os.OpenRoot(ss.s.base)
+	if err != nil {
+		return err
+	}
+	defer base.Close()
+	return base.RemoveAll(filepath.Base(ss.wd))
 }

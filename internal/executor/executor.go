@@ -127,6 +127,8 @@ type SandboxOptions struct {
 	RunAs      sandbox.RunAs
 	ReadPaths  []string
 	WritePaths []string
+	// Limits are the effective resource limits of every script.
+	Limits sandbox.Limits
 	// Helper is the binary started as "<helper> sandbox-exec"; empty means
 	// the running executable.
 	Helper string

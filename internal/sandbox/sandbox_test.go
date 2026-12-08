@@ -27,11 +27,12 @@ func TestArgsRoundTrip(t *testing.T) {
 
 func TestParseArgsRefusesBadInput(t *testing.T) {
 	for name, args := range map[string][]string{
-		"profile":      {"-profile", "open", "-workdir", "/w", "--", "sh"},
-		"network":      {"-network", "some", "-workdir", "/w", "--", "sh"},
-		"relative dir": {"-profile", "workdir", "-workdir", "w", "--", "sh"},
-		"no command":   {"-profile", "workdir", "-workdir", "/w"},
-		"unknown flag": {"-bogus", "--", "sh"},
+		"profile":       {"-profile", "open", "-workdir", "/w", "--", "sh"},
+		"network":       {"-network", "some", "-workdir", "/w", "--", "sh"},
+		"relative dir":  {"-profile", "workdir", "-workdir", "w", "--", "sh"},
+		"no command":    {"-profile", "workdir", "-workdir", "/w"},
+		"unknown flag":  {"-bogus", "--", "sh"},
+		"none and deny": {"-profile", "none", "-network", "deny", "--", "sh"},
 	} {
 		if _, _, err := ParseArgs(args); err == nil {
 			t.Errorf("%s: accepted", name)

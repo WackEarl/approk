@@ -1,0 +1,197 @@
+package sandbox
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"os/signal"
+	"strconv"
+	"syscall"
+	"time"
+)
+
+// confineArg selects the second stage of the helper: the process that
+// confines itself and executes the interpreter.
+const confineArg = "confine"
+
+const (
+	prSetDumpable       = 4
+	prSetChildSubreaper = 36
+)
+
+// supervise is the first stage of the helper. It stays outside the
+// Landlock domain, becomes a child subreaper and starts the second stage.
+// Processes that leave the process group (setsid, double fork) are
+// reparented to it, so when the script ends or approk sends SIGTERM it can
+// find and stop every descendant: SIGTERM, then SIGKILL after the grace
+// period. It must not exec the script itself: the subreaper flag survives
+// execve and would then belong to the script.
+func supervise(args []string, report func(Status)) int {
+	spec, _, err := ParseArgs(args)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "approk sandbox-exec:", err)
+		report(Status{Error: err.Error()})
+		return 2
+	}
+	fail := func(err error) int {
+		fmt.Fprintln(os.Stderr, "approk sandbox-exec:", err)
+		report(Status{Error: err.Error()})
+		return ExitRefused
+	}
+	// Resolve the binary before giving up dumpability: /proc/self/exe is
+	// not readable by a non-dumpable process that is not root.
+	exe, err := os.Executable()
+	if err != nil {
+		return fail(err)
+	}
+	if err := prctl(prSetChildSubreaper, 1); err != nil {
+		return fail(fmt.Errorf("child subreaper: %w", err))
+	}
+	// Not dumpable: a script running as the same user cannot ptrace the
+	// supervisor or read its memory.
+	_ = prctl(prSetDumpable, 0)
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+
+	files := []*os.File{os.Stdin, os.Stdout, os.Stderr}
+	status := os.NewFile(StatusFD, "status")
+	if status != nil {
+		if _, err := status.Stat(); err == nil {
+			files = append(files, status)
+		} else {
+			status = nil
+		}
+	}
+	p, err := os.StartProcess(exe, append([]string{exe, "sandbox-exec", confineArg}, args...),
+		&os.ProcAttr{Env: os.Environ(), Files: files})
+	if err != nil {
+		return fail(err)
+	}
+	if status != nil {
+		status.Close() // the second stage reports; approk sees EOF when it ends
+	}
+
+	exited := make(chan syscall.WaitStatus, 1)
+	stop := make(chan struct{})
+	go reap(p.Pid, exited, stop)
+	var ws syscall.WaitStatus
+	select {
+	case ws = <-exited:
+		terminate(spec.Grace)
+	case <-sigs:
+		terminate(spec.Grace)
+		ws = <-exited
+	}
+	close(stop)
+	switch {
+	case ws.Exited():
+		return ws.ExitStatus()
+	case ws.Signaled():
+		return 128 + int(ws.Signal())
+	}
+	return ExitRefused
+}
+
+// reap collects every child of the subreaper and reports the exit status
+// of main.
+func reap(main int, exited chan<- syscall.WaitStatus, stop <-chan struct{}) {
+	for {
+		var ws syscall.WaitStatus
+		pid, err := syscall.Wait4(-1, &ws, 0, nil)
+		switch {
+		case errors.Is(err, syscall.EINTR):
+			continue
+		case err != nil: // ECHILD: orphans may still be reparented later
+			select {
+			case <-stop:
+				return
+			case <-time.After(20 * time.Millisecond):
+			}
+			continue
+		}
+		if pid == main {
+			exited <- ws
+		}
+	}
+}
+
+// terminate stops every descendant of this process: SIGTERM, then
+// SIGKILL once grace has passed, until none is left.
+func terminate(grace time.Duration) {
+	self := os.Getpid()
+	d := Descendants(self)
+	if len(d) == 0 {
+		return
+	}
+	for _, pid := range d {
+		_ = syscall.Kill(pid, syscall.SIGTERM)
+	}
+	deadline := time.Now().Add(grace)
+	for time.Now().Before(deadline) {
+		time.Sleep(20 * time.Millisecond)
+		if len(Descendants(self)) == 0 {
+			return
+		}
+	}
+	for range 1000 {
+		d := Descendants(self)
+		if len(d) == 0 {
+			return
+		}
+		for _, pid := range d {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Descendants returns the live (non-zombie) descendants of pid, read from
+// /proc.
+func Descendants(pid int) []int {
+	ents, err := os.ReadDir("/proc")
+	if err != nil {
+		return nil
+	}
+	children := map[int][]int{}
+	for _, e := range ents {
+		p, err := strconv.Atoi(e.Name())
+		if err != nil {
+			continue
+		}
+		b, err := os.ReadFile("/proc/" + e.Name() + "/stat")
+		if err != nil {
+			continue
+		}
+		// "pid (comm) state ppid ..."; comm may contain spaces and ")".
+		i := bytes.LastIndexByte(b, ')')
+		if i < 0 {
+			continue
+		}
+		f := bytes.Fields(b[i+1:])
+		if len(f) < 2 || string(f[0]) == "Z" || string(f[0]) == "X" {
+			continue
+		}
+		pp, err := strconv.Atoi(string(f[1]))
+		if err != nil {
+			continue
+		}
+		children[pp] = append(children[pp], p)
+	}
+	var out []int
+	queue := []int{pid}
+	for len(queue) > 0 {
+		c := children[queue[0]]
+		queue = queue[1:]
+		out = append(out, c...)
+		queue = append(queue, c...)
+	}
+	return out
+}
+
+func prctl(option, arg uintptr) error {
+	if _, _, e := syscall.RawSyscall(syscall.SYS_PRCTL, option, arg, 0); e != 0 {
+		return e
+	}
+	return nil
+}
