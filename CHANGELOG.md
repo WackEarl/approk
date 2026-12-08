@@ -13,9 +13,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Validation refuses an action whose http code uses a `${parameter}` that the action does not define, and warns when such a parameter is optional without a default. Before, this only failed in the run.
 - Button "Start remaining revert" on the run page of a `halted` run (`POST /runs/{id}/revert`, `remaining_revert` in `GET /runs/{id}`). It reverts, backwards, the reversible parts that were left changed, each with its revert test and the outputs of the earlier parts. It needs a signed-in approver or admin and a second confirmation that shows the exact parts; API tokens cannot use it. It cannot start twice, takes the locks of the run, is refused when the configuration changed since the run or the work directory is gone, and is written to the audit log.
 
+- PWA polish (`docs/pwa.md`): the manifest is complete (`id`, `short_name`, `lang`, shortcuts, PNG icons 192 and 512, a maskable icon), pages carry the iOS meta tags and an `apple-touch-icon`, a static offline page replaces the browser error when the network fails during a navigation, and a new version of the interface is announced with a "Reload" banner instead of being activated under an open form. The service worker still caches only the interface, never pages or API answers. `contrib/make-icons.sh` renders the PNG icons from the SVGs.
+- Button "Request again" on the approval page and run page of a `stale` run (`POST /runs/{id}/request-again`). It creates a new request for the same action, parameters, ticket and reason under the current configuration; the new run needs its own approval and is never started or approved by it. It needs a signed-in approver or admin, returns an already open identical request instead of a second one, refuses actions that no longer exist or need no approval, and is written to the audit log (`requested_again`).
+
 ### Changed
 
-- The UI cache version is raised from `approk-ui-v11` to `approk-ui-v13`, so installed clients load the new script and stylesheets.
+- The status text of a `stale` run is shorter and says the state once: "sandbox configuration changed since the request, request the run again".
+- The UI cache version is raised from `approk-ui-v11` to `approk-ui-v14`, so installed clients load the new script and stylesheets. `/sw.js` and `/manifest.webmanifest` are always revalidated.
 - http executor: reordering `expect.status` no longer counts as a change of the executor configuration (open approvals stay valid).
 
 ### Added

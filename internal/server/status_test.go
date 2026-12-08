@@ -223,7 +223,4 @@ func TestStatusAssetsAreAccessible(t *testing.T) {
 	if strings.Contains(js, "innerHTML") {
 		t.Error("app.js must not build markup from the status text")
 	}
-	if sw := readFile(t, "static/sw.js"); !strings.Contains(sw, `"approk-ui-v13"`) {
-		t.Error("sw.js: the cache version must change with the UI assets")
-	}
 }

@@ -990,7 +990,7 @@ func (e *Engine) isolationChanges(r *store.Run) []string {
 	return out
 }
 
-const staleMsg = "sandbox configuration changed since the request: approval stale, request the run again"
+const staleMsg = "sandbox configuration changed since the request, request the run again"
 
 // staleIfIsolationChanged closes a pending approval whose stored isolation
 // differs from the current configuration. It reports whether the action

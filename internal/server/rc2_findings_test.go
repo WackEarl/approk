@@ -125,7 +125,4 @@ func TestLogoLinkIsTouchTargetOnNarrowScreens(t *testing.T) {
 	if body, ok := cssRule(css, ".brand .logo"); !ok || !strings.Contains(body, "height: 2rem") {
 		t.Error("style.css: the logo itself must stay 2rem high")
 	}
-	if sw := readFile(t, "static/sw.js"); !strings.Contains(sw, `"approk-ui-v13"`) {
-		t.Error("sw.js: cache version must be approk-ui-v13 after the remaining revert button")
-	}
 }

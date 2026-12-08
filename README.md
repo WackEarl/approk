@@ -145,7 +145,7 @@ flowchart LR
 - Read-only document view for Markdown, text and images, with sanitized rendering
 - Searchable audit log
 - Per-run archive with code and logs
-- Mobile-first web UI, installable as a PWA
+- Mobile-first web UI, installable as a PWA (offline page, update prompt)
 
 </td>
 </tr>
@@ -370,7 +370,7 @@ What does not change: approvals work exactly as without test mode. They are boun
 - Executor `docker` (implemented): start, stop, restart, status checks and allowlisted `exec` through a socket proxy
 - Executor `http` (implemented): configured HTTP requests with parameters, checked by status code and JSON values
 - Live status next to fixed actions (implemented): read-only `docker` and `http` probes shown on the action list and page
-- PWA polish
+- PWA polish (implemented, see [PWA](docs/pwa.md)): complete manifest with maskable icons, offline page, "new version available" update prompt and iOS meta tags; plus the button "Request again" for `stale` runs
 - Button "Start remaining revert" after a halted run (implemented, see [Runs and halting](docs/api.md#start-the-remaining-revert))
 
 **Later (outlook):**

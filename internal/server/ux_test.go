@@ -484,16 +484,20 @@ func TestStaleApprovalPageHasNoApproveButton(t *testing.T) {
 	var rr runResponse
 	bot.do("POST", "/api/v1/actions/mixed/runs", map[string]any{"reason": "x"}, &rr)
 	apID := approvalID(t, rr.ApprovalURL)
-	if err := en.st.CloseApproval(apID, store.StateStale, "system", "sandbox configuration changed since the request: approval stale, request the run again", store.StateStale, "sandbox configuration changed since the request: approval stale, request the run again"); err != nil {
+	if err := en.st.CloseApproval(apID, store.StateStale, "system", "sandbox configuration changed since the request, request the run again", store.StateStale, "sandbox configuration changed since the request, request the run again"); err != nil {
 		t.Fatal(err)
 	}
 	alice := webLogin(t, en, "alice")
 	_, page := alice.page("/approvals/" + apID)
-	if !strings.Contains(page, `<span class="state stale">stale</span>`) || !strings.Contains(page, "approval stale, request the run again") {
+	if !strings.Contains(page, `<span class="state stale">stale</span>`) || !strings.Contains(page, "– sandbox configuration changed since the request, request the run again") {
 		t.Error("stale approval page does not say why")
 	}
 	if strings.Contains(page, `form="approve"`) {
 		t.Error("stale approval still offers Approve")
+	}
+	// The state is said once: no "approval stale" next to the stale state chip.
+	if strings.Contains(page, "approval stale") || strings.Contains(page, "· approval") {
+		t.Error("the stale status text repeats itself")
 	}
 }
 

@@ -8,9 +8,15 @@
 <title>{{.Title}} · approk</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="approk">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <script src="/static/theme.js"></script>
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/app.js" defer></script>
+<script src="/static/pwa.js" defer></script>
 </head>
 <body>
 {{if .TestMode}}<div class="testmode-banner" role="alert"><strong>TEST MODE</strong> Sign-in is off, everyone here acts as an admin. Not for production.</div>{{end}}
@@ -57,6 +63,10 @@
 </main>
 </body>
 </html>
+{{define "again"}}<div class="again">
+  <form method="post" action="/runs/{{.ID}}/request-again" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="primary again-button">Request again</button></form>
+  <p class="muted">Creates a new request for the same action and parameters under the current configuration. It needs a new approval.</p>
+</div>{{end}}
 {{define "code"}}{{if .}}<pre class="code">{{.}}</pre>{{end}}{{end}}
 {{define "icon"}}{{if eq . "safe"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{else if eq . "reversible"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 5.5V2.5M3 5.5h3M3.4 5.5A5.2 5.2 0 1 1 3 8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>{{else if eq . "irreversible"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M8 2l6.5 11.5h-13z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 6.5v3M8 11.6v.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>{{end}}{{end}}
 {{define "chip"}}<span class="chip {{.}}">{{template "icon" .}}{{.}}</span>{{end}}

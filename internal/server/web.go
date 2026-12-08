@@ -230,10 +230,13 @@ func (s *Server) routesWeb() {
 	m.Handle("GET /static/", http.StripPrefix("/static/", fileServer))
 	m.HandleFunc("GET /manifest.webmanifest", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/manifest+json")
+		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeFileFS(w, r, static, "manifest.webmanifest")
 	})
 	m.HandleFunc("GET /sw.js", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Service-Worker-Allowed", "/")
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeFileFS(w, r, static, "sw.js")
 	})
 
@@ -315,6 +318,7 @@ func (s *Server) routesWeb() {
 		redirect(w, r, "/approvals/"+ap.ID, "Dry run started.")
 		return nil
 	}))
+	m.HandleFunc("POST /runs/{id}/request-again", s.web(approverReq, s.webRequestAgain))
 	m.HandleFunc("POST /runs/{id}/revert", s.web(approverReq, s.webRevert))
 	m.HandleFunc("POST /runs/{id}/release-locks", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		if err := s.e.ReleaseLocks(r.PathValue("id"), p.user); err != nil {

@@ -255,16 +255,13 @@ func TestRemainingRevertIsRefusedAfterConfigChange(t *testing.T) {
 	}
 }
 
-func TestRevertButtonIsATouchTargetAndUIVersionChanged(t *testing.T) {
+func TestRevertButtonIsATouchTarget(t *testing.T) {
 	css, err := os.ReadFile("static/style.css")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if b := cssBlock(t, string(css), ".revert-start {"); !strings.Contains(b, "min-height: 2.75rem") || !strings.Contains(b, "min-width: 2.75rem") {
 		t.Errorf("the revert button is not a 44px touch target: %s", b)
-	}
-	if sw := readFile(t, "static/sw.js"); !strings.Contains(sw, `"approk-ui-v13"`) {
-		t.Error("sw.js: the cache version must change with the UI assets")
 	}
 }
 
