@@ -1,7 +1,6 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <source media="(prefers-color-scheme: light)" srcset="assets/logo.svg">
     <img src="assets/logo.svg" alt="approk logo" width="400">
   </picture>
 </p>
@@ -102,7 +101,7 @@ flowchart LR
 - MCP server over Streamable HTTP with client-token authentication
 - One typed tool per fixed or saved action (`action_<id>`)
 - REST API under `/api/v1`
-- Approvals only in the web UI, never over MCP or the API
+- Clients (tokens) and MCP can never approve; approving needs a signed-in user with the role `approver` or `admin`
 
 </td>
 </tr>
@@ -201,14 +200,17 @@ APPROK_BOOTSTRAP_USER=admin APPROK_BOOTSTRAP_PASSWORD='a long password' ./approk
 ./approk client add demo-bot --actions hello        # in a second terminal; prints the client token once
 ```
 
-Request the action as the client, then open the `approval_url` in your browser and approve it:
+Request the action as the client:
 
 ```sh
 curl -s -X POST http://localhost:8080/api/v1/actions/hello/runs \
   -H "Authorization: Bearer <client-token>" \
   -H "Content-Type: application/json" \
   -d '{"reason": "first test"}'
+# {"run_id": "...", "state": "pending_approval", "approval_url": "http://localhost:8080/approvals/...", "warnings": []}
 ```
+
+Open the `approval_url` in your browser, sign in as `admin` with the bootstrap password from above, review the code and approve it. The run then finishes with the log `Hello from approk`.
 
 For remote targets, see the [ssh executor](docs/ssh-executor.md). A larger action with parameters, tests and revert is in [`examples/actions/set-log-level.yaml`](examples/actions/set-log-level.yaml), and all options are in [`examples/config.yaml`](examples/config.yaml).
 
@@ -224,12 +226,12 @@ Create the configuration and the secret key, and put the first admin password in
 
 ```sh
 mkdir -p config actions
-cp examples/config.yaml config/config.yaml          # adjust paths and executors
+cp examples/config.container.yaml config/config.yaml  # adjust the URL and executors
 openssl rand -hex 32 > config/secret.key
 printf '%s' 'a long password' > config/bootstrap.password
 ```
 
-The paths in `config/config.yaml` must match the container paths (`/config`, `/actions`, `/data`, `/archive`). Then start it with Compose:
+Then start it with Compose:
 
 ```yaml
 # compose.yaml
@@ -243,6 +245,7 @@ services:
       - ./actions:/actions:ro    # fixed actions (*.yaml)
       - approk-data:/data        # SQLite database
       - approk-archive:/archive  # per-run code and logs
+      # - ./keys:/keys:ro        # key and known_hosts for an ssh executor
     environment:
       APPROK_SECRET_KEY_FILE: /config/secret.key
       APPROK_BOOTSTRAP_USER: admin
@@ -275,7 +278,7 @@ approk is an MCP server over Streamable HTTP at `/mcp` (configurable with `serve
 }
 ```
 
-The tool list follows the client's permissions: `approk_list_actions`, one typed `action_<id>` tool per fixed or saved action, `approk_run_action`, `approk_submit_script`, `approk_submit_action`, `approk_get_run`, `approk_get_logs`, `approk_list_runs`, `approk_get_approval`, `approk_cancel_run`, `approk_search_audit` and `approk_share_document`. No MCP tool can approve or deny. See [MCP server](docs/mcp.md).
+The tool list follows the client's permissions: `approk_list_actions`, one typed `action_<id>` tool per fixed or saved action, `approk_run_action`, `approk_submit_script`, `approk_submit_action`, `approk_get_run`, `approk_get_logs`, `approk_list_runs`, `approk_get_approval`, `approk_get_action_submission`, `approk_cancel_run`, `approk_search_audit` and `approk_share_document`. No MCP tool can approve or deny. See [MCP server](docs/mcp.md).
 
 <a id="security-model"></a>
 

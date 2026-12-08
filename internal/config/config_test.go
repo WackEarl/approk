@@ -104,3 +104,20 @@ executors:
 		t.Fatalf("defaults %v %v", d.Paths, err)
 	}
 }
+
+// The container example is copied verbatim by the README, so it must start
+// without extra files: no ssh executor that needs a key file.
+func TestContainerExampleNeedsNoKeys(t *testing.T) {
+	c, err := Load("../../examples/config.container.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, e := range c.Executors {
+		if e.Type != "script" || e.KeyFile != "" {
+			t.Errorf("executor %s (%s) needs files that the container example does not provide", name, e.Type)
+		}
+	}
+	if c.Paths.Data != "/data" || c.Paths.Actions != "/actions" || c.Paths.Archive != "/archive" {
+		t.Fatalf("paths %+v must be the container volumes", c.Paths)
+	}
+}
