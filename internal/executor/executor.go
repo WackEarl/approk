@@ -65,6 +65,10 @@ type ExecResult struct {
 	// Sandbox summarizes the confinement that was actually enforced (script
 	// executor only; empty for executors that do not confine).
 	Sandbox string
+	// Err is set when the executor could not run the script or the result
+	// cannot be trusted, for example when the sandbox supervisor ended
+	// unexpectedly. ExitCode is -1 then.
+	Err error
 }
 
 // OK reports whether the script exited with 0 in time.
@@ -179,8 +183,8 @@ func ValidName(s string) bool { return len(s) <= 128 && nameRE.MatchString(s) }
 
 // SplitPath checks "dir/name" for Put/Get. allowed lists permitted dirs.
 func SplitPath(p string, allowed ...string) (dir, name string, err error) {
-	before, after, ok0 := strings.Cut(p, "/")
-	if !ok0 {
+	before, after, found := strings.Cut(p, "/")
+	if !found {
 		return "", "", fmt.Errorf("invalid path %q", p)
 	}
 	dir, name = before, after

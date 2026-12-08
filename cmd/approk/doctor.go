@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -208,7 +209,7 @@ func (a *app) doctor() error {
 		fmt.Fprintln(out, "WARNING:", s)
 	}
 	if failed {
-		return fmt.Errorf("script parts would not run")
+		return errors.New("script parts would not run")
 	}
 	return nil
 }

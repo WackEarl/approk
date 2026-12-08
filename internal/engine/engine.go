@@ -60,25 +60,26 @@ type SavedInfo struct {
 
 // Engine is the core service.
 type Engine struct {
-	cfg    *config.Config
-	store  *store.Store
-	execs  map[string]executor.Executor
-	opts   action.Options
-	box    *secretbox.Box
-	log    *slog.Logger
-	cat    atomic.Pointer[Catalog]
-	sem    chan struct{}
-	ctx    context.Context
-	stop   context.CancelFunc
-	wg     sync.WaitGroup // runs and dry runs
-	bg     sync.WaitGroup // background loop
-	mu     sync.Mutex
-	active map[string]context.CancelFunc
-	dirSig string
-	yaml   []action.Loaded // last YAML load, before merging saved actions
-	listen []func(Event)
-	lmu    sync.RWMutex
-	catMu  sync.Mutex
+	cfg     *config.Config
+	store   *store.Store
+	execs   map[string]executor.Executor
+	opts    action.Options
+	box     *secretbox.Box
+	log     *slog.Logger
+	cat     atomic.Pointer[Catalog]
+	sem     chan struct{}
+	ctx     context.Context
+	stop    context.CancelFunc
+	wg      sync.WaitGroup // runs and dry runs
+	bg      sync.WaitGroup // background loop
+	mu      sync.Mutex
+	active  map[string]context.CancelFunc
+	dirSig  string
+	started atomic.Bool     // Start finished and Shutdown has not begun
+	yaml    []action.Loaded // last YAML load, before merging saved actions
+	listen  []func(Event)
+	lmu     sync.RWMutex
+	catMu   sync.Mutex
 
 	// Tunables (tests shorten them).
 	LockPoll      time.Duration
@@ -180,12 +181,17 @@ func (e *Engine) Start() error {
 	e.staleApprovals()
 	e.bg.Add(1)
 	go e.background()
+	e.started.Store(true)
 	return nil
 }
+
+// Started reports whether Start finished and Shutdown has not begun.
+func (e *Engine) Started() bool { return e.started.Load() }
 
 // Shutdown stops background jobs, dry runs and runs that wait for a slot
 // or locks. It waits up to timeout for active runs to finish.
 func (e *Engine) Shutdown(timeout time.Duration) {
+	e.started.Store(false)
 	e.stop()
 	e.bg.Wait()
 	done := make(chan struct{})
@@ -645,7 +651,7 @@ func (e *Engine) Approve(approvalID string, u *store.User, in ApprovalInput) err
 	}
 	if r.State == store.StatePendingApproval {
 		if stale, err := e.staleIfIsolationChanged(r); err != nil {
-			return fmt.Errorf("%w: %v", ErrConflict, err)
+			return fmt.Errorf("%w: %w", ErrConflict, err)
 		} else if stale {
 			return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
 		}
@@ -699,7 +705,7 @@ func (e *Engine) CheckApproval(approvalID string) error {
 	}
 	if r.State == store.StatePendingApproval {
 		if stale, err := e.staleIfIsolationChanged(r); err != nil {
-			return fmt.Errorf("%w: %v", ErrConflict, err)
+			return fmt.Errorf("%w: %w", ErrConflict, err)
 		} else if stale {
 			return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
 		}
@@ -808,7 +814,7 @@ func (e *Engine) StartDryRun(runID string, u *store.User) error {
 	}
 	if r.State == store.StatePendingApproval {
 		if stale, err := e.staleIfIsolationChanged(r); err != nil {
-			return fmt.Errorf("%w: %v", ErrConflict, err)
+			return fmt.Errorf("%w: %w", ErrConflict, err)
 		} else if stale {
 			return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
 		}

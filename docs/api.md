@@ -44,7 +44,10 @@ approve.
 | `POST /admin/reload`, `GET /admin/validation` | admin | reload actions, validation results |
 | `POST /documents` | client with `share_document` | share a read-only document (see below) |
 | `GET /documents`, `GET /documents/{id}` | user | list and read shared documents |
-| `GET /healthz`, `GET /version` | anyone | health and version |
+| `GET /livez` | anyone | liveness: always 200 `{"status":"ok"}` while the process runs, no dependencies |
+| `GET /readyz` | anyone | readiness: 200 `{"status":"ok"}` when startup finished and the database answers a ping, otherwise 503 `{"status":"not ready"}` |
+| `GET /healthz` | anyone | deprecated alias of `/livez` |
+| `GET /version` | anyone | version |
 
 A run request answers `{run_id, state, approval_url, warnings}` (HTTP 201,
 or 200 with `deduped: true` when an identical request is already pending).

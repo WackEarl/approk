@@ -11,6 +11,7 @@ import (
 )
 
 func skipRoot(t *testing.T) {
+	t.Helper()
 	if os.Geteuid() == 0 {
 		t.Skip("as root scripts switch to another user that cannot run the test binary; the executor tests cover that path")
 	}

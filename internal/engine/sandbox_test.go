@@ -44,6 +44,7 @@ func (s isoSession) Exec(ctx context.Context, req executor.ExecRequest, log io.W
 }
 
 func newIsoEnv(t *testing.T) (*env, *isoFake) {
+	t.Helper()
 	en := newEnv(t, nil)
 	iso := &isoFake{fakeExec: en.fake, iso: "profile workdir"}
 	en.e.execs["fake"] = iso
@@ -239,4 +240,23 @@ func TestStaleCheckFailsClosedOnStoreError(t *testing.T) {
 
 func action2(id string) action.Action {
 	return action.Action{ID: id, Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}}
+}
+
+// H1: when the executor reports that the sandbox supervisor was lost, the
+// part message says so instead of the meaningless "code exited with -1".
+func TestSupervisorLostPartMessage(t *testing.T) {
+	en := newEnv(t, nil)
+	en.addAction(action.Action{ID: "lost", Title: "t", Parts: []action.Part{part("a", action.Safe, "supervisorlost")}})
+	r := en.request("lost", nil)
+	if err := en.approve(r.ID, ApprovalInput{}); err != nil {
+		t.Fatal(err)
+	}
+	r = en.wait(r.ID)
+	const want = "the sandbox supervisor ended unexpectedly; the run is not trusted and was stopped"
+	if got := r.Parts[0].Message; got != want {
+		t.Errorf("part message %q, want %q", got, want)
+	}
+	if r.State == store.StateSucceeded {
+		t.Errorf("run succeeded although the supervisor was lost")
+	}
 }

@@ -179,7 +179,9 @@ func (rc *runCtx) exec(ctx context.Context, s executor.Session, p action.Part, m
 	}
 	if err != nil {
 		lw.Note("%s could not run: %v", step, err)
-		return executor.ExecResult{ExitCode: -1}
+		res.ExitCode = -1
+		res.Err = err
+		return res
 	}
 	switch {
 	case res.TimedOut:
@@ -593,6 +595,8 @@ func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partRe
 		return fail(PartTimeout, "code timed out")
 	case r.Canceled:
 		return fail(PartFailed, "cancelled")
+	case r.Err != nil:
+		return fail(PartFailed, r.Err.Error())
 	case r.ExitCode != 0:
 		return fail(PartFailed, fmt.Sprintf("code exited with %d", r.ExitCode))
 	}

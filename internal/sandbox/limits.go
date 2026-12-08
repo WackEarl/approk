@@ -2,6 +2,7 @@ package sandbox
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"syscall"
 )
@@ -56,13 +57,13 @@ func (l Limits) String() string {
 func (l Limits) args() []string {
 	var a []string
 	if l.Processes > 0 {
-		a = append(a, "-nproc", fmt.Sprint(l.Processes))
+		a = append(a, "-nproc", strconv.Itoa(l.Processes))
 	}
 	if l.OpenFiles > 0 {
-		a = append(a, "-nofile", fmt.Sprint(l.OpenFiles))
+		a = append(a, "-nofile", strconv.Itoa(l.OpenFiles))
 	}
 	if l.FileSizeMB > 0 {
-		a = append(a, "-fsize-mb", fmt.Sprint(l.FileSizeMB))
+		a = append(a, "-fsize-mb", strconv.Itoa(l.FileSizeMB))
 	}
 	return a
 }

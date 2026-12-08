@@ -84,7 +84,7 @@ func supervise(args []string, report func(Status)) int {
 		// second stage executes, so Landlock and the limits apply to it.
 		attr.Sys = &syscall.SysProcAttr{Credential: &syscall.Credential{Uid: spec.RunAs.UID, Gid: spec.RunAs.GID, Groups: []uint32{}}}
 	}
-	p, err := os.StartProcess(exe, append([]string{exe, "sandbox-exec", confineArg}, args...), attr)
+	p, err := os.StartProcess(exe, append([]string{exe, "sandbox-exec", confineArg}, args...), attr) //nolint:gosec // G702: exe is approk's own binary (os.Executable), the supervisor re-executes itself as the second stage
 	if err != nil {
 		if spec.RunAs.Set && errors.Is(err, os.ErrPermission) {
 			return fail(fmt.Errorf("the script user %s cannot execute %s or enter the work directory: %w", spec.RunAs, exe, err))
@@ -205,11 +205,11 @@ func Descendants(pid int) []int {
 			continue
 		}
 		// "pid (comm) state ppid ..."; comm may contain spaces and ")".
-		i := bytes.LastIndexByte(b, ')')
-		if i < 0 {
+		_, rest, ok := bytes.CutLast(b, []byte(")"))
+		if !ok {
 			continue
 		}
-		f := bytes.Fields(b[i+1:])
+		f := bytes.Fields(rest)
 		if len(f) < 2 || string(f[0]) == "Z" || string(f[0]) == "X" {
 			continue
 		}

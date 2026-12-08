@@ -90,11 +90,6 @@ linters:
       - path: internal/executor/script\.go
         linters: [gosec, noctx]
         text: "G204|exec\\.Command"
-      # scriptSession.Get still names its size limit "max". It is renamed
-      # together with the sandbox change, which rewrites that function.
-      - path: internal/executor/script\.go
-        linters: [revive]
-        text: redefines-builtin-id
       # The store does not take a context yet (tracked as a follow-up): every
       # method would need a ctx parameter. Until then database/sql calls
       # without a context are accepted in this package only.

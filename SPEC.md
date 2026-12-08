@@ -659,7 +659,8 @@ JSON, bearer token or session cookie. Errors as JSON `{error, code, details}`.
 | `GET/POST/DELETE /admin/users` | manage users |
 | `GET/POST/DELETE /admin/clients`, `POST /admin/clients/{id}/rotate` | clients, tokens, permissions, callback |
 | `POST /admin/reload`, `GET /admin/validation` | reload actions, validation errors |
-| `GET /healthz`, `GET /version` | health and version (without sign-in, without details) |
+| `GET /livez`, `GET /healthz`, `GET /version` | liveness and version (without sign-in, without details); `/healthz` is a deprecated alias of `/livez` |
+| `GET /readyz` | readiness: 200 when startup finished and the database answers, otherwise 503 `{"status":"not ready"}` (without sign-in, without details) |
 
 ### 13.3 Submission format for ad-hoc scripts
 
@@ -749,7 +750,7 @@ auth: { password_hash: argon2id, session_ttl: <DURATION> }
 - The container starts as root so that scripts can run as the separate user `approk-run` (10.4); recommended capabilities: drop all, add `CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, `SETGID`, `KILL`, plus `no-new-privileges`.
 - Volumes: data directory, actions directory, archive directory, SSH keys and `known_hosts` (read only). Ports and paths are placeholders (`<PORT>`, `<APPDATA>`). No `docker.sock` in the container.
 - Environment variables: configuration path, key for encrypting TOTP and callback secrets (`APPROK_SECRET_KEY`, Proposal), optional bootstrap credentials.
-- Health endpoint `/healthz`. TLS: **Decided (2026-12-08):** approk speaks HTTP and runs behind a reverse proxy; no certificate in the service. Passkeys (later versions) require HTTPS and a fixed domain.
+- Health endpoints: `/livez` (liveness, always 200 while the process runs) and `/readyz` (readiness: startup finished and database reachable). `/healthz` stays as a deprecated alias of `/livez`. TLS: **Decided (2026-12-08):** approk speaks HTTP and runs behind a reverse proxy; no certificate in the service. Passkeys (later versions) require HTTPS and a fixed domain.
 - Backup: data directory (SQLite) and actions directory, e.g. with the host backup. For SQLite a consistent dump or `VACUUM INTO` is created first (Proposal).
 
 ### 14.3 Repository and project structure (Proposal)

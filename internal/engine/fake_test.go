@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -16,7 +17,7 @@ import (
 // fakeExec is a scripted executor. Each line of a script is a command:
 //
 //	exit N | sleep DUR | echo TEXT | out NAME VALUE | failfirst N |
-//	expectenv NAME VALUE | readin NAME
+//	expectenv NAME VALUE | readin NAME | supervisorlost
 //
 // It records every call as "<key>" (part.step) in order.
 type fakeExec struct {
@@ -113,6 +114,9 @@ func (s *fakeSession) Exec(ctx context.Context, req executor.ExecRequest, log io
 				fmt.Fprintf(log, "env %s=%q, want %q\n", name, env[name], val)
 				return executor.ExecResult{ExitCode: 99}, nil
 			}
+		case "supervisorlost":
+			// The sandbox supervisor ended without reporting the script.
+			return executor.ExecResult{ExitCode: -1}, errors.New("the sandbox supervisor ended unexpectedly; the run is not trusted and was stopped")
 		case "sleep":
 			d, _ := time.ParseDuration(arg)
 			select {

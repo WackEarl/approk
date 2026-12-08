@@ -52,7 +52,12 @@ func (s *Server) api(level int, h apiHandler) http.HandlerFunc {
 
 func (s *Server) routesAPI() {
 	m := s.mux
-	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
+	live := func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	}
+	m.HandleFunc("GET /livez", live)
+	m.HandleFunc("GET /healthz", live) // deprecated alias of /livez
+	m.HandleFunc("GET /readyz", s.readyz)
 	m.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, map[string]string{"version": s.version})
 	})
@@ -512,9 +517,11 @@ type approvalDetail struct {
 }
 
 func (s *Server) approvalDetail(id string) (*approvalDetail, error) {
-	// Closes a pending approval as stale if its isolation changed. A failure
-	// is logged; the approval itself is still shown and approving rechecks.
-	if err := s.e.CheckApproval(id); err != nil && !errors.Is(err, store.ErrNotFound) {
+	// Closes a pending approval as stale if its isolation changed. Closing
+	// it as stale is the normal outcome and is not logged; other failures
+	// are. The approval itself is still shown and approving rechecks.
+	if err := s.e.CheckApproval(id); err != nil &&
+		!errors.Is(err, engine.ErrConflict) && !errors.Is(err, engine.ErrNotFound) && !errors.Is(err, store.ErrNotFound) {
 		s.log.Warn("approval check failed", "approval", id, "error", err)
 	}
 	ap, err := s.st.GetApproval(id)
@@ -638,4 +645,22 @@ func (s *Server) apiCreateClient(w http.ResponseWriter, r *http.Request, p *prin
 	}
 	writeJSON(w, 201, map[string]any{"client": c, "token": tok})
 	return nil
+}
+
+// readyTimeout bounds the database ping of the readiness probe.
+const readyTimeout = 2 * time.Second
+
+// readyz is the readiness probe: 200 only when startup finished and the
+// database answers a ping in time, otherwise 503 without details.
+func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if s.e.Started() {
+		ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
+		defer cancel()
+		if err := s.st.Ping(ctx); err == nil {
+			writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+			return
+		}
+	}
+	writeJSON(w, http.StatusServiceUnavailable, map[string]string{"status": "not ready"})
 }

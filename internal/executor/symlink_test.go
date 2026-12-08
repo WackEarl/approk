@@ -79,10 +79,9 @@ func TestWorkdirAccessStaysInsideRoot(t *testing.T) {
 	if got, _ := os.ReadFile(filepath.Join(victim, "value")); string(got) != "ORIGINAL" {
 		t.Errorf("Put followed a symlinked directory: %q", got)
 	}
-	if _, _, err := b.run("true", nil); err == nil {
-		// The code file goes to code/, which is not swapped here; the run
-		// itself must still work.
-	} else {
+	// The code file goes to code/, which is not swapped here; the run
+	// itself must still work.
+	if _, _, err := b.run("true", nil); err != nil {
 		t.Fatalf("run: %v", err)
 	}
 }

@@ -23,6 +23,6 @@ COPY contrib/approk-wrapper.sh /usr/local/share/approk/approk-wrapper.sh
 ENV APPROK_CONFIG=/config/config.yaml
 VOLUME ["/data", "/archive"]
 EXPOSE 8080
-HEALTHCHECK --interval=30s --timeout=5s CMD wget -qO- http://127.0.0.1:8080/healthz >/dev/null || exit 1
+HEALTHCHECK --interval=30s --timeout=5s CMD wget -qO- http://127.0.0.1:8080/livez >/dev/null || exit 1
 ENTRYPOINT ["/usr/local/bin/approk"]
 CMD ["serve"]
