@@ -1,0 +1,51 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0-rc1] - 2026-12-08
+
+First release candidate: version 1.0.0, stage 1 of the specification.
+
+### Added
+
+- Actions in parts: fixed actions from YAML files (reloaded automatically), saved actions submitted by clients with a storage review and versions, and ad-hoc scripts that always need approval. Parts are categorised as `safe`, `reversible` or `irreversible` and can have a precheck, test, revert and backup. Code is written in bash, sh or Python. (#1)
+- Human approval: one approval per run, bound to the submitted code (`code_hash`) and the decisions (`binding_hash`), with a complete, never shortened code preview, a deny button with a reason, and a second confirmation for irreversible parts. Approvals expire after `approvals.ttl`. (#1)
+- Executors `script` (local) and `ssh` (with mandatory `known_hosts`) and the reference wrapper `contrib/approk-wrapper.sh`. (#1)
+- Safety rails: dry runs, locks per target, timeouts, retries, rate limits and cooldowns, shellcheck warnings and configurable path warnings in the approval view. (#1)
+- Storage: SQLite database, a per-run archive with code and logs, and a searchable audit log. (#1)
+- Accounts and clients: local users with the roles `admin`, `approver` and `viewer`, optional TOTP with single-use recovery codes, and per-client API tokens that are stored hashed and can be revoked. Clients can never approve. (#1, #2)
+- Interfaces: REST API under `/api/v1`, an MCP server over Streamable HTTP with one typed tool per fixed or saved action, a live run log as Server-Sent Events, and signed webhook callbacks per client with retries and an SSRF guard. (#1, #2)
+- Read-only document view for Markdown, text and images, with sanitized rendering. (#2)
+- Mobile-first web UI, installable as a PWA, with a colour theme switch (system, light, dark). (#1, #5)
+- Redesigned approval, run, saved-action and storage-review pages: a summary card with the overall risk, requester, reason and deadline, one card per part coloured by category with an icon and label, a "Details" disclosure for hashes and IDs, and a sticky decision bar on small screens. While a decision is open, every script is expanded. (#7)
+- Sandbox for local scripts: with approk running as root, scripts run as a separate unprivileged user (`sandbox.run_as: auto`, `10001:10001` in the image). Where the kernel supports it, Landlock additionally limits the files a script can read and write (profiles `none`, `workdir`, `readonly`) and, from ABI 4, its TCP network access (`network: deny`). A supervisor ends leftover child processes when the script ends. Resource limits are set with `sandbox.limits`, and `sandbox.required: true` refuses scripts when Landlock is missing. (#6)
+- `approk doctor` shows the Landlock ABI, the script user, what each `script` executor enforces and warnings about weak setups. The approval and run pages show the isolation of every part. (#6)
+- Open approvals are closed as `stale` when the configured isolation of a part changes before the decision (checked at startup, when the approval page is opened and before approving or starting a manual dry run). The approval cannot be given any more; the run has to be requested again. (#6)
+- Health endpoints: `GET /livez` (liveness, always 200 while the process runs) and `GET /readyz` (readiness, 200 when startup has finished and the database responds, otherwise 503). `GET /healthz` stays as a deprecated alias of `/livez`, and the container `HEALTHCHECK` uses `/livez`. (#9)
+- CLI: `serve`, `validate`, `user`, `client`, `backup`, `doctor` and `version`.
+- Container image based on Alpine for `linux/amd64` and `linux/arm64`. (#1)
+
+### Fixed
+
+- Relative paths such as `paths.data: ./data` made every run of the `script` executor exit with 127. Configured paths are now resolved to absolute paths. (#4)
+- An open redirect after sign-in via control or white space characters in the `next` parameter. (#4)
+- Multi-line secret parameters (for example private keys) were not masked in the output. (#4)
+- The archived action definition is now also checked for environment and language. (#4)
+- An SSH target that accepted the connection but never answered hung the run; the handshake is now bound by `connect_timeout`. (#4)
+- Callbacks retried permanent failures; only network errors, timeouts, `408`, `429` and `5xx` are retried now. (#4)
+- Confirming or disabling TOTP is now throttled like sign-in. (#4)
+- When the executor fails (for example because the sandbox supervisor ended unexpectedly), the part message shows that error instead of "code exited with -1". (#9)
+- Viewing an approval that is closed as `stale` no longer logs a warning. (#9)
+- `stale` and `expired` use the same colour as the other final failure states. (#6)
+
+### Security
+
+- Local scripts can no longer read approk's own files (database, archive, secret key, SSH keys) or its process environment when they run as a separate user or under Landlock. (#6)
+- A script cannot kill its sandbox supervisor, on any Landlock ABI, when it runs as a separate user. (#6)
+- If the isolation check fails with a database error, approving and dry runs are refused. (#6)
+- `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
+
+[1.0.0-rc1]: https://github.com/WackEarl/approk/releases/tag/v1.0.0-rc1
