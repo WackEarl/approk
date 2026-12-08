@@ -157,14 +157,26 @@ func newHTTP(alias string, c config.Executor, _ Options) (Executor, error) {
 		MaxIdleConnsPerHost:    2,
 		MaxResponseHeaderBytes: httpMaxHeaderBytes,
 	}
+	var rt http.RoundTripper = tr
 	if base.Scheme == "https" {
 		tc, err := dockerTLS(c.TLS)
 		if err != nil {
 			return nil, fmt.Errorf("executor %s: tls: %w", alias, err)
 		}
 		tr.TLSClientConfig = tc
+		if len(tc.Certificates) > 0 {
+			// The client certificate identifies approk to the base_url host.
+			// A redirect_hosts target is another service: it gets its own
+			// transport, which verifies with the same CA but has no client
+			// certificate.
+			plain := tr.Clone()
+			pc := tc.Clone()
+			pc.Certificates = nil
+			plain.TLSClientConfig = pc
+			rt = &hostTransport{base: hostPort(base), withCert: tr, plain: plain}
+		}
 	}
-	h.client = &http.Client{Transport: tr, CheckRedirect: h.checkRedirect}
+	h.client = &http.Client{Transport: rt, CheckRedirect: h.checkRedirect}
 	h.isolation = h.describeConfig(c)
 	var pp []string
 	for _, name := range slices.Sorted(maps.Keys(c.Probes)) {
@@ -626,6 +638,21 @@ func (h *HTTP) checkRedirect(req *http.Request, via []*http.Request) error {
 		}
 	}
 	return fmt.Errorf("redirect to %s refused (not the base origin and not in redirect_hosts)", hp)
+}
+
+// hostTransport sends requests to the base_url host through the transport
+// that holds the client certificate and everything else through one that
+// does not.
+type hostTransport struct {
+	base            string // host:port of base_url
+	withCert, plain *http.Transport
+}
+
+func (t *hostTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if strings.EqualFold(hostPort(req.URL), t.base) {
+		return t.withCert.RoundTrip(req)
+	}
+	return t.plain.RoundTrip(req)
 }
 
 type httpSession struct{ h *HTTP }

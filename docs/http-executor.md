@@ -63,8 +63,8 @@ executors:
 | `connect_timeout` | Time limit for the TCP connection and the TLS handshake (default 10s). The part timeout bounds the whole request. |
 | `max_response_bytes` | approk reads at most this much of a response body (default 64 KiB, maximum 1 MiB). |
 | `follow_redirects` | Off by default: a redirect is the response, and its status (3xx) usually fails the expectation. On: approk follows up to 5 redirects to the origin of `base_url`, never from https to http. |
-| `redirect_hosts` | With `follow_redirects`, further `host:port` targets that redirects may go to. approk does not send the configured headers there. Any other redirect fails the part. |
-| `tls` | A CA for the server certificate and an optional client certificate and key. Certificates are always verified; there is no option to turn that off. |
+| `redirect_hosts` | With `follow_redirects`, further `host:port` targets that redirects may go to. approk sends neither the configured headers nor the TLS client certificate there. Any other redirect fails the part. |
+| `tls` | A CA for the server certificate and an optional client certificate and key. The client certificate is only presented to the `base_url` host, never to a redirect target. Certificates are always verified; there is no option to turn that off. |
 | `headers` | Headers for every request of the alias. |
 | `requests` | Named requests. A part can only send these. |
 
