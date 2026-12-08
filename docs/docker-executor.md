@@ -146,9 +146,8 @@ parts:
   - id: restart
     title: Restart the container and wait until it is healthy
     purpose: Start the web server with the new configuration
-    category: reversible
-    # A restart interrupts the service, so it is not "safe". A restart cannot
-    # be undone; the revert restarts the container again and checks it.
+    category: irreversible
+    # A restart briefly interrupts the service and cannot be undone.
     executor: web-docker
     language: docker
     targets: ["container:web"]
@@ -161,15 +160,6 @@ parts:
       retries: 12
       interval: 5s
       timeout: 90s
-    revert:
-      run: |
-        restart web
-      test:
-        run: |
-          healthy web
-        retries: 12
-        interval: 5s
-        timeout: 90s
 ```
 
 A complete action is in

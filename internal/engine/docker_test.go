@@ -84,7 +84,12 @@ func TestDockerExampleActionRuns(t *testing.T) {
 	if len(posts(f)) != 0 {
 		t.Fatalf("something ran before the approval: %q", posts(f))
 	}
-	if err := en.approve(r.ID, ApprovalInput{}); err != nil {
+	// The restart part is irreversible, so the approval needs the double
+	// confirmation.
+	if err := en.approve(r.ID, ApprovalInput{}); err == nil || !strings.Contains(err.Error(), "double confirmation") {
+		t.Fatalf("approval without double confirmation: %v", err)
+	}
+	if err := en.approve(r.ID, ApprovalInput{DoubleConfirm: true}); err != nil {
 		t.Fatal(err)
 	}
 	r = en.wait(r.ID)
@@ -130,7 +135,7 @@ func TestDockerConfigChangeMakesApprovalStale(t *testing.T) {
 		t.Fatal(err)
 	}
 	en.e.execs["web-docker"] = changed
-	if err := en.approve(r.ID, ApprovalInput{}); err == nil {
+	if err := en.approve(r.ID, ApprovalInput{DoubleConfirm: true}); err == nil {
 		t.Fatal("approval accepted after the docker configuration changed")
 	}
 	en.e.Wait()
@@ -173,9 +178,10 @@ func TestDockerPartValidation(t *testing.T) {
 	}
 }
 
-// D8: the restart part of the docker example action is reversible, not safe:
-// a restart interrupts the service.
-func TestDockerExampleRestartIsReversible(t *testing.T) {
+// D8: the restart part of the docker example action is irreversible: a
+// restart briefly interrupts the service and cannot be undone, so it has no
+// revert.
+func TestDockerExampleRestartIsIrreversible(t *testing.T) {
 	en, _ := newDockerEnv(t)
 	addExampleAction(t, en, "restart-web.yaml")
 	a, ok := en.e.Catalog().Actions["restart-web"]
@@ -186,11 +192,11 @@ func TestDockerExampleRestartIsReversible(t *testing.T) {
 		if p.ID != "restart" {
 			continue
 		}
-		if p.Category != action.Reversible {
-			t.Errorf("part restart: category %s, want reversible", p.Category)
+		if p.Category != action.Irreversible {
+			t.Errorf("part restart: category %s, want irreversible", p.Category)
 		}
-		if p.Revert == nil {
-			t.Error("part restart: reversible part without a revert")
+		if p.Revert != nil {
+			t.Error("part restart: irreversible part with a revert")
 		}
 		return
 	}
