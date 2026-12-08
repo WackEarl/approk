@@ -221,7 +221,13 @@ For remote targets, see the [ssh executor](docs/ssh-executor.md). A larger actio
 
 ### Container
 
-No container image is published yet. Build it from the repository; CI builds it for `linux/amd64` and `linux/arm64`:
+Container images for `linux/amd64` and `linux/arm64` are published to the GitHub Container Registry for every version tag. Pre-releases are published as well, so pick the tag you want from the [releases](https://github.com/WackEarl/approk/releases):
+
+```sh
+docker pull ghcr.io/wackearl/approk:<VERSION>   # e.g. 0.1.0-rc1
+```
+
+You can also build the image from the repository:
 
 ```sh
 docker build -t approk .

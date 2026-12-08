@@ -25,7 +25,7 @@ docker run -d --name approk \
   ghcr.io/wackearl/approk:<VERSION>   # or your own build: approk
 ```
 
-The image will be published for `linux/amd64` and `linux/arm64` with the first release; until then, build it from the repository (`docker build -t approk .`). It contains
+The image is published for `linux/amd64` and `linux/arm64` for every version tag (pre-releases included); you can also build it from the repository (`docker build -t approk .`). It contains
 `bash`, `openssh-client`, `python3` and `shellcheck` and needs no Docker
 socket. The container starts approk as root, which lets approk run local
 scripts as the separate, unprivileged user `approk-run` (`10001:10001`,
