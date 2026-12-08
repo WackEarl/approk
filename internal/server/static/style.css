@@ -17,7 +17,7 @@
     --cat-reversible: #f3c969; --cat-reversible-bg: #33290d;
     --cat-irreversible: #ff8b84; --cat-irreversible-bg: #3d1816;
     --on-accent: #0d1b2a; --on-danger: #2a0b09; }
-  :root:not([data-theme="light"]) .brand img { filter: invert(1) brightness(1.6); }
+  :root:not([data-theme="light"]) .logo-text { fill: #e6e6e6; }
 }
 :root[data-theme="dark"] { --bg: #151517; --fg: #ececf0; --muted: #a0a0a8; --card: #222226; --line: #3a3a40;
   --accent: #7fb0e6; --danger: #ff7b72; --ok: #7ccf82; --warn: #f3c969; --warn-bg: #3a3017;
@@ -25,12 +25,15 @@
   --cat-reversible: #f3c969; --cat-reversible-bg: #33290d;
   --cat-irreversible: #ff8b84; --cat-irreversible-bg: #3d1816;
   --on-accent: #0d1b2a; --on-danger: #2a0b09; color-scheme: dark; }
-:root[data-theme="dark"] .brand img { filter: invert(1) brightness(1.6); }
+:root[data-theme="dark"] .logo-text { fill: #e6e6e6; }
 :root[data-theme="light"] { color-scheme: light; }
 * { box-sizing: border-box; }
 body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--fg); }
 header { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; padding: .6rem 1rem; border-bottom: 1px solid var(--line); }
-.brand img { height: 2rem; display: block; }
+.brand .logo { height: 2rem; width: auto; display: block; }
+/* Logo: "appr" in grey (light on dark backgrounds), "ok" always in the brand green. No inversion filter. */
+.logo-text { fill: #565658; }
+.logo-ok { fill: #28af45; }
 nav { display: flex; flex-wrap: wrap; gap: .25rem .9rem; align-items: center; }
 nav a, a { color: var(--accent); text-decoration: none; }
 main { max-width: 60rem; margin: 0 auto; padding: 1rem; }
@@ -92,6 +95,34 @@ details summary { cursor: pointer; }
 form.callback input { width: 14em; max-width: 100%; }
 .theme { display: flex; align-items: center; gap: .4rem; margin-left: auto; font-size: .9rem; }
 .theme select { width: auto; margin: 0; padding: .3rem .4rem; }
+
+/* Site header. Wide screens: logo, navigation and theme switch in one row.
+   Narrow screens with JavaScript: one row with logo, inbox badge and a menu
+   button; navigation and theme switch open below it (see app.js). Without
+   JavaScript the narrow header keeps the wrapped layout. */
+.site-menu { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+.menu-toggle { display: none; }
+.inbox-badge { display: none; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; margin-left: auto; }
+.inbox-badge .count { font-size: .9rem; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+@media (max-width: 40rem) {
+  html.js .menu-toggle { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; margin-left: auto; padding: .4rem; }
+  html.js .inbox-badge { display: inline-flex; }
+  html.js .inbox-badge + .menu-toggle { margin-left: 0; }
+  /* Signed out there is only the theme switch: keep it in the row, no menu. */
+  html.js .topbar.guest .menu-toggle { display: none; }
+  html.js .topbar.guest .site-menu { display: flex; flex: none; margin-left: auto; padding-top: 0; border-top: 0; }
+  .menu-toggle .menu-icon-close { display: none; }
+  .menu-toggle[aria-expanded="true"] .menu-icon { display: none; }
+  .menu-toggle[aria-expanded="true"] .menu-icon-close { display: block; }
+  html.js .site-menu { display: none; flex: 1 0 100%; flex-direction: column; align-items: stretch; gap: 0; padding-top: .25rem; border-top: 1px solid var(--line); }
+  html.js .site-menu.is-open { display: flex; }
+  html.js .site-menu nav { flex-direction: column; align-items: stretch; gap: 0; }
+  html.js .site-menu nav a, html.js .site-menu nav button.link { display: flex; align-items: center; gap: .4rem; min-height: 2.75rem; padding: .4rem .25rem; }
+  html.js .site-menu nav form.inline { display: block; }
+  html.js .site-menu .theme { margin: .25rem 0 0; padding: .4rem .25rem; min-height: 2.75rem; }
+  html.js .site-menu .theme select { min-height: 2.75rem; }
+}
 
 /* Approval layout: summary, part cards, details, sticky decision bar */
 h2.section { font-size: 1.05rem; margin: 1.4rem 0 .2rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
