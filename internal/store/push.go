@@ -140,6 +140,20 @@ func (s *Store) DeletePushSubscription(userID, id string) (bool, error) {
 	return n > 0, nil
 }
 
+// DeleteGonePushSubscription removes a device because the push service said
+// that its endpoint is gone. It matches the endpoint that was asked as well
+// as the ID: when the browser has replaced the subscription since (the
+// entry now holds a new endpoint), the entry stays. It reports whether a
+// device was removed.
+func (s *Store) DeleteGonePushSubscription(id, endpoint string) (bool, error) {
+	res, err := s.db.Exec(`DELETE FROM push_subscriptions WHERE id = ? AND endpoint = ?`, id, endpoint)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
+}
+
 // TouchPushSubscription records a successful delivery.
 func (s *Store) TouchPushSubscription(id string) error {
 	_, err := s.db.Exec(`UPDATE push_subscriptions SET last_success_at = ? WHERE id = ?`, ts(now()), id)

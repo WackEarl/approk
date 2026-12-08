@@ -410,7 +410,7 @@ func (s *Service) deliver(sub *store.PushSubscription, body []byte, ttl time.Dur
 			}
 			return
 		case status == http.StatusNotFound || status == http.StatusGone:
-			if ok, err := s.st.DeletePushSubscription("", sub.ID); err != nil {
+			if ok, err := s.st.DeleteGonePushSubscription(sub.ID, sub.Endpoint); err != nil {
 				s.log.Error("push: remove dead device", "error", err)
 			} else if ok {
 				s.audit("push_device_removed", fmt.Sprintf("device=%s user=%s host=%s reason=HTTP %d", sub.ID, sub.UserID, host, status))

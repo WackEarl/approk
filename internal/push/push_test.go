@@ -804,3 +804,48 @@ func TestParseRetryAfter(t *testing.T) {
 		}
 	}
 }
+
+// A device whose browser replaced its subscription (pushsubscriptionchange) keeps its entry. A
+// notification that is already on its way to the old endpoint, and gets "gone" from the push
+// service, must not remove the entry that now holds the new endpoint.
+func TestGoneAnswerForAReplacedEndpointKeepsTheDevice(t *testing.T) {
+	en := newEnv(t)
+	_, dev := en.subscribe(t, "ua", "/push/old")
+	newDev, newEndpoint := en.fake.Add("/push/new")
+	entered, release := make(chan struct{}), make(chan struct{})
+	en.fake.Status = func(path string, _ int) (int, string) {
+		if path == "/push/old" {
+			close(entered)
+			<-release
+			return http.StatusGone, ""
+		}
+		return http.StatusCreated, ""
+	}
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	en.run(t, "r1", "act", store.StatePendingApproval, true)
+	en.svc.Notify(engine.Event{Name: engine.EventApprovalRequested, RunID: "r1"})
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the delivery to the old endpoint did not start")
+	}
+	// The browser re-subscribes while the request is in flight.
+	if _, err := en.st.ReplacePushEndpoint("ua", dev.Endpoint, newEndpoint, newDev.P256dh(), newDev.Auth()); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	time.Sleep(300 * time.Millisecond) // the delivery has seen the answer
+	got, err := en.st.PushSubscriptionByID("ua", dev.ID)
+	if err != nil || got.Endpoint != newEndpoint {
+		t.Fatalf("the device with the new endpoint was removed: %+v %v", got, err)
+	}
+	if es, _ := en.st.SearchAudit(store.AuditFilter{Event: "push_device_removed", Limit: 5}); len(es) != 0 {
+		t.Fatalf("audit: %+v", es)
+	}
+}

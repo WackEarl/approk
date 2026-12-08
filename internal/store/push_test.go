@@ -184,3 +184,25 @@ func TestReplacePushEndpoint(t *testing.T) {
 		t.Fatalf("keys: %+v", got)
 	}
 }
+
+// A "gone" answer removes a device only while it still has the endpoint that was asked.
+func TestDeleteGonePushSubscriptionMatchesTheEndpoint(t *testing.T) {
+	s := open(t)
+	pushUsers(t, s)
+	dev, _, err := s.SavePushSubscription("ua", "https://push.example/old", "k1", "a1", "Phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplacePushEndpoint("ua", "https://push.example/old", "https://push.example/new", "k2", "a2"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.DeleteGonePushSubscription(dev.ID, "https://push.example/old"); err != nil || ok {
+		t.Fatalf("a replaced endpoint removed the device: %v %v", ok, err)
+	}
+	if ok, err := s.DeleteGonePushSubscription(dev.ID, "https://push.example/new"); err != nil || !ok {
+		t.Fatalf("the current endpoint must remove it: %v %v", ok, err)
+	}
+	if _, err := s.PushSubscriptionByID("ua", dev.ID); !errors.Is(err, ErrNotFound) {
+		t.Fatalf("device still there: %v", err)
+	}
+}
