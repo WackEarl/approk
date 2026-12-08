@@ -127,7 +127,7 @@ func (e *Engine) SubmitAction(req Requester, data []byte) (*store.SavedVersion, 
 		Warnings: res.Warnings, ClientID: req.ClientID, ExpiresAt: time.Now().Add(e.cfg.Approvals.TTL.D()),
 	}
 	if err := e.store.CreateSavedVersion(v); err != nil {
-		return nil, false, fmt.Errorf("%w: %v", ErrConflict, err)
+		return nil, false, fmt.Errorf("%w: %w", ErrConflict, err)
 	}
 	e.audit(req.Actor, "action_submitted", "", a.ID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, codeHash))
 	for _, p := range res.PathHits {
@@ -174,7 +174,7 @@ func (e *Engine) ApproveSubmission(id string, u *store.User) error {
 	}
 	e.catMu.Unlock()
 	if err := e.store.ActivateSavedVersion(id, "user:"+u.Username); err != nil {
-		return fmt.Errorf("%w: %v", ErrConflict, err)
+		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
 	e.audit("user:"+u.Username, "action_submission_approved", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash))
 	e.emit(Event{Name: EventSubmissionApproved, SubmissionID: v.ID})
@@ -197,7 +197,7 @@ func (e *Engine) DenySubmission(id string, u *store.User, reason string) error {
 		reason = reason[:2000]
 	}
 	if err := e.store.CloseSavedVersion(id, store.VersionDenied, "user:"+u.Username, reason); err != nil {
-		return fmt.Errorf("%w: %v", ErrConflict, err)
+		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
 	e.audit("user:"+u.Username, "action_submission_denied", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s %s", v.VersionNo, v.CodeHash, reason))
 	e.emit(Event{Name: EventSubmissionDenied, SubmissionID: v.ID})

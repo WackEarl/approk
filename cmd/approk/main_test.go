@@ -88,6 +88,7 @@ func TestCLI(t *testing.T) {
 }
 
 func freePort(t *testing.T) string {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -120,7 +121,7 @@ func TestServeBootstrapAndShutdown(t *testing.T) {
 	}
 	body := strings.NewReader(`{"username":"boot","password":"bootstrap password 1"}`)
 	resp, err := http.Post("http://"+addr+"/api/v1/auth/login", "application/json", body)
-	if err != nil || resp.StatusCode != 200 {
+	if err != nil || resp.StatusCode != http.StatusOK {
 		t.Fatal("bootstrap login failed", err)
 	}
 	resp.Body.Close()

@@ -96,20 +96,24 @@ func hidden() action.Action {
 func TestMCPAuth(t *testing.T) {
 	en := newEnv(t, hello())
 	for name, hdr := range map[string]string{"none": "", "bad token": "Bearer apk_00000000_" + strings.Repeat("0", 48)} {
-		r, _ := http.NewRequest("POST", en.srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		r, _ := http.NewRequest(http.MethodPost, en.srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
 		r.Header.Set("Content-Type", "application/json")
 		if hdr != "" {
 			r.Header.Set("Authorization", hdr)
 		}
 		resp, err := http.DefaultClient.Do(r)
-		if err != nil || resp.StatusCode != 401 || !strings.Contains(resp.Header.Get("WWW-Authenticate"), "Bearer") {
-			t.Fatalf("%s: %v %d", name, err, resp.StatusCode)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized || !strings.Contains(resp.Header.Get("WWW-Authenticate"), "Bearer") {
+			t.Fatalf("%s: %d", name, resp.StatusCode)
 		}
 	}
 	// A user session is not enough: MCP is for client tokens only.
 	u := en.session("admin")
 	resp := u.req("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`), "application/json")
-	if resp.StatusCode != 401 {
+	if resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("session accepted: %d", resp.StatusCode)
 	}
 }
@@ -281,7 +285,7 @@ func TestLiveLogStream(t *testing.T) {
 	}
 	resp := bot.req("GET", "/api/v1/runs/"+created.RunID+"/stream", nil, "")
 	defer resp.Body.Close()
-	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "text/event-stream" {
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/event-stream" {
 		t.Fatal(resp.StatusCode, resp.Header)
 	}
 	evs := readSSE(t, resp.Body)
@@ -309,7 +313,7 @@ func TestLiveLogStream(t *testing.T) {
 		t.Fatal(states)
 	}
 	// Resume after the first chunk: the first chunk is not sent again.
-	r, _ := http.NewRequest("GET", en.srv.URL+"/api/v1/runs/"+created.RunID+"/stream", nil)
+	r, _ := http.NewRequest(http.MethodGet, en.srv.URL+"/api/v1/runs/"+created.RunID+"/stream", nil)
 	r.Header.Set("Authorization", "Bearer "+tok)
 	r.Header.Set("Last-Event-ID", firstID)
 	resp2, err := http.DefaultClient.Do(r)
@@ -331,7 +335,7 @@ func TestLiveLogStream(t *testing.T) {
 	}
 	// Other clients cannot stream the run.
 	other := en.bearer(en.client("other", store.Permissions{Actions: []string{"slow"}}))
-	if resp := other.req("GET", "/api/v1/runs/"+created.RunID+"/stream", nil, ""); resp.StatusCode != 404 {
+	if resp := other.req("GET", "/api/v1/runs/"+created.RunID+"/stream", nil, ""); resp.StatusCode != http.StatusNotFound {
 		t.Fatal("foreign stream allowed", resp.StatusCode)
 	}
 	// The run page wires the live log only while the run is active.
@@ -381,7 +385,7 @@ func TestTOTPChangesAreThrottled(t *testing.T) {
 		t.Fatal(st)
 	}
 	var e map[string]any
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if st := alice.do("POST", "/api/v1/me/totp/confirm", map[string]string{"code": "000000"}, &e); st != 400 {
 			t.Fatalf("attempt %d: %d", i, st)
 		}
@@ -401,7 +405,7 @@ func TestTOTPChangesAreThrottled(t *testing.T) {
 	if st := admin.do("POST", "/api/v1/me/totp/confirm", map[string]string{"code": code(t, setup.Secret, time.Now())}, &conf); st != 200 {
 		t.Fatal(st)
 	}
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if st := admin.do("DELETE", "/api/v1/me/totp", map[string]string{"password": "wrong", "code": conf.Codes[0]}, &e); st != 403 {
 			t.Fatalf("attempt %d: %d", i, st)
 		}
@@ -555,7 +559,7 @@ func TestDocuments(t *testing.T) {
 	}
 	resp := viewer.req("GET", "/documents/"+id+"/files/chart.png", nil, "")
 	resp.Body.Close()
-	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/png" || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "sandbox") {
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "sandbox") {
 		t.Fatal(resp.StatusCode, resp.Header)
 	}
 	if st, _ := viewer.page("/documents/" + id + "/files/..%2Fcontent"); st != 404 {
@@ -605,7 +609,7 @@ func TestPruneDocuments(t *testing.T) {
 	bot := en.bearer(en.client("bot", store.Permissions{ShareDocument: true}))
 	var d map[string]string
 	bot.do("POST", "/api/v1/documents", map[string]string{"title": "Old", "format": "text", "content": "x"}, &d)
-	s, _ := New(en.e, "test", slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s, _ := New(en.e, "test", slog.New(slog.DiscardHandler))
 	en.cfg.Documents.Retention = config.Duration(-time.Hour)
 	if n, err := s.PruneDocuments(); err != nil || n != 1 {
 		t.Fatal(n, err)
@@ -661,7 +665,7 @@ func TestCallbacksEndToEnd(t *testing.T) {
 		mu.Lock()
 		defer mu.Unlock()
 		if !callback.Verify(secret, r.Header.Get(callback.HeaderSignature), b, time.Now(), time.Minute) {
-			w.WriteHeader(401)
+			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
 		var p callback.Payload
@@ -672,7 +676,7 @@ func TestCallbacksEndToEnd(t *testing.T) {
 	var d *callback.Dispatcher
 	beforeStart = func(e *engine.Engine, cfg *config.Config, st *store.Store) {
 		cfg.Callbacks.AllowLoopback = true
-		d = callback.New(st, cfg, e.Box(), slog.New(slog.NewTextHandler(io.Discard, nil)), "test")
+		d = callback.New(st, cfg, e.Box(), slog.New(slog.DiscardHandler), "test")
 		e.OnEvent(d.Notify)
 		d.Start()
 	}

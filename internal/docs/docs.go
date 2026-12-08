@@ -145,10 +145,10 @@ func (s *Store) Create(clientID string, in Input) (*store.Document, error) {
 	if err := os.MkdirAll(filepath.Join(d.Path, "files"), 0o750); err != nil {
 		return nil, err
 	}
-	err := os.WriteFile(filepath.Join(d.Path, "content"), main, 0o640)
+	err := os.WriteFile(filepath.Join(d.Path, "content"), main, 0o640) //nolint:gosec // G306: mode kept so existing installations are unchanged; the directory is 0750
 	for name, b := range files {
 		if err == nil {
-			err = os.WriteFile(filepath.Join(d.Path, "files", name), b, 0o640)
+			err = os.WriteFile(filepath.Join(d.Path, "files", name), b, 0o640) //nolint:gosec // G306: mode kept so existing installations are unchanged; the directory is 0750
 		}
 	}
 	if err == nil {
@@ -239,7 +239,7 @@ func RenderMarkdown(src []byte, files []store.DocFile, fileURL func(string) stri
 		}
 		return []byte(`<img src="` + template.HTMLEscapeString(fileURL(name)) + `" alt="` + a + `">`)
 	})
-	return template.HTML(out), nil
+	return template.HTML(out), nil //nolint:gosec // G203: input is sanitized with bluemonday; only attachment images are re-added with escaped URLs
 }
 
 func htmlUnescape(s string) string {

@@ -1,6 +1,7 @@
 package callback
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -109,8 +110,8 @@ func newEnv(t *testing.T, allowLoopback bool) *env {
 	cfg.Callbacks.Backoff = action.Duration(time.Second)
 	cfg.Callbacks.Timeout = action.Duration(2 * time.Second)
 	en := &env{st: st, cfg: cfg, box: secretbox.New("k")}
-	en.d = New(st, cfg, en.box, slog.New(slog.NewTextHandler(io.Discard, nil)), "test")
-	en.d.Sleep = func(_ interface{ Done() <-chan struct{} }, d time.Duration) error { return nil }
+	en.d = New(st, cfg, en.box, slog.New(slog.DiscardHandler), "test")
+	en.d.Sleep = func(context.Context, time.Duration) error { return nil }
 	t.Cleanup(func() { en.d.Stop(5 * time.Second); st.Close() })
 	return en
 }
@@ -202,13 +203,13 @@ func TestDeliveryWithRetries(t *testing.T) {
 
 func TestBackoffAndFailure(t *testing.T) {
 	en := newEnv(t, true)
-	en.d.Sleep = func(_ interface{ Done() <-chan struct{} }, d time.Duration) error {
+	en.d.Sleep = func(_ context.Context, d time.Duration) error {
 		en.mu.Lock()
 		en.sleeps = append(en.sleeps, d)
 		en.mu.Unlock()
 		return nil
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(500) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
 	defer srv.Close()
 	en.client(t, srv.URL)
 	en.d.Start()
@@ -232,7 +233,7 @@ func TestPermanentClientErrorsAreNotRetried(t *testing.T) {
 		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
 			en := newEnv(t, true)
 			var calls atomic.Int32
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				calls.Add(1)
 				w.WriteHeader(tc.status)
 			}))
@@ -251,7 +252,7 @@ func TestPermanentClientErrorsAreNotRetried(t *testing.T) {
 func TestRedirectsAreNotFollowed(t *testing.T) {
 	en := newEnv(t, true)
 	var hit atomic.Bool
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit.Store(true) }))
+	target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { hit.Store(true) }))
 	defer target.Close()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, target.URL, http.StatusTemporaryRedirect)
@@ -269,7 +270,7 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 func TestLoopbackBlockedByDefault(t *testing.T) {
 	en := newEnv(t, false)
 	var hit atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hit.Store(true) }))
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { hit.Store(true) }))
 	defer srv.Close()
 	en.client(t, srv.URL)
 	en.d.Start()
@@ -283,7 +284,7 @@ func TestLoopbackBlockedByDefault(t *testing.T) {
 func TestSubmissionEventAndNoCallbackURL(t *testing.T) {
 	en := newEnv(t, true)
 	got := make(chan Payload, 1)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		var p Payload
 		json.NewDecoder(r.Body).Decode(&p)
 		got <- p

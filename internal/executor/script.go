@@ -50,7 +50,7 @@ var workSubdirs = []string{"in", "out", "files", "code", "pids", "logs"}
 // Prepare implements Executor.
 func (s *Script) Prepare(_ context.Context, runID string) (Session, error) {
 	if !ValidName(runID) {
-		return nil, fmt.Errorf("invalid run id")
+		return nil, errors.New("invalid run id")
 	}
 	wd := filepath.Join(s.base, runID)
 	for _, d := range workSubdirs {
@@ -64,7 +64,7 @@ func (s *Script) Prepare(_ context.Context, runID string) (Session, error) {
 // Status implements Executor.
 func (s *Script) Status(_ context.Context, runID string) (bool, string, error) {
 	if !ValidName(runID) {
-		return false, "", fmt.Errorf("invalid run id")
+		return false, "", errors.New("invalid run id")
 	}
 	entries, err := os.ReadDir(filepath.Join(s.base, runID, "pids"))
 	if errors.Is(err, os.ErrNotExist) {

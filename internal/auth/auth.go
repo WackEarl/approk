@@ -72,7 +72,7 @@ func CheckPassword(hash, pw string) bool {
 	if err1 != nil || err2 != nil {
 		return false
 	}
-	got := argon2.IDKey([]byte(pw), salt, t, m, p, uint32(len(want)))
+	got := argon2.IDKey([]byte(pw), salt, t, m, p, uint32(len(want))) //nolint:gosec // G115: length of a decoded argon2 hash, bounded by the stored format
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 
@@ -83,9 +83,7 @@ func DummyCheck(pw string) {
 
 func randomHex(n int) string {
 	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
+	rand.Read(b) // never fails since Go 1.24
 	return hex.EncodeToString(b)
 }
 
@@ -138,9 +136,9 @@ type failure struct {
 	last  time.Time
 }
 
-// NewLimiter allows max failures before locking a key for lockout.
-func NewLimiter(max int, lockout time.Duration) *Limiter {
-	return &Limiter{max: max, lockout: lockout, failures: map[string]*failure{}, now: time.Now}
+// NewLimiter allows maxFailures failures before locking a key for lockout.
+func NewLimiter(maxFailures int, lockout time.Duration) *Limiter {
+	return &Limiter{max: maxFailures, lockout: lockout, failures: map[string]*failure{}, now: time.Now}
 }
 
 // Allowed reports whether a login attempt for key may proceed.

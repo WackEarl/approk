@@ -70,13 +70,14 @@ func TestRenderMarkdownImages(t *testing.T) {
 	}
 }
 
-func newStore(t *testing.T, max int) (*Store, *store.Store) {
+func newStore(t *testing.T, maxBytes int) (*Store, *store.Store) {
+	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "d.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	return New(st, filepath.Join(t.TempDir(), "docs"), max), st
+	return New(st, filepath.Join(t.TempDir(), "docs"), maxBytes), st
 }
 
 var png1 = base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nfake"))

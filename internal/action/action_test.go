@@ -82,7 +82,7 @@ func TestValidationProblems(t *testing.T) {
 		{"too many parts", func(a *Action) {
 			for len(a.Parts) < 6 {
 				p := a.Parts[1]
-				p.ID = p.ID + "x"
+				p.ID += "x"
 				a.Parts = append(a.Parts, p)
 			}
 		}, "1 to 5 parts"},

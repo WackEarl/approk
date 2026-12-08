@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -32,22 +33,18 @@ const (
 )
 
 func (e *Engine) goExecute(runID string) {
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
+	e.wg.Go(func() {
 		e.execute(runID)
-	}()
+	})
 }
 
 func (e *Engine) goDryRun(runID string, automatic bool) {
-	e.wg.Add(1)
-	go func() {
-		defer e.wg.Done()
+	e.wg.Go(func() {
 		e.dryRun(runID)
 		if automatic {
 			e.afterDryRun(runID)
 		}
-	}()
+	})
 }
 
 // afterDryRun moves a run out of the dry_run state.
@@ -124,9 +121,7 @@ func (rc *runCtx) closeSessions(remove bool) {
 // baseEnv is the environment shared by every script of a part.
 func (rc *runCtx) baseEnv(p action.Part) map[string]string {
 	env := map[string]string{}
-	for k, v := range rc.act.Env {
-		env[k] = v
-	}
+	maps.Copy(env, rc.act.Env)
 	for k, v := range rc.params {
 		env[action.ParamEnvName(k)] = v
 	}
@@ -143,9 +138,7 @@ func (rc *runCtx) baseEnv(p action.Part) map[string]string {
 // APPROK_IN_<NAME> for each.
 func (rc *runCtx) withInputs(ctx context.Context, s executor.Session, env map[string]string, names []string) (map[string]string, error) {
 	out := map[string]string{}
-	for k, v := range env {
-		out[k] = v
-	}
+	maps.Copy(out, env)
 	for _, n := range names {
 		v, ok := rc.outputs[n]
 		if !ok {
@@ -242,9 +235,6 @@ func (rc *runCtx) setPart(rp *store.RunPart) {
 		rc.e.log.Error("update part", "run", rc.run.ID, "error", err)
 	}
 }
-
-func intp(v int) *int    { return &v }
-func boolp(v bool) *bool { return &v }
 
 // prepareRun loads everything needed to execute or dry-run a run.
 func (e *Engine) prepareRun(r *store.Run, dry bool) (*runCtx, error) {
@@ -471,7 +461,7 @@ func (rc *runCtx) runParts(ctx context.Context) (string, string) {
 	failedAt, forceHalt, haltNote := -1, false, ""
 	for i, p := range rc.act.Parts {
 		if err := rc.verify(); err != nil {
-			rc.runLog.Write([]byte("[approk] approval no longer valid: " + err.Error() + "\n"))
+			rc.runLog.Write([]byte("[approk] approval no longer valid: " + err.Error() + "\n")) //nolint:errcheck // best-effort run log; the failure is also stored as the part message
 			failedAt, forceHalt, haltNote = i, true, "approval no longer valid: "+err.Error()
 			results[i].rp.Message = haltNote
 			break
@@ -544,7 +534,7 @@ func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partRe
 			}
 			passed, attempts := rc.runTest(ctx, s, p, "test", p.Test, env, tl)
 			tl.Close()
-			rp.TestPassed, rp.TestAttempts = boolp(passed), attempts
+			rp.TestPassed, rp.TestAttempts = new(passed), attempts
 			if passed {
 				rp.Message = "precheck: target already reached"
 				return true, false, ""
@@ -590,7 +580,7 @@ func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partRe
 	r := rc.exec(ctx, s, p, executor.ModeRun, "run", p.Code, env, p.Timeout.D(), lw)
 	rc.collectOutputs(ctx, s, p, lw)
 	lw.Close()
-	rp.ExitCode = intp(r.ExitCode)
+	rp.ExitCode = new(r.ExitCode)
 	switch {
 	case r.TimedOut:
 		return fail(PartTimeout, "code timed out")
@@ -610,7 +600,7 @@ func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partRe
 		}
 		passed, attempts := rc.runTest(ctx, s, p, "test", p.Test, env, tl)
 		tl.Close()
-		rp.TestPassed, rp.TestAttempts = boolp(passed), attempts
+		rp.TestPassed, rp.TestAttempts = new(passed), attempts
 		if !passed {
 			msg := "test failed"
 			if ctx.Err() != nil {
@@ -646,7 +636,7 @@ func (rc *runCtx) revertPath(failedAt int, results []*partResult) (string, strin
 		}
 		if cat == action.Irreversible {
 			halted = true
-			haltMsg = fmt.Sprintf("stopped at irreversible part %s", p.ID)
+			haltMsg = "stopped at irreversible part " + p.ID
 			if rc.backup && p.Backup != nil {
 				if s, ok := rc.sessions[p.Executor]; ok {
 					haltMsg += fmt.Sprintf(" (backup ran in work directory %s on %s)", s.Workdir(), p.Executor)

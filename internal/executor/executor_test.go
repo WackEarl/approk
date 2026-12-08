@@ -77,6 +77,7 @@ func TestExecutors(t *testing.T) {
 }
 
 func suite(t *testing.T, ex Executor) {
+	t.Helper()
 	ctx := context.Background()
 	run := "01TESTRUN" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	s, err := ex.Prepare(ctx, run)

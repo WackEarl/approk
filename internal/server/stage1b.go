@@ -39,13 +39,13 @@ func (s *Server) routesStage1b() {
 		if err := s.st.SetClientCallback(c.ID, "", ""); err != nil {
 			return err
 		}
-		s.st.Audit(p.actor(), "callback_removed", "", "", "client="+c.Name)
+		s.audit(p.actor(), "callback_removed", "", "", "client="+c.Name)
 		writeJSON(w, 200, map[string]string{"status": "callback removed"})
 		return nil
 	}))
 
 	m.HandleFunc("POST /api/v1/documents", s.api(anyCaller, s.apiShareDocument))
-	m.HandleFunc("GET /api/v1/documents", s.api(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+	m.HandleFunc("GET /api/v1/documents", s.api(userOnly, func(w http.ResponseWriter, _ *http.Request, _ *principal) error {
 		ds, err := s.st.Documents(200)
 		if err != nil {
 			return err
@@ -53,7 +53,7 @@ func (s *Server) routesStage1b() {
 		writeJSON(w, 200, map[string]any{"documents": ds})
 		return nil
 	}))
-	m.HandleFunc("GET /api/v1/documents/{id}", s.api(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+	m.HandleFunc("GET /api/v1/documents/{id}", s.api(userOnly, func(w http.ResponseWriter, r *http.Request, _ *principal) error {
 		d, err := s.st.DocumentByID(r.PathValue("id"))
 		if err != nil {
 			return err
@@ -137,7 +137,7 @@ func (s *Server) checkCode(u *store.User, code string) (bool, error) {
 	ok, err := s.st.UseRecoveryCode(u.ID, auth.RecoveryHash(code))
 	if ok {
 		left, _ := s.st.RecoveryCodesLeft(u.ID)
-		s.st.Audit("user:"+u.Username, "recovery_code_used", "", "", fmt.Sprintf("%d left", left))
+		s.audit("user:"+u.Username, "recovery_code_used", "", "", fmt.Sprintf("%d left", left))
 	}
 	return ok, err
 }
@@ -175,7 +175,7 @@ func (s *Server) startTOTP(u *store.User) (*totpSetup, error) {
 func (s *Server) totpGuard(u *store.User) (string, error) {
 	key := "totp:" + u.ID
 	if !s.limiter.Allowed(key) {
-		s.st.Audit("user:"+u.Username, "totp_change_throttled", "", "", "")
+		s.audit("user:"+u.Username, "totp_change_throttled", "", "", "")
 		return key, errf(http.StatusTooManyRequests, "throttled", errThrottled.Error())
 	}
 	return key, nil
@@ -207,7 +207,7 @@ func (s *Server) confirmTOTP(u *store.User, code string) ([]string, error) {
 	if err := s.st.EnableTOTP(u.ID, step, hashes); err != nil {
 		return nil, err
 	}
-	s.st.Audit("user:"+u.Username, "totp_enabled", "", "", "")
+	s.audit("user:"+u.Username, "totp_enabled", "", "", "")
 	return codes, nil
 }
 
@@ -235,11 +235,11 @@ func (s *Server) disableTOTP(u *store.User, password, code string) error {
 	if err := s.st.DisableTOTP(u.ID); err != nil {
 		return err
 	}
-	s.st.Audit("user:"+u.Username, "totp_disabled", "", "", "")
+	s.audit("user:"+u.Username, "totp_disabled", "", "", "")
 	return nil
 }
 
-func (s *Server) apiTOTPSetup(w http.ResponseWriter, r *http.Request, p *principal) error {
+func (s *Server) apiTOTPSetup(w http.ResponseWriter, _ *http.Request, p *principal) error {
 	setup, err := s.startTOTP(p.user)
 	if err != nil {
 		return err
@@ -353,7 +353,7 @@ func (s *Server) setCallback(actor, clientID, rawURL string) (string, error) {
 	if err := s.st.SetClientCallback(c.ID, rawURL, sealed); err != nil {
 		return "", err
 	}
-	s.st.Audit(actor, "callback_set", "", "", "client="+c.Name)
+	s.audit(actor, "callback_set", "", "", "client="+c.Name)
 	return secret, nil
 }
 
@@ -383,7 +383,7 @@ func (s *Server) webSetCallback(w http.ResponseWriter, r *http.Request, p *princ
 		if err := s.st.SetClientCallback(c.ID, "", ""); err != nil {
 			return err
 		}
-		s.st.Audit(p.actor(), "callback_removed", "", "", "client="+c.Name)
+		s.audit(p.actor(), "callback_removed", "", "", "client="+c.Name)
 		redirect(w, r, "/admin", "callback removed")
 		return nil
 	}
@@ -416,7 +416,7 @@ func (s *Server) shareDocument(c *store.Client, in docs.Input) (*store.Document,
 	if err != nil {
 		return nil, err
 	}
-	s.st.Audit("client:"+c.Name, "document_shared", "", "",
+	s.audit("client:"+c.Name, "document_shared", "", "",
 		fmt.Sprintf("document=%s format=%s size=%d", d.ID, d.Format, d.Size))
 	return d, nil
 }
@@ -487,10 +487,10 @@ func serveBytes(w http.ResponseWriter, mime string, b []byte) {
 	h.Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox")
 	h.Set("Content-Disposition", "inline")
 	h.Set("Cache-Control", "private, max-age=3600")
-	w.Write(b)
+	_, _ = w.Write(b) //nolint:gosec // G705: served with CSP sandbox and a stored type, never as an active page; the client may have gone away
 }
 
-func (s *Server) webDocumentRaw(w http.ResponseWriter, r *http.Request, p *principal) error {
+func (s *Server) webDocumentRaw(w http.ResponseWriter, r *http.Request, _ *principal) error {
 	d, err := s.st.DocumentByID(r.PathValue("id"))
 	if err != nil {
 		return err
@@ -507,7 +507,7 @@ func (s *Server) webDocumentRaw(w http.ResponseWriter, r *http.Request, p *princ
 	return nil
 }
 
-func (s *Server) webDocumentFile(w http.ResponseWriter, r *http.Request, p *principal) error {
+func (s *Server) webDocumentFile(w http.ResponseWriter, r *http.Request, _ *principal) error {
 	d, err := s.st.DocumentByID(r.PathValue("id"))
 	if err != nil {
 		return err
@@ -564,7 +564,7 @@ func (s *Server) apiStream(w http.ResponseWriter, r *http.Request, p *principal)
 	defer poll.Stop()
 	lastWrite := time.Now()
 	send := func(format string, args ...any) bool {
-		rc.SetWriteDeadline(time.Now().Add(30 * time.Second))
+		_ = rc.SetWriteDeadline(time.Now().Add(30 * time.Second)) // best effort; the write below reports failures
 		if _, err := fmt.Fprintf(w, format, args...); err != nil {
 			return false
 		}
@@ -588,7 +588,7 @@ func (s *Server) apiStream(w http.ResponseWriter, r *http.Request, p *principal)
 			off += n
 			var b strings.Builder
 			b.WriteString("event: log\nid: " + strconv.FormatInt(off, 10) + "\n")
-			for _, line := range strings.Split(strings.TrimSuffix(chunk, "\n"), "\n") {
+			for line := range strings.SplitSeq(strings.TrimSuffix(chunk, "\n"), "\n") {
 				b.WriteString("data: " + line + "\n")
 			}
 			b.WriteString("\n")

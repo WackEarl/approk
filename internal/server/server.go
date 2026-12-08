@@ -167,7 +167,7 @@ func clientIP(r *http.Request) string {
 func (s *Server) login(w http.ResponseWriter, r *http.Request, username, password, code string) (*store.User, string, error) {
 	keyUser, keyIP := "user:"+strings.ToLower(username), "ip:"+clientIP(r)
 	if !s.limiter.Allowed(keyUser) || !s.ipLimit.Allowed(keyIP) {
-		s.st.Audit("user:"+username, "login_throttled", "", "", "")
+		s.audit("user:"+username, "login_throttled", "", "", "")
 		return nil, "", errThrottled
 	}
 	u, err := s.st.UserByName(username)
@@ -175,20 +175,20 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 		auth.DummyCheck(password)
 		s.limiter.Fail(keyUser)
 		s.ipLimit.Fail(keyIP)
-		s.st.Audit("user:"+username, "login_failed", "", "", "")
+		s.audit("user:"+username, "login_failed", "", "", "")
 		return nil, "", errBadLogin
 	}
 	if !auth.CheckPassword(u.PasswordHash, password) {
 		s.limiter.Fail(keyUser)
 		s.ipLimit.Fail(keyIP)
-		s.st.Audit("user:"+username, "login_failed", "", "", "")
+		s.audit("user:"+username, "login_failed", "", "", "")
 		return nil, "", errBadLogin
 	}
 	if err := s.secondFactor(u, code); err != nil {
 		if errors.Is(err, errBadCode) {
 			s.limiter.Fail(keyUser)
 			s.ipLimit.Fail(keyIP)
-			s.st.Audit("user:"+u.Username, "login_failed", "", "", "invalid second factor")
+			s.audit("user:"+u.Username, "login_failed", "", "", "invalid second factor")
 		}
 		return nil, "", err
 	}
@@ -198,18 +198,28 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 	if err := s.st.CreateSession(&store.Session{TokenHash: auth.SHA256(tok), UserID: u.ID, CSRF: csrf, ExpiresAt: exp}); err != nil {
 		return nil, "", err
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", Expires: exp,
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", Expires: exp, //nolint:gosec // G124: Secure follows the configured base URL so plain-HTTP LAN setups keep working
 		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteStrictMode})
-	s.st.Audit("user:"+u.Username, "login", "", "", "")
+	s.audit("user:"+u.Username, "login", "", "", "")
 	return u, csrf, nil
+}
+
+// audit records an event. A failing audit write is logged and does not fail
+// the request: the action it describes has already happened.
+func (s *Server) audit(actor, event, runID, actionID, details string) {
+	if err := s.st.Audit(actor, event, runID, actionID, details); err != nil {
+		s.log.Error("audit write failed", "event", event, "error", err)
+	}
 }
 
 func (s *Server) logout(w http.ResponseWriter, p *principal) {
 	if p != nil && p.session != nil {
-		s.st.DeleteSession(p.session.TokenHash)
-		s.st.Audit(p.actor(), "logout", "", "", "")
+		if err := s.st.DeleteSession(p.session.TokenHash); err != nil {
+			s.log.Warn("delete session", "error", err)
+		}
+		s.audit(p.actor(), "logout", "", "", "")
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1,
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, //nolint:gosec // G124: Secure follows the configured base URL so plain-HTTP LAN setups keep working
 		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteStrictMode})
 }
 
@@ -263,7 +273,7 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	w.WriteHeader(status)
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
-	enc.Encode(v)
+	_ = enc.Encode(v) // the client may have gone away; nothing to do about it
 }
 
 func writeError(w http.ResponseWriter, e *apiError) {

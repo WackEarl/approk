@@ -2,6 +2,7 @@ package action
 
 import (
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -21,7 +22,7 @@ func (e *ValidationError) Error() string {
 
 // Linter checks scripts. Syntax errors block, findings are warnings.
 type Linter interface {
-	Check(language, code string) (syntaxErr error, warnings []string)
+	Check(language, code string) (warnings []string, syntaxErr error)
 }
 
 // ExecutorInfo describes a configured executor alias for validation.
@@ -222,9 +223,9 @@ func (v *validator) params(a *Action) {
 }
 
 func (v *validator) files(a *Action) {
-	max := v.o.MaxFileBytes
-	if max <= 0 {
-		max = 1 << 20
+	maxBytes := v.o.MaxFileBytes
+	if maxBytes <= 0 {
+		maxBytes = 1 << 20
 	}
 	seen := map[string]bool{}
 	for _, f := range a.Files {
@@ -241,8 +242,8 @@ func (v *validator) files(a *Action) {
 			v.bad("file %q: %v", f.Name, err)
 			continue
 		}
-		if len(data) > max {
-			v.bad("file %q: %d bytes exceeds the limit of %d", f.Name, len(data), max)
+		if len(data) > maxBytes {
+			v.bad("file %q: %d bytes exceeds the limit of %d", f.Name, len(data), maxBytes)
 		}
 		v.pathHits("file "+f.Name, string(data))
 	}
@@ -251,12 +252,12 @@ func (v *validator) files(a *Action) {
 // FileData returns the decoded content of a file.
 func FileData(f File) ([]byte, error) {
 	if f.Content != "" && f.ContentBase64 != "" {
-		return nil, fmt.Errorf("set content or content_base64, not both")
+		return nil, errors.New("set content or content_base64, not both")
 	}
 	if f.ContentBase64 != "" {
 		b, err := base64.StdEncoding.DecodeString(f.ContentBase64)
 		if err != nil {
-			return nil, fmt.Errorf("invalid base64")
+			return nil, errors.New("invalid base64")
 		}
 		return b, nil
 	}
@@ -351,8 +352,8 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 
 // splitInput splits "part.name" or "name".
 func splitInput(in string) (part, name string) {
-	if i := strings.IndexByte(in, '.'); i >= 0 {
-		return in[:i], in[i+1:]
+	if before, after, ok := strings.Cut(in, "."); ok {
+		return before, after
 	}
 	return "", in
 }
@@ -416,7 +417,7 @@ func (v *validator) script(label, lang, code string) {
 	if _, ok := Languages[lang]; !ok {
 		return
 	}
-	syntaxErr, warnings := v.o.Linter.Check(lang, code)
+	warnings, syntaxErr := v.o.Linter.Check(lang, code)
 	if syntaxErr != nil {
 		v.bad("%s: syntax error: %v", label, syntaxErr)
 	}
@@ -435,7 +436,7 @@ func (v *validator) pathHits(label, text string) {
 }
 
 func hasHeading(code string) bool {
-	for _, line := range strings.Split(code, "\n") {
+	for line := range strings.SplitSeq(code, "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "# ---") {
 			return true
 		}

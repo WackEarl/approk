@@ -1,7 +1,10 @@
 package admin
 
 import (
+	"bytes"
+	"log/slog"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/WackEarl/approk/internal/auth"
@@ -61,5 +64,25 @@ func TestUsersAndClients(t *testing.T) {
 	es, _ := st.SearchAudit(store.AuditFilter{Limit: 50})
 	if len(es) < 5 {
 		t.Fatalf("audit entries %d", len(es))
+	}
+}
+
+func TestAuditFailureIsLoggedNotFatal(t *testing.T) {
+	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	audit(st, "tester", "user_created", "bob")
+
+	if !strings.Contains(buf.String(), "audit write failed") || !strings.Contains(buf.String(), "user_created") {
+		t.Fatalf("failed audit write was not logged: %q", buf.String())
 	}
 }

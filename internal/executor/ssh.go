@@ -91,14 +91,20 @@ func (s *SSH) dial(ctx context.Context) (*ssh.Client, error) {
 	// ClientConfig.Timeout only covers the TCP connect. Bound the handshake
 	// too, so a target that never sends an SSH banner cannot hang the run.
 	if s.cfg.Timeout > 0 {
-		conn.SetDeadline(time.Now().Add(s.cfg.Timeout))
+		if err := conn.SetDeadline(time.Now().Add(s.cfg.Timeout)); err != nil {
+			_ = conn.Close()
+			return nil, fmt.Errorf("executor %s: %w", s.alias, err)
+		}
 	}
 	c, chans, reqs, err := ssh.NewClientConn(conn, s.addr, s.cfg)
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, fmt.Errorf("executor %s: %w", s.alias, err)
 	}
-	conn.SetDeadline(time.Time{})
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		_ = c.Close()
+		return nil, fmt.Errorf("executor %s: %w", s.alias, err)
+	}
 	return ssh.NewClient(c, chans, reqs), nil
 }
 
@@ -147,8 +153,7 @@ func call(client *ssh.Client, command string, h header, stdout io.Writer) (int, 
 	sess.Stdout = stdout
 	sess.Stderr = &stderr
 	err = sess.Run(command)
-	var ee *ssh.ExitError
-	if errors.As(err, &ee) {
+	if ee, ok := errors.AsType[*ssh.ExitError](err); ok {
 		return ee.ExitStatus(), strings.TrimSpace(stderr.String()), nil
 	}
 	return 0, strings.TrimSpace(stderr.String()), err
@@ -169,7 +174,7 @@ func callOK(client *ssh.Client, command string, h header) ([]byte, error) {
 // Prepare implements Executor.
 func (s *SSH) Prepare(ctx context.Context, runID string) (Session, error) {
 	if !ValidName(runID) {
-		return nil, fmt.Errorf("invalid run id")
+		return nil, errors.New("invalid run id")
 	}
 	client, err := s.dial(ctx)
 	if err != nil {
@@ -177,7 +182,7 @@ func (s *SSH) Prepare(ctx context.Context, runID string) (Session, error) {
 	}
 	out, err := callOK(client, s.command, header{mode: "prepare", run: runID})
 	if err != nil {
-		client.Close()
+		_ = client.Close()
 		return nil, fmt.Errorf("executor %s: %w", s.alias, err)
 	}
 	return &sshSession{s: s, client: client, run: runID, wd: strings.TrimSpace(string(out))}, nil
@@ -186,7 +191,7 @@ func (s *SSH) Prepare(ctx context.Context, runID string) (Session, error) {
 // Status implements Executor.
 func (s *SSH) Status(ctx context.Context, runID string) (bool, string, error) {
 	if !ValidName(runID) {
-		return false, "", fmt.Errorf("invalid run id")
+		return false, "", errors.New("invalid run id")
 	}
 	client, err := s.dial(ctx)
 	if err != nil {
@@ -287,7 +292,7 @@ func (ss *sshSession) Put(_ context.Context, name string, data []byte) error {
 	return err
 }
 
-func (ss *sshSession) Get(_ context.Context, name string, max int) ([]byte, error) {
+func (ss *sshSession) Get(_ context.Context, name string, limit int) ([]byte, error) {
 	if _, _, err := SplitPath(name, "out"); err != nil {
 		return nil, err
 	}
@@ -295,8 +300,8 @@ func (ss *sshSession) Get(_ context.Context, name string, max int) ([]byte, erro
 	if err != nil {
 		return nil, err
 	}
-	if len(out) > max {
-		return nil, fmt.Errorf("%s exceeds %d bytes", name, max)
+	if len(out) > limit {
+		return nil, fmt.Errorf("%s exceeds %d bytes", name, limit)
 	}
 	return out, nil
 }

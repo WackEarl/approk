@@ -4,6 +4,7 @@ package admin
 
 import (
 	"fmt"
+	"log/slog"
 	"regexp"
 	"unicode/utf8"
 
@@ -14,6 +15,14 @@ import (
 )
 
 var nameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
+
+// audit records an administrative change. The change itself already
+// happened, so a failing audit write is logged and does not fail the call.
+func audit(st *store.Store, actor, event, details string) {
+	if err := st.Audit(actor, event, "", "", details); err != nil {
+		slog.Error("audit write failed", "event", event, "error", err)
+	}
+}
 
 func invalid(msg string) error {
 	return &action.ValidationError{Problems: []string{msg}}
@@ -48,7 +57,7 @@ func CreateUser(st *store.Store, actor, username, password, role string) (*store
 	if err := st.CreateUser(u); err != nil {
 		return nil, err
 	}
-	st.Audit(actor, "user_created", "", "", username+" ("+role+")")
+	audit(st, actor, "user_created", username+" ("+role+")")
 	return u, nil
 }
 
@@ -68,7 +77,7 @@ func ResetPassword(st *store.Store, actor, username, password string) error {
 	if err := st.SetPassword(u.ID, hash); err != nil {
 		return err
 	}
-	st.Audit(actor, "password_reset", "", "", username)
+	audit(st, actor, "password_reset", username)
 	return nil
 }
 
@@ -85,7 +94,7 @@ func SetUserDisabled(st *store.Store, actor, id string, disabled bool) error {
 	if disabled {
 		ev = "user_disabled"
 	}
-	st.Audit(actor, ev, "", "", u.Username)
+	audit(st, actor, ev, u.Username)
 	return nil
 }
 
@@ -104,7 +113,7 @@ func CreateClient(st *store.Store, actor, name string, perms store.Permissions) 
 	if err := st.CreateClient(c); err != nil {
 		return nil, "", err
 	}
-	st.Audit(actor, "token_created", "", "", name)
+	audit(st, actor, "token_created", name)
 	return c, tok, nil
 }
 
@@ -136,7 +145,7 @@ func RotateClient(st *store.Store, actor, id string) (string, error) {
 	if err := st.UpdateClientToken(id, prefix, hash); err != nil {
 		return "", err
 	}
-	st.Audit(actor, "token_rotated", "", "", c.Name)
+	audit(st, actor, "token_rotated", c.Name)
 	return tok, nil
 }
 
@@ -149,6 +158,6 @@ func RevokeClient(st *store.Store, actor, id string) error {
 	if err := st.RevokeClient(id); err != nil {
 		return err
 	}
-	st.Audit(actor, "token_revoked", "", "", c.Name)
+	audit(st, actor, "token_revoked", c.Name)
 	return nil
 }

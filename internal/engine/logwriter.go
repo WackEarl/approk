@@ -106,13 +106,13 @@ func (w *logWriter) emit(line string) {
 	if w.limit > 0 && w.written+len(line) > w.limit {
 		w.truncated = true
 		note := fmt.Sprintf("[approk: log truncated after %d bytes]\n", w.written)
-		w.part.WriteString(note)
+		w.part.WriteString(note) //nolint:errcheck // best-effort run log; the line is also kept in the tail and the run log
 		w.writeRun(note)
 		w.addTail(note)
 		return
 	}
 	w.written += len(line)
-	w.part.WriteString(line)
+	w.part.WriteString(line) //nolint:errcheck // best-effort run log; the line is also kept in the tail and the run log
 	w.writeRun(line)
 	w.addTail(line)
 }
