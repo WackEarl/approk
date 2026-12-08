@@ -450,3 +450,26 @@ func cssBlock(t *testing.T, css, start string) string {
 	t.Fatalf("unbalanced block %q", start)
 	return ""
 }
+
+// The part card shows the sandbox of every part that has a run result
+// recorded for it, on the approval page and on the run page, as the old
+// part sections did before the card layout.
+func TestPartCardShowsSandbox(t *testing.T) {
+	en := newEnv(t, mixedAction())
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	var rr runResponse
+	bot.do("POST", "/api/v1/actions/mixed/runs", map[string]any{"reason": "x"}, &rr)
+	alice := webLogin(t, en, "alice")
+	for _, page := range []string{"/approvals/" + approvalID(t, rr.ApprovalURL), "/runs/" + rr.RunID} {
+		_, body := alice.page(page)
+		parts := partsOf(t, body)
+		if len(parts) != 3 {
+			t.Fatalf("%s: want 3 part cards, got %d", page, len(parts))
+		}
+		for id, p := range parts {
+			if !strings.Contains(p.body, `<p class="muted sandbox">Sandbox: `) {
+				t.Errorf("%s: part %s has no sandbox line", page, id)
+			}
+		}
+	}
+}
