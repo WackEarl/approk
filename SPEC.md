@@ -1,213 +1,213 @@
-# approk – Spezifikation
+# approk – Specification
 
-**Aktionsdienst für Bots mit Freigabe durch Menschen**
+**Action service for bots with human approval**
 
 | | |
 |---|---|
-| Version | Entwurf 0.1 (08.12.2026) |
-| Auftraggeber | Owner |
-| Entwurf | Assistent |
-| Review und Repo | Entwickler (`WackEarl/approk`, `SPEC.md` im Repo-Root) |
-| Lizenz | MIT |
-| Sprache | Go, ein statisches Binary, Container-Image |
+| Version | Draft 0.1 (2026-12-08) |
+| Requested by | Owner |
+| Draft | Assistant |
+| Review and repository | Developer (`WackEarl/approk`, `SPEC.md` in the repository root) |
+| License | MIT |
+| Language | Go, one static binary, container image |
 
-Kennzeichnung im Text: **Vorschlag** = aus dem Entwurf, Owner und Entwickler dürfen begründet widersprechen. **Offen** = nicht entschieden. **Entschieden (08.12.2026)** = im Review geklärt und vom Owner freigegeben. Alles ohne Kennzeichnung ist vom Owner entschieden. Spätere Entscheidungen ersetzen frühere.
+Markers in the text: **Proposal** = from the draft; owner and developer may object with reasons. **Open** = not decided. **Decided (2026-12-08)** = settled in the review and approved by the owner. Everything without a marker was decided by the owner. Later decisions replace earlier ones.
 
 ---
 
-## 1. Ziel und Abgrenzung
+## 1. Goal and scope
 
-approk ist ein eigenständiger Dienst, der **Aktionen** ausführt, die Bots (oder Skripte) anfordern, und der riskante Aktionen erst nach **Freigabe durch einen Menschen** laufen lässt. Er ist als öffentliches Projekt für beliebige Setups nutzbar. Das Setup (Hosts, Pfade, Proxy) ist reine Konfiguration, nichts davon ist im Code festgelegt.
+approk is a standalone service that runs **actions** requested by bots (or scripts) and only runs risky actions after **approval by a human**. It is a public project usable in any setup. The setup (hosts, paths, proxy) is pure configuration; none of it is fixed in the code.
 
-Ziele und Funktionen von approk:
+Goals and features of approk:
 
-- Bots reichen Aktionen selbst ein, über MCP oder REST: als einmaliges Ad-hoc-Skript oder zum Speichern als feste Aktion („Aktion speichern“, Abschnitt 3.1). Kein Ablegen von Dateien, kein Config-Eingriff.
-- Eine Aktion besteht aus wenigen kurzen Teilen (Obergrenze konfigurierbar, `parts.max_count`). Jeder Teil hat einen Test, und Revert oder Backup, wo die Kategorie das verlangt.
-- Freigabe einmal pro Aktion, mit vollständiger Codevorschau am Handy, Ablehnen-Button und Bindung an exakt den eingereichten Code.
-- Probelauf (Dry-Run) als eigener Modus, Sperren pro Ziel, Zeitlimits, Ratenlimit.
-- Eigener Login (Passwort, optional TOTP) und API-Token pro Client mit eigenen Rechten. Kein Authelia-Zwang.
-- Durchsuchbares Audit und Archiv in SQLite, überlebt Neustarts.
-- Direkt als MCP-Server und als REST-API nutzbar.
+- Bots submit actions themselves, over MCP or REST: as a one-time ad-hoc script or to be stored as a fixed action ("save action", section 3.1). No dropping of files, no configuration changes.
+- An action consists of a few short parts (the upper limit is configurable, `parts.max_count`). Every part has a test, and a revert or backup where its category requires one.
+- One approval per action, with a complete code preview on the phone, a deny button and a binding to exactly the submitted code.
+- Dry run as a separate mode, locks per target, timeouts, rate limits.
+- Built-in login (password, optional TOTP) and an API token per client with its own permissions. No dependency on an external authentication proxy.
+- Searchable audit log and archive in SQLite that survive restarts.
+- Usable directly as an MCP server and as a REST API.
 
-Alternativen (Recherche 08.12.2026) und warum sie nicht reichen:
+Alternatives (research 2026-12-08) and why they are not enough:
 
-| Tool | Lücke gegenüber approk |
+| Tool | Gap compared with approk |
 |---|---|
-| opsgate | festes Aktions-Set für Kubernetes, keine frei definierbaren Aktionen |
-| GateMCP, toolstile, PrivacyFence | halten fremde MCP-Aufrufe an, führen selbst nichts aus |
-| Rundeck, Semaphore, Windmill, Dagu, n8n, StackStorm | große Plattformen, Freigabe nur teilweise oder nur für ihre eigenen Agents |
+| opsgate | fixed action set for Kubernetes, no freely definable actions |
+| GateMCP, toolstile, PrivacyFence | hold back other MCP calls, do not execute anything themselves |
+| Rundeck, Semaphore, Windmill, Dagu, n8n, StackStorm | large platforms, approval only partly or only for their own agents |
 
-Nicht-Ziele: kein Workflow-System mit Verzweigungen und Schleifen, kein Ersatz für Ansible oder Terraform, kein Secret-Manager.
+Non-goals: no workflow system with branches and loops, no replacement for Ansible or Terraform, no secret manager.
 
-## 2. Begriffe
+## 2. Terms
 
-| Begriff | Bedeutung |
+| Term | Meaning |
 |---|---|
-| **Aktion** | Eine benannte Folge von 1 bis `parts.max_count` Teilen. Entweder fest (YAML) oder ad-hoc (eingereicht). |
-| **Teil** | Ein Schritt mit einem weit gefassten Zweck: eigener Prozess, eigener Test, eigene Kategorie. |
-| **Kategorie** | `reversible`, `irreversible` oder `safe` (Abschnitt 8), pro Teil. |
-| **Lauf** (Run) | Eine Ausführung einer Aktion mit Parametern, durch einen Client angefordert. |
-| **Freigabe** (Approval) | Entscheidung eines Menschen über genau einen Lauf: freigeben oder ablehnen. |
-| **Gespeicherte Aktion** | Feste Aktion, die ein Client einreicht und ein Mensch per Speicher-Freigabe freigibt (3.1). |
-| **Speicher-Freigabe** | Prüfung einer eingereichten Aktionsdefinition durch einen Menschen, bevor sie als feste Aktion gespeichert wird. Kein Lauf. |
-| **Client** | Ein Bot, Skript oder Dienst mit API-Token und eigenen Rechten. |
-| **Benutzer** | Ein Mensch mit Login in der Web-UI. Nur Benutzer können freigeben. |
-| **Executor** | Plugin, das Code eines Teils auf einem Ziel ausführt (lokal, SSH, später Docker, HTTP). |
-| **Ziel** (Target) | Ein benannter Bezug auf etwas Veränderbares (Container, Datei, Host), für die Sperre. |
-| **Arbeitsordner** | Ordner pro Lauf, über den Teile Werte weitergeben. |
-| **Dry-Run** | Probelauf: Teile zeigen ihren Plan und ändern nichts. |
+| **Action** | A named sequence of 1 to `parts.max_count` parts. Either fixed (YAML) or ad-hoc (submitted). |
+| **Part** | One step with a broadly defined purpose: its own process, its own test, its own category. |
+| **Category** | `reversible`, `irreversible` or `safe` (section 8), per part. |
+| **Run** | One execution of an action with parameters, requested by a client. |
+| **Approval** | A human's decision about exactly one run: approve or deny. |
+| **Saved action** | A fixed action that a client submits and a human approves in a storage review (3.1). |
+| **Storage review** | A human's review of a submitted action definition before it is stored as a fixed action. Not a run. |
+| **Client** | A bot, script or service with an API token and its own permissions. |
+| **User** | A human with a login to the web UI. Only users can approve. |
+| **Executor** | Plugin that runs the code of a part on a target (local, SSH, later Docker, HTTP). |
+| **Target** | A named reference to something changeable (container, file, host), used for locking. |
+| **Working directory** | Directory per run through which parts pass values on. |
+| **Dry run** | Trial run: parts show their plan and change nothing. |
 
-## 3. Betriebsarten
+## 3. Modes of operation
 
-Zwei Betriebsarten, ein Kern. Intern ist beides dasselbe Objekt: eine Aktion aus höchstens `parts.max_count` Teilen.
+Two modes, one core. Internally both are the same object: an action of at most `parts.max_count` parts.
 
-| | Feste Aktion | Ad-hoc-Skript |
+| | Fixed action | Ad-hoc script |
 |---|---|---|
-| Definition | YAML-Datei im Aktionsverzeichnis, vom Admin gepflegt | JSON, vom Client per MCP oder REST eingereicht |
-| Parameter | typisiert und validiert | optional, gleiche Typen |
-| MCP | als eigenes Tool angeboten (Abschnitt 13) | über das Tool `approk_submit_script` |
-| Freigabe | pro Aktion konfigurierbar | **immer** |
-| Lebensdauer | bleibt, jeder Aufruf ist ein Lauf | einmalig, nach dem Lauf archiviert |
-| Sichtbar für den Owner | in der Aktionsliste | im Freigabe-Eingang, ohne Config-Eingriff |
-| Herkunft | YAML-Datei vom Admin oder gespeicherte Aktion eines Clients (3.1) | einmalig eingereicht |
+| Definition | YAML file in the actions directory, maintained by the admin | JSON, submitted by the client over MCP or REST |
+| Parameters | typed and validated | optional, same types |
+| MCP | offered as its own tool (section 13) | through the tool `approk_submit_script` |
+| Approval | configurable per action | **always** |
+| Lifetime | stays; every call is a run | one-time, archived after the run |
+| Visible to the operator | in the action list | in the approval inbox, without configuration changes |
+| Origin | YAML file from the admin or saved action of a client (3.1) | submitted once |
 
-Ad-hoc-Skripte dürfen nur auf Executor-Aliasen laufen, die der Admin dafür freigegeben hat (`allow_adhoc: true`, Abschnitt 14).
+Ad-hoc scripts may only run on executor aliases that the admin has enabled for them (`allow_adhoc: true`, section 14).
 
-### 3.1 Aktion speichern
+### 3.1 Save action
 
-**Entschieden (08.12.2026):** Ein Client mit dem Recht `submit_action` kann eine Aktionsdefinition einreichen, damit sie nach Prüfung durch einen Menschen als feste Aktion gespeichert wird. Das Format ist dasselbe wie bei festen YAML-Aktionen (Abschnitt 5), einschließlich Teile, Kategorien, Parameter, `files:` und Freigabemodus (`approval`). Vom Admin gepflegte YAML-Aktionen funktionieren unverändert weiter.
+**Decided (2026-12-08):** A client with the permission `submit_action` can submit an action definition so that, after review by a human, it is stored as a fixed action. The format is the same as for fixed YAML actions (section 5), including parts, categories, parameters, `files:` and approval mode (`approval`). YAML actions maintained by the admin keep working unchanged.
 
-Ablauf:
+Flow:
 
-1. Der Client reicht die Definition per MCP (`approk_submit_action`) oder REST (`POST /action-submissions`) ein.
-2. Der Dienst validiert sie wie eine YAML-Aktion (Abschnitt 11.3), einschließlich der Bedingung für `approval: none` (4.1). Ist die `id` bereits eine vom Admin gepflegte YAML-Aktion, wird die Einreichung abgelehnt. Ausgeführt wird dabei nichts, auch kein Dry-Run. `allow_adhoc` gilt nur für Ad-hoc-Skripte, nicht für Speicher-Einreichungen; die Kontrolle ist die Speicher-Freigabe.
-3. Es entsteht eine **Speicher-Freigabe** in `pending` mit Frist `approvals.ttl`. Sie ist kein Lauf. Im Freigabe-Eingang ist sie als „Speicher-Freigabe“ gekennzeichnet.
-4. Der Mensch sieht die eingereichte Definition vollständig: Code aller Teile mit `precheck`, `test`, `revert` und `backup`, `files:`, Parameterdefinitionen, Kategorien und Freigabemodus, **nie gekürzt**. Gibt es schon eine aktive Version derselben `id`, zeigt die Ansicht zusätzlich die Unterschiede zu dieser Version (**Vorschlag**). Die Definition wird in dieser Ansicht nicht bearbeitet; wer etwas ändern will, lehnt ab, und der Client reicht neu ein.
-5. **Freigeben:** Die eingereichte Definition wird unverändert als neue Version gespeichert und ist ab dann die aktive feste Aktion. Sie ist an ihren `code_hash` gebunden; `version` (Hash über die kanonisierte Definition, 4.1) hält zusätzlich Kategorien, Parameter und Freigabemodus fest. Vor jedem Lauf einer gespeicherten Aktion prüft der Dienst beide Werte gegen die gespeicherte aktive Version. Weicht etwas ab, startet der Lauf nicht, und es gibt einen Audit-Eintrag.
-6. **Ablehnen** oder Fristablauf: Die Einreichung endet in `denied` bzw. `expired`. Eine bereits aktive Version bleibt aktiv.
+1. The client submits the definition over MCP (`approk_submit_action`) or REST (`POST /action-submissions`).
+2. The service validates it like a YAML action (section 11.3), including the condition for `approval: none` (4.1). If the `id` already belongs to a YAML action maintained by the admin, the submission is refused. Nothing is executed, not even a dry run. `allow_adhoc` applies only to ad-hoc scripts, not to storage submissions; the control is the storage review.
+3. A **storage review** in `pending` is created with the deadline `approvals.ttl`. It is not a run. In the approval inbox it is marked as "storage review".
+4. The human sees the complete submitted definition: the code of all parts with `precheck`, `test`, `revert` and `backup`, `files:`, parameter definitions, categories and approval mode, **never shortened**. If an active version of the same `id` exists, the view also shows the differences to that version (**Proposal**). The definition is not edited in this view; whoever wants a change denies it, and the client submits again.
+5. **Approve:** The submitted definition is stored unchanged as a new version and from then on is the active fixed action. It is bound to its `code_hash`; `version` (hash over the canonical definition, 4.1) additionally pins categories, parameters and approval mode. Before every run of a saved action the service checks both values against the stored active version. If anything differs, the run does not start and an audit entry is written.
+6. **Deny** or deadline expiry: the submission ends as `denied` or `expired`. An already active version stays active.
 
-**Änderungen:** Eine neue Einreichung mit derselben `id` ist eine neue Version und braucht eine eigene, vollständige Speicher-Freigabe. Bis diese freigegeben ist, bleibt die bisherige aktive Version aktiv; das gilt auch, wenn die neue Version abgelehnt wird oder abläuft. Pro `id` gibt es höchstens eine offene Speicher-Freigabe: Eine identische offene Einreichung liefert die bestehende zurück (Dedup), eine weitere mit anderer Definition wird abgelehnt, bis die offene entschieden ist.
+**Changes:** A new submission with the same `id` is a new version and needs its own complete storage review. Until it is approved, the previous active version stays active; this also holds when the new version is denied or expires. There is at most one open storage review per `id`: an identical open submission returns the existing one (dedup); another one with a different definition is refused until the open one is decided.
 
-**Speicherort:** Gespeicherte Aktionen und alle ihre Versionen liegen in **SQLite**, nicht im Aktionsverzeichnis. Das Aktionsverzeichnis bleibt den vom Admin gepflegten YAML-Dateien vorbehalten. So gibt es pro Aktion nur eine Quelle, und weder der Dateiwächter noch eine Änderung auf der Platte kann eine ungeprüfte Version aktivieren. Für die Sicherung reicht damit das Datenverzeichnis (14.2).
+**Storage location:** Saved actions and all their versions live in **SQLite**, not in the actions directory. The actions directory stays reserved for YAML files maintained by the admin. So there is only one source per action, and neither the file watcher nor a change on disk can activate an unreviewed version. Backing up the data directory is therefore enough (14.2).
 
-**Eindeutige IDs:** Eine `id` gehört entweder zu einer YAML-Aktion oder zu einer gespeicherten Aktion. Legt der Admin später eine YAML-Datei mit der `id` einer gespeicherten Aktion an, wird diese Datei als fehlerhaft deaktiviert und steht in der Validierungsliste; die gespeicherte Aktion bleibt aktiv.
+**Unique IDs:** An `id` belongs either to a YAML action or to a saved action. If the admin later creates a YAML file with the `id` of a saved action, that file is disabled as faulty and appears in the validation list; the saved action stays active.
 
-**Liste, Deaktivieren, Löschen:**
-- Die Aktionsliste in der UI und `GET /actions` zeigen feste Aktionen beider Quellen, mit Quelle (`yaml` oder `saved`), aktiver Versionsnummer, Freigabemodus und einem Hinweis auf eine offene Speicher-Freigabe. Gelöschte gespeicherte Aktionen erscheinen dort nicht.
-- Deaktivieren und wieder Aktivieren einer gespeicherten Aktion macht ein Mensch in der UI (Rolle `approver` oder `admin`). Eine deaktivierte Aktion ist nicht startbar. Neue Versionen ändern den Zustand `disabled` nicht. YAML-Aktionen werden weiter über die Datei gesperrt (`approval: disabled`).
-- Löschen nur durch einen Menschen in der UI (Rolle `approver` oder `admin`). Clients haben dafür keinen Endpunkt. Das Löschen ist ein Soft Delete: Die Aktion verschwindet aus der Liste und ist nicht startbar, Versionen und Audit bleiben erhalten. Wird dieselbe `id` später wieder eingereicht, braucht sie eine neue Speicher-Freigabe.
+**List, disable, delete:**
+- The action list in the UI and `GET /actions` show fixed actions from both sources, with source (`yaml` or `saved`), active version number, approval mode and a hint about an open storage review. Deleted saved actions do not appear there.
+- A human disables and re-enables a saved action in the UI (role `approver` or `admin`). A disabled action cannot be started. New versions do not change the `disabled` state. YAML actions are still blocked through the file (`approval: disabled`).
+- Only a human deletes, in the UI (role `approver` or `admin`). Clients have no endpoint for it. Deleting is a soft delete: the action disappears from the list and cannot be started; versions and audit entries are kept. If the same `id` is submitted again later, it needs a new storage review.
 
-**Zustände:**
+**States:**
 
-| Objekt | Zustände |
+| Object | States |
 |---|---|
-| Gespeicherte Aktion | `active`, `disabled`, `deleted` |
-| Version einer gespeicherten Aktion | `pending`, `active`, `superseded` (frühere aktive Version), `denied`, `expired` |
+| Saved action | `active`, `disabled`, `deleted` |
+| Version of a saved action | `pending`, `active`, `superseded` (earlier active version), `denied`, `expired` |
 
-**Audit:** Einreichung, Speicher-Freigabe freigegeben, abgelehnt oder abgelaufen, gespeicherte Aktion deaktiviert, aktiviert oder gelöscht, Hash-Abweichung vor einem Lauf. Jeweils mit Client bzw. Benutzer, Aktions-ID, Versionsnummer und `code_hash`.
+**Audit:** submission; storage review approved, denied or expired; saved action disabled, enabled or deleted; hash mismatch before a run. Each with client or user, action ID, version number and `code_hash`.
 
-### 3.2 Ansicht (nur lesen, Stufe 1b)
+### 3.2 Document view (read only, stage 1b)
 
-Ein Client mit dem Recht `share_document` reicht ein Dokument zur Ansicht ein: Markdown (sicher gerendert), Klartext oder ein Bild. Nichts daran ist ausführbar, es gibt keine Freigabe und keinen Lauf.
+A client with the permission `share_document` submits a document for viewing: Markdown (rendered safely), plain text or an image. Nothing in it is executable; there is no approval and no run.
 
-- Einreichen per MCP (`approk_share_document`) oder REST (`POST /documents`) mit Titel, Format und Inhalt. Antwort mit `document_id` und `view_url`. Größenlimit konfigurierbar (**Vorschlag** 1 MiB pro Dokument), größere Dokumente werden abgelehnt.
-- Jedes Dokument hat eine eigene URL in der UI, sichtbar nur für angemeldete Benutzer. Die UI listet die Dokumente mit Titel, einreichendem Client und Zeit.
-- Speicherung: Metadaten in SQLite, Inhalt im Archivverzeichnis. Aufbewahrung konfigurierbar (**Vorschlag** 180 Tage, wie das Lauf-Archiv).
-- Markdown-Rendering bereinigt HTML: keine Skripte, keine Event-Handler, keine `javascript:`- oder `data:`-Links. Bilder nur, wenn sie mit dem Dokument mitgeliefert sind; externe Bild-URLs werden nicht geladen (**Vorschlag**). Die Seite läuft unter der strikten Content-Security-Policy (Abschnitt 16).
-- Audit: Dokument eingereicht, mit Client, `document_id`, Format und Größe.
+- Submission over MCP (`approk_share_document`) or REST (`POST /documents`) with title, format and content. The answer contains `document_id` and `view_url`. The size limit is configurable (**Proposal**: 1 MiB per document); larger documents are refused.
+- Every document has its own URL in the UI, visible only to signed-in users. The UI lists the documents with title, submitting client and time.
+- Storage: metadata in SQLite, content in the archive directory. Retention is configurable (**Proposal**: 180 days, like the run archive).
+- Markdown rendering sanitizes HTML: no scripts, no event handlers, no `javascript:` or `data:` links. Images only when they are delivered with the document; external image URLs are not loaded (**Proposal**). The page runs under the strict Content Security Policy (section 16).
+- Audit: document submitted, with client, `document_id`, format and size.
 
-## 4. Datenmodell
+## 4. Data model
 
-Alle Zeiten UTC in der Datenbank, Anzeige in der Zeitzone des Benutzers. IDs sind ULIDs (Vorschlag).
+All times are UTC in the database and shown in the user's time zone. IDs are ULIDs (Proposal).
 
-### 4.1 Aktion (`Action`)
+### 4.1 Action (`Action`)
 
-| Feld | Typ | Beschreibung |
+| Field | Type | Description |
 |---|---|---|
-| `id` | string | Slug `[a-z0-9-]+`, eindeutig. Ad-hoc: `adhoc-<ULID>` |
-| `title`, `description` | string | Anzeige und MCP-Beschreibung |
-| `group` | string | optional, für Rechte und UI |
-| `kind` | enum | `fixed` oder `adhoc` |
-| `source` | enum | nur bei `fixed`: `yaml` (vom Admin gepflegt) oder `saved` (per Speicher-Freigabe, 3.1) |
-| `approval` | enum | `required` (Standard), `none`, `disabled` (gesperrt). Ad-hoc immer `required`. **Entschieden (08.12.2026):** Bei festen Aktionen (YAML und gespeichert) ist `none` für alle Kategorien erlaubt (`safe`, `reversible`, `irreversible`), wenn jeder Parameter eingeschränkt ist (4.6). Sonst lehnt die Validierung die Aktion ab. |
-| `params[]` | Liste | Parameterdefinitionen (4.6) |
-| `parts[]` | 1 bis `parts.max_count` | Teile (4.2) |
-| `rate_limit`, `cooldown` | | pro Aktion (Abschnitt 9.4) |
-| `mcp.expose` | bool | als eigenes MCP-Tool anbieten (Standard `true`) |
-| `env` | Objekt | feste Konfigurationswerte der Aktion, als gleichnamige Umgebungsvariable an jeden Teil übergeben (keine Secrets; Secrets siehe 11.5) |
-| `version` | string | Hash über die kanonisierte Definition, geht in die Freigabe-Bindung ein |
-| `version_no` | int | nur bei gespeicherten Aktionen: laufende Nummer der Version (3.1) |
+| `id` | string | slug `[a-z0-9-]+`, unique. Ad-hoc: `adhoc-<ULID>` |
+| `title`, `description` | string | display and MCP description |
+| `group` | string | optional, for permissions and the UI |
+| `kind` | enum | `fixed` or `adhoc` |
+| `source` | enum | only for `fixed`: `yaml` (maintained by the admin) or `saved` (through a storage review, 3.1) |
+| `approval` | enum | `required` (default), `none`, `disabled` (blocked). Ad-hoc is always `required`. **Decided (2026-12-08):** For fixed actions (YAML and saved), `none` is allowed for all categories (`safe`, `reversible`, `irreversible`) when every parameter is restricted (4.6). Otherwise validation refuses the action. |
+| `params[]` | list | parameter definitions (4.6) |
+| `parts[]` | 1 to `parts.max_count` | parts (4.2) |
+| `rate_limit`, `cooldown` | | per action (section 9.4) |
+| `mcp.expose` | bool | offer as its own MCP tool (default `true`) |
+| `env` | object | fixed configuration values of the action, passed to every part as environment variables of the same name (no secrets; for secrets see 11.5) |
+| `version` | string | hash over the canonical definition, part of the approval binding |
+| `version_no` | int | saved actions only: sequential version number (3.1) |
 
-### 4.2 Teil (`Part`)
+### 4.2 Part (`Part`)
 
-| Feld | Beschreibung |
+| Field | Description |
 |---|---|
-| `id`, `title`, `purpose` | Überschrift und weit gefasster Zweck, ein Satz |
+| `id`, `title`, `purpose` | heading and broadly defined purpose, one sentence |
 | `category` | `reversible`, `irreversible`, `safe` |
-| `executor` | Name eines konfigurierten Executor-Alias |
-| `language` | `bash`, `sh`, `python` (**Vorschlag**, erweiterbar) |
-| `code` | Skript des Teils. Länge in Zeichen begrenzt (Abschnitt 6.3) |
-| `targets[]` | Sperrschlüssel, z. B. `container:<NAME>`. `${…}` mit Parameter- und `env`-Werten wird vor der Sperre aufgelöst (nur hier, nie im Code) |
-| `inputs[]`, `outputs[]` | deklarierte Werte aus bzw. für andere Teile (Abschnitt 6.4) |
-| `precheck` | optional: Skript, Exit 0 = Ziel schon erreicht, Teil wird übersprungen |
-| `test` | Skript plus `retries`, `interval`, `timeout`. Pflicht bei `reversible` und `irreversible`, bei `safe` optional |
-| `revert` | `run` plus `test`. Pflicht bei `reversible`, sonst verboten |
-| `backup` | `run` plus `test`. Optional bei `irreversible`, sonst verboten |
-| `timeout` | Zeitlimit für `code` (Standard und Maximum in der Server-Konfiguration) |
-| `dry_run` | `true` (Standard): der Teil wird im Dry-Run-Modus mit `APPROK_DRY_RUN=1` ausgeführt und soll nur seinen Plan ausgeben. `false`: der Teil wird im Dry-Run nicht ausgeführt, nur im Plan erwähnt |
+| `executor` | name of a configured executor alias |
+| `language` | `bash`, `sh`, `python` (**Proposal**, extensible) |
+| `code` | script of the part. Length limited in characters (section 6.3) |
+| `targets[]` | lock keys, e.g. `container:<NAME>`. `${…}` with parameter and `env` values is resolved before locking (only here, never in code) |
+| `inputs[]`, `outputs[]` | declared values from or for other parts (section 6.4) |
+| `precheck` | optional: script; exit 0 = target already reached, the part is skipped |
+| `test` | script plus `retries`, `interval`, `timeout`. Required for `reversible` and `irreversible`, optional for `safe` |
+| `revert` | `run` plus `test`. Required for `reversible`, otherwise forbidden |
+| `backup` | `run` plus `test`. Optional for `irreversible`, otherwise forbidden |
+| `timeout` | time limit for `code` (default and maximum in the server configuration) |
+| `dry_run` | `true` (default): in dry-run mode the part runs with `APPROK_DRY_RUN=1` and should only print its plan. `false`: the part is not run in a dry run, only mentioned in the plan |
 
-`revert` und `backup` zählen nicht gegen die Obergrenze `parts.max_count`, laufen aber genauso (Executor, Zeitlimit, Log) und werden genauso geprüft (eigener `test`). Für ihre Länge gilt dieselbe Zeichengrenze wie für Teile (**Vorschlag**).
+`revert` and `backup` do not count against the `parts.max_count` limit, but they run the same way (executor, time limit, log) and are checked the same way (their own `test`). The same character limit as for parts applies to their length (**Proposal**).
 
-### 4.3 Lauf (`Run`)
+### 4.3 Run (`Run`)
 
-`id`, `action_id`, `action_version`, `client_id` (Anforderer), `params` (Secret-Parameter maskiert), `reason`, `ticket` (optional, Freitext oder URL), `state` (Abschnitt 7), `dry_run_result`, `approval_id`, `code_hash` (unveränderlich ab Einreichung), `binding_hash` (beim Freigeben gebildet, 4.7), `backup_enabled` (Entscheidung bei der Freigabe), `created_at`, `started_at`, `finished_at`, `workdir`, `archive_path`.
+`id`, `action_id`, `action_version`, `client_id` (requester), `params` (secret parameters masked), `reason`, `ticket` (optional, free text or URL), `state` (section 7), `dry_run_result`, `approval_id`, `code_hash` (immutable from submission on), `binding_hash` (computed at approval, 4.7), `backup_enabled` (decision at approval), `created_at`, `started_at`, `finished_at`, `workdir`, `archive_path`.
 
-Pro Lauf und Teil (`RunPart`): `part_id`, `state` (`pending`, `skipped`, `backup`, `running`, `testing`, `ok`, `failed`, `timeout`, `reverting`, `reverted`, `revert_failed`, `not_reverted`), `exit_code`, `test_passed`, `test_attempts`, `reverted` (ja/nein), `started_at`, `finished_at`, `log_path`.
+Per run and part (`RunPart`): `part_id`, `state` (`pending`, `skipped`, `backup`, `running`, `testing`, `ok`, `failed`, `timeout`, `reverting`, `reverted`, `revert_failed`, `not_reverted`), `exit_code`, `test_passed`, `test_attempts`, `reverted` (yes/no), `started_at`, `finished_at`, `log_path`.
 
-### 4.4 Freigabe (`Approval`)
+### 4.4 Approval (`Approval`)
 
-`id`, `run_id`, `state` (`pending`, `approved`, `denied`, `expired`), `binding_hash` (beim Freigeben gebildet, 4.7), `confirmed_categories` (pro Teil, vom Menschen bestätigt oder geändert), `backup_enabled`, `double_confirmed_at` (nur bei `irreversible`), `decided_by` (Benutzer), `decided_at`, `deny_reason`, `expires_at`.
+`id`, `run_id`, `state` (`pending`, `approved`, `denied`, `expired`), `binding_hash` (computed at approval, 4.7), `confirmed_categories` (per part, confirmed or changed by the human), `backup_enabled`, `double_confirmed_at` (only for `irreversible`), `decided_by` (user), `decided_at`, `deny_reason`, `expires_at`.
 
-### 4.5 Client und Benutzer
+### 4.5 Client and user
 
-**Client:** `id`, `name`, `token_hash`, `token_prefix` (zur Anzeige), `permissions` (Abschnitt 9.4), `callback_url`, `callback_secret` (verschlüsselt), `created_at`, `last_used_at`, `revoked_at`.
+**Client:** `id`, `name`, `token_hash`, `token_prefix` (for display), `permissions` (section 9.4), `callback_url`, `callback_secret` (encrypted), `created_at`, `last_used_at`, `revoked_at`.
 
-**Benutzer:** `id`, `username`, `password_hash`, `totp_secret` (verschlüsselt, optional), `role` (`admin`, `approver`, `viewer`; **Vorschlag**), `disabled`, `created_at`.
+**User:** `id`, `username`, `password_hash`, `totp_secret` (encrypted, optional), `role` (`admin`, `approver`, `viewer`; **Proposal**), `disabled`, `created_at`.
 
-### 4.6 Parameter
+### 4.6 Parameters
 
-Typen: `string` (`pattern`, `min_len`, `max_len`), `int` und `number` (`min`, `max`), `bool`, `choice` (feste Werteliste). Jeder Parameter hat `name` (`[a-z][a-z0-9_]*`), `description`, `required`, `default`, `secret` (bei `true` maskiert in Logs, Audit und Freigabeansicht). Validierung passiert serverseitig vor dem Anlegen des Laufs.
+Types: `string` (`pattern`, `min_len`, `max_len`), `int` and `number` (`min`, `max`), `bool`, `choice` (fixed list of values). Every parameter has `name` (`[a-z][a-z0-9_]*`), `description`, `required`, `default`, `secret` (when `true`, masked in logs, audit and approval view). Validation happens on the server before the run is created.
 
-**Eingeschränkte Parameter bei `approval: none`** (**Entschieden (08.12.2026)**): Jeder Parameter muss auf eine feste Wertemenge beschränkt sein, damit ein Client ohne Freigabe keinen freien Text übergeben kann:
-- `choice`: feste Werteliste.
-- `bool`: zwei Werte.
-- `string`: nur mit `pattern`. Das Muster muss mit `^` beginnen und mit `$` enden und darf nicht beliebigen Text zulassen (`^.*$`, `^.+$`, `^[\s\S]*$` werden abgelehnt).
-- `int` und `number`: nur mit `min` **und** `max` (begrenzter Wertebereich, **Vorschlag**).
-- Ein optionaler Parameter ohne `default` lässt den Wert „nicht angegeben“ zu; das gilt als zusätzlicher fester Wert.
-- Eine Aktion ohne Parameter erfüllt die Bedingung.
+**Restricted parameters for `approval: none`** (**Decided (2026-12-08)**): every parameter must be limited to a fixed set of values so that a client cannot pass free text without approval:
+- `choice`: fixed list of values.
+- `bool`: two values.
+- `string`: only with `pattern`. The pattern must start with `^` and end with `$` and must not allow arbitrary text (`^.*$`, `^.+$`, `^[\s\S]*$` are refused).
+- `int` and `number`: only with `min` **and** `max` (bounded range, **Proposal**).
+- An optional parameter without `default` allows the value "not given"; this counts as one more fixed value.
+- An action without parameters meets the condition.
 
-Sonst lehnt die Validierung `approval: none` ab, beim Laden einer YAML-Aktion und beim Einreichen einer gespeicherten Aktion.
+Otherwise validation refuses `approval: none`, when a YAML action is loaded and when a saved action is submitted.
 
-**Parameter werden nie in Code eingesetzt.** Sie erreichen den Teil ausschließlich als Umgebungsvariable `APPROK_PARAM_<NAME>` (Großbuchstaben). So gibt es kein Zusammenbauen von Shell-Strings, und ein freigegebener Code bleibt Byte für Byte derselbe.
+**Parameters are never inserted into code.** They reach the part only as the environment variable `APPROK_PARAM_<NAME>` (upper case). So no shell strings are assembled, and approved code stays the same byte for byte.
 
-### 4.7 Freigabe-Bindung
+### 4.7 Approval binding
 
-**Entschieden (08.12.2026):** Es gibt zwei Hashes.
+**Decided (2026-12-08):** There are two hashes.
 
-- `code_hash` = SHA-256 über die kanonisierte Form des eingereichten Codes aller Teile (Code, `precheck`, `test`, `revert`, `backup`, dazu `files:` aus 6.3). Er ist ab dem Anlegen des Laufs unveränderlich.
-- `binding_hash` = SHA-256 über `code_hash`, Aktions-ID, Executor, Targets und Zeitlimits der Teile, die Parameterwerte, die **bestätigten Kategorien**, die **Backup-Auswahl** und die `dry_run`-Einstellung. Er wird **beim Freigeben** gebildet, weil der Mensch in der Freigabe Kategorien ändern und das Backup abwählen darf.
+- `code_hash` = SHA-256 over the canonical form of the submitted code of all parts (code, `precheck`, `test`, `revert`, `backup`, plus `files:` from 6.3). It is immutable from the moment the run is created.
+- `binding_hash` = SHA-256 over `code_hash`, action ID, executor, targets and time limits of the parts, the parameter values, the **confirmed categories**, the **backup choice** and the `dry_run` setting. It is computed **at approval**, because the human may change categories and turn off the backup in the approval.
 
-Der Server führt ausschließlich den Code aus, den er beim Anlegen des Laufs in den Archivordner kopiert hat. Vor jedem Teil prüft er `code_hash` gegen die Archivkopie und `binding_hash` gegen die freigegebenen Entscheidungen. Ändert sich etwas, ist die Freigabe ungültig und der Lauf endet, ohne den Teil zu starten.
+The server only runs the code that it copied into the archive directory when the run was created. Before every part it checks `code_hash` against the archived copy and `binding_hash` against the approved decisions. If anything changed, the approval is invalid and the run ends without starting the part.
 
-## 5. Aktions-YAML
+## 5. Action YAML
 
-Dateien liegen im Aktionsverzeichnis (Abschnitt 14), eine Aktion pro Datei, auch in Unterordnern. Beispiel einer festen Aktion mit zwei Teilen:
+Files live in the actions directory (section 14), one action per file, also in subdirectories. Example of a fixed action with two parts:
 
 ```yaml
-id: log-level-setzen
-title: Log-Level eines Dienstes setzen und Dienst neu starten
-description: Setzt log_level in der Konfigurationsdatei und startet den Container neu.
-group: wartung
+id: set-log-level
+title: Set the log level of a service and restart it
+description: Sets log_level in the configuration file and restarts the container.
+group: maintenance
 approval: required
 rate_limit: { max: 6, per: 1h }
 cooldown: 2m
@@ -217,20 +217,20 @@ params:
   - name: container
     type: string
     pattern: '^[a-z0-9][a-z0-9_.-]{0,62}$'
-    description: Containername
+    description: Container name
     required: true
   - name: log_level
     type: choice
     values: [debug, info, warn, error]
     required: true
 
-env:                                  # fester Konfigurationswert, kein Secret
-  CONFIG_FILE: "<PFAD_ZUR_KONFIGDATEI>"
+env:                                  # fixed configuration value, not a secret
+  CONFIG_FILE: "<PATH_TO_CONFIG_FILE>"
 
 parts:
-  - id: wert-setzen
-    title: Konfigurationswert merken und setzen
-    purpose: log_level in der Konfigurationsdatei ändern
+  - id: set-value
+    title: Remember and set the configuration value
+    purpose: change log_level in the configuration file
     category: reversible
     executor: host-ssh
     language: bash
@@ -238,9 +238,9 @@ parts:
     outputs: [old_log_level]
     timeout: 30s
     code: |
-      # --- Alten Wert merken ---
+      # --- Remember the old value ---
       grep -m1 '^log_level=' "$CONFIG_FILE" | cut -d= -f2 > "$APPROK_OUT/old_log_level"
-      # --- Neuen Wert setzen ---
+      # --- Set the new value ---
       sed -i "s/^log_level=.*/log_level=${APPROK_PARAM_LOG_LEVEL}/" "$CONFIG_FILE"
     precheck: |
       grep -qx "log_level=${APPROK_PARAM_LOG_LEVEL}" "$CONFIG_FILE"
@@ -260,9 +260,9 @@ parts:
         interval: 1s
         timeout: 10s
 
-  - id: neu-starten
-    title: Container neu starten und Gesundheit abwarten
-    purpose: Dienst mit neuer Konfiguration starten
+  - id: restart
+    title: Restart the container and wait until it is healthy
+    purpose: start the service with the new configuration
     category: safe
     executor: host-ssh
     language: bash
@@ -270,7 +270,7 @@ parts:
     timeout: 60s
     code: |
       docker restart "$APPROK_PARAM_CONTAINER"
-    test:                              # bei safe optional
+    test:                              # optional for safe
       run: |
         [ "$(docker inspect -f '{{.State.Health.Status}}' "$APPROK_PARAM_CONTAINER")" = healthy ]
       retries: 12
@@ -278,70 +278,70 @@ parts:
       timeout: 90s
 ```
 
-Die Zeichenketten `<…>` sind Platzhalter. Schlägt Teil 2 fehl, wird er selbst nicht zurückgedreht, weil er `safe` ist und nichts zurückgedreht werden muss. Er blockiert den Rückweg aber auch nicht, weil er nicht `irreversible` ist. Deshalb läuft danach der Revert von Teil 1 (Konfigurationswert zurück).
+Strings in `<…>` are placeholders. If part 2 fails, it is not reverted itself, because it is `safe` and nothing has to be undone. It does not block the way back either, because it is not `irreversible`. So the revert of part 1 runs afterwards (configuration value restored).
 
-Validierung beim Laden (Abschnitt 11.3) prüft unter anderem: 1 bis `parts.max_count` Teile, Zeichengrenze, bekannte Kategorie und Executor, Test und Revert, wo die Kategorie sie verlangt, Parameterdefinitionen, `inputs` eines Teils verweisen nur auf `outputs` **früherer** Teile, nie auf eigene (ein Teil listet seinen eigenen Output nicht in `inputs`; `revert` und `backup` erhalten die eigenen `outputs` automatisch, 6.4). In `targets` steht `${name}` für einen Parameter- oder `env`-Wert, nicht `APPROK_PARAM_<NAME>`; Syntax-Check der Skripte.
+Validation on load (section 11.3) checks among other things: 1 to `parts.max_count` parts, the character limit, known category and executor, test and revert where the category requires them, parameter definitions, that the `inputs` of a part only refer to `outputs` of **earlier** parts, never to its own (a part does not list its own output in `inputs`; `revert` and `backup` receive their own part's `outputs` automatically, 6.4). In `targets`, `${name}` stands for a parameter or `env` value, not `APPROK_PARAM_<NAME>`; syntax check of the scripts.
 
-## 6. Teile, Code und Arbeitsordner
+## 6. Parts, code and working directory
 
-### 6.1 Regeln für Code
+### 6.1 Rules for code
 
-- Höchstens `parts.max_count` Teile pro Aktion (Server-Konfiguration, Standard 5). Mehr lehnt der Dienst beim Laden bzw. Einreichen ab. Kurze Teile bleiben das Ziel, damit jeder Teil einzeln prüfbar und testbar ist.
-- Ein Teil hat einen Zweck, der weit gefasst sein darf. Jeder Teil funktioniert für sich.
-- Kommentare nur minimal, der Code erklärt sich selbst. Jeder Block bekommt eine kurze Überschrift (`# --- Überschrift ---`). **Entschieden (08.12.2026):** wird nicht erzwungen, nur Hinweis in der Validierung.
-- Einheitlicher Code, gelintet, soweit es einfach geht (6.5).
+- At most `parts.max_count` parts per action (server configuration, default 5). The service refuses more on load or submission. Short parts remain the goal, so that every part can be reviewed and tested on its own.
+- A part has one purpose, which may be broad. Every part works on its own.
+- Minimal comments; the code explains itself. Every block gets a short heading (`# --- Heading ---`). **Decided (2026-12-08):** not enforced, only a hint in the validation.
+- Consistent code, linted where that is easy (6.5).
 
-### 6.2 Jeder Teil ein Prozess
+### 6.2 Every part is a process
 
-Jeder Teil (und jedes `precheck`, `test`, `revert`, `backup`) läuft als **eigener Prozess** über den Executor. Zustand zwischen Teilen geht nur über den Arbeitsordner (6.4). Kein gemeinsamer Shell-Zustand, keine festen Temp-Pfade.
+Every part (and every `precheck`, `test`, `revert`, `backup`) runs as **its own process** through the executor. State between parts passes only through the working directory (6.4). No shared shell state, no fixed temp paths.
 
-### 6.3 Zeichengrenze
+### 6.3 Character limit
 
-Gezählt werden Zeichen (Unicode-Codepoints) des Felds `code` pro Teil. **Entschieden (08.12.2026):** ohne Ausnahme für Kommentare und Heredocs (einfach, nicht zu umgehen). Eine konfigurierbare Grenze in der Server-Konfiguration, `parts.hard_limit_chars` (Ablehnung beim Laden bzw. Einreichen). Zusätzlich gibt es eine weiche Schwelle `parts.soft_limit_chars` mit Warnung (Vorschlag). **Entschieden (08.12.2026):** Startwert weich 6.000, hart 10.000 Zeichen pro Teil. Die Grenze gilt auch für `revert`, `backup`, `test` und `precheck`.
+The characters (Unicode code points) of the `code` field are counted per part. **Decided (2026-12-08):** without exceptions for comments and heredocs (simple, cannot be bypassed). One configurable limit in the server configuration, `parts.hard_limit_chars` (refusal on load or submission). In addition there is a soft threshold `parts.soft_limit_chars` with a warning (Proposal). **Decided (2026-12-08):** starting values soft 6,000 and hard 10,000 characters per part. The limit also applies to `revert`, `backup`, `test` and `precheck`.
 
-Skripte können größere eingebettete Inhalte wie Templates enthalten. Deshalb darf eine Aktion `files:` mitbringen: Dateien, die nicht als Code zählen, aber in der Freigabeansicht vollständig sichtbar sind (Binärdateien mit Hash und Größe), im `code_hash` enthalten sind und im Arbeitsordner unter `$APPROK_WORKDIR/files/` liegen. **Entschieden (08.12.2026):** `files:` kommt in Stufe 1, schlank, mit Größenlimit (Vorschlag 1 MiB je Datei).
+Scripts may contain larger embedded content such as templates. So an action may bring `files:`: files that do not count as code, but are fully visible in the approval view (binary files with hash and size), are included in the `code_hash` and are placed in the working directory under `$APPROK_WORKDIR/files/`. **Decided (2026-12-08):** `files:` comes in stage 1, lean, with a size limit (Proposal: 1 MiB per file).
 
-### 6.4 Arbeitsordner und Werte zwischen Teilen
+### 6.4 Working directory and values between parts
 
-Pro Lauf legt der Dienst auf dem Ziel (über den Executor) einen Arbeitsordner an. Umgebungsvariablen, die jeder Prozess erhält:
+For every run the service creates a working directory on the target (through the executor). Environment variables every process receives:
 
-| Variable | Inhalt |
+| Variable | Content |
 |---|---|
-| `APPROK_WORKDIR` | Arbeitsordner des Laufs |
-| `APPROK_OUT` | `$APPROK_WORKDIR/out`: hier schreibt ein Teil seine deklarierten `outputs` als Dateien `<name>` |
-| `APPROK_IN_<NAME>` | Pfad zur Datei mit dem Wert eines deklarierten `inputs` (`teil.name`). Namen von `outputs` sind je Aktion eindeutig, die Validierung lehnt Doppelte ab |
-| `APPROK_PARAM_<NAME>` | Parameterwert |
-| `APPROK_DRY_RUN` | `1` im Dry-Run, sonst `0` |
-| `APPROK_RUN_ID`, `APPROK_PART` | Lauf-ID und Teil-ID |
+| `APPROK_WORKDIR` | working directory of the run |
+| `APPROK_OUT` | `$APPROK_WORKDIR/out`: a part writes its declared `outputs` here as files `<name>` |
+| `APPROK_IN_<NAME>` | path to the file with the value of a declared `input` (`part.name`). Names of `outputs` are unique per action; validation refuses duplicates |
+| `APPROK_PARAM_<NAME>` | parameter value |
+| `APPROK_DRY_RUN` | `1` in a dry run, otherwise `0` |
+| `APPROK_RUN_ID`, `APPROK_PART` | run ID and part ID |
 
-Der Dienst reicht nur deklarierte Werte weiter (Vorschlag: höchstens 64 KiB je Wert). `revert` und `backup` eines Teils erhalten zusätzlich als `APPROK_IN_<NAME>` alle `outputs` ihres Teils und der früheren Teile. Der Arbeitsordner wird nach dem Lauf gelöscht, außer bei `reverted`, `halted` und `interrupted` (dort nach 7 Tagen, konfigurierbar, damit man nachsehen kann; **Entschieden (08.12.2026)**).
+The service only passes on declared values (Proposal: at most 64 KiB per value). `revert` and `backup` of a part additionally receive all `outputs` of their part and of earlier parts as `APPROK_IN_<NAME>`. The working directory is deleted after the run, except for `reverted`, `halted` and `interrupted` (there after 7 days, configurable, so that one can inspect it; **Decided (2026-12-08)**).
 
 ### 6.5 Lint
 
-Beim Laden bzw. Einreichen: Syntax-Check (`bash -n`, `sh -n`, `python -m py_compile`). Zusätzlich `shellcheck` und `ruff`, wenn im Image vorhanden. Ergebnis **Vorschlag**: Syntaxfehler = Ablehnung, Lint-Funde = Warnung in der Validierung und in der Freigabeansicht. **Entschieden (08.12.2026):** Lint-Funde blockieren nie, sie bleiben Warnung.
+On load or submission: syntax check (`bash -n`, `sh -n`, `python -m py_compile`). In addition `shellcheck` and `ruff` when available in the image. Result (**Proposal**): syntax error = refusal, lint findings = warning in the validation and in the approval view. **Decided (2026-12-08):** lint findings never block; they stay warnings.
 
-## 7. Lebenszyklus eines Laufs
+## 7. Life cycle of a run
 
 ```mermaid
 stateDiagram-v2
-    [*] --> submitted: Client fordert an
-    submitted --> invalid: Validierung fehlgeschlagen
-    submitted --> dry_run: Probelauf nötig
-    submitted --> pending_approval: kein Probelauf
-    dry_run --> pending_approval: Plan liegt vor
-    dry_run --> queued: approval = none, Plan liegt vor
+    [*] --> submitted: client requests
+    submitted --> invalid: validation failed
+    submitted --> dry_run: dry run needed
+    submitted --> pending_approval: no dry run
+    dry_run --> pending_approval: plan available
+    dry_run --> queued: approval = none, plan available
     submitted --> queued: approval = none
-    pending_approval --> denied: abgelehnt
-    pending_approval --> expired: Frist abgelaufen
-    pending_approval --> queued: freigegeben
-    queued --> running: Sperren erhalten
-    queued --> queued_timeout: Sperre nicht rechtzeitig frei
-    running --> succeeded: alle Teile ok
-    running --> reverting: Teil fehlgeschlagen oder Abbruch
-    reverting --> reverted: alles Veränderte zurückgedreht
-    reverting --> reverted: nichts Verändertes (nur safe-Teile)
-    reverting --> halted: irreversibler Teil oder Revert fehlgeschlagen
-    running --> interrupted: Dienst neu gestartet
+    pending_approval --> denied: denied
+    pending_approval --> expired: deadline passed
+    pending_approval --> queued: approved
+    queued --> running: locks acquired
+    queued --> queued_timeout: lock not free in time
+    running --> succeeded: all parts ok
+    running --> reverting: part failed or cancelled
+    reverting --> reverted: everything changed was reverted
+    reverting --> reverted: nothing changed (only safe parts)
+    reverting --> halted: irreversible part or revert failed
+    running --> interrupted: service restarted
     succeeded --> [*]
     reverted --> [*]
     halted --> [*]
@@ -352,143 +352,143 @@ stateDiagram-v2
     interrupted --> [*]
 ```
 
-Scheitert der Dry-Run, geht der Lauf trotzdem weiter zur Freigabe bzw. in die Warteschlange, der Fehler steht im Plan der Freigabeansicht (Vorschlag).
+If the dry run fails, the run still proceeds to approval or to the queue; the error is shown in the plan in the approval view (Proposal).
 
-Endzustände: `succeeded`, `reverted` (Lauf fehlgeschlagen, alles zurückgedreht), `halted` (Lauf fehlgeschlagen, Rückweg gestoppt, Mensch muss eingreifen), `denied`, `expired`, `invalid`, `queued_timeout` (Sperre nicht rechtzeitig frei), `interrupted`.
+Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted` (run failed, way back stopped, a human must intervene), `denied`, `expired`, `invalid`, `queued_timeout` (lock not free in time), `interrupted`.
 
-### 7.1 Ablauf eines Teils
+### 7.1 Flow of a part
 
-1. `precheck` (wenn vorhanden): Exit 0 → Teil `skipped`, der Test läuft trotzdem, der Teil gilt als nicht verändert und wird nie zurückgedreht. **Entschieden (08.12.2026):** Scheitert der Test nach einem übersprungenen Teil, löst das **keinen** Revert dieses Teils aus. Der Lauf endet als `halted` mit Hinweis, dass der Precheck das Ziel als erreicht gemeldet hat, der Test das aber nicht bestätigt.
-2. `backup` (nur `irreversible`, nur wenn `backup_enabled`): muss **vor der ersten Änderung** des Teils laufen und seinen Test bestehen. Schlägt es fehl, startet der Teil nicht.
-3. `code` mit Zeitlimit.
-4. `test`: bis zu `retries` Versuche im Abstand `interval`, höchstens `timeout` insgesamt. Der Test prüft gezielt die Wirkung des Teils, nicht nur den Exit-Code des Codes. Exit 0 = bestanden. `safe` ohne Test: der Exit-Code von `code` ist das Ergebnis.
-5. Besteht der Test, folgt der nächste Teil. Sonst gilt der Teil als `failed` und **blockiert alle Folgeteile**.
+1. `precheck` (if present): exit 0 → part `skipped`; the test still runs, the part counts as unchanged and is never reverted. **Decided (2026-12-08):** If the test fails after a skipped part, this does **not** trigger a revert of that part. The run ends as `halted` with a note that the precheck reported the target as reached but the test did not confirm it.
+2. `backup` (only `irreversible`, only if `backup_enabled`): must run **before the first change** of the part and pass its test. If it fails, the part does not start.
+3. `code` with time limit.
+4. `test`: up to `retries` attempts at intervals of `interval`, at most `timeout` in total. The test checks the effect of the part specifically, not only the exit code of the code. Exit 0 = passed. `safe` without test: the exit code of `code` is the result.
+5. If the test passes, the next part follows. Otherwise the part counts as `failed` and **blocks all following parts**.
 
-### 7.2 Revert nach Fehler oder Abbruch
+### 7.2 Revert after failure or cancellation
 
-- Der Revert läuft **rückwärts**. Ist der fehlgeschlagene Teil `reversible`, läuft zuerst sein eigener Revert (er kann halb fertig sein, sein Revert muss auch diesen Zustand aufräumen). Danach folgen die erledigten Teile davor.
-- Übersprungene und `safe`-Teile werden nicht zurückgedreht und halten den Rückweg nicht auf.
-- Jeder Revert hat einen eigenen Test. Besteht er nicht, stoppt der Lauf als `halted` mit Meldung.
-- Trifft der Rückweg auf einen `irreversible`-Teil (den fehlgeschlagenen oder einen erledigten davor), **stoppt der Lauf** (`halted`). Die Meldung nennt genau, was zurückgedreht wurde, was nicht, und (falls ein Backup lief) wo es liegt. Teile vor dem irreversiblen Teil werden nicht automatisch zurückgedreht. **Entschieden (08.12.2026):** Der Button „Restlichen Revert starten“ kommt erst in Stufe 2. In Stufe 1 reicht die genaue Meldung; wer zurückdrehen will, reicht das als neues Ad-hoc-Skript mit Freigabe ein.
-- Abbrechen durch einen Benutzer oder berechtigten Client: der laufende Prozess bekommt SIGTERM, nach 10 s SIGKILL, danach wie ein Fehler behandelt (**Entschieden (08.12.2026)**). Bei SSH wird die **ganze Prozessgruppe auf dem Ziel** beendet, nicht nur der lokale SSH-Client. Ein Lauf, der in `queued` auf eine Sperre wartet, ist ebenfalls abbrechbar.
-- Nach Neustart des Dienstes werden Läufe in `running` oder `reverting` als `interrupted` markiert und nicht automatisch fortgesetzt. Der Mensch sieht den Zustand pro Teil und kann den Revert anstoßen (**Vorschlag**). **Entschieden (08.12.2026):** Der Wrapper auf dem Ziel legt eine PID-Datei im Arbeitsordner ab. Bei `interrupted` prüft approk darüber, ob der Prozess auf dem Ziel noch läuft, und zeigt das in der UI an.
+- The revert runs **backwards**. If the failed part is `reversible`, its own revert runs first (it may be half done; its revert must also clean up that state). The completed parts before it follow.
+- Skipped and `safe` parts are not reverted and do not stop the way back.
+- Every revert has its own test. If it does not pass, the run stops as `halted` with a message.
+- If the way back reaches an `irreversible` part (the failed one or a completed one before it), **the run stops** (`halted`). The message states exactly what was reverted, what was not, and (if a backup ran) where it is. Parts before the irreversible part are not reverted automatically. **Decided (2026-12-08):** The button "Start remaining revert" comes only in stage 2. In stage 1 the exact message is enough; whoever wants to revert submits that as a new ad-hoc script with approval.
+- Cancellation by a user or an authorized client: the running process receives SIGTERM, after 10 s SIGKILL, and is then treated like a failure (**Decided (2026-12-08)**). With SSH the **whole process group on the target** is terminated, not only the local SSH client. A run waiting in `queued` for a lock can also be cancelled.
+- After a restart of the service, runs in `running` or `reverting` are marked `interrupted` and not continued automatically. The human sees the state per part and can trigger the revert (**Proposal**). **Decided (2026-12-08):** The wrapper on the target writes a PID file into the working directory. For `interrupted` runs approk uses it to check whether the process on the target is still running and shows this in the UI.
 
-### 7.3 Zeitlimits und Sperren
+### 7.3 Time limits and locks
 
-- Zeitlimit pro Teil (`timeout`), pro Test (`test.timeout`), pro Revert und Backup. Bei Überschreitung: Prozess beenden, Teil gilt als `timeout` (wie `failed`).
-- Ein Gesamtlimit pro Lauf (Server-Konfiguration, Vorschlag).
-- **Sperre pro Ziel:** Vor dem Start eines Laufs nimmt der Dienst alle `targets` aller Teile exklusiv in sortierter Reihenfolge (verhindert Deadlocks). Sind sie belegt, wartet der Lauf in `queued` bis zu `locks.wait_timeout`, danach `queued_timeout` mit Hinweis, wer die Sperre hält. Sperren liegen in SQLite. Nach einem Neustart werden Sperren von Läufen, die als `interrupted` markiert sind, **nicht** sofort freigegeben, solange über die PID-Datei unklar ist, ob der Prozess auf dem Ziel noch läuft. Die UI zeigt dann eine Warnung, und der Mensch gibt die Sperre frei (**Entschieden (08.12.2026)**).
-- Globale Obergrenze paralleler Läufe (Server-Konfiguration).
+- Time limit per part (`timeout`), per test (`test.timeout`), per revert and backup. When exceeded: terminate the process; the part counts as `timeout` (like `failed`).
+- An overall limit per run (server configuration, Proposal).
+- **Lock per target:** Before a run starts, the service takes all `targets` of all parts exclusively in sorted order (prevents deadlocks). If they are taken, the run waits in `queued` up to `locks.wait_timeout`, then `queued_timeout` with a note about who holds the lock. Locks live in SQLite. After a restart, locks of runs marked `interrupted` are **not** released immediately while it is unclear from the PID file whether the process on the target is still running. The UI then shows a warning, and the human releases the lock (**Decided (2026-12-08)**).
+- Global upper limit of parallel runs (server configuration).
 
-## 8. Kategorien
+## 8. Categories
 
-Der Bot **schlägt** die Kategorie pro Teil vor, der Mensch **bestätigt** sie in der Freigabe und darf sie ändern. Ändert er sie so, dass Pflichtfelder fehlen (z. B. `reversible` ohne `revert`), kann er nicht freigeben. **Entschieden (08.12.2026):** Eine Änderung nach unten (z. B. `reversible` zu `safe`) entfernt den Revert aus dem Ablauf. Die Freigabeansicht zeigt dazu einen Hinweis, und die Änderung steht im Audit.
+The bot **proposes** the category per part; the human **confirms** it in the approval and may change it. If the change leaves required fields missing (e.g. `reversible` without `revert`), the human cannot approve. **Decided (2026-12-08):** A change downwards (e.g. `reversible` to `safe`) removes the revert from the flow. The approval view shows a note about it, and the change is recorded in the audit log.
 
 | | `reversible` | `irreversible` | `safe` |
 |---|---|---|---|
-| Bedeutung | lässt sich über ein angehängtes Revert-Skript rückgängig machen | geht nicht oder nur sehr schwer rückgängig | ändert nichts, das zurückgeändert werden müsste |
-| `revert` | Pflicht, mit eigenem Test | verboten | nicht nötig |
-| `backup` | nicht vorgesehen | optional, beim Freigeben abwählbar, mit eigenem Test | nicht nötig |
-| `test` | Pflicht | Pflicht | optional, `safe` ist selbst der Test |
-| Freigabe | einmal | einmal **plus doppelte Bestätigung durch einen Menschen** | einmal (bei `approval: required`) |
-| bei `approval: none` | läuft ohne Freigabe | läuft ohne Freigabe und ohne doppelte Bestätigung | läuft ohne Freigabe |
+| Meaning | can be undone with an attached revert script | cannot be undone, or only with great effort | changes nothing that would have to be changed back |
+| `revert` | required, with its own test | forbidden | not needed |
+| `backup` | not intended | optional, can be turned off at approval, with its own test | not needed |
+| `test` | required | required | optional; `safe` is its own test |
+| Approval | once | once **plus double confirmation by a human** | once (with `approval: required`) |
+| with `approval: none` | runs without approval | runs without approval and without double confirmation | runs without approval |
 
-Regeln:
+Rules:
 
-- Die Kategorie einer Aktion ist die strengste ihrer Teile (`irreversible` > `reversible` > `safe`). Sie steht in der Freigabeansicht, in der Audit-Zeile und im Callback.
-- Eine Aktion mit `irreversible`-Teil wird **immer auch ohne Backup angeboten**: das Backup ist ein Angebot, kein Zwang. Die Wahl trifft der Mensch in der Freigabe, Standard ist „Backup an“ (Vorschlag).
-- Die doppelte Bestätigung gibt es nur, wenn mindestens ein Teil `irreversible` ist. Sie kommt von einem Menschen (zweiter Schritt in der UI, Vorschlag: ausdrückliche Bestätigung mit Text „Nicht rückgängig zu machen“). Ein Client kann nie bestätigen.
-- **Entschieden (08.12.2026):** Bei `approval: none` gibt es keine Freigabe und damit auch keine doppelte Bestätigung. Teile jeder Kategorie, auch `irreversible`, laufen dann ohne Bestätigung durch einen Menschen. Das ist die ausdrückliche Entscheidung des Owners für diese Aktion. Bei gespeicherten Aktionen prüft der Mensch die Definition einmal in der Speicher-Freigabe (3.1). Die UI kennzeichnet solche Aktionen deutlich: Hinweis „ohne Freigabe“, bei `irreversible`-Teilen zusätzlich „irreversibel, läuft ohne Bestätigung“. Bei `approval: none` gibt es beim Lauf keine Backup-Auswahl durch einen Menschen: Ein definiertes `backup` läuft (Vorschlag).
-- Im ersten Wurf gibt es **keine Verbotsliste** für `safe`. Der Dienst prüft nicht, ob ein `safe`-Teil wirklich nichts ändert. **Entschieden (08.12.2026):** Die Freigabeansicht zeigt bei `safe`-Teilen einen Hinweis, wenn der Code auffällige Muster enthält (z. B. `rm`, `>`-Umleitung, `mv`, `dd`, `sed -i`, `docker rm`). Die Musterliste ist kurz und konfigurierbar. Der Hinweis blockiert nichts.
+- The category of an action is the strictest of its parts (`irreversible` > `reversible` > `safe`). It is shown in the approval view, in the audit line and in the callback.
+- An action with an `irreversible` part is **always also offered without backup**: the backup is an offer, not an obligation. The human chooses in the approval; the default is "backup on" (Proposal).
+- Double confirmation only exists when at least one part is `irreversible`. It comes from a human (second step in the UI, Proposal: explicit confirmation with the text "Cannot be undone"). A client can never confirm.
+- **Decided (2026-12-08):** With `approval: none` there is no approval and therefore no double confirmation. Parts of every category, including `irreversible`, then run without confirmation by a human. This is the owner's explicit decision for that action. For saved actions the human reviews the definition once in the storage review (3.1). The UI marks such actions clearly: note "without approval", and for `irreversible` parts additionally "irreversible, runs without confirmation". With `approval: none` no human chooses the backup at run time: a defined `backup` runs (Proposal).
+- In the first version there is **no deny list** for `safe`. The service does not check whether a `safe` part really changes nothing. **Decided (2026-12-08):** The approval view shows a note for `safe` parts when the code contains conspicuous patterns (e.g. `rm`, `>` redirection, `mv`, `dd`, `sed -i`, `docker rm`). The pattern list is short and configurable. The note blocks nothing.
 
-## 9. Freigabe, Auth und Rechte
+## 9. Approval, authentication and permissions
 
-### 9.1 Freigabeablauf
+### 9.1 Approval flow
 
-1. Client fordert eine Aktion an (`approk_run_action`, `approk_submit_script` oder REST). Der Dienst validiert, legt den Lauf an und (falls nötig) startet den Dry-Run (9.2).
-2. Bei `approval: required` entsteht eine Freigabe in `pending` mit Frist (`approvals.ttl`, Standard 24 h). Die Antwort an den Client enthält `run_id`, `state` und `approval_url`. Der Client wartet nicht blockierend, er fragt den Status ab oder bekommt den Callback.
-3. Der Mensch öffnet die **Freigabeansicht** (Abschnitt 12), sieht alles in einer Ansicht und entscheidet:
-   - **Freigeben:** mit bestätigten Kategorien, Backup-Auswahl und (bei `irreversible`) doppelter Bestätigung.
-   - **Ablehnen:** Button, optionaler Grund. Der Lauf endet in `denied`, der Client erfährt den Grund.
-4. Freigabe und Lauf sind an `binding_hash` gebunden (4.7). Bei Frist-Ablauf: `expired`.
-5. Eine neue Anforderung derselben Aktion mit gleichen Parametern ersetzt keine laufende Freigabe automatisch. **Entschieden (08.12.2026):** Dedup. Ist dieselbe Aktion vom selben Client mit denselben Parametern und demselben Code schon `pending`, gibt der Server den bestehenden Lauf zurück. Kein `superseded`. Freigabe-Frist `approvals.ttl`: Standard 24 h.
-6. **Nur ein Benutzer mit Rolle `approver` oder `admin` kann freigeben.** Tokens haben dieses Recht nicht und können es nicht bekommen (harte Regel im Code). Freigeben erfolgt ausschließlich über die Web-UI-Sitzung.
+1. A client requests an action (`approk_run_action`, `approk_submit_script` or REST). The service validates, creates the run and (if needed) starts the dry run (9.2).
+2. With `approval: required`, an approval in `pending` is created with a deadline (`approvals.ttl`, default 24 h). The answer to the client contains `run_id`, `state` and `approval_url`. The client does not block; it polls the state or receives the callback.
+3. The human opens the **approval view** (section 12), sees everything in one view and decides:
+   - **Approve:** with confirmed categories, backup choice and (for `irreversible`) double confirmation.
+   - **Deny:** button, optional reason. The run ends as `denied`; the client learns the reason.
+4. Approval and run are bound to `binding_hash` (4.7). When the deadline passes: `expired`.
+5. A new request for the same action with the same parameters does not automatically replace a pending approval. **Decided (2026-12-08):** Dedup. If the same action from the same client with the same parameters and the same code is already `pending`, the server returns the existing run. No `superseded`. Approval deadline `approvals.ttl`: default 24 h.
+6. **Only a user with the role `approver` or `admin` can approve.** Tokens do not have this right and cannot get it (hard rule in the code). Approving happens only through the web UI session.
 
-### 9.2 Dry-Run
+### 9.2 Dry run
 
-Dry-Run ist ein eigener Modus: jeder Teil mit `dry_run: true` läuft mit `APPROK_DRY_RUN=1` und gibt seinen Plan aus, ändert aber nichts. Das Ergebnis erscheint in der Freigabeansicht. Er läuft **vor der Freigabe** (Entscheidung Owner).
+The dry run is a separate mode: every part with `dry_run: true` runs with `APPROK_DRY_RUN=1` and prints its plan, but changes nothing. The result appears in the approval view. It runs **before the approval** (owner's decision).
 
-**Risiko:** Beim Dry-Run läuft Code, den noch niemand freigegeben hat, und ein Teil kann `APPROK_DRY_RUN` ignorieren. **Entschieden (08.12.2026):** Dry-Run vor der Freigabe läuft automatisch nur bei festen, vom Admin gepflegten Aktionen. Bei Ad-hoc-Skripten läuft vor der Freigabe **kein** automatischer Dry-Run, auch nicht mit dem Recht `dry_run_adhoc`. Dort gibt es nur den Button „Probelauf starten“ nach der Sichtung des Codes durch den Menschen. Der Dry-Run nutzt nie Backup, Revert oder Test.
+**Risk:** In a dry run, code runs that nobody has approved yet, and a part may ignore `APPROK_DRY_RUN`. **Decided (2026-12-08):** A dry run before approval runs automatically only for fixed actions maintained by the admin. For ad-hoc scripts **no** automatic dry run runs before approval, not even with the permission `dry_run_adhoc`. There is only the button "Start dry run" after a human has looked at the code. The dry run never uses backup, revert or test.
 
-### 9.3 Login und Clients (Stufe 1)
+### 9.3 Login and clients (stage 1)
 
-**Benutzer (Web-UI):**
-- Lokale Benutzer mit Passwort (argon2id oder bcrypt, Vorschlag argon2id), Sitzung per Cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), CSRF-Schutz.
-- **TOTP** als optionaler zweiter Faktor (Bibliothek wie `pquerna/otp`), mit Wiederherstellungscodes (Vorschlag).
-- Brute-Force-Schutz: Verzögerung und Sperre nach Fehlversuchen.
-- Erster Benutzer wird über CLI oder Umgebungsvariable angelegt (`approk user add`, Vorschlag), kein Standardpasswort.
-- Rollen (**Vorschlag**): `admin` (alles, inkl. Benutzer und Clients), `approver` (freigeben, alles lesen), `viewer` (lesen).
+**Users (web UI):**
+- Local users with passwords (argon2id or bcrypt, Proposal: argon2id), session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), CSRF protection.
+- **TOTP** as an optional second factor (a library such as `pquerna/otp`), with recovery codes (Proposal).
+- Brute-force protection: delay and lockout after failed attempts.
+- The first user is created on the command line or through environment variables (`approk user add`, Proposal); no default password.
+- Roles (**Proposal**): `admin` (everything, including users and clients), `approver` (approve, read everything), `viewer` (read).
 
-**Clients (Bots):**
-- API-Token pro Client, hochentropisch, im Format `apk_<prefix>_<secret>` (Vorschlag), **nur gehasht gespeichert** (SHA-256), im Klartext einmalig bei der Erzeugung sichtbar, widerrufbar und rotierbar.
-- Übergabe als `Authorization: Bearer <token>` (REST und MCP).
-- Jeder Client hat eigene Rechte (9.4) und eine eigene Callback-URL (Abschnitt 15).
+**Clients (bots):**
+- One API token per client, high entropy, in the format `apk_<prefix>_<secret>` (Proposal), **stored only as a hash** (SHA-256), visible in plain text once at creation, revocable and rotatable.
+- Sent as `Authorization: Bearer <token>` (REST and MCP).
+- Every client has its own permissions (9.4) and its own callback URL (section 15).
 
-**Nicht in Stufe 1:** Passkey (WebAuthn) und OIDC (Stufe 2). Ein Reverse-Proxy oder OIDC davor ist optional und ändert nichts an den eigenen Konten. Kein Authelia-Zwang.
+**Not in stage 1:** passkeys (WebAuthn) and OIDC (stage 2). A reverse proxy or OIDC in front is optional and does not change the built-in accounts. No dependency on an external authentication proxy.
 
-### 9.4 Rechte, Ratenlimit, Abklingzeit
+### 9.4 Permissions, rate limit, cooldown
 
-Rechte pro Client:
+Permissions per client:
 
-| Recht | Bedeutung |
+| Permission | Meaning |
 |---|---|
-| `actions` | Liste von Aktions-IDs oder Gruppen (Muster erlaubt), die der Client aufrufen darf |
-| `submit_adhoc` | darf Ad-hoc-Skripte einreichen (nur auf erlaubten Executor-Aliasen) |
-| `submit_action` | darf Aktionsdefinitionen zum Speichern als feste Aktion einreichen (3.1) |
-| `share_document` | darf Dokumente zur Ansicht einreichen (3.2, Stufe 1b) |
-| `dry_run_adhoc` | reserviert; löst bei Ad-hoc-Skripten keinen Dry-Run vor der Freigabe aus (9.2, entschieden 08.12.2026) |
-| `read_runs` | eigene Läufe lesen (Standard), `read_all_runs` alle |
-| `read_audit` | Audit durchsuchen |
-| `cancel` | eigene Läufe abbrechen |
+| `actions` | list of action IDs or groups (patterns allowed) the client may call |
+| `submit_adhoc` | may submit ad-hoc scripts (only on allowed executor aliases) |
+| `submit_action` | may submit action definitions to be stored as fixed actions (3.1) |
+| `share_document` | may share documents for viewing (3.2, stage 1b) |
+| `dry_run_adhoc` | reserved; does not trigger a dry run before approval for ad-hoc scripts (9.2, decided 2026-12-08) |
+| `read_runs` | read own runs (default), `read_all_runs` all runs |
+| `read_audit` | search the audit log |
+| `cancel` | cancel own runs |
 
-Ratenlimit und Abklingzeit pro Aktion (`rate_limit: {max, per}`, `cooldown`) gelten pro Client und zusätzlich global (Vorschlag). Überschreitung: Anforderung wird abgelehnt (HTTP 429, MCP-Fehler) und im Audit vermerkt. Zusätzlich gibt es ein Limit offener Freigaben pro Client (Vorschlag), gegen Freigabe-Flut; offene Speicher-Freigaben zählen mit.
+Rate limit and cooldown per action (`rate_limit: {max, per}`, `cooldown`) apply per client and additionally globally (Proposal). When exceeded, the request is refused (HTTP 429, MCP error) and recorded in the audit log. In addition there is a limit of open approvals per client (Proposal) against approval floods; open storage reviews count towards it.
 
-## 10. Executor-Plugins
+## 10. Executor plugins
 
-Ein Executor führt Code eines Teils auf einem Ziel aus. Die Schnittstelle ist so geschnitten, dass sich neue Executoren ohne Änderung des Kerns ergänzen lassen.
+An executor runs the code of a part on a target. The interface is cut so that new executors can be added without changing the core.
 
-**Stufe 1:** `script` (lokal im Container von approk) und `ssh`. **Stufe 2:** `docker` (Docker-API) und `http`. Der Kern kennt keinen Executor-Typ namentlich, er kennt nur das Interface und die Registrierung.
+**Stage 1:** `script` (local, in the approk container) and `ssh`. **Stage 2:** `docker` (Docker API) and `http`. The core does not know any executor type by name; it only knows the interface and the registry.
 
-Interface-Skizze (**Vorschlag**):
+Interface sketch (**Proposal**):
 
 ```go
 package executor
 
 type Executor interface {
-    // Type liefert den Typnamen, z. B. "script" oder "ssh".
+    // Type returns the type name, e.g. "script" or "ssh".
     Type() string
 
-    // Validate prüft die Konfiguration eines Alias beim Start.
+    // Validate checks the configuration of an alias at startup.
     Validate(cfg Config) error
 
-    // ValidatePart prüft beim Laden, ob der Executor den Teil ausführen kann
-    // (Sprache, Pflichtfelder), ohne etwas auszuführen.
+    // ValidatePart checks on load whether the executor can run the part
+    // (language, required fields) without running anything.
     ValidatePart(cfg Config, p PartSpec) error
 
-    // Prepare legt den Arbeitsordner an und liefert ein Handle.
+    // Prepare creates the working directory and returns a handle.
     Prepare(ctx context.Context, cfg Config, run RunInfo) (Session, error)
 }
 
 type Session interface {
-    // Exec führt ein Skript aus (Teil, precheck, test, revert, backup).
-    // Die Ausgabe wird zeilenweise in Log geschrieben.
+    // Exec runs a script (part, precheck, test, revert, backup).
+    // The output is written to log line by line.
     Exec(ctx context.Context, req ExecRequest, log io.Writer) (ExecResult, error)
 
-    // Put/Get übertragen deklarierte Werte und Dateien in den bzw. aus dem Arbeitsordner.
+    // Put/Get transfer declared values and files into or out of the working directory.
     Put(ctx context.Context, name string, data []byte) error
     Get(ctx context.Context, name string) ([]byte, error)
 
-    // Close räumt den Arbeitsordner auf (je nach Konfiguration).
+    // Close cleans up the working directory (depending on the configuration).
     Close(ctx context.Context) error
 }
 
@@ -496,7 +496,7 @@ type ExecRequest struct {
     Mode     Mode              // Run | Test | Revert | Backup | Precheck | DryRun
     Language string
     Code     string
-    Env      map[string]string // APPROK_*, Parameter, feste env
+    Env      map[string]string // APPROK_*, parameters, fixed env
     Timeout  time.Duration
 }
 
@@ -505,152 +505,152 @@ type ExecResult struct {
     TimedOut bool
 }
 
-// Registrierung beim Start (Stufe 1: einkompiliert).
+// Registration at startup (stage 1: compiled in).
 func Register(typ string, factory func() Executor)
 ```
 
-Go-Plugins sind unpraktisch. **Entschieden (08.12.2026):** Stufe 1: Executoren sind einkompiliert (Registry). Externe Executoren später nur bei Bedarf, dann als eigener Prozess über stdio mit JSON, kein gRPC.
+Go plugins are impractical. **Decided (2026-12-08):** Stage 1: executors are compiled in (registry). External executors later only if needed, then as a separate process over stdio with JSON, no gRPC.
 
-### 10.1 `script` (lokal)
+### 10.1 `script` (local)
 
-Startet die Interpreter im approk-Container (Arbeitsordner unter dem Datenverzeichnis). Gedacht für Tests, Entwicklung und Setups, in denen approk selbst die nötigen Rechte hat.
+Starts the interpreters in the approk container (working directory below the data directory). Meant for tests, development and setups in which approk itself has the necessary rights.
 
 ### 10.2 `ssh`
 
-Verbindet sich per SSH mit einem Ziel. Konfiguration pro Alias: Host, Port, Benutzer, Schlüsseldatei, `known_hosts` (Host-Key-Prüfung Pflicht), Wrapper-Pfad. Empfohlenes Beispiel-Setup: Der Schlüssel ist per `authorized_keys` mit **Forced Command** auf einen Wrapper beschränkt. Der Wrapper prüft den Namen (nur `A-Za-z0-9._-`), verbietet Symlinks, setzt ein Zeitlimit und startet den Interpreter. approk liefert dafür ein Referenz-Wrapper-Skript und eine Anleitung mit. Der Wrapper-Pfad und alle Hostdaten sind Konfiguration.
+Connects to a target over SSH. Configuration per alias: host, port, user, key file, `known_hosts` (host key verification is mandatory), wrapper path. Recommended example setup: the key is restricted to a wrapper through `authorized_keys` with a **forced command**. The wrapper checks the name (only `A-Za-z0-9._-`), forbids symlinks, sets a time limit and starts the interpreter. approk ships a reference wrapper script and instructions for it. The wrapper path and all host data are configuration.
 
-**Entschieden (08.12.2026):** Der Code kommt per Standardeingabe der SSH-Sitzung zum Host. Protokoll: ein Kopf mit Modus, Lauf-ID, Teil-ID, Sprache, Länge und Env, dann der Code. Der Wrapper prüft Länge und Namen, legt den Code in den Arbeitsordner und startet ihn. Ein gemeinsam sichtbares Verzeichnis wird nicht genutzt, weil es ein zweiter Ablageweg neben der Freigabe wäre (die Datei könnte nach der Freigabe ausgetauscht werden).
+**Decided (2026-12-08):** The code reaches the host through standard input of the SSH session. Protocol: a header with mode, run ID, part ID, language, length and env, then the code. The wrapper checks length and names, puts the code into the working directory and starts it. A shared visible directory is not used, because it would be a second delivery path next to the approval (the file could be swapped after the approval).
 
-### 10.3 `docker` und `http` (Stufe 2)
+### 10.3 `docker` and `http` (stage 2)
 
-`docker`: Container starten, stoppen, neu starten, Image und Status über die Docker-API (über einen Socket-Proxy, nicht über den rohen `docker.sock`). `http`: HTTP-Aufruf mit Template-Parametern und Erwartung auf Statuscode oder JSON-Pfad. Beide dienen auch dem Live-Status (Stufe 2).
+`docker`: start, stop and restart containers, image and status through the Docker API (through a socket proxy, not through the raw `docker.sock`). `http`: HTTP call with template parameters and an expectation on status code or JSON path. Both also serve the live status (stage 2).
 
-## 11. Speicherung, Archiv und Audit
+## 11. Storage, archive and audit
 
 ### 11.1 SQLite
 
-Alle Freigaben, Läufe, Teilzustände, Clients, Benutzer, das Audit sowie gespeicherte Aktionen mit allen Versionen und Speicher-Freigaben (3.1) liegen in einer SQLite-Datenbank im Datenverzeichnis (WAL-Modus, **Vorschlag**: `modernc.org/sqlite`, damit das Binary ohne CGO statisch bleibt). Nach einem Neustart sind offene Freigaben und Verlauf vollständig da. Schema-Migrationen sind versioniert.
+All approvals, runs, part states, clients, users, the audit log, and saved actions with all versions and storage reviews (3.1) live in one SQLite database in the data directory (WAL mode, **Proposal**: `modernc.org/sqlite`, so that the binary stays static without CGO). After a restart, open approvals and history are complete. Schema migrations are versioned.
 
-### 11.2 Archiv pro Lauf
+### 11.2 Archive per run
 
-Pro Lauf ein Ordner im Archivverzeichnis (**Vorschlag**: Metadaten in SQLite, Code und Logs als Dateien):
+One directory per run in the archive directory (**Proposal**: metadata in SQLite, code and logs as files):
 
 ```
-<ARCHIV>/<JJJJ>/<run_id>/
-  run.json               Metadaten, Parameter (maskiert), Zustände, Hash
-  run.log                Gesamtsicht über alle Teile, zeitgeordnet
-  parts/<nr>-<id>/
-    code.<ext>           der ausgeführte, freigegebene Code
-    run.log              Ausgabe des Teils
+<ARCHIVE>/<YYYY>/<run_id>/
+  run.json               metadata, parameters (masked), states, hash
+  run.log                combined view of all parts, in time order
+  parts/<no>-<id>/
+    code.<ext>           the executed, approved code
+    run.log              output of the part
     test.log, revert.log, backup.log
 ```
 
-Das Archiv enthält: Code, Log pro Teil plus Gesamtsicht, Exit-Codes, Testergebnisse, ob zurückgedreht wurde, Start und Ende. Ad-hoc-Skripte werden nach dem Lauf archiviert, nicht gelöscht. Aufbewahrung: konfigurierbar. **Entschieden (08.12.2026):** Archiv 180 Tage, Audit 1 Jahr. Der Archivpfad ist frei konfigurierbar, damit er z. B. auf einem gemeinsam genutzten Ordner liegen kann.
+The archive contains: code, log per part plus combined view, exit codes, test results, whether a revert happened, start and end. Ad-hoc scripts are archived after the run, not deleted. Retention: configurable. **Decided (2026-12-08):** archive 180 days, audit 1 year. The archive path is freely configurable, so that it can, for example, live on a shared folder.
 
-### 11.3 Aktionsdateien und Validierung
+### 11.3 Action files and validation
 
-Feste Aktionen liegen als YAML im Aktionsverzeichnis (Speicherort konfigurierbar, Sicherung über das Backup des Hosts). Beim Start und bei jeder Änderung (Hot Reload per Dateiwächter, plus `POST /api/v1/admin/reload`) wird jede Datei validiert: Teilzahl, Zeichengrenze, Kategorie, Test und Revert, Executor-Alias, Parameter, `inputs`/`outputs`, Lint. **Eine fehlerhafte Aktion blockiert die anderen nicht**: sie wird deaktiviert, mit Fehlertext in der UI und der Validierungsliste (`GET /api/v1/admin/validation`). Läufe, die bereits mit einer früheren Version freigegeben sind, behalten ihren Code (Archivkopie).
+Fixed actions live as YAML in the actions directory (location configurable, backed up with the host backup). At startup and on every change (hot reload through a file watcher, plus `POST /api/v1/admin/reload`) every file is validated: number of parts, character limit, category, test and revert, executor alias, parameters, `inputs`/`outputs`, lint. **A faulty action does not block the others**: it is disabled, with the error text in the UI and in the validation list (`GET /api/v1/admin/validation`). Runs already approved with an earlier version keep their code (archived copy).
 
 ### 11.4 Audit
 
-Append-only-Tabelle: Zeit, Akteur (Benutzer oder Client), Ereignis, Lauf, Aktion, Details. Ereignisse u. a.: Anforderung, Validierung, Dry-Run, Freigabe angelegt, freigegeben, abgelehnt, abgelaufen, Teilstart, Teilende, Test, Revert, Abbruch, Login, Fehlversuche, Token erzeugt und widerrufen, Konfiguration geladen, Speicher-Einreichung, Speicher-Freigabe freigegeben, abgelehnt oder abgelaufen, gespeicherte Aktion deaktiviert, aktiviert oder gelöscht, Hash-Abweichung vor einem Lauf, Lauf ohne Freigabe gestartet (`approval: none`), Dokument zur Ansicht eingereicht. Durchsuchbar (Filter nach Akteur, Aktion, Zeit, Zustand, Volltext über SQLite FTS5, **Vorschlag**) und per API lesbar. **Interne Hintergrundjobs** (Reload, Aufräumen, Statusabfragen) erscheinen nicht im Verlauf, nur im technischen Log von approk. Secrets und `secret`-Parameter stehen nicht im Audit.
+Append-only table: time, actor (user or client), event, run, action, details. Events include: request, validation, dry run, approval created, approved, denied, expired, part start, part end, test, revert, cancellation, login, failed attempts, token created and revoked, configuration loaded, storage submission, storage review approved, denied or expired, saved action disabled, enabled or deleted, hash mismatch before a run, run started without approval (`approval: none`), document shared for viewing. Searchable (filters by actor, action, time, state, full text through SQLite FTS5, **Proposal**) and readable through the API. **Internal background jobs** (reload, cleanup, status checks) do not appear in the history, only in the technical log of approk. Secrets and `secret` parameters never appear in the audit log.
 
-### 11.5 Secrets in Logs
+### 11.5 Secrets in logs
 
-Secrets aus der Server-Konfiguration (Werte aus Umgebungsvariablen oder Dateien, als Secret gekennzeichnet) und `secret`-Parameter werden in allen Logs, im Audit und in Callbacks durch `***` ersetzt, bevor sie gespeichert werden. Grenze: abgewandelte Werte (kodiert, geteilt) erkennt die Maskierung nicht. Skripte sollen Secrets nur als „gesetzt/leer“ ausgeben.
+Secrets from the server configuration (values from environment variables or files, marked as secret) and `secret` parameters are replaced by `***` in all logs, in the audit log and in callbacks before they are stored. Limit: altered values (encoded, split) are not detected by the masking. Scripts should only print secrets as "set/empty".
 
 ## 12. UI
 
-Mobile-first, als **PWA** (Manifest, installierbar), große Buttons, Hell/Dunkel. Die UI ist im Binary eingebettet (Go `embed`) und braucht keinen Build-Server zur Laufzeit. Der Service Worker cached nur die Oberfläche, keine API-Antworten (Vorschlag).
+Mobile-first, as a **PWA** (manifest, installable), large buttons, light and dark. The UI is embedded in the binary (Go `embed`) and needs no build server at run time. The service worker only caches the interface, no API responses (Proposal).
 
-| Ansicht | Inhalt |
+| View | Content |
 |---|---|
-| Anmeldung | Benutzername, Passwort, TOTP |
-| **Freigabe-Eingang** | offene Freigaben mit Zähler, sortiert nach Alter, Client, Aktion, Kategorie-Chips. Auch offene Speicher-Freigaben, gekennzeichnet als „Speicher-Freigabe“ |
-| **Speicher-Freigabe** | einreichender Client, Aktions-ID, Versionsnummer, Freigabemodus, Parameterdefinitionen, jeder Teil mit Kategorie, Executor und Ziel, **vollständiger Code** (mit `precheck`, `test`, `revert`, `backup`) und `files:`, Lint-Hinweise, Unterschiede zur aktiven Version (Vorschlag). Buttons **Speichern** und **Ablehnen** (mit Grund) |
-| **Freigabeansicht** | Client, Grund, Ticket, Parameter, jeder Teil mit Titel, Zweck, Kategorie-Chip (vom Bot vorgeschlagen, vom Menschen änderbar), Executor und Ziel, **vollständiger Code** (umbrechend, mit Syntax-Hervorhebung, Test, Revert, Backup), Dry-Run-Plan, Lint-Hinweise, Backup-Schalter (bei `irreversible`), Bindungs-Hash. Buttons **Freigeben** und **Ablehnen** (mit Grund). Bei `irreversible` zweiter Bestätigungsschritt |
-| Aktionen | feste Aktionen als große Buttons, nach Gruppen, mit Quelle (`yaml` oder `saved`) und Versionsnummer. Parameterformular, Dry-Run-Knopf. Kennzeichnung „ohne Freigabe“ bei `approval: none`, zusätzlich „irreversibel, läuft ohne Bestätigung“ bei `irreversible`-Teilen. Für gespeicherte Aktionen: Deaktivieren, Aktivieren, Löschen (nur Mensch). Live-Status neben der Aktion (Stufe 2) |
-| Läufe | laufende Läufe mit **Live-Log** (Server-Sent Events), Fortschritt pro Teil, Abbrechen |
-| Verlauf und Archiv | abgeschlossene Läufe, Filter, Detailseite mit Code, Logs pro Teil, Tests, Revert |
-| Audit | Suche und Filter |
-| Ansichten (Stufe 1b) | Liste der eingereichten Dokumente; Dokumentseite unter eigener URL mit sicher gerendertem Markdown, Klartext oder Bild (3.2) |
-| Verwaltung (Admin) | Benutzer, TOTP, Clients und Tokens (erzeugen, widerrufen, Rechte, Callback), Validierungsliste der Aktionen, Server-Konfiguration (lesend) |
+| Sign in | user name, password, TOTP |
+| **Approval inbox** | open approvals with a counter, sorted by age, client, action, category chips. Also open storage reviews, marked as "storage review" |
+| **Storage review** | submitting client, action ID, version number, approval mode, parameter definitions, every part with category, executor and target, **complete code** (with `precheck`, `test`, `revert`, `backup`) and `files:`, lint notes, differences to the active version (Proposal). Buttons **Save** and **Deny** (with reason) |
+| **Approval view** | client, reason, ticket, parameters, every part with title, purpose, category chip (proposed by the bot, changeable by the human), executor and target, **complete code** (wrapping, with syntax highlighting, test, revert, backup), dry-run plan, lint notes, backup switch (for `irreversible`), binding hash. Buttons **Approve** and **Deny** (with reason). For `irreversible` a second confirmation step |
+| Actions | fixed actions as large buttons, by group, with source (`yaml` or `saved`) and version number. Parameter form, dry-run button. Marked "without approval" for `approval: none`, additionally "irreversible, runs without confirmation" for `irreversible` parts. For saved actions: disable, enable, delete (human only). Live status next to the action (stage 2) |
+| Runs | active runs with **live log** (Server-Sent Events), progress per part, cancel |
+| History and archive | finished runs, filters, detail page with code, logs per part, tests, revert |
+| Audit | search and filters |
+| Documents (stage 1b) | list of shared documents; document page at its own URL with safely rendered Markdown, plain text or image (3.2) |
+| Administration (admin) | users, TOTP, clients and tokens (create, revoke, permissions, callback), validation list of the actions, server configuration (read only) |
 
-Push aufs Handy: **Stufe 2 oder 3**, Ziel ist eine eigene App. Browser-Notifications (Web Push) nur als Zwischenlösung.
+Push notifications to the phone: **stage 2 or 3**; the goal is a dedicated app. Browser notifications (Web Push) only as an interim solution.
 
-## 13. Schnittstellen: MCP und REST
+## 13. Interfaces: MCP and REST
 
 ### 13.1 MCP
 
-Direkter MCP-Server (offizielles MCP-Go-SDK, Streamable HTTP, Endpunkt-Pfad Platzhalter `<MCP_PFAD>`), Authentifizierung per Client-Token. Optional kann approk zusätzlich als Server in einen MCP-Hub eingebunden werden. Freigaben gibt es über MCP **nicht**: auch MCP-Elicitation entscheidet nie über eine Freigabe.
+Direct MCP server (official MCP Go SDK, Streamable HTTP, endpoint path placeholder `<MCP_PATH>`), authentication with the client token. Optionally approk can also be placed behind an MCP gateway that aggregates several servers. Approvals are **not** possible over MCP: MCP elicitation never decides an approval either.
 
-Tools (jedes nur, wenn das Client-Recht es zulässt):
+Tools (each only when the client's permissions allow it):
 
-| Tool | Zweck |
+| Tool | Purpose |
 |---|---|
-| `approk_list_actions` | feste Aktionen mit Beschreibung, Parametern, Kategorie, Freigabepflicht |
-| `action_<id>` | jede feste Aktion als eigenes Tool mit typisiertem Parameter-Schema (wenn `mcp.expose`). Antwort sofort mit `run_id`, `state`, `approval_url`. Optionaler Parameter `wait_seconds` wartet begrenzt auf das Ergebnis |
-| `approk_run_action` | dasselbe generisch: `{action, params, reason, ticket, dry_run}` |
-| `approk_submit_script` | Ad-hoc-Aktion einreichen (Format Abschnitt 13.3) |
-| `approk_submit_action` | Aktionsdefinition zum Speichern einreichen (Recht `submit_action`, Format wie feste YAML-Aktionen, Abschnitt 5). Antwort mit `submission_id`, `state`, `version_no` |
-| `approk_get_action_submission` | Zustand der eingereichten Version (`pending`, `active`, `superseded`, `denied`, `expired`) |
-| `approk_get_run` | Zustand, Teile, Exit-Codes, Testergebnisse, Log-Pfad |
-| `approk_get_logs` | Log eines Laufs oder Teils (Auszug, Zeilengrenze) |
-| `approk_list_runs` | eigene Läufe, Filter nach Zustand und Aktion |
-| `approk_get_approval` | Zustand der Freigabe zu einem Lauf |
-| `approk_cancel_run` | Lauf abbrechen (Recht `cancel`) |
-| `approk_search_audit` | Audit durchsuchen (Recht `read_audit`) |
-| `approk_share_document` | Dokument zur Ansicht einreichen (Recht `share_document`, 3.2, Stufe 1b). Antwort mit `document_id`, `view_url` |
+| `approk_list_actions` | fixed actions with description, parameters, category, approval requirement |
+| `action_<id>` | every fixed action as its own tool with a typed parameter schema (when `mcp.expose`). Answers at once with `run_id`, `state`, `approval_url`. The optional parameter `wait_seconds` waits a bounded time for the result |
+| `approk_run_action` | the same, generic: `{action, params, reason, ticket, dry_run}` |
+| `approk_submit_script` | submit an ad-hoc action (format in section 13.3) |
+| `approk_submit_action` | submit an action definition for storage (permission `submit_action`, same format as fixed YAML actions, section 5). Answers with `submission_id`, `state`, `version_no` |
+| `approk_get_action_submission` | state of the submitted version (`pending`, `active`, `superseded`, `denied`, `expired`) |
+| `approk_get_run` | state, parts, exit codes, test results, log path |
+| `approk_get_logs` | log of a run or part (excerpt, line limit) |
+| `approk_list_runs` | own runs, filter by state and action |
+| `approk_get_approval` | state of the approval of a run |
+| `approk_cancel_run` | cancel a run (permission `cancel`) |
+| `approk_search_audit` | search the audit log (permission `read_audit`) |
+| `approk_share_document` | share a document for viewing (permission `share_document`, 3.2, stage 1b). Answers with `document_id`, `view_url` |
 
-Hinweis (Vorschlag): Bei vielen festen Aktionen belegt ein Tool pro Aktion viel Kontext. Pro Client kann der Admin über `actions` steuern, welche Tools sichtbar sind.
+Note (Proposal): with many fixed actions, one tool per action uses a lot of context. Per client the admin can control through `actions` which tools are visible.
 
 ### 13.2 REST (`/api/v1`)
 
-JSON, Bearer-Token oder Sitzungs-Cookie. Fehler als JSON `{error, code, details}`.
+JSON, bearer token or session cookie. Errors as JSON `{error, code, details}`.
 
-| Methode und Pfad | Zweck |
+| Method and path | Purpose |
 |---|---|
-| `POST /auth/login`, `POST /auth/logout` | Anmeldung (Passwort, TOTP) und Abmeldung |
-| `POST /me/totp`, `DELETE /me/totp` | TOTP einrichten bzw. entfernen |
-| `GET /actions`, `GET /actions/{id}` | Aktionen und Details |
-| `POST /actions/{id}/runs` | Lauf anfordern `{params, reason, ticket, dry_run}` |
-| `POST /action-submissions` | Aktionsdefinition zum Speichern einreichen (Recht `submit_action`) |
-| `GET /action-submissions/{id}` | Zustand einer Speicher-Freigabe |
-| `POST /action-submissions/{id}/approve`, `POST /action-submissions/{id}/deny` | Speicher-Freigabe entscheiden (nur Benutzer-Sitzung) |
-| `POST /actions/{id}/disable`, `POST /actions/{id}/enable` | gespeicherte Aktion deaktivieren bzw. aktivieren (nur Benutzer-Sitzung) |
-| `DELETE /actions/{id}` | gespeicherte Aktion löschen (Soft Delete, nur Benutzer-Sitzung) |
-| `POST /runs` | Ad-hoc-Skript einreichen |
-| `GET /runs`, `GET /runs/{id}` | Läufe auflisten, Detail |
-| `GET /runs/{id}/logs?part=` | Log, `GET /runs/{id}/stream` als SSE |
-| `POST /runs/{id}/cancel` | abbrechen |
-| `POST /runs/{id}/dry-run` | Probelauf nachträglich starten (9.2) |
-| `POST /runs/{id}/revert` | Revert nach `halted` oder `interrupted` anstoßen (Vorschlag, Freigabe nötig) |
-| `GET /approvals` | Freigaben von Läufen und Speicher-Freigaben, mit Typ gekennzeichnet (nur Benutzer) |
-| `GET /approvals/{id}` | Freigabe eines Laufs (nur Benutzer) |
-| `POST /approvals/{id}/approve` | freigeben `{categories, backup, double_confirm}` (nur Benutzer-Sitzung) |
-| `POST /approvals/{id}/deny` | ablehnen `{reason}` (nur Benutzer-Sitzung) |
-| `GET /audit?q=&actor=&from=&to=` | Audit |
-| `POST /documents`, `GET /documents/{id}` | Dokument zur Ansicht einreichen (Recht `share_document`) bzw. lesen (nur Benutzer-Sitzung), Stufe 1b |
-| `GET/POST/DELETE /admin/users` | Benutzer verwalten |
-| `GET/POST/DELETE /admin/clients`, `POST /admin/clients/{id}/rotate` | Clients, Tokens, Rechte, Callback |
-| `POST /admin/reload`, `GET /admin/validation` | Aktionen neu laden, Validierungsfehler |
-| `GET /healthz`, `GET /version` | Health und Version (ohne Anmeldung, ohne Details) |
+| `POST /auth/login`, `POST /auth/logout` | sign in (password, TOTP) and sign out |
+| `POST /me/totp`, `DELETE /me/totp` | set up or remove TOTP |
+| `GET /actions`, `GET /actions/{id}` | actions and details |
+| `POST /actions/{id}/runs` | request a run `{params, reason, ticket, dry_run}` |
+| `POST /action-submissions` | submit an action definition for storage (permission `submit_action`) |
+| `GET /action-submissions/{id}` | state of a storage review |
+| `POST /action-submissions/{id}/approve`, `POST /action-submissions/{id}/deny` | decide a storage review (user session only) |
+| `POST /actions/{id}/disable`, `POST /actions/{id}/enable` | disable or enable a saved action (user session only) |
+| `DELETE /actions/{id}` | delete a saved action (soft delete, user session only) |
+| `POST /runs` | submit an ad-hoc script |
+| `GET /runs`, `GET /runs/{id}` | list runs, details |
+| `GET /runs/{id}/logs?part=` | log; `GET /runs/{id}/stream` as SSE |
+| `POST /runs/{id}/cancel` | cancel |
+| `POST /runs/{id}/dry-run` | start a dry run afterwards (9.2) |
+| `POST /runs/{id}/revert` | trigger a revert after `halted` or `interrupted` (Proposal, approval needed) |
+| `GET /approvals` | approvals of runs and storage reviews, marked by type (users only) |
+| `GET /approvals/{id}` | approval of a run (users only) |
+| `POST /approvals/{id}/approve` | approve `{categories, backup, double_confirm}` (user session only) |
+| `POST /approvals/{id}/deny` | deny `{reason}` (user session only) |
+| `GET /audit?q=&actor=&from=&to=` | audit log |
+| `POST /documents`, `GET /documents/{id}` | share a document for viewing (permission `share_document`) or read it (user session only), stage 1b |
+| `GET/POST/DELETE /admin/users` | manage users |
+| `GET/POST/DELETE /admin/clients`, `POST /admin/clients/{id}/rotate` | clients, tokens, permissions, callback |
+| `POST /admin/reload`, `GET /admin/validation` | reload actions, validation errors |
+| `GET /healthz`, `GET /version` | health and version (without sign-in, without details) |
 
-### 13.3 Einreichformat für Ad-hoc-Skripte
+### 13.3 Submission format for ad-hoc scripts
 
-Gleich für `approk_submit_script` und `POST /runs`:
+The same for `approk_submit_script` and `POST /runs`:
 
 ```json
 {
-  "title": "Kurztitel",
-  "reason": "Warum, in einem Satz",
+  "title": "Short title",
+  "reason": "Why, in one sentence",
   "ticket": "<TICKET_URL>",
-  "params": { "name": "wert" },
+  "params": { "name": "value" },
   "parts": [
     {
-      "id": "anlegen",
-      "title": "Container anlegen",
-      "purpose": "Ein Satz, weit gefasst",
+      "id": "create",
+      "title": "Create container",
+      "purpose": "One sentence, broadly defined",
       "category": "reversible",
       "executor": "<ALIAS>",
       "language": "bash",
@@ -669,193 +669,193 @@ Gleich für `approk_submit_script` und `POST /runs`:
 }
 ```
 
-Der Server validiert wie bei festen Aktionen (Teilzahl, Zeichengrenze, Kategorie-Pflichtfelder, Executor erlaubt für Ad-hoc, Lint). `category` ist der Vorschlag des Bots. Antwort: `{run_id, state: "pending_approval", approval_url, warnings: []}`.
+The server validates as for fixed actions (number of parts, character limit, required fields per category, executor allowed for ad-hoc, lint). `category` is the bot's proposal. Answer: `{run_id, state: "pending_approval", approval_url, warnings: []}`.
 
-## 14. Konfiguration und Deployment
+## 14. Configuration and deployment
 
-### 14.1 Server-Konfiguration
+### 14.1 Server configuration
 
-Eine YAML-Datei (Pfad per Flag oder Umgebungsvariable), Secrets nur per Umgebungsvariable oder Datei, nicht inline. Skizze (alle Werte in `<…>` sind Platzhalter, nichts davon ist entschieden):
+One YAML file (path by flag or environment variable); secrets only through environment variables or files, not inline. Sketch (all values in `<…>` are placeholders; none of them is decided):
 
 ```yaml
 server:
-  listen: "<ADRESSE>:<PORT>"
-  base_url: "<URL>"            # für approval_url und Cookies
-  trusted_proxies: []          # optional, falls ein Proxy davor steht
+  listen: "<ADDRESS>:<PORT>"
+  base_url: "<URL>"            # for approval_url and cookies
+  trusted_proxies: []          # optional, if a proxy is in front
 paths:
-  data: "<DATENVERZEICHNIS>"   # SQLite
-  actions: "<AKTIONSVERZEICHNIS>"
-  archive: "<ARCHIVVERZEICHNIS>"
+  data: "<DATA_DIRECTORY>"     # SQLite
+  actions: "<ACTIONS_DIRECTORY>"
+  archive: "<ARCHIVE_DIRECTORY>"
 limits:
-  parts: { max_count: <ZAHL>, soft_limit_chars: <ZAHL>, hard_limit_chars: <ZAHL> }
-  part_timeout_default: <DAUER>
-  part_timeout_max: <DAUER>
-  run_timeout_max: <DAUER>
-  max_parallel_runs: <ZAHL>
-approvals: { ttl: <DAUER> }
-locks: { wait_timeout: <DAUER> }
+  parts: { max_count: <NUMBER>, soft_limit_chars: <NUMBER>, hard_limit_chars: <NUMBER> }
+  part_timeout_default: <DURATION>
+  part_timeout_max: <DURATION>
+  run_timeout_max: <DURATION>
+  max_parallel_runs: <NUMBER>
+approvals: { ttl: <DURATION> }
+locks: { wait_timeout: <DURATION> }
 executors:
   host-ssh:
     type: ssh
     allow_adhoc: true
     host: "<HOST>"
     port: <PORT>
-    user: "<BENUTZER>"
-    key_file: "<SCHLUESSELDATEI>"
+    user: "<USER>"
+    key_file: "<KEY_FILE>"
     known_hosts: "<KNOWN_HOSTS>"
-    wrapper: "<WRAPPER_PFAD_AUF_DEM_ZIEL>"
+    wrapper: "<WRAPPER_PATH_ON_TARGET>"
   local:
     type: script
     allow_adhoc: false
-auth: { password_hash: argon2id, session_ttl: <DAUER> }
+auth: { password_hash: argon2id, session_ttl: <DURATION> }
 ```
 
 ### 14.2 Container
 
-- Ein statisches Go-Binary, ein minimales Container-Image (Basis und Tools wie `bash`, `openssh-client`, optional `shellcheck`, `ruff` legt der Entwickler fest).
-- Volumes: Datenverzeichnis, Aktionsverzeichnis, Archivverzeichnis, SSH-Schlüssel und `known_hosts` (nur lesend). Ports und Pfade sind Platzhalter (`<PORT>`, `<APPDATA>`). Kein `docker.sock` im Container.
-- Umgebungsvariablen: Konfigurationspfad, Schlüssel zur Verschlüsselung von TOTP- und Callback-Secrets (`APPROK_SECRET_KEY`, Vorschlag), optionale Bootstrap-Zugangsdaten.
-- Health-Endpunkt `/healthz`. TLS: **Entschieden (08.12.2026):** approk spricht HTTP und läuft hinter einem Reverse-Proxy, kein eigenes Zertifikat im Dienst. Passkey (Stufe 2) setzt HTTPS und feste Domain voraus.
-- Sicherung: Datenverzeichnis (SQLite) und Aktionsverzeichnis, z. B. über das Backup des Hosts. Für SQLite wird vorher ein konsistenter Dump oder `VACUUM INTO` erzeugt (Vorschlag).
+- One static Go binary, one minimal container image (the developer chooses the base and tools such as `bash`, `openssh-client`, optionally `shellcheck`, `ruff`).
+- Volumes: data directory, actions directory, archive directory, SSH keys and `known_hosts` (read only). Ports and paths are placeholders (`<PORT>`, `<APPDATA>`). No `docker.sock` in the container.
+- Environment variables: configuration path, key for encrypting TOTP and callback secrets (`APPROK_SECRET_KEY`, Proposal), optional bootstrap credentials.
+- Health endpoint `/healthz`. TLS: **Decided (2026-12-08):** approk speaks HTTP and runs behind a reverse proxy; no certificate in the service. Passkeys (stage 2) require HTTPS and a fixed domain.
+- Backup: data directory (SQLite) and actions directory, e.g. with the host backup. For SQLite a consistent dump or `VACUUM INTO` is created first (Proposal).
 
-### 14.3 Repo und Projektstruktur (Vorschlag)
+### 14.3 Repository and project structure (Proposal)
 
-Repo `WackEarl/approk`, MIT-Lizenz, `SPEC.md` im Root. Layout: `cmd/approk`, `internal/{config,store,engine,executor,auth,api,mcp,web}`, `examples/`, `docs/`. Bausteine (Vorschlag): `net/http` aus der Standardbibliothek, `modernc.org/sqlite`, `golang.org/x/crypto` (argon2id), `pquerna/otp`, offizielles MCP-Go-SDK, UI als schlankes serverseitiges HTML mit wenig JavaScript.
+Repository `WackEarl/approk`, MIT license, `SPEC.md` in the root. Layout: `cmd/approk`, `internal/{config,store,engine,executor,auth,api,mcp,web}`, `examples/`, `docs/`. Building blocks (Proposal): `net/http` from the standard library, `modernc.org/sqlite`, `golang.org/x/crypto` (argon2id), `pquerna/otp`, the official MCP Go SDK, UI as lean server-side HTML with little JavaScript.
 
 ## 15. Callbacks
 
-Jeder Client hat eine eigene **Callback-URL** (Webhook). approk sendet `POST` mit JSON, wenn ein Lauf einen Zustand erreicht, den der Client wissen muss.
+Every client has its own **callback URL** (webhook). approk sends a `POST` with JSON when a run reaches a state the client needs to know about.
 
-Ereignisse (Vorschlag): `approval_requested`, `approved`, `denied`, `expired`, `action_submission_approved`, `action_submission_denied`, `action_submission_expired`, `run_finished` (`succeeded`, `reverted`, `halted`, `queued_timeout`, `interrupted`).
+Events (Proposal): `approval_requested`, `approved`, `denied`, `expired`, `action_submission_approved`, `action_submission_denied`, `action_submission_expired`, `run_finished` (`succeeded`, `reverted`, `halted`, `queued_timeout`, `interrupted`).
 
-Inhalt, **ohne Skriptinhalte, ohne Parameterwerte und ohne Secrets**:
+Content, **without script contents, without parameter values and without secrets**:
 
 ```json
 {
   "source": "approk",
   "event": "run_finished",
   "run_id": "…",
-  "action": "log-level-setzen",
+  "action": "set-log-level",
   "kind": "fixed",
   "state": "reverted",
   "started": "2026-12-08T02:30:00Z",
   "finished": "2026-12-08T02:31:12Z",
   "parts": [
-    { "id": "wert-setzen", "category": "reversible", "state": "reverted",
+    { "id": "set-value", "category": "reversible", "state": "reverted",
       "exit_code": 0, "test_passed": true, "reverted": true },
-    { "id": "neu-starten", "category": "safe", "state": "failed",
+    { "id": "restart", "category": "safe", "state": "failed",
       "exit_code": 1, "test_passed": false, "reverted": false }
   ],
   "run_url": "<BASE_URL>/runs/<run_id>"
 }
 ```
 
-Ein Fehler beim Callback ändert nie das Ergebnis des Laufs. Wiederholung mit Backoff (Vorschlag: 5 Versuche), Ergebnis im Audit. **Entschieden (08.12.2026):** Signatur im Header `X-Approk-Signature: t=<unix>,v1=<HMAC-SHA256(secret, t + "." + body)>`, damit Wiederholungen erkennbar sind; zusätzlich Zustell-ID und Zeitlimit. Statt `log_path` enthält der Callback eine `run_url` auf die UI. Die Callback-URL ist `https` (oder `http` im LAN), Weiterleitungen werden nicht verfolgt (SSRF).
+A callback failure never changes the result of the run. Retries with backoff (Proposal: 5 attempts), result in the audit log. **Decided (2026-12-08):** signature in the header `X-Approk-Signature: t=<unix>,v1=<HMAC-SHA256(secret, t + "." + body)>`, so that retries can be recognized; additionally a delivery ID and a time limit. Instead of `log_path` the callback contains a `run_url` to the UI. The callback URL is `https` (or `http` inside the LAN); redirects are not followed (SSRF).
 
-## 16. Sicherheit
+## 16. Security
 
-- **Freigabe ist die Hauptkontrolle.** Ad-hoc-Code läuft auf dem Ziel mit den Rechten des Executors, die weit reichen können (etwa root). Deshalb: Der Mensch sieht den vollständigen Code, die Kategorien und den Plan, bevor etwas läuft. Die Vorschau darf nie gekürzt werden.
-- **Bindung an den Code:** Hash über Code und Parameter, Ausführung nur aus der Archivkopie, Hash-Prüfung vor jedem Teil (4.7).
-- **Bots können nicht freigeben,** nicht die Kategorie ändern und nicht ihre eigene Freigabe bestätigen. Die doppelte Bestätigung ist ein Mensch.
-- **Keine Shell-Strings aus Parametern:** Parameter nur als Umgebungsvariablen, validiert nach Typ.
-- **Tokens** nur gehasht, einzeln widerrufbar, mit minimalen Rechten pro Client. Passwörter mit argon2id. Verschlüsselte Ablage von TOTP- und Callback-Secrets.
-- **Web:** `HttpOnly`, `Secure`, `SameSite=Strict`, CSRF-Schutz, strikte Content-Security-Policy, Login-Ratenlimit.
-- **SSH:** Host-Key-Prüfung Pflicht, Forced-Command-Wrapper mit Namensprüfung, Symlink-Sperre und Zeitlimit, Schlüssel nur lesend im Container.
-- **Geschützte Pfade:** Ob Bots bestimmte Laufwerke oder Pfade lesen oder beschreiben dürfen, legt der Betreiber fest. approk erzwingt das nicht technisch (ein Skript mit den Rechten des Executors könnte sie lesen). Die Kontrolle ist die Freigabe: Der Mensch sieht jeden Pfad im Code. **Entschieden (08.12.2026):** Es gibt eine allgemeine, konfigurierbare Liste von Pfadmustern (`ui.warn_paths`), Standard leer. Ein Treffer erzeugt eine Warnung in der Freigabeansicht und einen Audit-Eintrag, keine Blockade.
-- **Falsche Kategorie:** Ohne Verbotsliste (Entscheidung Owner) fällt ein falsch als `safe` eingestufter Teil erst durch den Menschen oder nach dem Lauf auf. Gegenmittel im ersten Wurf: Hinweis in der Freigabeansicht (Abschnitt 8) und Audit.
-- **Gespeicherte Aktionen:** Ein Bot kann eine Definition einreichen, die nach einmaliger Prüfung dauerhaft als feste Aktion läuft. Gegenmittel: Jede Version braucht eine eigene Speicher-Freigabe mit vollständigem, nie gekürztem Code; die aktive Version ist an `code_hash` und `version` gebunden und wird vor jedem Lauf geprüft; Löschen und Deaktivieren nur durch einen Menschen in der UI; Audit für Einreichung, Entscheidung und Zustandswechsel; Limit offener Freigaben pro Client (3.1).
-- **`approval: none`:** Läufe fester und gespeicherter Aktionen mit `approval: none` laufen ohne Menschen, auch mit `irreversible`-Teilen. Bei YAML-Aktionen sieht den Code nur, wer die Datei pflegt; bei gespeicherten Aktionen prüft der Mensch ihn einmal in der Speicher-Freigabe. Gegenmittel: `none` nur mit eingeschränkten Parametern (feste Werteliste oder striktes, verankertes Muster, 4.6), Prüfung des gepinnten `code_hash` vor jedem Lauf, Kennzeichnung in der UI, Audit-Eintrag für jeden Lauf ohne Freigabe, Ratenlimit und Abklingzeit pro Aktion.
-- **Ansicht:** Eingereichte Dokumente sind nicht ausführbar, können aber schädliches HTML enthalten. Gegenmittel: HTML-Bereinigung beim Rendern, strikte Content-Security-Policy, nur angemeldete Benutzer (3.2).
-- **Dry-Run vor der Freigabe** führt ungeprüften Code aus (9.2): bei Ad-hoc-Skripten deshalb nur per Button nach der Sichtung (18, Punkt 3).
-- **Denial of Service:** Ratenlimit, Limit offener Freigaben pro Client, Obergrenzen für Codegröße, Teilzahl, Logs (Vorschlag: Log-Größe pro Teil begrenzt, danach abgeschnitten mit Hinweis).
-- **Aufbewahrung:** Archivierter Code und Logs können sensible Inhalte enthalten. Zugriff nur für Benutzer und Clients mit Leserecht.
+- **Approval is the main control.** Ad-hoc code runs on the target with the rights of the executor, which can be far-reaching (for example root). Therefore the human sees the complete code, the categories and the plan before anything runs. The preview must never be shortened.
+- **Binding to the code:** hash over code and parameters, execution only from the archived copy, hash check before every part (4.7).
+- **Bots cannot approve,** cannot change the category and cannot confirm their own approval. Double confirmation is done by a human.
+- **No shell strings from parameters:** parameters only as environment variables, validated by type.
+- **Tokens** stored only as hashes, revocable one by one, with minimal permissions per client. Passwords with argon2id. TOTP and callback secrets stored encrypted.
+- **Web:** `HttpOnly`, `Secure`, `SameSite=Strict`, CSRF protection, strict Content Security Policy, login rate limit.
+- **SSH:** host key verification mandatory, forced-command wrapper with name check, symlink block and time limit, keys read-only in the container.
+- **Protected paths:** whether bots may read or write certain drives or paths is up to the operator. approk does not enforce this technically (a script with the executor's rights could read them). The control is the approval: the human sees every path in the code. **Decided (2026-12-08):** There is a general, configurable list of path patterns (`ui.warn_paths`), empty by default. A match produces a warning in the approval view and an audit entry, not a block.
+- **Wrong category:** without a deny list (owner's decision), a part wrongly classified as `safe` is only noticed by the human or after the run. Countermeasures in the first version: note in the approval view (section 8) and audit.
+- **Saved actions:** a bot can submit a definition that, after a single review, runs permanently as a fixed action. Countermeasures: every version needs its own storage review with complete, never shortened code; the active version is bound to `code_hash` and `version` and checked before every run; deleting and disabling only by a human in the UI; audit for submission, decision and state changes; limit of open approvals per client (3.1).
+- **`approval: none`:** runs of fixed and saved actions with `approval: none` run without a human, even with `irreversible` parts. For YAML actions only whoever maintains the file sees the code; for saved actions the human reviews it once in the storage review. Countermeasures: `none` only with restricted parameters (fixed list of values or a strict, anchored pattern, 4.6), check of the pinned `code_hash` before every run, marking in the UI, an audit entry for every run without approval, rate limit and cooldown per action.
+- **Document view:** shared documents are not executable but may contain harmful HTML. Countermeasures: HTML sanitizing when rendering, strict Content Security Policy, signed-in users only (3.2).
+- **Dry run before approval** runs unreviewed code (9.2): for ad-hoc scripts therefore only through the button after review (18, item 3).
+- **Denial of service:** rate limits, limit of open approvals per client, upper limits for code size, number of parts and logs (Proposal: log size per part limited, then truncated with a note).
+- **Retention:** archived code and logs may contain sensitive content. Access only for users and for clients with read permission.
 
-## 17. Stufenplan
+## 17. Stage plan
 
-**Entschieden (08.12.2026):** Stufe 1 wird in zwei Schritte geteilt.
+**Decided (2026-12-08):** Stage 1 is split into two steps.
 
-**Stufe 1a** (Kern):
-- Login: lokale Benutzer mit Passwort, API-Token pro Client mit Rechten
-- Aktionsmodell: feste Aktionen (YAML) und Ad-hoc-Skripte, konfigurierbare Obergrenze für Teile (`parts.max_count`), Zeichengrenze, `files:`, Kategorien `reversible`, `irreversible`, `safe`
-- Freigabe einmal pro Aktion mit Codevorschau, Ablehnen, doppelte Bestätigung bei `irreversible` (außer bei `approval: none`), Bindung über `code_hash` und `binding_hash`
-- Tests mit Wiederholung, Revert, Backup, Zeitlimit pro Teil, Sperre pro Ziel, Dry-Run
-- SQLite, Archiv, durchsuchbares Audit
-- REST-API und MCP-Server (generische Tools, ohne ein Tool pro fester Aktion)
-- Executoren `script` und `ssh`
-- Ratenlimit, Abklingzeit, YAML-Validierung mit Hot Reload
-- mobile Web-UI als PWA (Freigabe-Eingang, Freigabeansicht, Aktionen, Läufe, Audit)
-- „Aktion speichern“: gespeicherte Aktionen von Clients mit Recht `submit_action`, Speicher-Freigabe, Versionen in SQLite, Deaktivieren und Löschen durch einen Menschen (3.1)
-- `approval: none` für alle Kategorien bei festen und gespeicherten Aktionen, mit eingeschränkten Parametern (4.1, 4.6)
+**Stage 1a** (core):
+- Login: local users with passwords, API token per client with permissions
+- Action model: fixed actions (YAML) and ad-hoc scripts, configurable upper limit of parts (`parts.max_count`), character limit, `files:`, categories `reversible`, `irreversible`, `safe`
+- One approval per action with code preview, deny, double confirmation for `irreversible` (except with `approval: none`), binding through `code_hash` and `binding_hash`
+- Tests with retries, revert, backup, time limit per part, lock per target, dry run
+- SQLite, archive, searchable audit log
+- REST API and MCP server (generic tools, without one tool per fixed action)
+- Executors `script` and `ssh`
+- Rate limit, cooldown, YAML validation with hot reload
+- Mobile web UI as a PWA (approval inbox, approval view, actions, runs, audit)
+- "Save action": saved actions from clients with the permission `submit_action`, storage review, versions in SQLite, disabling and deleting by a human (3.1)
+- `approval: none` for all categories for fixed and saved actions, with restricted parameters (4.1, 4.6)
 
-**Stufe 1b** (Rest von Stufe 1):
-- MCP-Tools pro fester Aktion (`action_<id>`)
-- Live-Log per Server-Sent Events
+**Stage 1b** (rest of stage 1):
+- MCP tools per fixed action (`action_<id>`)
+- Live log through Server-Sent Events
 - Callbacks
 - TOTP
-- Ansicht (nur lesen): Dokumente von Clients mit Recht `share_document`, eigene URL für angemeldete Benutzer (3.2)
+- Document view (read only): documents from clients with the permission `share_document`, own URL for signed-in users (3.2)
 
-**Stufe 2:**
-- Executoren `docker` und `http`
-- Live-Status neben festen Aktionen
-- PWA-Feinschliff
-- OIDC und Passkey
-- Button „Restlichen Revert starten“ (7.2)
+**Stage 2:**
+- Executors `docker` and `http`
+- Live status next to fixed actions
+- PWA polish
+- OIDC and passkeys
+- Button "Start remaining revert" (7.2)
 
-**Stufe 2 oder 3:** Push aufs Handy, Ziel eigene App, Browser-Notification nur als Zwischenlösung.
+**Stage 2 or 3:** push notifications to the phone, goal a dedicated app, browser notifications only as an interim solution.
 
-Externe Executor-Prozesse kommen nur bei Bedarf in einer späteren Stufe (Abschnitt 10).
+External executor processes come only if needed, in a later stage (section 10).
 
-**Spätere Versionen (Ausblick, nicht geplant):**
-- **Webhook-Trigger für feste Aktionen:** Ein Endpunkt pro fester Aktion nimmt Aufrufe von außen an; der Absender weist sich per Signatur (HMAC) oder per Secret in der URL aus. Parameter kommen über ein JSON-Pfad-Mapping aus dem Body, der Body kann als Datei an die Aktion gehen. Bei `approval: none` bleiben die Parameter eingeschränkt (4.6).
-- **Fileshare:** Einfaches Hoch- und Herunterladen mit Freigabe-Links mit Ablaufdatum, Größenlimits und Anmeldung, aufbauend auf der Ansicht (3.2).
+**Later versions (outlook, not planned):**
+- **Webhook triggers for fixed actions:** one endpoint per fixed action accepts calls from outside; the sender identifies itself by signature (HMAC) or by a secret in the URL. Parameters come from the body through a JSON path mapping; the body can be passed to the action as a file. With `approval: none` the parameters stay restricted (4.6).
+- **File share:** simple upload and download with share links with expiry date, size limits and sign-in, building on the document view (3.2).
 
-## 18. Entscheidungen zu den offenen Punkten
+## 18. Decisions on the open points
 
-Alle Punkte wurden im Review geklärt und am 08.12.2026 vom Owner freigegeben.
+All points were settled in the review and approved by the owner on 2026-12-08.
 
-1. **Zeichengrenze – entschieden:** weich 6.000, hart 10.000 Zeichen pro Teil. Kommentare und Heredocs zählen mit. Dieselbe Grenze gilt für `revert`, `backup`, `test` und `precheck` (6.3).
-2. **`files:` – entschieden:** ja, in Stufe 1, schlank: Größenlimit (Vorschlag 1 MiB je Datei), vollständig sichtbar in der Freigabeansicht, im `code_hash` enthalten (6.3).
-3. **Dry-Run vor der Freigabe bei Ad-hoc-Code – entschieden:** kein automatischer Dry-Run vor der Freigabe bei Ad-hoc-Skripten, auch nicht mit Recht und Alias-Erlaubnis. Nur der Button „Probelauf starten“ nach der Sichtung des Codes. Bei festen Aktionen vom Admin läuft er automatisch (9.2).
-4. **Code-Übergabe bei SSH – entschieden:** per Standardeingabe mit Kopf (Modus, IDs, Sprache, Länge, Env), kein gemeinsam sichtbares Verzeichnis (10.2).
-5. **Executor-Erweiterung – entschieden:** in Stufe 1 einkompiliert über eine Registry. Externe Prozesse später nur bei Bedarf, über stdio mit JSON, kein gRPC (10).
-6. **Revert nach `halted` – entschieden:** Stopp am irreversiblen Teil. Der Button „Restlichen Revert starten“ kommt in Stufe 2. In Stufe 1 reicht die genaue Meldung; Zurückdrehen geht über ein neues Ad-hoc-Skript mit Freigabe (7.2).
-7. **Abbruch und Neustart – entschieden:** SIGTERM, nach 10 s SIGKILL, danach Revert. Bei SSH wird die ganze Prozessgruppe auf dem Ziel beendet. Der Wrapper legt eine PID-Datei ab, damit die UI bei `interrupted` zeigt, ob der Prozess noch läuft. Kein Auto-Resume (7.2).
-8. **Freigabe-Frist und Wiedereinreichung – entschieden:** `approvals.ttl` Standard 24 h. Dedup statt `superseded`: eine identische offene Anforderung liefert den bestehenden Lauf zurück (9.1).
-9. **`approval: none` bei festen Aktionen – Entschieden (08.12.2026):** `none` ist bei festen Aktionen (YAML und gespeichert) für alle Kategorien erlaubt (`safe`, `reversible`, `irreversible`). Bedingung: Jeder Parameter ist auf eine feste Werteliste oder ein striktes, verankertes Muster beschränkt, kein freier Text; sonst lehnt die Validierung ab (4.6). Ad-hoc-Skripte bleiben immer `required`. Mit `none` gibt es keine Freigabe und keine doppelte Bestätigung, auch `irreversible`-Teile laufen dann ohne Bestätigung; das ist die ausdrückliche Entscheidung des Owners, und die UI kennzeichnet solche Aktionen deutlich (4.1, 8).
-10. **Rollen und Passwort-Recovery – entschieden:** Rollen `admin`, `approver`, `viewer`. Für den Anfang reicht ein Benutzer. Passwort-Reset nur per CLI im Container (`approk user reset-password`), Wiederherstellungscodes nur für TOTP.
-11. **Lint – entschieden:** Syntaxfehler blockieren. `shellcheck` und `ruff` bleiben immer Warnung. Überschriften pro Block werden nicht erzwungen, nur Hinweis (6.1, 6.5).
-12. **Hinweis bei auffälligen Mustern in `safe`-Teilen – entschieden:** als Hinweis ohne Blockade, mit kurzer konfigurierbarer Musterliste (8).
-13. **Pfad-Warnung für geschützte Pfade – entschieden:** allgemeine, konfigurierbare Liste `ui.warn_paths`, Standard leer. Warnung in der Freigabeansicht und Audit-Eintrag, keine Blockade (16).
-14. **Aufbewahrung – entschieden:** Archiv 180 Tage, Arbeitsordner nach dem Lauf löschen, bei `reverted`, `halted` und `interrupted` nach 7 Tagen. Audit 1 Jahr. Alles konfigurierbar.
-15. **TLS – entschieden:** in Stufe 1 nur HTTP hinter dem Reverse-Proxy, kein eigenes Zertifikat im Dienst (14.2).
-16. **Callback-Signatur und Ereignisse – entschieden:** `X-Approk-Signature: t=<unix>,v1=<HMAC-SHA256(secret, t + "." + body)>`, Zustell-ID und Zeitlimit. Ereignisliste wie in Abschnitt 15. Statt `log_path` eine `run_url`. Callback-URL nur `https` (oder `http` im LAN), keine Weiterleitungen.
-17. **Schema und Bibliotheken – entschieden:** `modernc.org/sqlite` (ohne CGO), Migrationen als eingebettete, nummerierte SQL-Dateien mit eigener kleiner Routine, UI mit `html/template` und wenig JavaScript, Image auf Alpine mit `bash`, `openssh-client`, optional `shellcheck`, Multi-Arch `amd64` und `arm64`.
-18. **Name und Namensraum – entschieden:** Repo `WackEarl/approk`, Go-Modul `github.com/WackEarl/approk`, Binary `approk`.
-19. **Aktion speichern – Entschieden (08.12.2026):** Clients mit Recht `submit_action` reichen Aktionsdefinitionen ein; nach einer Speicher-Freigabe durch einen Menschen werden sie als feste, versionierte Aktion gespeichert, gebunden an `code_hash`. Jede neue Version braucht eine vollständige Speicher-Freigabe, bis dahin bleibt die alte aktiv. Gespeicherte Aktionen liegen in SQLite, nicht im Aktionsverzeichnis. Löschen nur durch einen Menschen in der UI (3.1). Stufe 1a.
+1. **Character limit – decided:** soft 6,000, hard 10,000 characters per part. Comments and heredocs count. The same limit applies to `revert`, `backup`, `test` and `precheck` (6.3).
+2. **`files:` – decided:** yes, in stage 1, lean: size limit (Proposal: 1 MiB per file), fully visible in the approval view, included in the `code_hash` (6.3).
+3. **Dry run before approval for ad-hoc code – decided:** no automatic dry run before approval for ad-hoc scripts, not even with the permission and alias allowance. Only the button "Start dry run" after the code has been reviewed. For fixed actions from the admin it runs automatically (9.2).
+4. **Code delivery over SSH – decided:** through standard input with a header (mode, IDs, language, length, env), no shared visible directory (10.2).
+5. **Executor extension – decided:** compiled in through a registry in stage 1. External processes later only if needed, over stdio with JSON, no gRPC (10).
+6. **Revert after `halted` – decided:** stop at the irreversible part. The button "Start remaining revert" comes in stage 2. In stage 1 the exact message is enough; reverting is done through a new ad-hoc script with approval (7.2).
+7. **Cancellation and restart – decided:** SIGTERM, after 10 s SIGKILL, then revert. With SSH the whole process group on the target is terminated. The wrapper writes a PID file so that the UI shows for `interrupted` runs whether the process is still running. No automatic resume (7.2).
+8. **Approval deadline and resubmission – decided:** `approvals.ttl` default 24 h. Dedup instead of `superseded`: an identical open request returns the existing run (9.1).
+9. **`approval: none` for fixed actions – Decided (2026-12-08):** `none` is allowed for fixed actions (YAML and saved) for all categories (`safe`, `reversible`, `irreversible`). Condition: every parameter is limited to a fixed list of values or a strict, anchored pattern, no free text; otherwise validation refuses (4.6). Ad-hoc scripts always stay `required`. With `none` there is no approval and no double confirmation; `irreversible` parts then also run without confirmation. This is the owner's explicit decision, and the UI marks such actions clearly (4.1, 8).
+10. **Roles and password recovery – decided:** roles `admin`, `approver`, `viewer`. One user is enough to start with. Password reset only on the command line in the container (`approk user reset-password`); recovery codes only for TOTP.
+11. **Lint – decided:** syntax errors block. `shellcheck` and `ruff` always stay warnings. Headings per block are not enforced, only a hint (6.1, 6.5).
+12. **Note on conspicuous patterns in `safe` parts – decided:** as a note without blocking, with a short configurable pattern list (8).
+13. **Path warning for protected paths – decided:** general, configurable list `ui.warn_paths`, empty by default. Warning in the approval view and an audit entry, no block (16).
+14. **Retention – decided:** archive 180 days; delete the working directory after the run, for `reverted`, `halted` and `interrupted` after 7 days. Audit 1 year. Everything configurable.
+15. **TLS – decided:** in stage 1 only HTTP behind the reverse proxy, no certificate in the service (14.2).
+16. **Callback signature and events – decided:** `X-Approk-Signature: t=<unix>,v1=<HMAC-SHA256(secret, t + "." + body)>`, delivery ID and time limit. Event list as in section 15. A `run_url` instead of `log_path`. Callback URL only `https` (or `http` inside the LAN), no redirects.
+17. **Schema and libraries – decided:** `modernc.org/sqlite` (without CGO), migrations as embedded, numbered SQL files with a small routine of our own, UI with `html/template` and little JavaScript, image on Alpine with `bash`, `openssh-client`, optionally `shellcheck`, multi-arch `amd64` and `arm64`.
+18. **Name and namespace – decided:** repository `WackEarl/approk`, Go module `github.com/WackEarl/approk`, binary `approk`.
+19. **Save action – Decided (2026-12-08):** clients with the permission `submit_action` submit action definitions; after a storage review by a human they are stored as fixed, versioned actions bound to `code_hash`. Every new version needs a complete storage review; until then the old one stays active. Saved actions live in SQLite, not in the actions directory. Deleting only by a human in the UI (3.1). Stage 1a.
 
-## 19. Erfolgskriterium (Stufe 1)
+## 19. Success criterion (stage 1)
 
-approk läuft als Container. Feste Aktionen aus YAML und Ad-hoc-Skripte werden per MCP und REST angefordert. Eine Anforderung mit Freigabepflicht erscheint in der mobilen Web-UI mit Client, Aktion, Parametern, Teilen, Kategorien und vollständigem Code. Ein Mensch gibt frei oder lehnt ab. Tests, Revert, Dry-Run, Sperren, Archiv, Callback und Audit funktionieren.
+approk runs as a container. Fixed actions from YAML and ad-hoc scripts are requested over MCP and REST. A request that needs approval appears in the mobile web UI with client, action, parameters, parts, categories and complete code. A human approves or denies. Tests, revert, dry run, locks, archive, callback and audit work.
 
-Abnahmekriterien für Stufe 1 (**Vorschlag**):
+Acceptance criteria for stage 1 (**Proposal**):
 
-- Ein Ad-hoc-Skript lässt sich einreichen, in der Freigabeansicht prüfen und freigeben; Lauf, Archiv und Callback sind korrekt.
-- Ein bewusst fehlschlagender Teil löst den Revert aus.
-- Ein `irreversible`-Teil stoppt den Rückweg mit genauer Meldung.
-- Ablehnen funktioniert.
-- Ein Neustart von approk verliert keine offene Freigabe.
-- Ein Client reicht eine Aktionsdefinition zum Speichern ein; sie erscheint als Speicher-Freigabe mit vollständigem Code, wird freigegeben und ist danach als feste Aktion startbar. Eine neue Version derselben `id` braucht eine neue Speicher-Freigabe, bis dahin läuft die alte Version.
-- `approval: none` wird bei eingeschränkten Parametern für alle Kategorien angenommen und bei freiem Text abgelehnt; die UI kennzeichnet solche Aktionen.
+- An ad-hoc script can be submitted, reviewed in the approval view and approved; run, archive and callback are correct.
+- A deliberately failing part triggers the revert.
+- An `irreversible` part stops the way back with an exact message.
+- Deny works.
+- A restart of approk does not lose any open approval.
+- A client submits an action definition for storage; it appears as a storage review with complete code, is approved and can then be started as a fixed action. A new version of the same `id` needs a new storage review; until then the old version runs.
+- `approval: none` is accepted for all categories with restricted parameters and refused with free text; the UI marks such actions.
 
 ## 20. Tests
 
-**Entschieden (08.12.2026):**
+**Decided (2026-12-08):**
 
-- Die Engine läuft in Tests gegen einen **Fake-Executor**, der Exit-Codes, Ausgaben, Zeitüberschreitungen und Abbrüche vorgibt, ohne echte Prozesse oder SSH.
-- **Tabellentests** für die Engine sichern ab: Lebenszyklus und Zustandsübergänge, Reihenfolge des Reverts, Stopp am `irreversible`-Teil (`halted`), übersprungener Teil mit fehlgeschlagenem Test (kein Revert), Sperren pro Ziel, Dedup offener Freigaben sowie `code_hash` und `binding_hash` (auch nach Änderung von Kategorie oder Backup-Auswahl durch den Menschen).
-- Validierung der Aktions-YAML und des Ad-hoc-Formats mit Beispieldateien, darunter die Beispiele aus Abschnitt 5.
-- Der `ssh`-Executor wird gegen einen lokalen SSH-Server in einem Testcontainer geprüft, einschließlich Wrapper, Prozessgruppen-Abbruch und PID-Datei.
-- Jeder Bugfix bekommt einen Regressionstest, der ohne den Fix fehlschlägt und mit dem Fix besteht.
-- **Gespeicherte Aktionen:** Einreichen ohne Recht `submit_action` wird abgelehnt. Eine Einreichung erscheint als Speicher-Freigabe `pending` und ist vorher nicht startbar. Nach der Freigabe ist die Version aktiv und an `code_hash` gebunden. Eine neue Einreichung mit derselben `id` erzeugt eine neue Version mit eigener Speicher-Freigabe, während die alte aktiv bleibt; Ablehnen oder Ablaufen der neuen Version lässt die alte aktiv. Eine `id` einer YAML-Aktion wird beim Einreichen abgelehnt, eine später angelegte YAML-Datei mit der `id` einer gespeicherten Aktion wird deaktiviert. Deaktivieren, Aktivieren und Löschen gehen nur mit Benutzer-Sitzung, nicht mit Client-Token. Eine manipulierte gespeicherte Version (abweichender `code_hash` oder `version`) startet nicht und erzeugt einen Audit-Eintrag. Offene Speicher-Freigaben überleben einen Neustart.
-- **`approval: none`:** Für `safe`, `reversible` und `irreversible` wird `none` angenommen, wenn alle Parameter eingeschränkt sind, und abgelehnt bei freiem `string` ohne `pattern`, bei nicht verankertem oder beliebigem Muster und bei Ad-hoc-Skripten. Ein Lauf mit `approval: none` und `irreversible`-Teil läuft ohne Freigabe und ohne doppelte Bestätigung und bekommt einen Audit-Eintrag.
-- **Ansicht (Stufe 1b):** Einreichen ohne Recht `share_document` wird abgelehnt. Ein Dokument ist über seine URL nur für angemeldete Benutzer sichtbar und steht in der Liste. Markdown mit `<script>`, Event-Handlern oder `javascript:`-Links wird bereinigt, externe Bilder werden nicht geladen. Ein Dokument über dem Größenlimit wird abgelehnt. Es entsteht weder ein Lauf noch eine Freigabe, und es gibt einen Audit-Eintrag.
+- In tests the engine runs against a **fake executor** that dictates exit codes, output, timeouts and cancellations, without real processes or SSH.
+- **Table tests** for the engine cover: life cycle and state transitions, order of the revert, stop at the `irreversible` part (`halted`), skipped part with failed test (no revert), locks per target, dedup of open approvals, and `code_hash` and `binding_hash` (also after the human changes the category or the backup choice).
+- Validation of the action YAML and the ad-hoc format with example files, including the examples from section 5.
+- The `ssh` executor is tested against a local SSH server in a test container, including the wrapper, process-group cancellation and the PID file.
+- Every bug fix gets a regression test that fails without the fix and passes with it.
+- **Saved actions:** a submission without the permission `submit_action` is refused. A submission appears as a storage review in `pending` and cannot be started before that. After approval the version is active and bound to `code_hash`. A new submission with the same `id` creates a new version with its own storage review while the old one stays active; denying or expiring the new version leaves the old one active. An `id` of a YAML action is refused on submission; a YAML file created later with the `id` of a saved action is disabled. Disabling, enabling and deleting only work with a user session, not with a client token. A tampered saved version (differing `code_hash` or `version`) does not start and produces an audit entry. Open storage reviews survive a restart.
+- **`approval: none`:** for `safe`, `reversible` and `irreversible`, `none` is accepted when all parameters are restricted, and refused for a free `string` without `pattern`, for an unanchored or arbitrary pattern and for ad-hoc scripts. A run with `approval: none` and an `irreversible` part runs without approval and without double confirmation and gets an audit entry.
+- **Document view (stage 1b):** a submission without the permission `share_document` is refused. A document is visible through its URL only to signed-in users and appears in the list. Markdown with `<script>`, event handlers or `javascript:` links is sanitized; external images are not loaded. A document above the size limit is refused. Neither a run nor an approval is created, and there is an audit entry.
