@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"html/template"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/url"
 	"sort"
@@ -116,7 +117,14 @@ var funcs = template.FuncMap{
 	"final": store.Final,
 }
 
-func loadPages() (*pages, error) {
+// loadPages parses every page. plan describes declarative executor code for
+// the part cards (engine.Plan); nil shows no description.
+func loadPages(plan func(alias, code string) []string) (*pages, error) {
+	if plan == nil {
+		plan = func(string, string) []string { return nil }
+	}
+	fm := maps.Clone(funcs)
+	fm["plan"] = plan
 	p := &pages{t: map[string]*template.Template{}}
 	names, err := fs.Glob(templateFS, "templates/*.html")
 	if err != nil {
@@ -127,7 +135,7 @@ func loadPages() (*pages, error) {
 		if base == "layout" {
 			continue
 		}
-		t, err := template.New("layout.html").Funcs(funcs).ParseFS(templateFS, "templates/layout.html", n)
+		t, err := template.New("layout.html").Funcs(fm).ParseFS(templateFS, "templates/layout.html", n)
 		if err != nil {
 			return nil, err
 		}

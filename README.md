@@ -87,7 +87,7 @@ flowchart LR
 - A few short parts per action (limit configurable with `limits.parts.max_count`)
 - Categories `safe`, `reversible`, `irreversible`
 - Test, revert and backup per part
-- Code in bash, sh or Python
+- Code in bash, sh or Python, or allowlisted container operations for the `docker` executor
 
 </td>
 </tr>
@@ -217,7 +217,7 @@ curl -s -X POST http://localhost:8080/api/v1/actions/hello/runs \
 
 Open the `approval_url` in your browser, sign in as `admin` with the bootstrap password from above, review the code and approve it. The run then finishes with the log `Hello from approk`.
 
-For remote targets, see the [ssh executor](docs/ssh-executor.md). A larger action with parameters, tests and revert is in [`examples/actions/set-log-level.yaml`](examples/actions/set-log-level.yaml), and all options are in [`examples/config.yaml`](examples/config.yaml).
+For remote targets, see the [ssh executor](docs/ssh-executor.md). To start, stop or restart containers and run fixed commands in them, use the [docker executor](docs/docker-executor.md) behind a Docker socket proxy. A larger action with parameters, tests and revert is in [`examples/actions/set-log-level.yaml`](examples/actions/set-log-level.yaml), and all options are in [`examples/config.yaml`](examples/config.yaml).
 
 ### Container
 
@@ -267,6 +267,8 @@ volumes:
   approk-archive:
 ```
 
+For the `docker` executor, add a Docker socket proxy on an internal network and point the executor at it; never mount `/var/run/docker.sock` into approk. The [docker executor guide](docs/docker-executor.md) has a Compose example and the proxy permissions each operation needs.
+
 `APPROK_SECRET_KEY` encrypts secret parameter values, TOTP secrets and callback secrets at rest. Keep the key safe and stable: changing it makes stored secrets unreadable. More in [Deployment](docs/deployment.md).
 
 For health checks, `GET /livez` answers 200 while the process runs, and `GET /readyz` answers 200 when startup has finished and the database responds (otherwise 503). Both need no sign-in and reveal no details.
@@ -303,6 +305,7 @@ The tool list follows the client's permissions: `approk_list_actions`, one typed
 - **No shell strings from parameters.** Parameters are validated by type and passed as environment variables.
 - **Secrets stay protected.** Tokens are stored as hashes, passwords with argon2id, and TOTP and callback secrets are encrypted. Secrets are masked in logs.
 - **Sandboxed local scripts.** Scripts of the `script` executor can run as a separate unprivileged user (`sandbox.run_as`) and, where the kernel supports it, under Landlock. The approval and run pages show the isolation of every part. Details: [Deployment, Hardening](docs/deployment.md#hardening).
+- **No raw Docker socket.** The `docker` executor talks to a socket proxy and only touches allowlisted containers and configured commands; parameters cannot change either.
 - **Hardened web and SSH.** Secure session cookies, CSRF protection, a strict Content Security Policy and a login rate limit; SSH host key checks and a forced-command wrapper on the target.
 - **Safe documents.** Shared documents are sanitized and only visible to signed-in users.
 
@@ -341,10 +344,12 @@ What does not change: approvals work exactly as without test mode. They are boun
 | [SPEC.md](SPEC.md) | Full design: action model, life cycle, categories, approval, security, stage plan |
 | [Deployment](docs/deployment.md) | Container, environment variables, reverse proxy, backup |
 | [ssh executor](docs/ssh-executor.md) | Target host setup and the forced-command wrapper |
+| [docker executor](docs/docker-executor.md) | Socket proxy, permissions, allowlists and the `docker` operations |
 | [REST API](docs/api.md) | Endpoints, authentication, live log, documents |
 | [MCP server](docs/mcp.md) | Tools, permissions, `wait_seconds` |
 | [Callbacks](docs/callbacks.md) | Events, signature format, verification, delivery rules |
 | [Example action](examples/actions/set-log-level.yaml) | Fixed action with parameters, tests and revert |
+| [Docker example action](examples/actions/restart-web.yaml) | Configuration test and restart through the `docker` executor |
 | [Ad-hoc submission](examples/adhoc.json) | JSON body for `POST /api/v1/runs` |
 | [Example configuration](examples/config.yaml) | Every configuration option |
 
@@ -354,8 +359,9 @@ What does not change: approvals work exactly as without test mode. They are boun
 
 **Stage 1 (implemented):** fixed, saved and ad-hoc actions, approval UI, `script` and `ssh` executors, archive, audit, REST API, MCP server with one tool per action, live log, signed callbacks, TOTP and the read-only document view.
 
-**Stage 2 (planned):**
-- Executors `docker` and `http`
+**Stage 2 (in progress):**
+- Executor `docker` (implemented): start, stop, restart, status checks and allowlisted `exec` through a socket proxy
+- Executor `http`
 - Live status next to fixed actions
 - PWA polish
 - Button "Start remaining revert" after a halted run
@@ -373,7 +379,7 @@ go vet ./...
 go test -race ./...
 ```
 
-The ssh executor tests start a throwaway `sshd` on `127.0.0.1` when one is installed; set `APPROK_REQUIRE_SSHD=1` to make them mandatory.
+The ssh executor tests start a throwaway `sshd` on `127.0.0.1` when one is installed; set `APPROK_REQUIRE_SSHD=1` to make them mandatory. The docker executor runs against a fake Docker API in the unit tests; `TestDockerIntegration` runs against a real engine behind a socket proxy when `APPROK_DOCKER_ENDPOINT` and `APPROK_DOCKER_CONTAINER` are set (CI does this).
 
 ## 🤝 Contributing
 

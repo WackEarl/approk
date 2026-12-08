@@ -287,6 +287,9 @@ func (a *app) serve(args []string) error {
 			a.log.Warn("sandbox: " + w)
 		}
 	}
+	for _, w := range dockerWarnings(cfg) {
+		a.log.Warn("docker: " + w)
+	}
 	if err := bootstrap(st, a.log); err != nil {
 		return err
 	}

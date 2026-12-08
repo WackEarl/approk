@@ -65,7 +65,7 @@ func TestExampleConfigParses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Executors["host-ssh"].Type != "ssh" || c.Limits.Parts.MaxCount < 1 {
+	if c.Executors["host-ssh"].Type != "ssh" || c.Executors["web-docker"].Type != "docker" || c.Limits.Parts.MaxCount < 1 {
 		t.Fatalf("%+v", c)
 	}
 }
@@ -176,5 +176,41 @@ func TestConfigFileCannotEnableTestMode(t *testing.T) {
 		if _, err := Parse([]byte(body)); err == nil {
 			t.Errorf("config %q was accepted", body)
 		}
+	}
+}
+
+func TestDockerConfig(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	c, err := Parse([]byte(`
+executors:
+  dock:
+    type: docker
+    endpoint: tcp://docker-proxy:2375
+    tls: { ca_file: certs/ca.pem, cert_file: certs/cert.pem, key_file: certs/key.pem }
+    stop_timeout: 30s
+    containers: { web: [status, restart] }
+    commands:
+      reload: { container: web, command: [nginx, -s, reload], work_dir: /srv }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := c.Executors["dock"]
+	if e.TLS.CAFile != filepath.Join(dir, "certs", "ca.pem") || e.TLS.KeyFile != filepath.Join(dir, "certs", "key.pem") {
+		t.Errorf("tls paths not absolute: %+v", e.TLS)
+	}
+	if e.Commands["reload"].WorkDir != "/srv" || e.StopTimeout.D() != 30*time.Second || len(e.Containers["web"]) != 2 {
+		t.Errorf("docker fields: %+v", e)
+	}
+	if !e.TLS.Enabled() {
+		t.Error("tls not enabled")
+	}
+	_, err = Parse([]byte("executors:\n  local: { type: script, containers: { web: [restart] } }\n"))
+	if err == nil || !strings.Contains(err.Error(), "only apply to the docker executor") {
+		t.Fatalf("docker fields on a script executor: %v", err)
+	}
+	if c.Executors["dock"].Sandbox != "" {
+		t.Error("script defaults applied to a docker executor")
 	}
 }

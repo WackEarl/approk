@@ -27,7 +27,8 @@ docker run -d --name approk \
 
 The image is published for `linux/amd64` and `linux/arm64` for every version tag (pre-releases included); you can also build it from the repository (`docker build -t approk .`). It contains
 `bash`, `openssh-client`, `python3` and `shellcheck` and needs no Docker
-socket. The container starts approk as root, which lets approk run local
+socket (the `docker` executor talks to a socket proxy, see
+[Docker executor: socket proxy](#docker-executor-socket-proxy)). The container starts approk as root, which lets approk run local
 scripts as the separate, unprivileged user `approk-run` (`10001:10001`,
 `sandbox.run_as: auto`, the default). If approk runs as a non-root user
 (e.g. `--user`), scripts run as that same user: `auto` and `none` both keep
@@ -77,7 +78,7 @@ docker exec approk approk doctor
 - Pass secrets as files: `APPROK_SECRET_KEY_FILE`,
   `APPROK_BOOTSTRAP_PASSWORD_FILE`. Values in `APPROK_SECRET_KEY` or
   `APPROK_BOOTSTRAP_PASSWORD` sit in approk's environment.
-- Give the files and SSH keys mode `0600` (or `0400`), owned by root, in a
+- Give the files, SSH keys and Docker TLS keys mode `0600` (or `0400`), owned by root, in a
   directory that is not world-readable. `approk doctor` warns when the script
   user could read one of them.
 - Scripts never inherit approk's environment: they get only `PATH`, `LANG`,
@@ -195,9 +196,26 @@ raise them); `0` or unset means the default, `-1` no limit:
 
 There is no CPU limit: the part timeout bounds the run time.
 
+### Docker executor: socket proxy
+
+The `docker` executor never needs `/var/run/docker.sock`. Run a Docker
+socket proxy next to approk, on an internal network without published
+ports, and allow only what the configured operations need (table in the
+[docker executor guide](docker-executor.md#permissions-per-operation)).
+`approk doctor` warns when an endpoint looks like the raw socket.
+
+The proxy trusts everyone who reaches it. Local scripts with
+`network: allow` and processes on an `ssh` target that can reach the proxy
+can call it directly, past the allowlist of the docker executor. Use
+`network: deny` for `script` executors when a proxy is reachable over TCP,
+give a proxy's unix socket permissions that the script user (`10001` by
+default) does not have, and keep the proxy out of reach of `ssh` targets.
+
 ### Not covered
 
 - Scripts on `ssh` targets: confine them with the wrapper on the target.
+- A docker `exec` that times out or is cancelled: the Docker API cannot stop
+  it, so it may go on in the container. Bound it with `timeout` in the argv.
 - Concurrent local runs share the script user: Landlock separates their
   work directories, the user alone does not, and `processes` counts the
   processes of all runs together.

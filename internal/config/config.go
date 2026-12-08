@@ -130,7 +130,36 @@ type Executor struct {
 	KeyFile        string   `yaml:"key_file"`
 	KnownHosts     string   `yaml:"known_hosts"`
 	Wrapper        string   `yaml:"wrapper"`
-	ConnectTimeout Duration `yaml:"connect_timeout"`
+	ConnectTimeout Duration `yaml:"connect_timeout"` // ssh and docker
+	// docker
+	Endpoint    string    `yaml:"endpoint"`    // socket proxy: tcp://, http://, https:// or unix://
+	APIVersion  string    `yaml:"api_version"` // e.g. "1.47"; empty negotiates with the daemon
+	TLS         DockerTLS `yaml:"tls"`
+	StopTimeout Duration  `yaml:"stop_timeout"` // grace period for stop and restart
+	// Containers maps each container name to the operations allowed on it
+	// (start, stop, restart, status).
+	Containers map[string][]string `yaml:"containers"`
+	// Commands are the only commands an action can exec, by name.
+	Commands map[string]DockerCommand `yaml:"commands"`
+}
+
+// DockerTLS configures TLS to the Docker API endpoint. The files stay on
+// approk's side; their content is never logged or shown.
+type DockerTLS struct {
+	CAFile   string `yaml:"ca_file"`
+	CertFile string `yaml:"cert_file"`
+	KeyFile  string `yaml:"key_file"`
+}
+
+// Enabled reports whether any TLS setting is present.
+func (t DockerTLS) Enabled() bool { return t.CAFile != "" || t.CertFile != "" || t.KeyFile != "" }
+
+// DockerCommand is a command an action may exec in a running container.
+type DockerCommand struct {
+	Container string   `yaml:"container"`
+	Command   []string `yaml:"command"` // argv, no shell unless the command names one
+	User      string   `yaml:"user"`
+	WorkDir   string   `yaml:"work_dir"`
 }
 
 // DefaultSafePatterns are hints for safe parts that look like they change
@@ -181,6 +210,9 @@ func (c *Config) absPaths() error {
 		abs(&e.WorkDir)
 		abs(&e.KeyFile)
 		abs(&e.KnownHosts)
+		abs(&e.TLS.CAFile)
+		abs(&e.TLS.CertFile)
+		abs(&e.TLS.KeyFile)
 		c.Executors[name] = e
 	}
 	if err != nil {
@@ -274,6 +306,9 @@ func (c *Config) check() error {
 		}
 		if e.Type != "script" && (e.Sandbox != "" || e.Network != "") {
 			problems = append(problems, fmt.Sprintf("executors.%s: sandbox and network only apply to the script executor", name))
+		}
+		if e.Type != "docker" && (e.Endpoint != "" || e.APIVersion != "" || e.TLS.Enabled() || e.StopTimeout != 0 || e.Containers != nil || e.Commands != nil) {
+			problems = append(problems, fmt.Sprintf("executors.%s: endpoint, api_version, tls, stop_timeout, containers and commands only apply to the docker executor", name))
 		}
 		if e.Type == "script" && !sandbox.Profile(e.Sandbox).Valid() {
 			problems = append(problems, fmt.Sprintf("executors.%s: sandbox must be none, workdir or readonly", name))

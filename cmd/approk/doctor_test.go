@@ -141,3 +141,19 @@ func TestSandboxWarnsAboutUnscopedSignals(t *testing.T) {
 		}
 	}
 }
+
+func TestDoctorWarnsAboutRawDockerSocket(t *testing.T) {
+	cfg, err := config.Parse([]byte(`
+executors:
+  raw: { type: docker, endpoint: "unix:///var/run/docker.sock", containers: { web: [status] } }
+  proxied: { type: docker, endpoint: "unix:///run/docker-proxy/proxy.sock", containers: { web: [status] } }
+  tcp: { type: docker, endpoint: "tcp://docker-proxy:2375", containers: { web: [status] } }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := dockerWarnings(cfg)
+	if len(w) != 1 || !strings.Contains(w[0], "executor raw") || !strings.Contains(w[0], "raw Docker socket") {
+		t.Fatalf("warnings %q", w)
+	}
+}

@@ -35,6 +35,19 @@ jobs:
           APPROK_REQUIRE_SSHD: "1"
           APPROK_REQUIRE_LANDLOCK: "1"
         run: go test -race -count=1 ./...
+      - name: Docker executor against a real engine behind socket proxies
+        env:
+          APPROK_DOCKER_ENDPOINT: tcp://127.0.0.1:2375
+          APPROK_DOCKER_READONLY_ENDPOINT: tcp://127.0.0.1:2376
+          APPROK_DOCKER_CONTAINER: approk-it-target
+        run: |
+          docker run -d --name approk-it-target --health-cmd true --health-interval 1s busybox:latest sleep 3600
+          docker run -d --name approk-it-proxy -p 127.0.0.1:2375:2375 -v /var/run/docker.sock:/var/run/docker.sock:ro \
+            -e CONTAINERS=1 -e POST=1 -e EXEC=1 ghcr.io/tecnativa/docker-socket-proxy:latest
+          docker run -d --name approk-it-proxy-ro -p 127.0.0.1:2376:2375 -v /var/run/docker.sock:/var/run/docker.sock:ro \
+            -e CONTAINERS=1 ghcr.io/tecnativa/docker-socket-proxy:latest
+          for port in 2375 2376; do timeout 60 sh -c "until curl -fsS http://127.0.0.1:$port/_ping; do sleep 1; done"; done
+          go test -race -count=1 -v -run '^TestDockerIntegration$' ./internal/executor
       - name: Sandbox tests as root (separate script user)
         run: sudo env "PATH=$PATH" "HOME=$HOME" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" APPROK_REQUIRE_LANDLOCK=1 go test -race -count=1 -v -run 'RunAs|Landlock|SandboxWithout|Detached|ResourceLimits|Symlink|InsideRoot|CannotKillSupervisor' ./internal/executor
       - name: shellcheck wrapper

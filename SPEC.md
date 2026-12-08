@@ -145,7 +145,7 @@ All times are UTC in the database and shown in the user's time zone. IDs are ULI
 | `id`, `title`, `purpose` | heading and broadly defined purpose, one sentence |
 | `category` | `reversible`, `irreversible`, `safe` |
 | `executor` | name of a configured executor alias |
-| `language` | `bash`, `sh`, `python` (**Proposal**, extensible) |
+| `language` | `bash`, `sh`, `python` (**Proposal**, extensible); `docker` for parts on a `docker` executor (10.3) |
 | `code` | script of the part. Length limited in characters (section 6.3) |
 | `targets[]` | lock keys, e.g. `container:<NAME>`. `${…}` with parameter and `env` values is resolved before locking (only here, never in code) |
 | `inputs[]`, `outputs[]` | declared values from or for other parts (section 6.4) |
@@ -195,7 +195,7 @@ Otherwise validation refuses `approval: none`, when a YAML action is loaded and 
 **Decided (2026-12-08):** There are two hashes.
 
 - `code_hash` = SHA-256 over the canonical form of the submitted code of all parts (code, `precheck`, `test`, `revert`, `backup`, plus `files:` from 6.3). It is immutable from the moment the run is created.
-- `binding_hash` = SHA-256 over `code_hash`, action ID, executor, targets and time limits of the parts, the parameter values, the **confirmed categories**, the **backup choice**, the `dry_run` setting and the **configured isolation** of each part's executor (sandbox profile, network rule, script user, `sandbox.required`, `sandbox.read_paths`, `sandbox.write_paths` and `sandbox.limits`; 10.4). It is computed **at approval**, because the human may change categories and turn off the backup in the approval.
+- `binding_hash` = SHA-256 over `code_hash`, action ID, executor, targets and time limits of the parts, the parameter values, the **confirmed categories**, the **backup choice**, the `dry_run` setting and the **configured isolation** of each part's executor (sandbox profile, network rule, script user, `sandbox.required`, `sandbox.read_paths`, `sandbox.write_paths` and `sandbox.limits`; 10.4; for the `docker` executor the alias configuration that decides what an operation does: endpoint, `api_version`, TLS on or off, `stop_timeout`, `containers` and `commands`; 10.3). It is computed **at approval**, because the human may change categories and turn off the backup in the approval.
 
 The server only runs the code that it copied into the archive directory when the run was created. Before every part it checks `code_hash` against the archived copy and `binding_hash` against the approved decisions. If anything changed, the approval is invalid and the run ends without starting the part. Weakening the sandbox configuration after an approval therefore stops the run before the next part. The configured isolation of each part is also stored when the run is created and shown on the approval page. If it differs from the current configuration while the approval is still open, the approval is closed as `stale` (checked at startup, when the approval is viewed and before someone approves or starts a manual dry run), so nobody approves an isolation other than the one shown; the client requests the run again.
 
@@ -528,6 +528,18 @@ Connects to a target over SSH. Configuration per alias: host, port, user, key fi
 
 `docker`: start, stop and restart containers, image and status through the Docker API (through a socket proxy, not through the raw `docker.sock`). `http`: HTTP call with template parameters and an expectation on status code or JSON path. Both also serve the live status (stage 2).
 
+**`docker` (implemented, Proposal for the details):**
+
+- **Endpoint:** a Docker socket proxy (`tcp://`, `http://`, `https://` or `unix://`), never the raw `docker.sock` (`approk doctor` warns). Optional TLS with CA, client certificate and key, read only from approk's configuration. The API version is negotiated through `/_ping` (1.40 to 1.57) or pinned with `api_version`. No `DOCKER_*` or proxy environment variables, no redirects.
+- **Allowlist per alias:** `containers` maps each container name to its allowed operations (`start`, `stop`, `restart`, `status`); `commands` names the only commands an action can `exec` (container, argv, optional user and working directory). Nothing from a run request (parameters, environment) reaches the API.
+- **Language `docker`:** the scripts of a docker part (code, `precheck`, `test`, `revert`, `backup`) are operations, one per line: `start|stop|restart|status|running|healthy <container>` and `exec <command>`. Validation checks every line against the allowlist; `${…}` is not expanded. Operations run in order and stop at the first non-zero exit; `running` and `healthy` exit with 1 when the check fails, `exec` with the command's exit code, and its output goes to the run log. Docker parts have no `inputs` or `outputs`.
+- **Lookup:** every operation looks the container up by name and refuses an answer with a different name (Docker also resolves ID prefixes). The requests after the lookup address the container by the full ID from that answer, so they cannot reach another container that was created with a matching ID prefix in between.
+- **Dry run:** `start`, `stop`, `restart` and `exec` only report the plan and the current state (an `exec` on a stopped container fails); the checks run.
+- **Time limit:** the part timeout bounds the API calls. The Docker API cannot stop an `exec`; on timeout or cancellation approk stops waiting and says so in the log.
+- **Approval view:** each script of a docker part lists what it will do with the configured details (container, operation, argv, user, working directory).
+- **Binding:** the alias configuration is the part's configured isolation (4.7); a change closes open approvals as `stale`.
+- **Not in the first version:** one-off containers (`docker run`): choosing image, mounts, networks, capabilities and user needs an allowlist larger than the rest of the executor. Also no image pull, logs, `kill`, `pause` or removal.
+
 ### 10.4 Sandbox of the `script` executor
 
 **Decided (2026-12-08):** Scripts of the `script` executor never run with approk's own access to its files. Two layers protect the data directory, the database, the archive, the secret key and the SSH keys:
@@ -735,6 +747,13 @@ executors:
     allow_adhoc: false
     sandbox: workdir             # none | workdir | readonly (10.4)
     network: allow               # allow | deny
+  containers-docker:
+    type: docker                 # 10.3
+    endpoint: "<SOCKET_PROXY_URL>" # tcp://, http://, https:// or unix://, never the raw docker.sock
+    stop_timeout: <DURATION>
+    containers: { "<CONTAINER>": [status, restart] }
+    commands:
+      "<NAME>": { container: "<CONTAINER>", command: ["<ARG>", "..."] }
 sandbox:
   required: false              # refuse scripts when Landlock is missing
   run_as: auto                 # auto | none | "<UID>:<GID>"
@@ -892,6 +911,7 @@ Acceptance criteria for stage 1 (**Proposal**):
 - **Table tests** for the engine cover: life cycle and state transitions, order of the revert, stop at the `irreversible` part (`halted`), skipped part with failed test (no revert), locks per target, dedup of open approvals, and `code_hash` and `binding_hash` (also after the human changes the category or the backup choice).
 - Validation of the action YAML and the ad-hoc format with example files, including the examples from section 5.
 - The `ssh` executor is tested against a local SSH server in a test container, including the wrapper, process-group cancellation and the PID file.
+- The `docker` executor is tested against a fake Docker API (allowlist refusal, exact name lookup, timeout, cancellation, error mapping, dry run, API version negotiation, unix socket and TLS, and that no request value changes container or command) and, in CI, against a real Docker Engine behind a socket proxy.
 - Every bug fix gets a regression test that fails without the fix and passes with it.
 - **Saved actions:** a submission without the permission `submit_action` is refused. A submission appears as a storage review in `pending` and cannot be started before that. After approval the version is active and bound to `code_hash`. A new submission with the same `id` creates a new version with its own storage review while the old one stays active; denying or expiring the new version leaves the old one active. An `id` of a YAML action is refused on submission; a YAML file created later with the `id` of a saved action is disabled. Disabling, enabling and deleting only work with a user session, not with a client token. A tampered saved version (differing `code_hash` or `version`) does not start and produces an audit entry. Open storage reviews survive a restart.
 - **`approval: none`:** for `safe`, `reversible` and `irreversible`, `none` is accepted when all parameters are restricted, and refused for a free `string` without `pattern`, for an unanchored or arbitrary pattern and for ad-hoc scripts. A run with `approval: none` and an `irreversible` part runs without approval and without double confirmation and gets an audit entry.

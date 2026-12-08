@@ -65,8 +65,8 @@
 {{define "params"}}{{with .}}<h3>Parameters</h3><dl class="kv">{{range $k, $v := .}}<dt>{{$k}}</dt><dd><code>{{$v}}</code></dd>{{end}}</dl>{{end}}{{end}}
 {{define "warnings"}}{{with .}}<div class="warn"><strong>Warnings</strong><ul>{{range .}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
 
-{{/* One script of a part. The full code is always one click away and, on pages where a decision is made, open. */}}
-{{define "script"}}<details class="code"{{if .Open}} open{{end}}><summary>{{.Label}}{{with .Note}} <small class="muted">{{.}}</small>{{end}}</summary>{{template "code" .Code}}</details>{{end}}
+{{/* One script of a part. The full code is always one click away and, on pages where a decision is made, open. Plan (optional) lists what declarative code (docker) does, resolved from the executor configuration; it is always visible. */}}
+{{define "script"}}{{with .Plan}}<div class="plan"><p class="muted">{{$.Label}} will:</p><ol>{{range .}}<li>{{.}}</li>{{end}}</ol></div>{{end}}<details class="code"{{if .Open}} open{{end}}><summary>{{.Label}}{{with .Note}} <small class="muted">{{.}}</small>{{end}}</summary>{{template "code" .Code}}</details>{{end}}
 
 {{/* A part as a card. Data: P (the part), N and Total (position), Open (scripts expanded), Select (category selector), Run (result of the part, optional), RunID (for the log link, optional). */}}
 {{define "partcard"}}{{$p := .P}}{{$open := .Open}}
@@ -83,11 +83,11 @@
     {{if .Select}}<label class="catsel">Category
       <select name="cat_{{$p.ID}}">{{range categories}}<option value="{{.}}"{{if eq . (str $p.Category)}} selected{{end}}>{{.}}</option>{{end}}</select>
     </label>{{end}}
-    {{template "script" (dict "Label" "Code" "Note" (count (lines $p.Code) "line" "lines") "Code" $p.Code "Open" $open)}}
-    {{with $p.Precheck}}{{template "script" (dict "Label" "Precheck" "Code" . "Open" $open)}}{{end}}
-    {{with $p.Test}}{{template "script" (dict "Label" "Test" "Note" (printf "tries: %d, every %s, timeout %s" .Retries .Interval .Timeout) "Code" .Run "Open" $open)}}{{end}}
-    {{with $p.Revert}}{{template "script" (dict "Label" "Revert" "Code" .Run "Open" $open)}}{{with .Test}}{{template "script" (dict "Label" "Revert test" "Code" .Run "Open" $open)}}{{end}}{{end}}
-    {{with $p.Backup}}{{template "script" (dict "Label" "Backup" "Code" .Run "Open" $open)}}{{with .Test}}{{template "script" (dict "Label" "Backup test" "Code" .Run "Open" $open)}}{{end}}{{end}}
+    {{template "script" (dict "Label" "Code" "Note" (count (lines $p.Code) "line" "lines") "Code" $p.Code "Open" $open "Plan" (plan $p.Executor $p.Code))}}
+    {{with $p.Precheck}}{{template "script" (dict "Label" "Precheck" "Code" . "Open" $open "Plan" (plan $p.Executor .))}}{{end}}
+    {{with $p.Test}}{{template "script" (dict "Label" "Test" "Note" (printf "tries: %d, every %s, timeout %s" .Retries .Interval .Timeout) "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{end}}
+    {{with $p.Revert}}{{template "script" (dict "Label" "Revert" "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{with .Test}}{{template "script" (dict "Label" "Revert test" "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{end}}{{end}}
+    {{with $p.Backup}}{{template "script" (dict "Label" "Backup" "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{with .Test}}{{template "script" (dict "Label" "Backup test" "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{end}}{{end}}
     <details class="info">
       <summary>{{template "infoicon"}} Details</summary>
       <dl class="kv">

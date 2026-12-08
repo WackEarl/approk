@@ -59,7 +59,7 @@ func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
 
 		StreamPoll: 250 * time.Millisecond,
 	}
-	p, err := loadPages()
+	p, err := loadPages(e.Plan)
 	if err != nil {
 		return nil, err
 	}

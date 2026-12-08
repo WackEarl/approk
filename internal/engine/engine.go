@@ -99,8 +99,30 @@ func New(cfg *config.Config, st *store.Store, execs map[string]executor.Executor
 		active:   map[string]context.CancelFunc{},
 		LockPoll: 500 * time.Millisecond, SweepInterval: 30 * time.Second, ReloadPoll: 5 * time.Second,
 	}
+	for alias, ex := range execs {
+		if d, ok := ex.(executor.Declarative); ok {
+			info := e.opts.Executors[alias]
+			info.Language, info.Plan = d.Language(), d.Plan
+			e.opts.Executors[alias] = info
+		}
+	}
 	e.cat.Store(&Catalog{Actions: map[string]*action.Action{}})
 	return e
+}
+
+// Plan describes what code does on an executor with a declarative language
+// (executor.Declarative). It returns nil for script executors; code that
+// no longer validates (the configuration changed) yields one explaining line.
+func (e *Engine) Plan(alias, code string) []string {
+	d, ok := e.execs[alias].(executor.Declarative)
+	if !ok || code == "" {
+		return nil
+	}
+	lines, err := d.Plan(code)
+	if err != nil {
+		return []string{"cannot describe: " + err.Error()}
+	}
+	return lines
 }
 
 // Store returns the underlying store.

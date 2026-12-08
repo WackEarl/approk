@@ -115,6 +115,15 @@ func Isolation(ex Executor) string {
 	return ""
 }
 
+// Declarative is implemented by executors that do not run scripts but code
+// in a small language of their own (for example docker). Plan checks code
+// and describes in plain words what each line will do on the target; the
+// approval view shows these lines.
+type Declarative interface {
+	Language() string
+	Plan(code string) ([]string, error)
+}
+
 // Factory creates an executor for an alias.
 type Factory func(alias string, cfg config.Executor, opts Options) (Executor, error)
 
