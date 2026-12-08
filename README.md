@@ -314,7 +314,7 @@ The tool list follows the client's permissions: `approk_list_actions`, one typed
 - **Hardened web and SSH.** Secure session cookies, CSRF protection, a strict Content Security Policy and a login rate limit; SSH host key checks and a forced-command wrapper on the target.
 - **Safe documents.** Shared documents are sanitized and only visible to signed-in users.
 
-Details: [SPEC.md, section 16](SPEC.md#16-security).
+Details: [docs/security.md](docs/security.md) (what approk protects against and what it does not) and [SPEC.md, section 16](SPEC.md#16-security). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 <a id="test-mode"></a>
 
@@ -349,6 +349,7 @@ What does not change: approvals work exactly as without test mode. They are boun
 | Document | Contents |
 |---|---|
 | [SPEC.md](SPEC.md) | Full design: action model, life cycle, categories, approval, security, stage plan |
+| [Security model](docs/security.md) | What approk protects against, what it does not, what the sandbox does |
 | [Deployment](docs/deployment.md) | Container, environment variables, reverse proxy, backup |
 | [ssh executor](docs/ssh-executor.md) | Target host setup and the forced-command wrapper |
 | [docker executor](docs/docker-executor.md) | Socket proxy, permissions, allowlists and the `docker` operations |
@@ -400,7 +401,7 @@ The ssh executor tests start a throwaway `sshd` on `127.0.0.1` when one is insta
 
 ## 🤝 Contributing
 
-Bug reports and ideas are welcome as [issues](https://github.com/WackEarl/approk/issues). For larger changes, please open an issue first to discuss the design. Pull requests should keep `gofmt`, `go vet` and the tests (with `-race`) green and add tests for new behaviour.
+Security problems: please do not open an issue, see [SECURITY.md](SECURITY.md). Bug reports and ideas are welcome as [issues](https://github.com/WackEarl/approk/issues). For larger changes, please open an issue first to discuss the design. Pull requests should keep `gofmt`, `go vet` and the tests (with `-race`) green and add tests for new behaviour.
 
 ## 📄 License
 
