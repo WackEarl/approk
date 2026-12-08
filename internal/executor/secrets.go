@@ -3,6 +3,7 @@ package executor
 import (
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -113,10 +114,8 @@ func (s *secretSet) remember1(v string) {
 	if len(v) < 4 {
 		return
 	}
-	for _, o := range s.values {
-		if o == v {
-			return
-		}
+	if slices.Contains(s.values, v) {
+		return
 	}
 	s.values = append(s.values, v)
 	s.rebuild()

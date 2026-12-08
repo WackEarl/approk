@@ -24,8 +24,8 @@ const (
 	// everything that can be reverted; irreversible parts stay changed, so a
 	// human still has to look at it.
 	StateHaltedReverted = "halted_reverted"
-	StateDenied          = "denied"
-	StateExpired         = "expired"
+	StateDenied         = "denied"
+	StateExpired        = "expired"
 	// StateStale: an open approval was closed because the configured
 	// isolation of a part changed before the decision.
 	StateStale         = "stale"

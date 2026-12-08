@@ -784,7 +784,7 @@ func writeClientCert(t *testing.T) (certFile, keyFile string) {
 // host only. A redirect to a host in redirect_hosts is a different service
 // and does not get it (the connection to it is still verified with the CA).
 func TestHTTPClientCertGoesOnlyToTheBaseHost(t *testing.T) {
-	other, otherCerts := clientCertServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	other, otherCerts := clientCertServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		io.WriteString(w, `{"ok":true}`)
 	}))

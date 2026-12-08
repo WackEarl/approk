@@ -88,15 +88,13 @@ func (s *Server) webProbes(w http.ResponseWriter, r *http.Request, _ *principal)
 	results := make([]engine.ProbeResult, len(keys))
 	var wg sync.WaitGroup
 	for i, k := range keys {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			res, err := s.e.Probe(r.Context(), k, refresh)
 			if err != nil {
 				res = engine.ProbeResult{Key: k, Title: s.e.ProbeTitle(k), State: engine.ProbeUnknown, Detail: "the status could not be read"}
 			}
 			results[i] = res
-		}()
+		})
 	}
 	wg.Wait()
 	if err := r.Context().Err(); err != nil {
