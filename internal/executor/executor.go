@@ -266,6 +266,17 @@ func checkRequest(req ExecRequest) error {
 	return nil
 }
 
+// CallChecker is implemented by declarative executors that can check code
+// against the target when a run is requested (mcp: that the server offers
+// the tools and that the arguments, filled with the request's parameters,
+// match their input schemas). env holds the parameters as APPROK_PARAM_*.
+// An error refuses the request; a non-empty warning means the check could
+// not run (for example, the target is unreachable) and goes with the
+// request. Executors repeat the check before they act.
+type CallChecker interface {
+	CheckCalls(ctx context.Context, code string, env map[string]string) (warning string, err error)
+}
+
 // TargetUser is implemented by declarative executors whose code names the
 // things it acts on (for docker: containers). Containers lists them, so
 // validation can check the part's targets (the lock keys) against the code.

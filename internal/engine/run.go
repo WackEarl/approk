@@ -178,6 +178,11 @@ func (rc *runCtx) exec(ctx context.Context, s executor.Session, p action.Part, m
 		rc.sandbox[p.ID] = res.Sandbox
 	}
 	if err != nil {
+		// Executor errors can quote parameter values (mcp: a schema
+		// violation); secret ones are masked like in the log.
+		if rc.masker != nil {
+			err = errors.New(rc.masker.Replace(err.Error()))
+		}
 		lw.Note("%s could not run: %v", step, err)
 		res.ExitCode = -1
 		res.Err = err

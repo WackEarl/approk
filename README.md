@@ -87,7 +87,7 @@ flowchart LR
 - A few short parts per action (limit configurable with `limits.parts.max_count`)
 - Categories `safe`, `reversible`, `irreversible`
 - Test, revert and backup per part
-- Code in bash, sh or Python, allowlisted container operations for the `docker` executor, or configured requests for the `http` executor
+- Code in bash, sh or Python, allowlisted container operations for the `docker` executor, configured requests for the `http` executor, or configured tool calls for the `mcp` executor
 
 </td>
 </tr>
@@ -217,7 +217,7 @@ curl -s -X POST http://localhost:8080/api/v1/actions/hello/runs \
 
 Open the `approval_url` in your browser, sign in as `admin` with the bootstrap password from above, review the code and approve it. The run then finishes with the log `Hello from approk`.
 
-For remote targets, see the [ssh executor](docs/ssh-executor.md). To start, stop or restart containers and run fixed commands in them, use the [docker executor](docs/docker-executor.md) behind a Docker socket proxy. For fixed calls to an HTTP API with checks on the response, use the [http executor](docs/http-executor.md). A larger action with parameters, tests and revert is in [`examples/actions/set-log-level.yaml`](examples/actions/set-log-level.yaml), and all options are in [`examples/config.yaml`](examples/config.yaml).
+For remote targets, see the [ssh executor](docs/ssh-executor.md). To start, stop or restart containers and run fixed commands in them, use the [docker executor](docs/docker-executor.md) behind a Docker socket proxy. For fixed calls to an HTTP API with checks on the response, use the [http executor](docs/http-executor.md); for fixed tool calls on an MCP server, the [mcp executor](docs/mcp-executor.md). A larger action with parameters, tests and revert is in [`examples/actions/set-log-level.yaml`](examples/actions/set-log-level.yaml), and all options are in [`examples/config.yaml`](examples/config.yaml).
 
 ### Container
 
@@ -308,6 +308,7 @@ The tool list follows the client's permissions: `approk_list_actions`, one typed
 - **No raw Docker socket.** The `docker` executor talks to a socket proxy and only touches allowlisted containers and configured commands; parameters cannot change either.
 - **Read-only live status.** Probes only run checks that change nothing, are cached and rate limited, and show no secrets.
 - **Fixed HTTP targets.** The `http` executor only sends configured requests to the origin of its `base_url`; parameters fill placeholders as data, redirects to other hosts are refused, certificates are verified and secret headers come from the environment or a file.
+- **Fixed MCP tools, outbound only.** The `mcp` executor only calls configured tools on the one MCP server of its `url`, with the same network limits; parameters are data checked against the tool's input schema, and no approval ever happens over MCP.
 - **Hardened web and SSH.** Secure session cookies, CSRF protection, a strict Content Security Policy and a login rate limit; SSH host key checks and a forced-command wrapper on the target.
 - **Safe documents.** Shared documents are sanitized and only visible to signed-in users.
 
@@ -351,12 +352,14 @@ What does not change: approvals work exactly as without test mode. They are boun
 | [docker executor](docs/docker-executor.md) | Socket proxy, permissions, allowlists and the `docker` operations |
 | [Live status](docs/live-status.md) | Probes, states, caching and what a probe never does |
 | [http executor](docs/http-executor.md) | Configured requests, placeholders, response checks, secrets and network limits |
+| [mcp executor](docs/mcp-executor.md) | Configured tool calls on an MCP server, schema checks, result checks, secrets and network limits |
 | [REST API](docs/api.md) | Endpoints, authentication, live log, documents |
 | [MCP server](docs/mcp.md) | Tools, permissions, `wait_seconds` |
 | [Callbacks](docs/callbacks.md) | Events, signature format, verification, delivery rules |
 | [Example action](examples/actions/set-log-level.yaml) | Fixed action with parameters, tests and revert |
 | [Docker example action](examples/actions/restart-web.yaml) | Configuration test and restart through the `docker` executor |
 | [HTTP example action](examples/actions/enable-maintenance.yaml) | Health check, maintenance mode with test and revert through the `http` executor |
+| [MCP example action](examples/actions/pause-backups.yaml) | Pause backups with test and revert through the `mcp` executor |
 | [Ad-hoc submission](examples/adhoc.json) | JSON body for `POST /api/v1/runs` |
 | [Example configuration](examples/config.yaml) | Every configuration option |
 
@@ -369,7 +372,8 @@ What does not change: approvals work exactly as without test mode. They are boun
 **Stage 2 (in progress):**
 - Executor `docker` (implemented): start, stop, restart, status checks and allowlisted `exec` through a socket proxy
 - Executor `http` (implemented): configured HTTP requests with parameters, checked by status code and JSON values
-- Live status next to fixed actions (implemented): read-only `docker` and `http` probes shown on the action list and page
+- Executor `mcp` (implemented): configured tool calls on an MCP server (Streamable HTTP) with parameters as data, checked against the tool schema and by the result
+- Live status next to fixed actions (implemented): read-only `docker`, `http` and `mcp` probes shown on the action list and page
 - PWA polish (implemented, see [PWA](docs/pwa.md)): complete manifest with maskable icons, offline page, "new version available" update prompt and iOS meta tags; plus the button "Request again" for `stale` runs
 - Button "Start remaining revert" after a halted run (implemented, see [Runs and halting](docs/api.md#start-the-remaining-revert))
 

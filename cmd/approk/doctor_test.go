@@ -207,12 +207,14 @@ executors:
     base_url: "http://app.internal:8080"
     requests: { a: { method: GET, path: /, headers: { Authorization: { env: TOKEN } } } }
   secure: { type: http, base_url: "https://app.internal", headers: { X-Key: { env: TOKEN } }, requests: { a: { method: GET, path: / } } }
+  zmcp: { type: mcp, url: "http://tools.internal/mcp", headers: { Authorization: { env: TOKEN } }, calls: { a: { tool: t } } }
+  zmcpsecure: { type: mcp, url: "https://tools.internal/mcp", calls: { a: { tool: t } } }
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
 	w := httpWarnings(cfg)
-	if len(w) != 2 {
+	if len(w) != 3 {
 		t.Fatalf("warnings %q", w)
 	}
 	if !strings.Contains(w[0], "executor plain:") || strings.Contains(w[0], "secret") || !strings.Contains(w[0], "unencrypted") {
@@ -220,5 +222,8 @@ executors:
 	}
 	if !strings.Contains(w[1], "executor plainsecret:") || !strings.Contains(w[1], "and the secret headers") {
 		t.Errorf("plainsecret: %q", w[1])
+	}
+	if !strings.Contains(w[2], "executor zmcp: url http://tools.internal/mcp is unencrypted") || !strings.Contains(w[2], "and the secret headers") || !strings.Contains(w[2], "docs/mcp-executor.md") {
+		t.Errorf("zmcp: %q", w[2])
 	}
 }

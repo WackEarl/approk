@@ -1,0 +1,47 @@
+id: pause-backups
+title: Pause the backups
+description: Pauses the backup service through its MCP server for a few hours, with a reason, and resumes it when the pause does not take effect.
+group: maintenance
+approval: required
+status: [backup-mcp/backups]   # live status next to the action: a probe from the executor configuration
+rate_limit: { max: 4, per: 1h }
+
+params:
+  - name: reason
+    type: string
+    pattern: '^[A-Za-z0-9 .,:-]{1,120}$'
+    description: Why the backups pause
+    required: true
+  - name: hours
+    type: int
+    description: How long the pause lasts (1 to 24)
+    default: 2
+
+parts:
+  - id: pause
+    title: Pause the backups
+    purpose: Keep backups from running while the storage is maintained
+    category: reversible
+    executor: backup-mcp
+    language: mcp              # tool calls of the mcp executor, one "call <name>" per line
+    targets: ["backup:schedule"]
+    timeout: 30s
+    precheck: |                # exit 0 means "already done": the part is skipped
+      call backups-paused
+    code: |
+      call pause-backups
+    test:
+      run: |
+        call backups-paused
+      retries: 3
+      interval: 2s
+      timeout: 20s
+    revert:
+      run: |
+        call resume-backups
+      test:
+        run: |
+          call backups-running
+        retries: 3
+        interval: 2s
+        timeout: 20s

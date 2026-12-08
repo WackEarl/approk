@@ -260,12 +260,13 @@ func (e *Engine) runProbe(en *probeEntry) (res ProbeResult) {
 }
 
 // probeSummary condenses the output of a probe: the last lines that say
-// what the check saw, without the line that names the request.
+// what the check saw, without the lines that name the request, connection
+// or tool call.
 func probeSummary(log string) string {
 	var lines []string
 	for l := range strings.SplitSeq(log, "\n") {
 		l = strings.TrimSpace(l)
-		if l != "" && !strings.HasPrefix(l, "sending ") {
+		if l != "" && !strings.HasPrefix(l, "sending ") && !strings.HasPrefix(l, "connecting to MCP server ") && !strings.HasPrefix(l, "calling tool ") {
 			lines = append(lines, l)
 		}
 	}

@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -471,6 +472,12 @@ func (e *Engine) create(req Requester, a *action.Action, params map[string]strin
 	if err != nil {
 		return nil, err
 	}
+	callWarnings, err := e.checkCalls(a, params)
+	if err != nil {
+		e.audit(req.Actor, "validation_failed", "", a.ID, err.Error())
+		return nil, &action.ValidationError{Problems: []string{err.Error()}}
+	}
+	warnings := append(slices.Clone(res.Warnings), callWarnings...)
 
 	sealed := ""
 	secretVals := map[string]string{}
@@ -496,7 +503,7 @@ func (e *Engine) create(req Requester, a *action.Action, params map[string]strin
 		ID: runID, ActionID: a.ID, Kind: a.Kind, ActionVersion: a.Version, Title: a.Title,
 		Category: string(a.Category()), ClientID: req.ClientID, UserID: req.UserID,
 		Params: action.MaskParams(params, secret), ParamsSealed: sealed, ParamsHash: ph,
-		Reason: reason, Ticket: ticket, CodeHash: codeHash, ArchivePath: dir, Warnings: res.Warnings,
+		Reason: reason, Ticket: ticket, CodeHash: codeHash, ArchivePath: dir, Warnings: warnings,
 	}
 	hasBackup := false
 	for i, p := range a.Parts {
@@ -544,7 +551,57 @@ func (e *Engine) create(req Requester, a *action.Action, params map[string]strin
 	if err != nil {
 		return nil, err
 	}
-	return &Created{Run: full, Warnings: res.Warnings}, nil
+	return &Created{Run: full, Warnings: warnings}, nil
+}
+
+// callCheckTimeout bounds the checks of executor.CallChecker per request.
+const callCheckTimeout = 15 * time.Second
+
+// checkCalls lets executors that implement executor.CallChecker check the
+// scripts of each part against their target (mcp: tools and input
+// schemas) with the request's parameters. A failed check refuses the
+// request; a check that could not run is returned as a warning. Secret
+// parameter values are masked in both.
+func (e *Engine) checkCalls(a *action.Action, params map[string]string) ([]string, error) {
+	env := map[string]string{}
+	var secrets []string
+	for k, v := range params {
+		env[action.ParamEnvName(k)] = v
+	}
+	for k := range a.SecretParams() {
+		if v := params[k]; v != "" {
+			secrets = append(secrets, v)
+		}
+	}
+	masker := newMasker(secrets)
+	mask := func(s string) string {
+		if masker != nil {
+			return masker.Replace(s)
+		}
+		return s
+	}
+	ctx, cancel := context.WithTimeout(e.ctx, callCheckTimeout)
+	defer cancel()
+	var warnings []string
+	for _, p := range a.Parts {
+		cc, ok := e.execs[p.Executor].(executor.CallChecker)
+		if !ok {
+			continue
+		}
+		scripts := p.Scripts()
+		if len(scripts) == 0 {
+			continue
+		}
+		// One check per part: the scripts together are code of the same language.
+		w, err := cc.CheckCalls(ctx, strings.Join(scripts, "\n"), env)
+		if err != nil {
+			return nil, fmt.Errorf("part %s: %s", p.ID, mask(err.Error()))
+		}
+		if w != "" && !slices.Contains(warnings, mask(w)) {
+			warnings = append(warnings, mask(w))
+		}
+	}
+	return warnings, nil
 }
 
 func anyDryRun(a *action.Action) bool {
