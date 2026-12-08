@@ -276,17 +276,65 @@ data directory with mode `0600`; keep it in the backup, because a new key
 makes every device register again. Set `push.subject` when `server.base_url`
 is not `https://`.
 
+## Health checks
+
+| Endpoint | Answers 200 when | Use it for |
+|---|---|---|
+| `GET /livez` | the process is running and serving HTTP | liveness (the image's `HEALTHCHECK`). It does **not** look at the database. |
+| `GET /readyz` | startup has finished and the database answers a ping within 2 s, otherwise 503 | readiness: a reverse proxy or orchestrator should send traffic only while this is 200 |
+| `GET /healthz` | like `/livez` | deprecated alias of `/livez` |
+| `GET /version` | always | the running version |
+
+None of them needs a sign-in, and none reveals details (no paths, no error text). A database that is locked, full or corrupt shows up in `/readyz`, not in `/livez`.
+
 ## Backup
 
-Back up the actions directory (and the key file `vapid.pem` in the data
-directory) and a consistent copy of the database:
+A backup that can be restored has **five** parts:
+
+| What | Where | Why |
+|---|---|---|
+| Database | `approk backup <file>` (a consistent copy; do not copy `approk.db` while the server runs) | users, clients, runs, approvals, audit |
+| Secret key | `APPROK_SECRET_KEY` / the file behind `APPROK_SECRET_KEY_FILE` | without exactly this key the encrypted secrets, TOTP secrets and callback secrets in the database are unreadable. **Store it separately from the database copy**: whoever has both can read the secrets. |
+| Archive | `paths.archive` | the code and logs of every run; an open approval runs from its archived copy |
+| Actions and configuration | `paths.actions`, `config.yaml`, key and `known_hosts` files of `ssh` executors | your definitions |
+| VAPID key | `vapid.pem` in the data directory | a new key makes every device register for push again |
 
 ```sh
 approk backup /data/backup/approk-$(date +%F).db
 ```
 
-The copy is created with mode `0600` (it contains password hashes and
-encrypted secrets) and an existing file is never overwritten.
+The copy is created with mode `0600` (it contains password hashes and encrypted secrets) and an existing file is never overwritten. Copy it, the archive and the other files off the host, and test a restore now and then.
+
+## Restore
+
+1. Stop approk.
+2. Put the same `APPROK_SECRET_KEY` in place. A different key makes encrypted secrets unreadable.
+3. Restore the files into the paths of the configuration: the database copy as `<data>/approk.db` (delete a leftover `approk.db-wal` and `approk.db-shm` next to it), `vapid.pem` into `<data>`, the archive into `paths.archive`, the actions, `config.yaml` and key files.
+4. Start approk and open `/readyz`. Sign in and check the audit log for the last entries.
+
+Runs that were active when the backup was taken are marked `interrupted` when the restored server starts; request them again. Approvals that were open are still open until they expire.
+
+## Upgrade
+
+1. Read the [CHANGELOG](../CHANGELOG.md) for the versions in between, especially "Security" and "Changed".
+2. Take a [backup](#backup).
+3. Pull the new image tag or replace the binary and restart. Pin an exact version, or the major tag (`1`) if you want every compatible update; verify the image as described in [releasing.md](releasing.md).
+4. Check the startup log and `approk doctor`. Open approvals whose sandbox configuration changed go stale and have to be requested again.
+
+Database migrations are embedded in the binary, numbered and run automatically at start, inside the server process. They only go forward. A database written by a newer version is refused by an older binary ("database schema version … is newer than this binary"), so **downgrading means restoring the backup from before the upgrade**. See [stability.md](stability.md).
+
+## Retention
+
+A cleanup job removes old data. The periods are in the `retention` and `documents` sections of the configuration (defaults in [`examples/config.yaml`](../examples/config.yaml)):
+
+| Setting | Default | What is removed |
+|---|---|---|
+| `retention.archive` | 4320 h (180 days) | the archived code and logs of finished runs (the run record stays in the database) |
+| `retention.audit` | 8760 h (365 days) | audit log entries |
+| `retention.workdir` | 168 h (7 days) | work directories that were kept for inspection after a reverted, halted or interrupted run |
+| `documents.retention` | 4320 h (180 days) | shared documents |
+
+Archived code and logs may contain sensitive content; shorten the periods if that matters to you.
 
 ## Configuration
 

@@ -264,3 +264,33 @@ func TestServeWarnsAboutRawDockerSocket(t *testing.T) {
 		})
 	}
 }
+
+// The Compose quick start in examples/quickstart must stay valid: its
+// configuration loads and its example action passes validation.
+func TestQuickstartExampleValidates(t *testing.T) {
+	dir := t.TempDir()
+	conf, err := os.ReadFile("../../examples/quickstart/config.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"/data", "/actions", "/archive"} {
+		conf = bytes.ReplaceAll(conf, []byte(": "+p+"\n"), []byte(": "+filepath.Join(dir, p)+"\n"))
+	}
+	cfg := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(cfg, conf, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, "actions"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	act, err := os.ReadFile("../../examples/quickstart/actions/hello.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "actions", "hello.yaml"), act, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, out, e := cli(t, "", "-config", cfg, "validate"); code != 0 || !strings.Contains(out, "ok   hello.yaml") {
+		t.Fatal(code, out, e)
+	}
+}

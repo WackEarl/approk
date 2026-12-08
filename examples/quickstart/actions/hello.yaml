@@ -1,0 +1,27 @@
+id: hello
+title: Say hello
+description: The smallest useful action. It only prints a line, so it is safe.
+approval: required
+
+params:
+  - name: name
+    type: string
+    pattern: '^[A-Za-z][A-Za-z0-9 ._-]{0,39}$'
+    description: Who to greet
+    default: world
+
+parts:
+  - id: greet
+    title: Print the greeting
+    purpose: Show that a run goes through approval and finishes
+    category: safe
+    executor: local
+    language: bash
+    timeout: 10s
+    code: |
+      # --- Greet ---
+      echo "Hello, ${APPROK_PARAM_NAME}!"
+    test:
+      run: |
+        # --- The code only prints, so there is nothing to check but the exit code ---
+        true

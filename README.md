@@ -244,7 +244,7 @@ openssl rand -hex 32 > config/secret.key
 printf '%s' 'a long password' > config/bootstrap.password
 ```
 
-Then start it with Compose:
+Then start it with Compose (a ready-to-use setup with an example action is in [`examples/quickstart`](examples/quickstart/README.md)):
 
 ```yaml
 # compose.yaml
@@ -351,6 +351,9 @@ What does not change: approvals work exactly as without test mode. They are boun
 | [SPEC.md](SPEC.md) | Full design: action model, life cycle, categories, approval, security, stage plan |
 | [Security model](docs/security.md) | What approk protects against, what it does not, what the sandbox does |
 | [Deployment](docs/deployment.md) | Container, environment variables, reverse proxy, backup |
+| [Deployment](docs/deployment.md) | Container, environment variables, reverse proxy, health checks, backup, restore, upgrade, retention |
+| [Action reference](docs/actions.md) | The action YAML format: fields, parts, categories, parameters, files |
+| [Quick start](examples/quickstart/README.md) | A working Compose setup with one example action |
 | [ssh executor](docs/ssh-executor.md) | Target host setup and the forced-command wrapper |
 | [docker executor](docs/docker-executor.md) | Socket proxy, permissions, allowlists and the `docker` operations |
 | [Live status](docs/live-status.md) | Probes, states, caching and what a probe never does |

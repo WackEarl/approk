@@ -1,0 +1,27 @@
+# Quick start: see README.md in this directory.
+services:
+  approk:
+    image: ghcr.io/wackearl/approk:${APPROK_VERSION:?set APPROK_VERSION to a release tag, for example 1.0.0-rc3}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8080:8080"   # a reverse proxy with HTTPS goes in front
+    volumes:
+      - ./config.yaml:/config/config.yaml:ro
+      - ./secrets:/secrets:ro            # secret.key, bootstrap.password
+      - ./actions:/actions:ro            # fixed actions (*.yaml)
+      - approk-data:/data                # SQLite database
+      - approk-archive:/archive          # per-run code and logs
+    environment:
+      APPROK_SECRET_KEY_FILE: /secrets/secret.key
+      APPROK_BOOTSTRAP_USER: admin
+      APPROK_BOOTSTRAP_PASSWORD_FILE: /secrets/bootstrap.password
+    # approk starts as root so that it can run scripts as the unprivileged
+    # user approk-run; it needs only these capabilities.
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
+    security_opt:
+      - no-new-privileges:true
+
+volumes:
+  approk-data:
+  approk-archive:
