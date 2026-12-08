@@ -13,17 +13,16 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/WackEarl/approk/internal/config"
 	"github.com/WackEarl/approk/internal/engine"
+	"github.com/WackEarl/approk/internal/netguard"
 	"github.com/WackEarl/approk/internal/secretbox"
 	"github.com/WackEarl/approk/internal/store"
 	"github.com/WackEarl/approk/internal/ulid"
@@ -93,70 +92,6 @@ func ValidateURL(raw string) error {
 		return errors.New("callback URL must not contain a fragment")
 	}
 	return nil
-}
-
-var cgnat = mustCIDR("100.64.0.0/10")
-
-func mustCIDR(s string) *net.IPNet {
-	_, n, err := net.ParseCIDR(s)
-	if err != nil {
-		panic(err)
-	}
-	return n
-}
-
-// checkIP enforces the SSRF rules for one resolved address.
-func checkIP(ip net.IP, plainHTTP, allowLoopback bool) error {
-	if v4 := ip.To4(); v4 != nil {
-		ip = v4
-	}
-	switch {
-	case ip.IsLoopback():
-		if !allowLoopback {
-			return fmt.Errorf("callback target %s is a loopback address", ip)
-		}
-		return nil
-	case ip.IsUnspecified(), ip.IsMulticast(), ip.IsLinkLocalUnicast(), ip.IsLinkLocalMulticast(), ip.IsInterfaceLocalMulticast():
-		return fmt.Errorf("callback target %s is not allowed", ip)
-	case ip.To4() != nil && ip[0] == 0:
-		return fmt.Errorf("callback target %s is not allowed", ip)
-	}
-	if plainHTTP && !ip.IsPrivate() && !cgnat.Contains(ip) {
-		return fmt.Errorf("plain http callbacks are only allowed to private addresses, not %s", ip)
-	}
-	return nil
-}
-
-// newHTTPClient returns a client that checks every dialed address (also
-// after DNS resolution, so rebinding cannot bypass it), ignores proxy
-// settings and never follows redirects.
-func newHTTPClient(timeout time.Duration, plainHTTP, allowLoopback bool) *http.Client {
-	dialer := &net.Dialer{
-		Timeout: timeout,
-		Control: func(_, address string, _ syscall.RawConn) error {
-			host, _, err := net.SplitHostPort(address)
-			if err != nil {
-				return err
-			}
-			ip := net.ParseIP(host)
-			if ip == nil {
-				return fmt.Errorf("unexpected address %q", address)
-			}
-			return checkIP(ip, plainHTTP, allowLoopback)
-		},
-	}
-	return &http.Client{
-		Timeout: timeout,
-		Transport: &http.Transport{
-			Proxy:                 nil,
-			DialContext:           dialer.DialContext,
-			TLSHandshakeTimeout:   timeout,
-			ResponseHeaderTimeout: timeout,
-			MaxIdleConns:          4,
-			IdleConnTimeout:       30 * time.Second,
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
 }
 
 // Part is the per-part result in a run payload.
@@ -307,6 +242,9 @@ func (d *Dispatcher) build(ev engine.Event) (string, *Payload, error) {
 }
 
 func (d *Dispatcher) handle(ev engine.Event) {
+	if ev.Name == engine.EventSubmissionRequested {
+		return // for local listeners; the callback events are documented in docs/callbacks.md
+	}
 	clientID, p, err := d.build(ev)
 	if err != nil || clientID == "" {
 		return
@@ -342,7 +280,7 @@ func (d *Dispatcher) deliver(c *store.Client, secret string, p *Payload) {
 	if err != nil {
 		return
 	}
-	client := newHTTPClient(d.cfg.Callbacks.Timeout.D(), u.Scheme == "http", d.cfg.Callbacks.AllowLoopback)
+	client := netguard.NewHTTPClient(d.cfg.Callbacks.Timeout.D(), u.Scheme == "http", d.cfg.Callbacks.AllowLoopback)
 	defer client.CloseIdleConnections()
 	delay := d.cfg.Callbacks.Backoff.D()
 	var last string

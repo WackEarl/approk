@@ -245,9 +245,21 @@ endpoint (`server.mcp_path`) rejects requests that reach approk on a loopback
 address with a foreign `Host` header (DNS rebinding protection), so let the
 proxy connect to the container address or keep the original host.
 
+## Web Push
+
+Notifications to approvers' browsers ([Push notifications](push.md)) need
+**outbound HTTPS** from the container to the push services of the browsers
+(for example `fcm.googleapis.com`, `updates.push.services.mozilla.com`,
+`web.push.apple.com`); nothing inbound. approk only connects to public
+addresses and ignores proxy settings. The VAPID key `vapid.pem` lives in the
+data directory with mode `0600`; keep it in the backup, because a new key
+makes every device register again. Set `push.subject` when `server.base_url`
+is not `https://`.
+
 ## Backup
 
-Back up the actions directory and a consistent copy of the database:
+Back up the actions directory (and the key file `vapid.pem` in the data
+directory) and a consistent copy of the database:
 
 ```sh
 approk backup /data/backup/approk-$(date +%F).db

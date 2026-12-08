@@ -267,14 +267,17 @@ func (e *Engine) background() {
 
 // Event names passed to listeners (used for callbacks).
 const (
-	EventApprovalRequested  = "approval_requested"
-	EventApproved           = "approved"
-	EventDenied             = "denied"
-	EventExpired            = "expired"
-	EventRunFinished        = "run_finished"
-	EventSubmissionApproved = "action_submission_approved"
-	EventSubmissionDenied   = "action_submission_denied"
-	EventSubmissionExpired  = "action_submission_expired"
+	EventApprovalRequested = "approval_requested"
+	EventApproved          = "approved"
+	EventDenied            = "denied"
+	EventExpired           = "expired"
+	EventRunFinished       = "run_finished"
+	// EventSubmissionRequested is for local listeners (push) only; it is
+	// not sent as a callback.
+	EventSubmissionRequested = "action_submission_requested"
+	EventSubmissionApproved  = "action_submission_approved"
+	EventSubmissionDenied    = "action_submission_denied"
+	EventSubmissionExpired   = "action_submission_expired"
 )
 
 // Event tells listeners that a run or a storage review changed.

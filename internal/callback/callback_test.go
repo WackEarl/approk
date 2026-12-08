@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -57,34 +56,6 @@ func TestValidateURL(t *testing.T) {
 	} {
 		if err := ValidateURL(raw); (err == nil) != ok {
 			t.Errorf("%q: %v", raw, err)
-		}
-	}
-}
-
-func TestCheckIP(t *testing.T) {
-	cases := []struct {
-		ip              string
-		plain, loopback bool
-		ok              bool
-	}{
-		{"127.0.0.1", false, false, false},
-		{"127.0.0.1", false, true, true},
-		{"::1", false, false, false},
-		{"169.254.169.254", false, false, false},
-		{"fe80::1", false, false, false},
-		{"0.0.0.0", false, false, false},
-		{"224.0.0.1", false, false, false},
-		{"8.8.8.8", false, false, true},
-		{"8.8.8.8", true, false, false},
-		{"172.16.5.5", true, false, true},
-		{"10.1.2.3", true, false, true},
-		{"100.100.1.1", true, false, true},
-		{"fd00::1", true, false, true},
-		{"::ffff:169.254.169.254", false, false, false},
-	}
-	for _, c := range cases {
-		if err := checkIP(net.ParseIP(c.ip), c.plain, c.loopback); (err == nil) != c.ok {
-			t.Errorf("%+v: %v", c, err)
 		}
 	}
 }
@@ -294,14 +265,24 @@ func TestSubmissionEventAndNoCallbackURL(t *testing.T) {
 	v := &store.SavedVersion{ID: "s1", ActionID: "saved", Definition: "{}", CodeHash: "c", Version: "v", ClientID: "c1", ExpiresAt: time.Now().Add(time.Hour)}
 	en.st.CreateSavedVersion(v)
 	en.d.Start()
+	// Local-only event: it must not reach the client, and the next event must.
+	en.d.Notify(engine.Event{Name: engine.EventSubmissionRequested, SubmissionID: "s1"})
 	en.d.Notify(engine.Event{Name: engine.EventSubmissionDenied, SubmissionID: "s1"})
 	select {
 	case p := <-got:
 		if p.SubmissionID != "s1" || p.Action != "saved" || p.VersionNo != 1 || p.ApprovalURL != "https://approk.example/submissions/s1" {
 			t.Fatalf("%+v", p)
 		}
+		if p.Event != engine.EventSubmissionDenied {
+			t.Fatalf("event %s was delivered first, the local-only event leaked", p.Event)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("no delivery")
+	}
+	select {
+	case p := <-got:
+		t.Fatalf("unexpected second delivery: %s", p.Event)
+	case <-time.After(200 * time.Millisecond):
 	}
 	// Runs requested by users (no client) produce no callback.
 	en.st.SetClientCallback("c1", "", "")

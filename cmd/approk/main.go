@@ -197,7 +197,7 @@ func buildEngine(cfg *config.Config, st *store.Store, log *slog.Logger) (*engine
 	}
 	execs := map[string]executor.Executor{}
 	for alias, ec := range cfg.Executors {
-		ex, err := executor.New(alias, ec, executor.Options{DataDir: cfg.Paths.Data, KillGrace: cfg.Limits.KillGrace.D(), Sandbox: so})
+		ex, err := executor.New(alias, ec, executor.Options{DataDir: cfg.Paths.Data, KillGrace: cfg.Limits.KillGrace.D(), Sandbox: so, Version: version})
 		if err != nil {
 			return nil, err
 		}
@@ -290,8 +290,8 @@ func (a *app) serve(args []string) error {
 	for _, w := range dockerWarnings(cfg) {
 		a.log.Warn("docker: " + w)
 	}
-	for _, w := range httpWarnings(cfg) {
-		a.log.Warn("http: " + w)
+	for _, w := range plaintextWarnings(cfg) {
+		a.log.Warn("plaintext: " + w)
 	}
 	if err := bootstrap(st, a.log); err != nil {
 		return err
@@ -304,12 +304,22 @@ func (a *app) serve(args []string) error {
 	e.OnEvent(cb.Notify)
 	cb.Start()
 	defer cb.Stop(10 * time.Second)
+	pushSvc, err := startPush(cfg, st, e, a.log)
+	if err != nil {
+		return err
+	}
+	if pushSvc != nil {
+		defer pushSvc.Stop(10 * time.Second)
+	}
 	if err := e.Start(); err != nil {
 		return err
 	}
 	h, err := server.New(e, version, a.log)
 	if err != nil {
 		return err
+	}
+	if pushSvc != nil { // a nil *Service must not become a non-nil Pusher
+		h.SetPusher(pushSvc)
 	}
 	if testMode {
 		if err := h.EnableTestMode(); err != nil {

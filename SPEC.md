@@ -652,7 +652,7 @@ Mobile-first, as a **PWA** (manifest, installable), large buttons, light and dar
 | Documents (stage 1b) | list of shared documents; document page at its own URL with safely rendered Markdown, plain text or image (3.2) |
 | Administration (admin) | users, TOTP, clients and tokens (create, revoke, permissions, callback), validation list of the actions, server configuration (read only) |
 
-Push notifications to the phone: **stage 2 or 3**; the goal is a dedicated app. Browser notifications (Web Push) only as an interim solution.
+Push notifications to the phone: **Web Push for the PWA** (stage 2, 12.3). There is no native app; the installed PWA is the phone client.
 
 ### 12.1 PWA (stage 2)
 
@@ -662,11 +662,23 @@ Push notifications to the phone: **stage 2 or 3**; the goal is a dedicated app. 
 - **Offline page:** when the network fails during a page navigation, the worker shows a static page ("You are offline") with a button to try again; it reloads on its own when the device is online again. It contains no data of the server, and a server answer (even an error or a redirect to the sign-in) is always shown as it is.
 - **Update flow:** a new version is not activated on its own, so an open form or approval is not disturbed. The page shows a banner "A new version of approk is available." with a button **Reload**; only the click activates the new worker and reloads once. The page checks for updates when it becomes visible again and every hour. The first installation shows no banner.
 - **Cache version:** the cache name is raised whenever a cached file changes, so installed clients load it.
-- **Not part of it:** Web Push (see above).
+- **Web Push:** the same worker shows notifications; see 12.3.
 
 ### 12.2 Request again after `stale`
 
 An approval is closed as `stale` when the configured isolation changed before the decision (4.7). The status line says it once ("sandbox configuration changed since the request, request the run again"). On the approval page and the run page, an approver or admin gets the button **Request again**: it creates a **new request** for the same action, parameters (secret ones too), ticket and reason (with a note that names the stale run), checked and recorded under the **current** configuration. It is a new run in `pending_approval`; **it is never approved or started by this step**, and a human has to decide on it like on any request. A request that is already open for the same action and parameters is returned instead of a second one. It is refused (409) when the run is not `stale`, when the fixed action no longer exists or needs no approval any more (it can then be started from the action page), and when the ad-hoc script no longer validates. It needs a signed-in approver or admin (user session with CSRF token; API tokens of clients cannot) and is written to the audit log (`requested_again`). The old run stays `stale`.
+
+### 12.3 Web Push (stage 2)
+
+Approvers get a notification on their devices when an approval is waiting. Standard Web Push: VAPID (RFC 8292), encrypted payloads (RFC 8291), delivery protocol RFC 8030. The messages go to the browsers' own push services; there is no Firebase and no other account. Details and operation: `docs/push.md`.
+
+- **VAPID key:** a P-256 key, generated on first start as `<data>/vapid.pem` (mode `0600`, created atomically) or read from `push.vapid_key_file`; an unreadable configured file stops the start. Never logged, shown or sent; the data directory and a configured file are protected from scripts. Push is off without `push.subject` or an `https://` `server.base_url`, and when `push.disabled` is set.
+- **Opt-in per device:** Account → Notifications has **Enable notifications** (the permission prompt follows the tap, 44 px target), **Turn off on this device**, **Send test notification** (rate limited) and the device list with **Remove**. One user can register 10 devices; a browser profile is one device and moves to the user who registered it last. iOS and iPadOS 16.4 or later deliver only to a web app on the Home Screen; in a Safari tab the page says so and shows the steps.
+- **Who and what:** admins and approvers with a device get **a new approval** and **a new storage review** (always) and, per user and off by default, **a halted run** and **a failed run** (`reverted`, `interrupted`, `queued_timeout`). Viewers and disabled users get nothing. An approval that is already decided is not announced.
+- **Payload:** `{title, body (the action name), url (a local path), tag, kind, ts}`. No parameters, reasons, tickets, code, logs or secrets. The worker always shows a notification (browsers require it) and the click opens the page; it has no action buttons, fetches nothing and **never approves**: approving needs the signed-in page (9.1).
+- **Delivery:** queued, never blocks a request or the engine; at most 8 deliveries at a time; retries on network errors, timeouts, 429 and 5xx with backoff (Retry-After honoured up to a minute); 404 and 410 remove the device; other answers are not retried. Outgoing requests: `https://` and public addresses only (checked at every connection), no proxy, no redirects.
+- **Audit:** `push_subscribed`, `push_unsubscribed` (user, device, label, push service host; never the endpoint) and `push_device_removed`.
+- **Not part of it:** a native app, action buttons in notifications, background re-subscription after `pushsubscriptionchange` (the page offers to enable again).
 
 ## 13. Interfaces: MCP and REST
 
@@ -702,6 +714,7 @@ JSON, bearer token or session cookie. Errors as JSON `{error, code, details}`.
 |---|---|
 | `POST /auth/login`, `POST /auth/logout` | sign in (password, TOTP) and sign out |
 | `POST /me/totp`, `DELETE /me/totp` | set up or remove TOTP |
+| `GET /me/push`, `POST /me/push/subscriptions`, `POST /me/push/status`, `DELETE /me/push/subscriptions/{id}`, `POST /me/push/unsubscribe`, `POST /me/push/test`, `PUT /me/push/prefs` | Web Push devices and choices (user session only, 12.3) |
 | `GET /actions`, `GET /actions/{id}` | actions and details |
 | `POST /actions/{id}/runs` | request a run `{params, reason, ticket, dry_run}` |
 | `POST /action-submissions` | submit an action definition for storage (permission `submit_action`) |
@@ -908,8 +921,7 @@ A callback failure never changes the result of the run. Retries with backoff (Pr
 - Live status next to fixed actions (implemented, 10.5)
 - PWA polish (implemented, 12.1) and the button "Request again" for `stale` runs (implemented, 12.2)
 - Button "Start remaining revert" (implemented, 7.2)
-
-**Stage 2 or 3:** push notifications to the phone, goal a dedicated app, browser notifications only as an interim solution.
+- Web Push for the PWA (implemented, 12.3). There is no native app: the installed PWA is the phone client.
 
 External executor processes come only if needed, in a later stage (section 10).
 

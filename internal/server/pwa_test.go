@@ -230,7 +230,7 @@ func TestServiceWorkerShellIsServed(t *testing.T) {
 	if !strings.Contains(m[1], `"/static/pwa.js"`) || !strings.Contains(sw, `const OFFLINE = "/static/offline.html"`) || !strings.Contains(m[1], "OFFLINE") {
 		t.Error("the page script and the offline page must be precached")
 	}
-	for _, page := range []string{"app.js", "pwa.js", "theme.js", "offline.js", "style.css"} {
+	for _, page := range []string{"app.js", "pwa.js", "push.js", "theme.js", "offline.js", "style.css"} {
 		if !strings.Contains(m[1], `"/static/`+page+`"`) {
 			t.Errorf("%s is not precached", page)
 		}
@@ -240,14 +240,16 @@ func TestServiceWorkerShellIsServed(t *testing.T) {
 // The cache version changes with the UI assets. It is the only place that
 // names it, so a change of the assets is one edit here and one in sw.js.
 func TestServiceWorkerCacheVersion(t *testing.T) {
-	if sw := readFile(t, "static/sw.js"); !strings.Contains(sw, `const CACHE = "approk-ui-v14";`) {
-		t.Error("sw.js: the cache version must be approk-ui-v14 after the PWA polish (bump it with every change of the UI assets)")
+	if sw := readFile(t, "static/sw.js"); !strings.Contains(sw, `const CACHE = "approk-ui-v15";`) {
+		t.Error("sw.js: the cache version must be approk-ui-v15 after Web Push (bump it with every change of the UI assets)")
 	}
 }
 
 func TestServiceWorkerBehaviour(t *testing.T) { node(t, "sw_test.js", "sw.js") }
 
 func TestUpdatePromptBehaviour(t *testing.T) { node(t, "pwa_test.js", "pwa.js") }
+
+func TestNotificationSettingsBehaviour(t *testing.T) { node(t, "push_test.js", "push.js") }
 
 func TestServiceWorkerAndManifestAreRevalidated(t *testing.T) {
 	en := newEnv(t)

@@ -353,6 +353,7 @@ What does not change: approvals work exactly as without test mode. They are boun
 | [Live status](docs/live-status.md) | Probes, states, caching and what a probe never does |
 | [http executor](docs/http-executor.md) | Configured requests, placeholders, response checks, secrets and network limits |
 | [mcp executor](docs/mcp-executor.md) | Configured tool calls on an MCP server, schema checks, result checks, secrets and network limits |
+| [Push notifications](docs/push.md) | Web Push for approvers: setup, the VAPID key, iOS requirements, what is sent, delivery and privacy |
 | [REST API](docs/api.md) | Endpoints, authentication, live log, documents |
 | [MCP server](docs/mcp.md) | Tools, permissions, `wait_seconds` |
 | [Callbacks](docs/callbacks.md) | Events, signature format, verification, delivery rules |
@@ -376,11 +377,11 @@ What does not change: approvals work exactly as without test mode. They are boun
 - Live status next to fixed actions (implemented): read-only `docker`, `http` and `mcp` probes shown on the action list and page
 - PWA polish (implemented, see [PWA](docs/pwa.md)): complete manifest with maskable icons, offline page, "new version available" update prompt and iOS meta tags; plus the button "Request again" for `stale` runs
 - Button "Start remaining revert" after a halted run (implemented, see [Runs and halting](docs/api.md#start-the-remaining-revert))
+- Web Push for the PWA (implemented, see [Push notifications](docs/push.md)): approvers get a notification when an approval is waiting, on Android and on iPhone and iPad (iOS 16.4 or later, app on the Home Screen); there is no native app
 
 **Later (outlook):**
 - **Webhook triggers for fixed actions:** one signed endpoint per fixed action that accepts calls from outside.
 - **File sharing:** upload and download with expiring share links, size limits and sign-in, building on the document view.
-- Push notifications to the phone.
 - OIDC sign-in and passkeys (WebAuthn).
 
 ## 🧑‍💻 Development

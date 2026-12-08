@@ -291,6 +291,11 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, p *princi
 		data["Left"], _ = s.st.RecoveryCodesLeft(u.ID)
 	}
 	data["NoKey"] = s.box == nil
+	ps, err := s.pushStateOf(p)
+	if err != nil {
+		return err
+	}
+	data["Push"] = ps
 	s.render(w, r, p, 200, "account", "Account", data)
 	return nil
 }

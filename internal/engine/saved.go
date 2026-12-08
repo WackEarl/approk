@@ -134,6 +134,7 @@ func (e *Engine) SubmitAction(req Requester, data []byte) (*store.SavedVersion, 
 		e.audit(req.Actor, "warn_path", "", a.ID, "mentions protected path "+p)
 	}
 	_, _ = e.rebuildCatalog()
+	e.emit(Event{Name: EventSubmissionRequested, SubmissionID: v.ID})
 	return v, false, nil
 }
 

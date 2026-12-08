@@ -41,6 +41,9 @@ func protectedPaths(cfg *config.Config) []string {
 			paths = append(paths, f)
 		}
 	}
+	if cfg.Push.VAPIDKeyFile != "" {
+		paths = append(paths, cfg.Push.VAPIDKeyFile)
+	}
 	for _, alias := range sortedAliases(cfg) {
 		if e := cfg.Executors[alias]; e.KeyFile != "" {
 			paths = append(paths, e.KeyFile)
@@ -165,12 +168,12 @@ func dockerWarnings(cfg *config.Config) []string {
 	return w
 }
 
-// httpWarnings flags http executors whose base_url and mcp executors whose
+// plaintextWarnings flags http executors whose base_url and mcp executors whose
 // url is unencrypted (http://): requests, parameters and secret headers
 // cross the network in clear text. Such targets stay allowed, like
 // plaintext docker endpoints, because a service on an internal network is
 // a normal setup.
-func httpWarnings(cfg *config.Config) []string {
+func plaintextWarnings(cfg *config.Config) []string {
 	var w []string
 	for _, alias := range sortedAliases(cfg) {
 		e := cfg.Executors[alias]
@@ -291,7 +294,7 @@ func (a *app) doctor(args []string) error {
 		fmt.Fprintf(out, "  enforced: %s\n", got)
 	}
 	w := append(sandboxWarnings(cfg, so, abi), dockerWarnings(cfg)...)
-	w = append(w, httpWarnings(cfg)...)
+	w = append(w, plaintextWarnings(cfg)...)
 	if testMode {
 		fmt.Fprintln(out, "WARNING:", testmode.Warning)
 	}
@@ -310,7 +313,7 @@ func (a *app) doctor(args []string) error {
 // probe runs "true" through the executor in a scratch work directory and
 // returns what the helper reported.
 func probe(cfg *config.Config, alias string, ec config.Executor, so executor.SandboxOptions) (string, error) {
-	ex, err := executor.New(alias, ec, executor.Options{DataDir: cfg.Paths.Data, KillGrace: time.Second, Sandbox: so})
+	ex, err := executor.New(alias, ec, executor.Options{DataDir: cfg.Paths.Data, KillGrace: time.Second, Sandbox: so, Version: version})
 	if err != nil {
 		return "", err
 	}

@@ -73,6 +73,12 @@ func TestEvents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if got := rec.take(); got != "action_submission_requested@s:"+v.ID {
+		t.Fatal(got)
+	}
+	if _, dedup, _ := en.e.SubmitAction(bot, def(t, "saved-ev", "echo hi")); !dedup || rec.take() != "" {
+		t.Fatal("an identical resubmission must not notify again")
+	}
 	if err := en.e.ApproveSubmission(v.ID, approver); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +87,7 @@ func TestEvents(t *testing.T) {
 	}
 	v2, _, _ := en.e.SubmitAction(bot, def(t, "saved-ev", "echo changed"))
 	en.e.DenySubmission(v2.ID, approver, "no")
-	if got := rec.take(); got != "action_submission_denied@s:"+v2.ID {
+	if got := rec.take(); got != "action_submission_requested@s:"+v2.ID+",action_submission_denied@s:"+v2.ID {
 		t.Fatal(got)
 	}
 }

@@ -32,4 +32,38 @@
 {{if .Data.NoKey}}<p class="muted">The server has no APPROK_SECRET_KEY, so TOTP cannot be turned on.</p>{{else}}
 <form method="post" action="/account/totp"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="primary">Set up TOTP</button></form>{{end}}
 {{end}}{{end}}{{end}}
+
+<h2 id="notifications">Notifications</h2>
+{{with .Data.Push}}{{if not .Enabled}}
+<p class="muted">{{.Reason}}</p>
+{{else}}
+<p>Get a notification on this device when an approval is waiting. The notification only opens the approval page: you still have to be signed in there to approve.</p>
+<div id="push" class="card" data-key="{{.PublicKey}}" data-csrf="{{$.CSRF}}">
+  <p id="push-status" role="status">Notifications need JavaScript and a browser that supports Web Push.</p>
+  <p id="push-hint" class="muted" hidden></p>
+  <div class="push-actions">
+    <button type="button" id="push-enable" class="primary push-button" hidden>Enable notifications</button>
+    <button type="button" id="push-disable" class="push-button" hidden>Turn off on this device</button>
+    <button type="button" id="push-test" class="push-button" hidden>Send test notification</button>
+  </div>
+</div>
+<h3>Devices</h3>
+{{if .Devices}}
+<ul class="push-devices" id="push-devices">
+{{range .Devices}}<li class="card" data-id="{{.ID}}">
+  <span class="push-device-name"><strong>{{.Label}}</strong> <span class="push-this muted" hidden>(this device)</span></span>
+  <span class="muted">added {{when .CreatedAt}} · last delivery {{when .LastSuccessAt}}</span>
+  <form method="post" action="/account/push/{{.ID}}/delete" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="push-button" data-confirm="Remove this device? It stops getting notifications.">Remove</button></form>
+</li>
+{{end}}</ul>
+{{else}}<p class="muted" id="push-devices">No device yet.</p>{{end}}
+<form method="post" action="/account/push/prefs" class="card push-prefs">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <p>New approvals and new action reviews always notify. Also notify when:</p>
+  <label class="check"><input type="checkbox" name="on_halted" value="1"{{if .Prefs.OnHalted}} checked{{end}}> a run halts and needs attention</label>
+  <label class="check"><input type="checkbox" name="on_failed" value="1"{{if .Prefs.OnFailed}} checked{{end}}> a run fails, is reverted, interrupted or times out in the queue</label>
+  <button class="primary push-button">Save</button>
+</form>
+<script src="/static/push.js" defer></script>
+{{end}}{{end}}
 {{end}}

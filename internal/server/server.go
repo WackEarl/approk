@@ -37,6 +37,7 @@ type Server struct {
 	version string
 	box     *secretbox.Box
 	docs    *docs.Store
+	pusher  Pusher // nil: Web Push is off
 	mux     *http.ServeMux
 
 	// StreamPoll is how often the live log checks for new output.
@@ -67,6 +68,7 @@ func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
 	s.routesAPI()
 	s.routesWeb()
 	s.routesStage1b()
+	s.routesPush()
 	return s, nil
 }
 

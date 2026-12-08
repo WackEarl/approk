@@ -38,6 +38,7 @@ type Server struct {
 	mu       sync.Mutex
 	calls    []Call
 	requests []Request
+	clients  []mcp.Implementation
 	paused   bool
 	reason   string
 	// IgnorePause makes pause_backups answer without changing state.
@@ -74,6 +75,16 @@ type Options struct {
 func New(token string, o Options) *Server {
 	s := &Server{Token: token, bigText: 10, release: make(chan struct{})}
 	srv := mcp.NewServer(&mcp.Implementation{Name: "mcpfake", Version: "1"}, nil)
+	srv.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			if p, ok := req.GetParams().(*mcp.InitializeParams); ok && method == "initialize" && p != nil && p.ClientInfo != nil {
+				s.mu.Lock()
+				s.clients = append(s.clients, *p.ClientInfo)
+				s.mu.Unlock()
+			}
+			return next(ctx, method, req)
+		}
+	})
 	obj := func(props map[string]any, required ...string) map[string]any {
 		m := map[string]any{"type": "object", "properties": props, "additionalProperties": false}
 		if len(required) > 0 {
@@ -198,6 +209,13 @@ func (s *Server) Calls() []Call {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.calls)
+}
+
+// ClientInfos returns the client info of every initialize request so far.
+func (s *Server) ClientInfos() []mcp.Implementation {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.clients)
 }
 
 // Requests returns the HTTP requests so far.
