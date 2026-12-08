@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - Narrow screens (up to 40rem): the header is one row with the logo, the inbox count and a menu button. Navigation and the theme switch open below it. The menu button is a disclosure with `aria-expanded` and `aria-controls`, works with the keyboard (Enter, Space, Escape) and has touch targets of at least 44 px. Without JavaScript the header keeps the previous wrapped layout. On the sign-in page the theme switch stays in the row. Wide screens are unchanged. (#14)
-- The service worker cache is `approk-ui-v7`, so installed clients load the new stylesheet and scripts.
+- The service worker cache is `approk-ui-v7`, so installed clients load the new stylesheet and scripts. (#14)
 
 ## [1.0.0-rc1] - 2026-12-08
 
