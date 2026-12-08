@@ -1,7 +1,11 @@
 package server
 
 import (
+	"database/sql"
+	"path/filepath"
+
 	"math"
+	_ "modernc.org/sqlite"
 	"net/url"
 	"os"
 	"regexp"
@@ -490,5 +494,56 @@ func TestStaleApprovalPageHasNoApproveButton(t *testing.T) {
 	}
 	if strings.Contains(page, `form="approve"`) {
 		t.Error("stale approval still offers Approve")
+	}
+}
+
+// F3: after a real isolation change, every POST that could start something
+// on an open approval is refused with 409 and the run ends stale.
+func TestPostPathsRefuseAfterIsolationChange(t *testing.T) {
+	for _, path := range []string{"web approve", "web second confirmation", "web dry run", "api approve", "api dry run"} {
+		t.Run(path, func(t *testing.T) {
+			en := newEnv(t, mixedAction())
+			bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+			var rr runResponse
+			bot.do("POST", "/api/v1/actions/mixed/runs", map[string]any{"reason": "x"}, &rr)
+			apID := approvalID(t, rr.ApprovalURL)
+			db, err := sql.Open("sqlite", filepath.Join(en.cfg.Paths.Data, "approk.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			// The stored isolation differs from the current one: as if the
+			// sandbox configuration had been changed after the request.
+			if _, err := db.Exec(`UPDATE run_parts SET isolation = isolation || ', write paths /srv/wp' WHERE run_id = ?`, rr.RunID); err != nil {
+				t.Fatal(err)
+			}
+			alice := webLogin(t, en, "alice")
+			var st int
+			switch path {
+			case "web approve":
+				st, _, _ = alice.form("/approvals/"+apID+"/approve", url.Values{"cat_wipe": {"safe"}, "cat_tweak": {"safe"}})
+			case "web second confirmation":
+				st, _, _ = alice.form("/approvals/"+apID+"/approve", url.Values{"confirm": {"irreversible"}})
+			case "web dry run":
+				st, _, _ = alice.form("/runs/"+rr.RunID+"/dry-run", nil)
+			case "api approve":
+				st = alice.do("POST", "/api/v1/approvals/"+apID+"/approve", map[string]any{"double_confirm": true}, nil)
+			case "api dry run":
+				st = alice.do("POST", "/api/v1/runs/"+rr.RunID+"/dry-run", nil, nil)
+			}
+			if st != 409 {
+				t.Errorf("%s: status %d, want 409", path, st)
+			}
+			en.e.Wait()
+			r, _ := en.st.GetRun(rr.RunID)
+			if r.State != store.StateStale {
+				t.Errorf("%s: run %s, want stale", path, r.State)
+			}
+			for _, p := range r.Parts {
+				if p.State != "pending" {
+					t.Errorf("%s: part %s is %s, nothing should have run", path, p.PartID, p.State)
+				}
+			}
+		})
 	}
 }

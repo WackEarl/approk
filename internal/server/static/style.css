@@ -54,7 +54,7 @@ h4 { margin: .8rem 0 .2rem; font-size: .95rem; }
 .chip.review, .chip.adhoc { border-color: var(--warn); color: var(--warn); }
 .state { font-size: .85rem; font-weight: 600; }
 .state.succeeded { color: var(--ok); }
-.state.halted, .state.denied, .state.interrupted, .state.queued_timeout { color: var(--danger); }
+.state.halted, .state.denied, .state.expired, .state.stale, .state.interrupted, .state.queued_timeout { color: var(--danger); }
 .state.running, .state.reverting, .state.queued { color: var(--accent); }
 pre { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; background: var(--bg); border: 1px solid var(--line); border-radius: .5rem; padding: .6rem .75rem; font: .85rem/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin: .25rem 0; }
 pre.log { max-height: 70vh; overflow: auto; }

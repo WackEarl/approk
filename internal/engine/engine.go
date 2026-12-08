@@ -646,8 +646,12 @@ func (e *Engine) Approve(approvalID string, u *store.User, in ApprovalInput) err
 	if err != nil {
 		return err
 	}
-	if r.State == store.StatePendingApproval && e.staleIfIsolationChanged(r) {
-		return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
+	if r.State == store.StatePendingApproval {
+		if stale, err := e.staleIfIsolationChanged(r); err != nil {
+			return fmt.Errorf("%w: %v", ErrConflict, err)
+		} else if stale {
+			return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
+		}
 	}
 	if r.State != store.StatePendingApproval || r.DryRunState == "running" {
 		return fmt.Errorf("%w: run is %s (dry run %s)", ErrConflict, r.State, r.DryRunState)
@@ -696,8 +700,12 @@ func (e *Engine) CheckApproval(approvalID string) error {
 	if err != nil {
 		return err
 	}
-	if r.State == store.StatePendingApproval && e.staleIfIsolationChanged(r) {
-		return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
+	if r.State == store.StatePendingApproval {
+		if stale, err := e.staleIfIsolationChanged(r); err != nil {
+			return fmt.Errorf("%w: %v", ErrConflict, err)
+		} else if stale {
+			return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
+		}
 	}
 	return nil
 }
@@ -801,8 +809,12 @@ func (e *Engine) StartDryRun(runID string, u *store.User) error {
 	} else if err != nil {
 		return err
 	}
-	if r.State == store.StatePendingApproval && e.staleIfIsolationChanged(r) {
-		return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
+	if r.State == store.StatePendingApproval {
+		if stale, err := e.staleIfIsolationChanged(r); err != nil {
+			return fmt.Errorf("%w: %v", ErrConflict, err)
+		} else if stale {
+			return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
+		}
 	}
 	if r.State != store.StatePendingApproval || r.DryRunState == "running" {
 		return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
@@ -942,23 +954,30 @@ func (e *Engine) isolationChanges(r *store.Run) []string {
 const staleMsg = "sandbox configuration changed since the request: approval stale, request the run again"
 
 // staleIfIsolationChanged closes a pending approval whose stored isolation
-// differs from the current configuration. It reports whether it did.
-func (e *Engine) staleIfIsolationChanged(r *store.Run) bool {
+// differs from the current configuration. It reports whether the action
+// must be refused: true on a mismatch, even if closing the approval as
+// stale failed (fail closed), and true with an error if the approval could
+// not be loaded. Callers reject on true or on an error.
+func (e *Engine) staleIfIsolationChanged(r *store.Run) (bool, error) {
 	changes := e.isolationChanges(r)
 	if len(changes) == 0 {
-		return false
+		return false, nil
 	}
 	ap, err := e.store.ApprovalByRun(r.ID)
-	if err != nil || ap.State != "pending" {
-		return false
+	if err != nil {
+		return true, fmt.Errorf("isolation changed, approval not loaded: %w", err)
+	}
+	if ap.State != "pending" {
+		return true, nil // already closed (for example stale); never proceed
 	}
 	if err := e.store.CloseApproval(ap.ID, store.StateStale, "system", staleMsg, store.StateStale, staleMsg); err != nil {
-		return false
+		e.log.Error("close stale approval", "run", r.ID, "error", err)
+		return true, nil
 	}
 	e.audit("system", "approval_stale", r.ID, r.ActionID, strings.Join(changes, "; "))
 	e.emit(Event{Name: EventRunFinished, RunID: r.ID})
 	e.writeRunJSON(r.ID)
-	return true
+	return true, nil
 }
 
 // staleApprovals closes every open approval whose isolation changed, for
@@ -971,7 +990,7 @@ func (e *Engine) staleApprovals() {
 	}
 	for _, ap := range list {
 		if r, err := e.store.GetRun(ap.RunID); err == nil && r.State == store.StatePendingApproval {
-			e.staleIfIsolationChanged(r)
+			_, _ = e.staleIfIsolationChanged(r)
 		}
 	}
 }

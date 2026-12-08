@@ -1,8 +1,11 @@
 package engine
 
 import (
+	"database/sql"
+
 	"context"
 	"io"
+	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
 	"strings"
@@ -196,4 +199,44 @@ func TestIsolationChangeBlocksManualDryRun(t *testing.T) {
 			t.Errorf("unchanged isolation: dry run refused: %v (%s)", err, got.State)
 		}
 	}
+}
+
+// F1: if closing the approval as stale fails, approve and manual dry run
+// must still be refused (fail closed), not continue with the new isolation.
+func TestStaleCheckFailsClosedOnStoreError(t *testing.T) {
+	for _, action := range []string{"approve", "dry run"} {
+		t.Run(action, func(t *testing.T) {
+			en, iso := newIsoEnv(t)
+			en.addAction(action2("act"))
+			r := en.request("act", nil)
+			db, err := sql.Open("sqlite", filepath.Join(en.dbDir, "approk.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err := db.Exec(`CREATE TRIGGER fail_stale BEFORE UPDATE OF state ON approvals WHEN NEW.state = 'stale' BEGIN SELECT RAISE(ABORT, 'injected'); END`); err != nil {
+				t.Fatal(err)
+			}
+			iso.set("profile workdir, write paths /srv/wp")
+			if action == "approve" {
+				err = en.approve(r.ID, ApprovalInput{})
+			} else {
+				err = en.e.StartDryRun(r.ID, approver)
+			}
+			if err == nil {
+				t.Errorf("%s accepted although the isolation changed and the stale update failed", action)
+			}
+			en.e.Wait()
+			if calls := en.fake.Calls(); len(calls) != 0 {
+				t.Errorf("script ran: %v", calls)
+			}
+			if got, _ := en.st.GetRun(r.ID); got.State == store.StateQueued || got.State == store.StateRunning || got.State == store.StateSucceeded {
+				t.Errorf("run went on: %s", got.State)
+			}
+		})
+	}
+}
+
+func action2(id string) action.Action {
+	return action.Action{ID: id, Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}}
 }

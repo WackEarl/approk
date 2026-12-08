@@ -760,7 +760,7 @@ Repository `WackEarl/approk`, MIT license, `SPEC.md` in the root. Layout: `cmd/a
 
 Every client has its own **callback URL** (webhook). approk sends a `POST` with JSON when a run reaches a state the client needs to know about.
 
-Events (Proposal): `approval_requested`, `approved`, `denied`, `expired`, `action_submission_approved`, `action_submission_denied`, `action_submission_expired`, `run_finished` (`succeeded`, `reverted`, `halted`, `queued_timeout`, `interrupted`).
+Events (Proposal): `approval_requested`, `approved`, `denied`, `expired`, `action_submission_approved`, `action_submission_denied`, `action_submission_expired`, `run_finished` (`succeeded`, `reverted`, `halted`, `denied`, `expired`, `stale`, `queued_timeout`, `interrupted`, `cancelled`).
 
 Content, **without script contents, without parameter values and without secrets**:
 
