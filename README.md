@@ -221,11 +221,13 @@ For remote targets, see the [ssh executor](docs/ssh-executor.md). To start, stop
 
 ### Container
 
-Container images for `linux/amd64` and `linux/arm64` are published to the GitHub Container Registry for every version tag. Pre-releases are published as well, so pick the tag you want from the [releases](https://github.com/WackEarl/approk/releases):
+Container images for `linux/amd64` and `linux/arm64` are published to the GitHub Container Registry for every version tag. Final releases get the tags `1.2.3`, `1.2`, `1` and `latest`; pre-releases only their own tag, so pick the tag you want from the [releases](https://github.com/WackEarl/approk/releases):
 
 ```sh
-docker pull ghcr.io/wackearl/approk:<VERSION>   # e.g. 1.0.0-rc1
+docker pull ghcr.io/wackearl/approk:<VERSION>   # e.g. 1.0.0-rc4
 ```
+
+Images, binaries and checksums are signed (keyless, with Sigstore) and come with an SBOM and a build provenance attestation; [docs/releasing.md](docs/releasing.md) shows how to verify them.
 
 You can also build the image from the repository:
 
