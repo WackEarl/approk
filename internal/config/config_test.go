@@ -161,3 +161,20 @@ func TestSandboxConfig(t *testing.T) {
 		}
 	}
 }
+
+// Test mode is never read from the configuration file: any key for it is an
+// unknown field and the file is refused.
+func TestConfigFileCannotEnableTestMode(t *testing.T) {
+	for _, body := range []string{
+		"test_mode: true\n",
+		"test-mode: true\n",
+		"testmode: true\n",
+		"server:\n  test_mode: true\n",
+		"auth:\n  test_mode: true\n",
+		"auth:\n  disabled: true\n",
+	} {
+		if _, err := Parse([]byte(body)); err == nil {
+			t.Errorf("config %q was accepted", body)
+		}
+	}
+}

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Test mode for throw-away test instances: `APPROK_TEST_MODE=1` or `approk serve --test-mode` turns off sign-in, and requests without credentials act as a full-rights test user. It cannot be set in the configuration file or the UI. A permanent banner, `"test_mode": true` in `/healthz`, `/livez`, `/readyz` and `/version`, a warning in `approk doctor` and a start-up warning announce it. Approval rules are unchanged. The service worker cache is now `approk-ui-v8` so installed clients get the banner style. See the README section "Test mode (never in production)".
+
 ### Fixed
 
 - Dark mode: the logo in the header is an inline SVG coloured by CSS instead of an inverted image, so "ok" keeps the brand green and "appr" turns light. This applies to the system dark preference and to the explicit dark theme, on every page including sign-in. (#14)

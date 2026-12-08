@@ -16,6 +16,7 @@ import (
 	"github.com/WackEarl/approk/internal/config"
 	"github.com/WackEarl/approk/internal/executor"
 	"github.com/WackEarl/approk/internal/sandbox"
+	"github.com/WackEarl/approk/internal/testmode"
 )
 
 // sandboxOptions resolves the sandbox settings for this process.
@@ -158,7 +159,11 @@ func protectData(cfg *config.Config, log *slog.Logger) {
 
 // doctor reports what the sandbox enforces on this host. It exits with 1
 // when script parts would be refused.
-func (a *app) doctor() error {
+func (a *app) doctor(args []string) error {
+	testMode, err := a.testModeFlag("doctor", args)
+	if err != nil {
+		return err
+	}
 	cfg, err := a.config()
 	if err != nil {
 		return err
@@ -202,7 +207,10 @@ func (a *app) doctor() error {
 		fmt.Fprintf(out, "  enforced: %s\n", got)
 	}
 	w := sandboxWarnings(cfg, so, abi)
-	if len(w) == 0 {
+	if testMode {
+		fmt.Fprintln(out, "WARNING:", testmode.Warning)
+	}
+	if len(w) == 0 && !testMode {
 		fmt.Fprintln(out, "No warnings.")
 	}
 	for _, s := range w {
