@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -220,6 +221,30 @@ func TestBackoffAndFailure(t *testing.T) {
 	defer en.mu.Unlock()
 	if len(en.sleeps) != 2 || en.sleeps[0] != time.Second || en.sleeps[1] != 2*time.Second {
 		t.Fatalf("backoff %v", en.sleeps)
+	}
+}
+
+func TestPermanentClientErrorsAreNotRetried(t *testing.T) {
+	for _, tc := range []struct {
+		status int
+		calls  int32
+	}{{400, 1}, {401, 1}, {404, 1}, {410, 1}, {408, 3}, {429, 3}, {503, 3}} {
+		t.Run(strconv.Itoa(tc.status), func(t *testing.T) {
+			en := newEnv(t, true)
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				calls.Add(1)
+				w.WriteHeader(tc.status)
+			}))
+			defer srv.Close()
+			en.client(t, srv.URL)
+			en.d.Start()
+			en.d.Notify(engine.Event{Name: engine.EventRunFinished, RunID: en.run(t)})
+			a := en.waitAudit(t, "callback_failed")
+			if !strings.Contains(a.Details, "HTTP "+strconv.Itoa(tc.status)) || calls.Load() != tc.calls {
+				t.Fatalf("%s calls=%d, want %d", a.Details, calls.Load(), tc.calls)
+			}
+		})
 	}
 }
 

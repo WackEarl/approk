@@ -356,6 +356,9 @@ func (d *Dispatcher) deliver(c *store.Client, secret string, p *Payload) {
 		} else {
 			last = "HTTP " + strconv.Itoa(status)
 		}
+		if err == nil && !retryable(status) {
+			break // the receiver answered and will not change its mind
+		}
 		if attempt < d.cfg.Callbacks.Attempts {
 			if d.Sleep(d.ctx, delay) != nil {
 				break
@@ -365,6 +368,13 @@ func (d *Dispatcher) deliver(c *store.Client, secret string, p *Payload) {
 	}
 	d.st.Audit("system", "callback_failed", p.RunID, p.Action,
 		fmt.Sprintf("client=%s event=%s delivery=%s: %s", c.Name, p.Event, p.DeliveryID, last))
+}
+
+// retryable reports whether a failed delivery with this HTTP status is worth
+// repeating: server errors, timeouts and rate limiting are, other 3xx and 4xx
+// answers are permanent.
+func retryable(status int) bool {
+	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
 }
 
 func (d *Dispatcher) post(client *http.Client, target, secret string, p *Payload, body []byte) (int, error) {
