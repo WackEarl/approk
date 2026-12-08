@@ -2,8 +2,8 @@
 <h1>Admin</h1>
 {{with .Data.Token}}<p class="flash token">{{.}}</p>{{end}}
 <h2>Users</h2>
-<table><tr><th>User</th><th>Role</th><th>State</th><th></th></tr>
-{{range .Data.Users}}<tr><td>{{.Username}}</td><td>{{.Role}}</td><td>{{if .Disabled}}disabled{{else}}active{{end}}</td>
+<table><tr><th>User</th><th>Role</th><th>State</th><th>TOTP</th><th></th></tr>
+{{range .Data.Users}}<tr><td>{{.Username}}</td><td>{{.Role}}</td><td>{{if .Disabled}}disabled{{else}}active{{end}}</td><td>{{if .TOTPEnabled}}on{{else}}off{{end}}</td>
 <td><form method="post" action="/admin/users/{{.ID}}/disabled" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">
 {{if .Disabled}}<input type="hidden" name="disabled" value="false"><button>Enable</button>{{else}}<input type="hidden" name="disabled" value="true"><button class="danger">Disable</button>{{end}}</form></td></tr>{{end}}
 </table>
@@ -16,9 +16,11 @@
   <button class="primary">Create user</button>
 </form>
 <h2>Clients</h2>
-<table><tr><th>Client</th><th>Token</th><th>Rights</th><th>Last used</th><th></th></tr>
+<table><tr><th>Client</th><th>Token</th><th>Rights</th><th>Callback</th><th>Last used</th><th></th></tr>
 {{range .Data.Clients}}<tr><td>{{.Name}}</td><td><code>apk_{{.TokenPrefix}}_…</code></td>
-<td>{{join .Permissions.Actions ", "}}{{if .Permissions.SubmitAdhoc}} · submit_adhoc{{end}}{{if .Permissions.SubmitAction}} · submit_action{{end}}{{if .Permissions.ReadAllRuns}} · read_all_runs{{end}}{{if .Permissions.ReadAudit}} · read_audit{{end}}{{if .Permissions.Cancel}} · cancel{{end}}</td>
+<td>{{join .Permissions.Actions ", "}}{{if .Permissions.SubmitAdhoc}} · submit_adhoc{{end}}{{if .Permissions.SubmitAction}} · submit_action{{end}}{{if .Permissions.ReadAllRuns}} · read_all_runs{{end}}{{if .Permissions.ReadAudit}} · read_audit{{end}}{{if .Permissions.Cancel}} · cancel{{end}}{{if .Permissions.ShareDocument}} · share_document{{end}}</td>
+<td>{{if .RevokedAt.IsZero}}<form method="post" action="/admin/clients/{{.ID}}/callback" class="inline callback"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+<input name="url" type="url" value="{{.CallbackURL}}" placeholder="https://…" aria-label="Callback URL"><button data-confirm="Save the callback URL? A new signing secret is issued.">Save</button></form>{{else}}{{.CallbackURL}}{{end}}</td>
 <td>{{when .LastUsedAt}}</td>
 <td>{{if .RevokedAt.IsZero}}<form method="post" action="/admin/clients/{{.ID}}/rotate" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button data-confirm="Rotate the token? The old one stops working.">Rotate</button></form>
 <form method="post" action="/admin/clients/{{.ID}}/revoke" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" data-confirm="Revoke this client?">Revoke</button></form>{{else}}revoked {{when .RevokedAt}}{{end}}</td></tr>{{end}}
@@ -33,6 +35,7 @@
   <label class="check"><input type="checkbox" name="read_all_runs"> read_all_runs</label>
   <label class="check"><input type="checkbox" name="read_audit"> read_audit</label>
   <label class="check"><input type="checkbox" name="cancel"> cancel</label>
+  <label class="check"><input type="checkbox" name="share_document"> share_document</label>
   <button class="primary">Create client</button>
 </form>
 <h2 id="validation">Action validation</h2>

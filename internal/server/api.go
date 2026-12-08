@@ -207,13 +207,18 @@ func (s *Server) apiLogin(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		TOTP     string `json:"totp"` // authenticator or recovery code
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		writeError(w, s.toAPIError(err))
 		return
 	}
-	u, csrf, err := s.login(w, r, in.Username, in.Password)
+	u, csrf, err := s.login(w, r, in.Username, in.Password, in.TOTP)
 	switch {
+	case errors.Is(err, errNeedCode):
+		writeError(w, errf(http.StatusUnauthorized, "totp_required", err.Error()))
+	case errors.Is(err, errBadCode):
+		writeError(w, errf(http.StatusUnauthorized, "bad_totp", err.Error()))
 	case errors.Is(err, errThrottled):
 		writeError(w, errf(http.StatusTooManyRequests, "throttled", err.Error()))
 	case errors.Is(err, errBadLogin):

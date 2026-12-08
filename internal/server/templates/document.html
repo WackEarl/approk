@@ -1,0 +1,7 @@
+{{define "content"}}{{$d := .Data.Doc}}
+<h1>{{$d.Title}}</h1>
+<p class="muted">{{$d.Format}} · shared by {{.Data.Client}} · {{when $d.CreatedAt}}</p>
+{{with .Data.HTML}}<article class="card doc">{{.}}</article>{{end}}
+{{with .Data.Text}}<pre class="doc-text">{{.}}</pre>{{end}}
+{{if eq $d.Format "image"}}<p><img class="doc-image" src="/documents/{{$d.ID}}/raw" alt="{{$d.Title}}"></p>{{end}}
+{{end}}

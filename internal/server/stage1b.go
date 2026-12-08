@@ -1,0 +1,611 @@
+package server
+
+import (
+	"bufio"
+	"bytes"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/WackEarl/approk/internal/auth"
+	"github.com/WackEarl/approk/internal/callback"
+	"github.com/WackEarl/approk/internal/docs"
+	"github.com/WackEarl/approk/internal/store"
+)
+
+const recoveryCodeCount = 10
+
+func (s *Server) routesStage1b() {
+	m := s.mux
+	m.Handle(s.cfg.Server.MCPPath, s.mcpHandler())
+	m.HandleFunc("GET /api/v1/runs/{id}/stream", s.api(anyCaller, s.apiStream))
+
+	m.HandleFunc("POST /api/v1/me/totp", s.api(userOnly, s.apiTOTPSetup))
+	m.HandleFunc("POST /api/v1/me/totp/confirm", s.api(userOnly, s.apiTOTPConfirm))
+	m.HandleFunc("DELETE /api/v1/me/totp", s.api(userOnly, s.apiTOTPDisable))
+
+	m.HandleFunc("PUT /api/v1/admin/clients/{id}/callback", s.api(adminReq, s.apiSetCallback))
+	m.HandleFunc("DELETE /api/v1/admin/clients/{id}/callback", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		c, err := s.st.ClientByID(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		if err := s.st.SetClientCallback(c.ID, "", ""); err != nil {
+			return err
+		}
+		s.st.Audit(p.actor(), "callback_removed", "", "", "client="+c.Name)
+		writeJSON(w, 200, map[string]string{"status": "callback removed"})
+		return nil
+	}))
+
+	m.HandleFunc("POST /api/v1/documents", s.api(anyCaller, s.apiShareDocument))
+	m.HandleFunc("GET /api/v1/documents", s.api(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		ds, err := s.st.Documents(200)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, 200, map[string]any{"documents": ds})
+		return nil
+	}))
+	m.HandleFunc("GET /api/v1/documents/{id}", s.api(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		d, err := s.st.DocumentByID(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		out := map[string]any{"document": d, "view_url": s.docURL(d.ID)}
+		if d.Format != docs.FormatImage {
+			b, err := s.docs.Content(d)
+			if err != nil {
+				return err
+			}
+			out["content"] = string(b)
+		}
+		writeJSON(w, 200, out)
+		return nil
+	}))
+
+	m.HandleFunc("GET /documents", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		ds, err := s.st.Documents(200)
+		if err != nil {
+			return err
+		}
+		s.render(w, r, p, 200, "documents", "Documents", map[string]any{"Docs": ds, "Clients": s.clientNames()})
+		return nil
+	}))
+	m.HandleFunc("GET /documents/{id}", s.web(userOnly, s.webDocument))
+	m.HandleFunc("GET /documents/{id}/raw", s.web(userOnly, s.webDocumentRaw))
+	m.HandleFunc("GET /documents/{id}/files/{name}", s.web(userOnly, s.webDocumentFile))
+
+	m.HandleFunc("GET /account", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		return s.renderAccount(w, r, p, nil)
+	}))
+	m.HandleFunc("POST /account/totp", s.web(userOnly, s.webTOTPSetup))
+	m.HandleFunc("POST /account/totp/confirm", s.web(userOnly, s.webTOTPConfirm))
+	m.HandleFunc("POST /account/totp/disable", s.web(userOnly, s.webTOTPDisable))
+	m.HandleFunc("POST /admin/clients/{id}/callback", s.web(adminReq, s.webSetCallback))
+}
+
+// ---- second factor ----
+
+// secondFactor checks the TOTP or recovery code of a user whose password
+// was correct. Users without TOTP pass.
+func (s *Server) secondFactor(u *store.User, code string) error {
+	if !u.TOTPEnabled {
+		return nil
+	}
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return errNeedCode
+	}
+	ok, err := s.checkCode(u, code)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errBadCode
+	}
+	return nil
+}
+
+// checkCode accepts a current TOTP code (each time step once) or an unused
+// recovery code.
+func (s *Server) checkCode(u *store.User, code string) (bool, error) {
+	t, err := s.st.UserTOTP(u.ID)
+	if err != nil {
+		return false, err
+	}
+	if !t.Enabled {
+		return false, nil
+	}
+	if len(code) == 6 {
+		secret, err := s.box.Open(t.Sealed)
+		if err != nil {
+			return false, fmt.Errorf("open TOTP secret: %w", err)
+		}
+		step, ok := auth.CheckTOTP(string(secret), code, time.Now())
+		if !ok {
+			return false, nil
+		}
+		return s.st.AdvanceTOTPStep(u.ID, step)
+	}
+	ok, err := s.st.UseRecoveryCode(u.ID, auth.RecoveryHash(code))
+	if ok {
+		left, _ := s.st.RecoveryCodesLeft(u.ID)
+		s.st.Audit("user:"+u.Username, "recovery_code_used", "", "", fmt.Sprintf("%d left", left))
+	}
+	return ok, err
+}
+
+type totpSetup struct {
+	Secret string `json:"secret"`
+	URI    string `json:"otpauth_uri"`
+	QR     string `json:"qr_png"`
+}
+
+func (s *Server) startTOTP(u *store.User) (*totpSetup, error) {
+	if u.TOTPEnabled {
+		return nil, errf(http.StatusConflict, "conflict", "TOTP is already enabled; disable it first")
+	}
+	if s.box == nil {
+		return nil, errf(http.StatusConflict, "no_secret_key", "TOTP needs APPROK_SECRET_KEY on the server")
+	}
+	secret, uri, qr, err := auth.NewTOTP("approk", u.Username)
+	if err != nil {
+		return nil, err
+	}
+	sealed, err := s.box.Seal([]byte(secret))
+	if err != nil {
+		return nil, err
+	}
+	if err := s.st.SetTOTPPending(u.ID, sealed); err != nil {
+		return nil, err
+	}
+	return &totpSetup{Secret: secret, URI: uri, QR: qr}, nil
+}
+
+func (s *Server) confirmTOTP(u *store.User, code string) ([]string, error) {
+	t, err := s.st.UserTOTP(u.ID)
+	if err != nil {
+		return nil, err
+	}
+	if t.Enabled || t.Sealed == "" {
+		return nil, errf(http.StatusConflict, "conflict", "no TOTP setup in progress")
+	}
+	secret, err := s.box.Open(t.Sealed)
+	if err != nil {
+		return nil, err
+	}
+	step, ok := auth.CheckTOTP(string(secret), code, time.Now())
+	if !ok {
+		return nil, errf(http.StatusBadRequest, "bad_totp", "the code does not match; check the device clock and try again")
+	}
+	codes, hashes := auth.NewRecoveryCodes(recoveryCodeCount)
+	if err := s.st.EnableTOTP(u.ID, step, hashes); err != nil {
+		return nil, err
+	}
+	s.st.Audit("user:"+u.Username, "totp_enabled", "", "", "")
+	return codes, nil
+}
+
+func (s *Server) disableTOTP(u *store.User, password, code string) error {
+	if !u.TOTPEnabled {
+		return errf(http.StatusConflict, "conflict", "TOTP is not enabled")
+	}
+	if !auth.CheckPassword(u.PasswordHash, password) {
+		return errf(http.StatusForbidden, "bad_login", "wrong password")
+	}
+	ok, err := s.checkCode(u, strings.TrimSpace(code))
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errf(http.StatusForbidden, "bad_totp", errBadCode.Error())
+	}
+	if err := s.st.DisableTOTP(u.ID); err != nil {
+		return err
+	}
+	s.st.Audit("user:"+u.Username, "totp_disabled", "", "", "")
+	return nil
+}
+
+func (s *Server) apiTOTPSetup(w http.ResponseWriter, r *http.Request, p *principal) error {
+	setup, err := s.startTOTP(p.user)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, setup)
+	return nil
+}
+
+func (s *Server) apiTOTPConfirm(w http.ResponseWriter, r *http.Request, p *principal) error {
+	var in struct {
+		Code string `json:"code"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	codes, err := s.confirmTOTP(p.user, in.Code)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, map[string]any{"status": "enabled", "recovery_codes": codes})
+	return nil
+}
+
+func (s *Server) apiTOTPDisable(w http.ResponseWriter, r *http.Request, p *principal) error {
+	var in struct {
+		Password string `json:"password"`
+		Code     string `json:"code"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	if err := s.disableTOTP(p.user, in.Password, in.Code); err != nil {
+		return err
+	}
+	writeJSON(w, 200, map[string]string{"status": "disabled"})
+	return nil
+}
+
+func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, p *principal, data map[string]any) error {
+	if data == nil {
+		data = map[string]any{}
+	}
+	u, err := s.st.UserByID(p.user.ID)
+	if err != nil {
+		return err
+	}
+	data["Enabled"] = u.TOTPEnabled
+	if u.TOTPEnabled {
+		data["Left"], _ = s.st.RecoveryCodesLeft(u.ID)
+	}
+	data["NoKey"] = s.box == nil
+	s.render(w, r, p, 200, "account", "Account", data)
+	return nil
+}
+
+func (s *Server) webTOTPSetup(w http.ResponseWriter, r *http.Request, p *principal) error {
+	setup, err := s.startTOTP(p.user)
+	if err != nil {
+		return err
+	}
+	return s.renderAccount(w, r, p, map[string]any{"Setup": setup})
+}
+
+func (s *Server) webTOTPConfirm(w http.ResponseWriter, r *http.Request, p *principal) error {
+	codes, err := s.confirmTOTP(p.user, strings.TrimSpace(r.PostFormValue("code")))
+	if err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) && ae.code == "bad_totp" {
+			redirect(w, r, "/account", ae.msg+" Start the setup again.")
+			return nil
+		}
+		return err
+	}
+	p.user.TOTPEnabled = true
+	return s.renderAccount(w, r, p, map[string]any{"Codes": codes})
+}
+
+func (s *Server) webTOTPDisable(w http.ResponseWriter, r *http.Request, p *principal) error {
+	if err := s.disableTOTP(p.user, r.PostFormValue("password"), r.PostFormValue("code")); err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) && ae.status == http.StatusForbidden {
+			redirect(w, r, "/account", ae.msg)
+			return nil
+		}
+		return err
+	}
+	redirect(w, r, "/account", "TOTP disabled")
+	return nil
+}
+
+// ---- callbacks ----
+
+// setCallback stores a callback URL with a fresh signing secret and returns
+// the secret (shown once).
+func (s *Server) setCallback(actor, clientID, rawURL string) (string, error) {
+	c, err := s.st.ClientByID(clientID)
+	if err != nil {
+		return "", err
+	}
+	if err := callback.ValidateURL(rawURL); err != nil {
+		return "", errf(http.StatusBadRequest, "bad_request", err.Error())
+	}
+	if s.box == nil {
+		return "", errf(http.StatusConflict, "no_secret_key", "callbacks need APPROK_SECRET_KEY on the server")
+	}
+	secret := callback.NewSecret()
+	sealed, err := s.box.Seal([]byte(secret))
+	if err != nil {
+		return "", err
+	}
+	if err := s.st.SetClientCallback(c.ID, rawURL, sealed); err != nil {
+		return "", err
+	}
+	s.st.Audit(actor, "callback_set", "", "", "client="+c.Name)
+	return secret, nil
+}
+
+func (s *Server) apiSetCallback(w http.ResponseWriter, r *http.Request, p *principal) error {
+	var in struct {
+		URL string `json:"url"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	secret, err := s.setCallback(p.actor(), r.PathValue("id"), in.URL)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 200, map[string]string{"url": in.URL, "secret": secret,
+		"note": "the secret is shown only once; verify " + callback.HeaderSignature + " with it"})
+	return nil
+}
+
+func (s *Server) webSetCallback(w http.ResponseWriter, r *http.Request, p *principal) error {
+	u := strings.TrimSpace(r.PostFormValue("url"))
+	if u == "" {
+		c, err := s.st.ClientByID(r.PathValue("id"))
+		if err != nil {
+			return err
+		}
+		if err := s.st.SetClientCallback(c.ID, "", ""); err != nil {
+			return err
+		}
+		s.st.Audit(p.actor(), "callback_removed", "", "", "client="+c.Name)
+		redirect(w, r, "/admin", "callback removed")
+		return nil
+	}
+	secret, err := s.setCallback(p.actor(), r.PathValue("id"), u)
+	if err != nil {
+		return err
+	}
+	return s.renderAdmin(w, r, p, "Callback signing secret (shown once): "+secret)
+}
+
+// ---- documents ----
+
+func (s *Server) docURL(id string) string {
+	return strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/documents/" + id
+}
+
+// shareDocument stores a document for a client and audits it.
+func (s *Server) shareDocument(c *store.Client, in docs.Input) (*store.Document, error) {
+	if !c.Permissions.ShareDocument {
+		return nil, errf(http.StatusForbidden, "forbidden", "client lacks the share_document right")
+	}
+	d, err := s.docs.Create(c.ID, in)
+	if errors.Is(err, docs.ErrInvalid) {
+		code, status := "bad_request", http.StatusBadRequest
+		if strings.Contains(err.Error(), "the limit is") {
+			code, status = "too_large", http.StatusRequestEntityTooLarge
+		}
+		return nil, errf(status, code, err.Error())
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.st.Audit("client:"+c.Name, "document_shared", "", "",
+		fmt.Sprintf("document=%s format=%s size=%d", d.ID, d.Format, d.Size))
+	return d, nil
+}
+
+func (s *Server) apiShareDocument(w http.ResponseWriter, r *http.Request, p *principal) error {
+	if p.client == nil {
+		return errf(http.StatusForbidden, "forbidden", "documents are shared by API clients")
+	}
+	var in docs.Input
+	if err := decodeJSON(r, &in); err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) || strings.Contains(fmt.Sprint(err), "too large") {
+			return errf(http.StatusRequestEntityTooLarge, "too_large", "request body too large")
+		}
+		return err
+	}
+	d, err := s.shareDocument(p.client, in)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, 201, map[string]any{"document_id": d.ID, "view_url": s.docURL(d.ID)})
+	return nil
+}
+
+func (s *Server) clientNames() map[string]string {
+	out := map[string]string{}
+	if cs, err := s.st.Clients(); err == nil {
+		for _, c := range cs {
+			out[c.ID] = c.Name
+		}
+	}
+	return out
+}
+
+func (s *Server) webDocument(w http.ResponseWriter, r *http.Request, p *principal) error {
+	d, err := s.st.DocumentByID(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	data := map[string]any{"Doc": d, "Client": s.clientNames()[d.ClientID]}
+	switch d.Format {
+	case docs.FormatMarkdown:
+		b, err := s.docs.Content(d)
+		if err != nil {
+			return err
+		}
+		h, err := docs.RenderMarkdown(b, d.Files, func(n string) string { return "/documents/" + d.ID + "/files/" + n })
+		if err != nil {
+			return err
+		}
+		data["HTML"] = h
+	case docs.FormatText:
+		b, err := s.docs.Content(d)
+		if err != nil {
+			return err
+		}
+		data["Text"] = string(b)
+	}
+	s.render(w, r, p, 200, "document", d.Title, data)
+	return nil
+}
+
+// serveBytes sends stored document bytes so the browser never treats them
+// as an active page.
+func serveBytes(w http.ResponseWriter, mime string, b []byte) {
+	h := w.Header()
+	h.Set("Content-Type", mime)
+	h.Set("Content-Security-Policy", "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox")
+	h.Set("Content-Disposition", "inline")
+	h.Set("Cache-Control", "private, max-age=3600")
+	w.Write(b)
+}
+
+func (s *Server) webDocumentRaw(w http.ResponseWriter, r *http.Request, p *principal) error {
+	d, err := s.st.DocumentByID(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	b, err := s.docs.Content(d)
+	if err != nil {
+		return err
+	}
+	mime := "text/plain; charset=utf-8"
+	if d.Format == docs.FormatImage {
+		mime = d.Mime
+	}
+	serveBytes(w, mime, b)
+	return nil
+}
+
+func (s *Server) webDocumentFile(w http.ResponseWriter, r *http.Request, p *principal) error {
+	d, err := s.st.DocumentByID(r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	b, mime, err := s.docs.File(d, r.PathValue("name"))
+	if err != nil {
+		return err
+	}
+	serveBytes(w, mime, b)
+	return nil
+}
+
+// PruneDocuments removes documents older than the retention period.
+func (s *Server) PruneDocuments() (int, error) {
+	old, err := s.st.DocumentsBefore(time.Now().Add(-s.cfg.Documents.Retention.D()))
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, d := range old {
+		if err := s.docs.Remove(d); err != nil {
+			return n, err
+		}
+		n++
+	}
+	return n, nil
+}
+
+// ---- live log (SSE) ----
+
+// apiStream sends the combined run log as Server-Sent Events while the run
+// is active: "log" events carry complete lines (id = byte offset, so a
+// reconnect with Last-Event-ID resumes), "state" events the run state, and
+// a final "end" event when the run is finished and the log fully sent.
+func (s *Server) apiStream(w http.ResponseWriter, r *http.Request, p *principal) error {
+	run, err := s.visibleRun(p, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	rc := http.NewResponseController(w)
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-store")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	var off int64
+	if v, err := strconv.ParseInt(r.Header.Get("Last-Event-ID"), 10, 64); err == nil && v > 0 {
+		off = v
+	}
+	logPath := filepath.Join(run.ArchivePath, "run.log")
+	state := ""
+	poll := time.NewTicker(s.StreamPoll)
+	defer poll.Stop()
+	lastWrite := time.Now()
+	send := func(format string, args ...any) bool {
+		rc.SetWriteDeadline(time.Now().Add(30 * time.Second))
+		if _, err := fmt.Fprintf(w, format, args...); err != nil {
+			return false
+		}
+		lastWrite = time.Now()
+		return rc.Flush() == nil
+	}
+	for {
+		cur, err := s.st.GetRun(run.ID)
+		if err != nil {
+			return nil
+		}
+		final := store.Final(cur.State)
+		if cur.State != state {
+			state = cur.State
+			if !send("event: state\ndata: %s\n\n", state) {
+				return nil
+			}
+		}
+		chunk, n := readFrom(logPath, off, final)
+		if n > 0 {
+			off += n
+			var b strings.Builder
+			b.WriteString("event: log\nid: " + strconv.FormatInt(off, 10) + "\n")
+			for _, line := range strings.Split(strings.TrimSuffix(chunk, "\n"), "\n") {
+				b.WriteString("data: " + line + "\n")
+			}
+			b.WriteString("\n")
+			if !send("%s", b.String()) {
+				return nil
+			}
+		}
+		if final && n == 0 {
+			send("event: end\ndata: %s\n\n", state)
+			return nil
+		}
+		if time.Since(lastWrite) > 15*time.Second && !send(": keep-alive\n\n") {
+			return nil
+		}
+		select {
+		case <-r.Context().Done():
+			return nil
+		case <-poll.C:
+		}
+	}
+}
+
+// readFrom returns complete lines from off (everything when final), capped
+// at 256 KiB per call. Carriage returns are dropped so a line cannot break
+// the event framing.
+func readFrom(path string, off int64, final bool) (string, int64) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", 0
+	}
+	defer f.Close()
+	if _, err := f.Seek(off, io.SeekStart); err != nil {
+		return "", 0
+	}
+	b, _ := io.ReadAll(io.LimitReader(bufio.NewReader(f), 256<<10))
+	if !final {
+		i := bytes.LastIndexByte(b, '\n')
+		if i < 0 {
+			return "", 0
+		}
+		b = b[:i+1]
+	}
+	n := int64(len(b))
+	return strings.ReplaceAll(string(b), "\r", ""), n
+}

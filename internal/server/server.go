@@ -8,13 +8,16 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/auth"
 	"github.com/WackEarl/approk/internal/config"
+	"github.com/WackEarl/approk/internal/docs"
 	"github.com/WackEarl/approk/internal/engine"
+	"github.com/WackEarl/approk/internal/secretbox"
 	"github.com/WackEarl/approk/internal/store"
 )
 
@@ -32,8 +35,13 @@ type Server struct {
 	limiter *auth.Limiter // per username
 	ipLimit *auth.Limiter // per client address; looser, a proxy may hide many users
 	version string
+	box     *secretbox.Box
+	docs    *docs.Store
 	mux     *http.ServeMux
-	pages   *pages
+
+	// StreamPoll is how often the live log checks for new output.
+	StreamPoll time.Duration
+	pages      *pages
 }
 
 // New builds the HTTP handler.
@@ -43,6 +51,10 @@ func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
 		limiter: auth.NewLimiter(5, 15*time.Minute),
 		ipLimit: auth.NewLimiter(50, 15*time.Minute),
 		mux:     http.NewServeMux(),
+		box:     e.Box(),
+		docs:    docs.New(e.Store(), filepath.Join(e.Config().Paths.Archive, "documents"), e.Config().Documents.MaxBytes),
+
+		StreamPoll: 250 * time.Millisecond,
 	}
 	p, err := loadPages()
 	if err != nil {
@@ -51,6 +63,7 @@ func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
 	s.pages = p
 	s.routesAPI()
 	s.routesWeb()
+	s.routesStage1b()
 	return s, nil
 }
 
@@ -151,7 +164,7 @@ func clientIP(r *http.Request) string {
 }
 
 // login checks credentials with throttling and creates a session.
-func (s *Server) login(w http.ResponseWriter, r *http.Request, username, password string) (*store.User, string, error) {
+func (s *Server) login(w http.ResponseWriter, r *http.Request, username, password, code string) (*store.User, string, error) {
 	keyUser, keyIP := "user:"+strings.ToLower(username), "ip:"+clientIP(r)
 	if !s.limiter.Allowed(keyUser) || !s.ipLimit.Allowed(keyIP) {
 		s.st.Audit("user:"+username, "login_throttled", "", "", "")
@@ -170,6 +183,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 		s.ipLimit.Fail(keyIP)
 		s.st.Audit("user:"+username, "login_failed", "", "", "")
 		return nil, "", errBadLogin
+	}
+	if err := s.secondFactor(u, code); err != nil {
+		if errors.Is(err, errBadCode) {
+			s.limiter.Fail(keyUser)
+			s.ipLimit.Fail(keyIP)
+			s.st.Audit("user:"+u.Username, "login_failed", "", "", "invalid second factor")
+		}
+		return nil, "", err
 	}
 	s.limiter.Reset(keyUser)
 	tok, csrf := auth.NewSessionToken()
@@ -195,6 +216,8 @@ func (s *Server) logout(w http.ResponseWriter, p *principal) {
 var (
 	errBadLogin  = errors.New("invalid username or password")
 	errThrottled = errors.New("too many failed logins, try again later")
+	errNeedCode  = errors.New("authenticator code required")
+	errBadCode   = errors.New("invalid authenticator or recovery code")
 )
 
 // ---- JSON helpers ----

@@ -1,7 +1,7 @@
 {{define "content"}}{{$r := .Data.R}}
 <h1>{{$r.Title}}</h1>
 <dl class="kv">
-  <dt>State</dt><dd><span class="state {{$r.State}}">{{$r.State}}</span>{{with $r.Message}} – {{.}}{{end}}</dd>
+  <dt>State</dt><dd><span class="state {{$r.State}}" id="run-state">{{$r.State}}</span>{{with $r.Message}} – {{.}}{{end}}</dd>
   <dt>Action</dt><dd>{{$r.ActionID}} ({{$r.Kind}})</dd>
   <dt>Requested by</dt><dd>{{.Data.Requester}}</dd>
   {{with $r.Reason}}<dt>Reason</dt><dd>{{.}}</dd>{{end}}
@@ -36,6 +36,7 @@
 {{end}}
 <h2 id="log">Log{{with .Data.Part}} of {{.}}{{end}}</h2>
 {{if .Data.Truncated}}<p class="muted">Showing the last lines only.</p>{{end}}
-<pre class="log">{{.Data.Log}}</pre>
+{{if and (not .Data.Part) (not (final $r.State))}}<pre class="log" id="live-log" data-stream="/api/v1/runs/{{$r.ID}}/stream">{{.Data.Log}}</pre>
+<p class="muted" id="live-note">Live log</p>{{else}}<pre class="log">{{.Data.Log}}</pre>{{end}}
 {{if .Data.Part}}<p><a href="/runs/{{$r.ID}}#log">Whole run log</a></p>{{end}}
 {{end}}

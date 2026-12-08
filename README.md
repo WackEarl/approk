@@ -24,17 +24,22 @@ Highlights:
 - `approval: none` for fixed and saved actions whose parameters are all
   restricted (choices, booleans, bounded numbers, strict patterns).
 - Dry runs, per-target locks, timeouts, retries, rate limits and cooldowns.
-- Built-in login (local users with passwords) and per-client API tokens with
-  their own permissions.
+- MCP server (Streamable HTTP) with one typed tool per fixed action, plus a
+  REST API. Approvals are only possible in the web UI, never over MCP.
+- Live run logs (Server-Sent Events) and signed webhook callbacks.
+- Built-in login (local users with passwords, optional TOTP with recovery
+  codes) and per-client API tokens with their own permissions.
+- Read-only document view: clients share Markdown, text or images for people
+  to read; Markdown is sanitized and nothing is executed.
 - Searchable audit log and a per-run archive (code and logs) next to SQLite.
 - Mobile-first web UI, installable as a PWA, embedded in the binary.
 
 ## Status
 
-Stage 1a is implemented: fixed, saved and ad-hoc actions, approval UI,
-`script` and `ssh` executors, archive, audit, REST API and web UI. MCP tools,
-live log streaming, callbacks and TOTP follow in later stages. See
-[SPEC.md](SPEC.md) (written in German) for the full design.
+Stage 1 is implemented: fixed, saved and ad-hoc actions, approval UI,
+`script` and `ssh` executors, archive, audit, REST API, MCP server, live log,
+callbacks, TOTP and the document view. See [SPEC.md](SPEC.md) for the full
+design.
 
 ## Quick start
 
@@ -50,6 +55,8 @@ page or with `approk client add`.
 - [Deployment and container image](docs/deployment.md)
 - [ssh executor and wrapper setup](docs/ssh-executor.md)
 - [REST API](docs/api.md)
+- [MCP server](docs/mcp.md)
+- [Callbacks](docs/callbacks.md)
 - [Example action](examples/actions/set-log-level.yaml), [ad-hoc submission](examples/adhoc.json)
 
 ## Development

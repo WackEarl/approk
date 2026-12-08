@@ -75,6 +75,8 @@ type Engine struct {
 	active map[string]context.CancelFunc
 	dirSig string
 	yaml   []action.Loaded // last YAML load, before merging saved actions
+	listen []func(Event)
+	lmu    sync.RWMutex
 	catMu  sync.Mutex
 
 	// Tunables (tests shorten them).
@@ -101,6 +103,9 @@ func New(cfg *config.Config, st *store.Store, execs map[string]executor.Executor
 
 // Store returns the underlying store.
 func (e *Engine) Store() *store.Store { return e.store }
+
+// Box returns the secret box used for sealed values.
+func (e *Engine) Box() *secretbox.Box { return e.box }
 
 // Config returns the configuration.
 func (e *Engine) Config() *config.Config { return e.cfg }
@@ -156,6 +161,7 @@ func (e *Engine) Start() error {
 	}
 	for _, id := range ids {
 		e.audit("system", "interrupted", id, "", "approk restarted while the run was active; locks kept until released")
+		e.emit(Event{Name: EventRunFinished, RunID: id})
 	}
 	// Runs that were waiting for a dry run or for locks continue.
 	open, err := e.store.ListRuns(store.RunFilter{States: []string{store.StateDryRun, store.StateQueued}, Limit: 1000})
@@ -218,6 +224,42 @@ func (e *Engine) background() {
 				}
 			}
 		}
+	}
+}
+
+// Event names passed to listeners (used for callbacks).
+const (
+	EventApprovalRequested  = "approval_requested"
+	EventApproved           = "approved"
+	EventDenied             = "denied"
+	EventExpired            = "expired"
+	EventRunFinished        = "run_finished"
+	EventSubmissionApproved = "action_submission_approved"
+	EventSubmissionDenied   = "action_submission_denied"
+	EventSubmissionExpired  = "action_submission_expired"
+)
+
+// Event tells listeners that a run or a storage review changed.
+type Event struct {
+	Name         string
+	RunID        string
+	SubmissionID string
+}
+
+// OnEvent registers a listener. Register before Start to see events from
+// the restart recovery. Listeners must not block; they are called
+// synchronously from the engine.
+func (e *Engine) OnEvent(f func(Event)) {
+	e.lmu.Lock()
+	defer e.lmu.Unlock()
+	e.listen = append(e.listen, f)
+}
+
+func (e *Engine) emit(ev Event) {
+	e.lmu.RLock()
+	defer e.lmu.RUnlock()
+	for _, f := range e.listen {
+		f(ev)
 	}
 }
 
@@ -449,6 +491,7 @@ func (e *Engine) create(req Requester, a *action.Action, params map[string]strin
 	}
 	if ap != nil {
 		e.audit("system", "approval_requested", runID, a.ID, "expires "+ap.ExpiresAt.UTC().Format(time.RFC3339))
+		e.emit(Event{Name: EventApprovalRequested, RunID: runID})
 	} else {
 		e.audit("system", "run_without_approval", runID, a.ID, "approval: none, category "+r.Category)
 	}
@@ -610,6 +653,7 @@ func (e *Engine) Approve(approvalID string, u *store.User, in ApprovalInput) err
 		e.audit("user:"+u.Username, "category_changed", r.ID, r.ActionID, n)
 	}
 	e.audit("user:"+u.Username, "approved", r.ID, r.ActionID, fmt.Sprintf("binding=%s backup=%v", binding[:16], d.BackupEnabled))
+	e.emit(Event{Name: EventApproved, RunID: r.ID})
 	e.writeRunJSON(r.ID)
 	e.goExecute(r.ID)
 	return nil
@@ -634,6 +678,7 @@ func (e *Engine) Deny(approvalID string, u *store.User, reason string) error {
 	}
 	r, _ := e.store.GetRun(ap.RunID)
 	e.audit("user:"+u.Username, "denied", ap.RunID, r.ActionID, reason)
+	e.emit(Event{Name: EventDenied, RunID: ap.RunID})
 	e.writeRunJSON(ap.RunID)
 	return nil
 }
@@ -653,6 +698,7 @@ func (e *Engine) ExpireApprovals() {
 		r, _ := e.store.GetRun(ap.RunID)
 		if r != nil {
 			e.audit("system", "expired", r.ID, r.ActionID, "")
+			e.emit(Event{Name: EventExpired, RunID: r.ID})
 			e.writeRunJSON(r.ID)
 		}
 	}
@@ -693,6 +739,9 @@ func (e *Engine) Cancel(runID, actor string) error {
 		return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
 	}
 	e.audit(actor, "cancel", runID, r.ActionID, "")
+	if cur, err := e.store.GetRun(runID); err == nil && store.Final(cur.State) {
+		e.emit(Event{Name: EventRunFinished, RunID: runID})
+	}
 	return nil
 }
 

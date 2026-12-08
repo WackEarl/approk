@@ -5,6 +5,8 @@
   <input type="hidden" name="next" value="{{.Data.Next}}">
   <label>Username <input name="username" autocomplete="username" required autofocus></label>
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <label>Authenticator or recovery code <small>(only if enabled)</small>
+    <input name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="24"></label>
   <button class="primary">Sign in</button>
 </form>
 {{end}}

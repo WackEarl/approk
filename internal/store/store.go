@@ -83,22 +83,26 @@ type User struct {
 	PasswordHash string    `json:"-"`
 	Role         string    `json:"role"`
 	Disabled     bool      `json:"disabled"`
+	TOTPEnabled  bool      `json:"totp_enabled"`
 	CreatedAt    time.Time `json:"created_at"`
 }
 
 const userCols = `id, username, password_hash, role, disabled, created_at`
 
+// userSelect adds columns that are not set on insert.
+const userSelect = userCols + `, totp_enabled`
+
 func scanUser(r interface{ Scan(...any) error }) (*User, error) {
 	var u User
 	var created string
-	var disabled int
-	if err := r.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &created); err != nil {
+	var disabled, totp int
+	if err := r.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &created, &totp); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
-	u.Disabled, u.CreatedAt = disabled == 1, pt(created)
+	u.Disabled, u.CreatedAt, u.TOTPEnabled = disabled == 1, pt(created), totp == 1
 	return &u, nil
 }
 
@@ -112,17 +116,17 @@ func (s *Store) CreateUser(u *User) error {
 
 // UserByName returns a user by username.
 func (s *Store) UserByName(name string) (*User, error) {
-	return scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE username = ?`, name))
+	return scanUser(s.db.QueryRow(`SELECT `+userSelect+` FROM users WHERE username = ?`, name))
 }
 
 // UserByID returns a user by ID.
 func (s *Store) UserByID(id string) (*User, error) {
-	return scanUser(s.db.QueryRow(`SELECT `+userCols+` FROM users WHERE id = ?`, id))
+	return scanUser(s.db.QueryRow(`SELECT `+userSelect+` FROM users WHERE id = ?`, id))
 }
 
 // Users lists all users.
 func (s *Store) Users() ([]*User, error) {
-	rows, err := s.db.Query(`SELECT ` + userCols + ` FROM users ORDER BY username`)
+	rows, err := s.db.Query(`SELECT ` + userSelect + ` FROM users ORDER BY username`)
 	if err != nil {
 		return nil, err
 	}
@@ -220,12 +224,13 @@ func (s *Store) DeleteSession(hash string) error {
 
 // Permissions are the rights of an API client.
 type Permissions struct {
-	Actions      []string `json:"actions"`
-	SubmitAdhoc  bool     `json:"submit_adhoc"`
-	SubmitAction bool     `json:"submit_action"`
-	ReadAllRuns  bool     `json:"read_all_runs"`
-	ReadAudit    bool     `json:"read_audit"`
-	Cancel       bool     `json:"cancel"`
+	Actions       []string `json:"actions"`
+	SubmitAdhoc   bool     `json:"submit_adhoc"`
+	SubmitAction  bool     `json:"submit_action"`
+	ShareDocument bool     `json:"share_document"`
+	ReadAllRuns   bool     `json:"read_all_runs"`
+	ReadAudit     bool     `json:"read_audit"`
+	Cancel        bool     `json:"cancel"`
 }
 
 // Client is a bot, script or service with an API token.
@@ -238,14 +243,15 @@ type Client struct {
 	CreatedAt   time.Time   `json:"created_at"`
 	LastUsedAt  time.Time   `json:"last_used_at"`
 	RevokedAt   time.Time   `json:"revoked_at"`
+	CallbackURL string      `json:"callback_url,omitempty"`
 }
 
-const clientCols = `id, name, token_prefix, token_hash, permissions, created_at, last_used_at, revoked_at`
+const clientCols = `id, name, token_prefix, token_hash, permissions, created_at, last_used_at, revoked_at, callback_url`
 
 func scanClient(r interface{ Scan(...any) error }) (*Client, error) {
 	var c Client
 	var perms, created, used, revoked string
-	if err := r.Scan(&c.ID, &c.Name, &c.TokenPrefix, &c.TokenHash, &perms, &created, &used, &revoked); err != nil {
+	if err := r.Scan(&c.ID, &c.Name, &c.TokenPrefix, &c.TokenHash, &perms, &created, &used, &revoked, &c.CallbackURL); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
