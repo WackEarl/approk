@@ -198,7 +198,7 @@ Start the service and create an admin and a client:
 ```sh
 ./approk validate                                   # check config and action files
 APPROK_BOOTSTRAP_USER=admin APPROK_BOOTSTRAP_PASSWORD='a long password' ./approk serve
-./approk client add demo-bot --actions hello        # prints the client token once
+./approk client add demo-bot --actions hello        # in a second terminal; prints the client token once
 ```
 
 Request the action as the client, then open the `approval_url` in your browser and approve it:
