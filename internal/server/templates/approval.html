@@ -1,51 +1,57 @@
-{{define "content"}}{{$d := .Data.D}}{{$csrf := .CSRF}}{{$approve := .Approve}}{{$pending := .Data.Pending}}
-<h1>{{$d.Run.Title}}</h1>
-<dl class="kv">
-  <dt>Requested by</dt><dd>{{.Data.Requester}}</dd>
-  <dt>Action</dt><dd>{{$d.Run.ActionID}} ({{$d.Run.Kind}}{{with $d.Action.VersionNo}}, version {{.}}{{end}})</dd>
-  {{with $d.Run.Reason}}<dt>Reason</dt><dd>{{.}}</dd>{{end}}
-  {{with $d.Run.Ticket}}<dt>Ticket</dt><dd>{{.}}</dd>{{end}}
-  <dt>State</dt><dd><span class="state {{$d.Run.State}}">{{$d.Run.State}}</span> · approval {{$d.Approval.State}}</dd>
-  <dt>Requested</dt><dd>{{when $d.Approval.CreatedAt}}</dd>
-  <dt>Expires</dt><dd>{{when $d.Approval.ExpiresAt}}</dd>
-  <dt>Code hash</dt><dd><code>{{.Data.CodeHash}}</code></dd>
-  {{with $d.Approval.BindingHash}}<dt>Binding hash</dt><dd><code>{{.}}</code></dd>{{end}}
-</dl>
+{{define "content"}}{{$d := .Data.D}}{{$csrf := .CSRF}}{{$pending := .Data.Pending}}{{$decide := and $pending .Approve}}{{$parts := .Data.Parts}}{{$risk := str $d.Action.Category}}
+<section class="summary cat-{{$risk}}">
+  <h1>{{$d.Run.Title}}</h1>
+  {{template "riskline" (dict "Risk" $risk "Parts" (len $parts) "Confirm" $pending)}}
+  <dl class="kv">
+    <dt>Requested by</dt><dd>{{.Data.Requester}}</dd>
+    {{with $d.Run.Reason}}<dt>Reason</dt><dd>{{.}}</dd>{{end}}
+    {{with $d.Run.Ticket}}<dt>Ticket</dt><dd>{{.}}</dd>{{end}}
+    <dt>Deadline</dt><dd>{{when $d.Approval.ExpiresAt}}{{if $pending}} <span class="muted">({{left $d.Approval.ExpiresAt}})</span>{{end}}</dd>
+    <dt>Status</dt><dd><span class="state {{$d.Run.State}}">{{$d.Run.State}}</span>{{if ne $d.Approval.State "pending"}} · approval {{$d.Approval.State}}{{end}}</dd>
+  </dl>
+  {{template "params" $d.Run.Params}}
+  <details class="info">
+    <summary>{{template "infoicon"}} Details</summary>
+    <dl class="kv">
+      <dt>Action</dt><dd>{{$d.Run.ActionID}} ({{$d.Run.Kind}}{{with $d.Action.VersionNo}}, version {{.}}{{end}})</dd>
+      <dt>Run ID</dt><dd><code>{{$d.Run.ID}}</code></dd>
+      <dt>Approval ID</dt><dd><code>{{$d.Approval.ID}}</code></dd>
+      <dt>Requested</dt><dd>{{when $d.Approval.CreatedAt}}</dd>
+      <dt>Expires</dt><dd>{{when $d.Approval.ExpiresAt}}</dd>
+      <dt>Code hash</dt><dd><code>{{.Data.CodeHash}}</code></dd>
+      {{with $d.Approval.BindingHash}}<dt>Binding hash</dt><dd><code>{{.}}</code></dd>{{end}}
+    </dl>
+  </details>
+</section>
 {{template "warnings" $d.Run.Warnings}}
-{{template "params" $d.Run.Params}}
 {{with $d.Run.DryRunState}}
 <h3>Dry run: {{.}}</h3>
 {{with $d.Run.DryRunResult}}<p>{{.}}</p>{{end}}
 {{with $.Data.DryRunLog}}<pre class="log">{{.}}</pre>{{end}}
 {{end}}
-{{if and $pending $approve (ne $d.Run.DryRunState "running")}}
+{{if and $decide (ne $d.Run.DryRunState "running")}}
 <form method="post" action="/runs/{{$d.Run.ID}}/dry-run" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><button>Start dry run</button></form>
 {{end}}
+<h2 class="section">Parts</h2>
 <form method="post" action="/approvals/{{$d.Approval.ID}}/approve" id="approve">
 <input type="hidden" name="csrf" value="{{$csrf}}">
-{{range $i, $p := .Data.Parts}}
-<section class="card part">
-  <div class="row"><h2>{{$p.Title}} <small class="muted">{{$p.ID}}</small></h2>{{template "chip" (str $p.Category)}}</div>
-  {{if and $pending $approve}}
-  <label>Category
-    <select name="cat_{{$p.ID}}">{{range categories}}<option value="{{.}}"{{if eq . (str $p.Category)}} selected{{end}}>{{.}}</option>{{end}}</select>
-  </label>
-  {{end}}
-  {{template "part" $p.Part}}
-</section>
+{{range $i, $p := $parts}}
+{{/* While a decision is open, every script is expanded: nothing can be approved unseen. */}}
+{{template "partcard" (dict "P" $p.Part "N" (inc $i) "Total" (len $parts) "Open" (or $pending (eq (str $p.Category) "irreversible")) "Select" $decide "Run" $p.Run "RunID" "")}}
 {{end}}
 {{template "files" $d.Action.Files}}
-{{if and $pending $approve}}
-{{if .Data.HasBackup}}<label class="check"><input type="checkbox" name="backup" checked> Run the backup before irreversible parts</label>{{end}}
-<button class="primary big">Approve</button>
-{{end}}
+{{if and $decide .Data.HasBackup}}<label class="check"><input type="checkbox" name="backup" checked> Run the backup before irreversible parts</label>{{end}}
 </form>
-{{if and $pending $approve}}
-<form method="post" action="/approvals/{{$d.Approval.ID}}/deny" class="card">
+{{if $decide}}
+<form method="post" action="/approvals/{{$d.Approval.ID}}/deny" id="deny" class="card">
   <input type="hidden" name="csrf" value="{{$csrf}}">
-  <label>Reason for denying <input name="reason" maxlength="2000"></label>
-  <button class="danger big">Deny</button>
+  <label>Reason for denying (optional) <input name="reason" maxlength="2000"></label>
 </form>
+<div class="actionbar" role="group" aria-label="Decision">
+  <span class="bar-risk">{{template "chip" $risk}}</span>
+  <button class="danger" form="deny">Deny</button>
+  <button class="primary" form="approve">Approve</button>
+</div>
 {{end}}
 <p><a href="/runs/{{$d.Run.ID}}">Run details</a></p>
 {{end}}

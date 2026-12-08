@@ -44,24 +44,48 @@
 </body>
 </html>
 {{define "code"}}{{if .}}<pre class="code">{{.}}</pre>{{end}}{{end}}
-{{define "part"}}
-<p class="muted">{{.Purpose}}</p>
-<dl class="kv">
-  <dt>Executor</dt><dd>{{.Executor}}</dd>
-  <dt>Language</dt><dd>{{.Language}}</dd>
-  {{with .Targets}}<dt>Targets</dt><dd>{{join . ", "}}</dd>{{end}}
-  {{with .Inputs}}<dt>Inputs</dt><dd>{{join . ", "}}</dd>{{end}}
-  {{with .Outputs}}<dt>Outputs</dt><dd>{{join . ", "}}</dd>{{end}}
-  <dt>Timeout</dt><dd>{{.Timeout}}</dd>
-  {{if .DryRun}}<dt>Dry run</dt><dd>{{deref .DryRun}}</dd>{{end}}
-</dl>
-<h4>Code</h4>{{template "code" .Code}}
-{{with .Precheck}}<h4>Precheck</h4>{{template "code" .}}{{end}}
-{{with .Test}}<h4>Test <small>({{.Retries}} attempts, every {{.Interval}}, max {{.Timeout}})</small></h4>{{template "code" .Run}}{{end}}
-{{with .Revert}}<h4>Revert</h4>{{template "code" .Run}}{{with .Test}}<h4>Revert test</h4>{{template "code" .Run}}{{end}}{{end}}
-{{with .Backup}}<h4>Backup</h4>{{template "code" .Run}}{{with .Test}}<h4>Backup test</h4>{{template "code" .Run}}{{end}}{{end}}
-{{end}}
+{{define "icon"}}{{if eq . "safe"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{else if eq . "reversible"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 5.5V2.5M3 5.5h3M3.4 5.5A5.2 5.2 0 1 1 3 8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>{{else if eq . "irreversible"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M8 2l6.5 11.5h-13z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 6.5v3M8 11.6v.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>{{end}}{{end}}
+{{define "chip"}}<span class="chip {{.}}">{{template "icon" .}}{{.}}</span>{{end}}
+{{define "infoicon"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 7.2v4M8 4.6v.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>{{end}}
 {{define "files"}}{{with .}}<h3>Files</h3><ul>{{range .}}<li><code>{{.Name}}</code></li>{{end}}</ul>{{end}}{{end}}
 {{define "params"}}{{with .}}<h3>Parameters</h3><dl class="kv">{{range $k, $v := .}}<dt>{{$k}}</dt><dd><code>{{$v}}</code></dd>{{end}}</dl>{{end}}{{end}}
 {{define "warnings"}}{{with .}}<div class="warn"><strong>Warnings</strong><ul>{{range .}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
-{{define "chip"}}<span class="chip {{.}}">{{.}}</span>{{end}}
+
+{{/* One script of a part. The full code is always one click away and, on pages where a decision is made, open. */}}
+{{define "script"}}<details class="code"{{if .Open}} open{{end}}><summary>{{.Label}}{{with .Note}} <small class="muted">{{.}}</small>{{end}}</summary>{{template "code" .Code}}</details>{{end}}
+
+{{/* A part as a card. Data: P (the part), N and Total (position), Open (scripts expanded), Select (category selector), Run (result of the part, optional), RunID (for the log link, optional). */}}
+{{define "partcard"}}{{$p := .P}}{{$open := .Open}}
+<section class="card part cat-{{str $p.Category}}" id="part-{{$p.ID}}">
+  <header class="part-head">
+    <div class="part-title"><span class="step muted">Part {{.N}} of {{.Total}}</span><h2>{{$p.Title}}</h2></div>
+    {{template "chip" (str $p.Category)}}
+  </header>
+  <div class="part-body">
+    {{with $p.Purpose}}<p class="purpose">{{.}}</p>{{end}}
+    {{with $p.Targets}}<p class="targets"><span class="muted">Targets</span> {{range .}}<code>{{.}}</code> {{end}}</p>{{end}}
+    {{with .Run}}{{if ne .State "pending"}}<p class="runres"><span class="state {{.State}}">{{.State}}</span> <span class="muted">exit {{deref .ExitCode}} · test {{deref .TestPassed}} ({{count .TestAttempts "attempt" "attempts"}}){{if .Reverted}} · reverted{{end}}{{with .Message}} · {{.}}{{end}}</span>{{with $.RunID}} · <a href="/runs/{{.}}?part={{$p.ID}}#log">log</a>{{end}}</p>{{end}}{{end}}
+    {{if .Select}}<label class="catsel">Category
+      <select name="cat_{{$p.ID}}">{{range categories}}<option value="{{.}}"{{if eq . (str $p.Category)}} selected{{end}}>{{.}}</option>{{end}}</select>
+    </label>{{end}}
+    {{template "script" (dict "Label" "Code" "Note" (count (lines $p.Code) "line" "lines") "Code" $p.Code "Open" $open)}}
+    {{with $p.Precheck}}{{template "script" (dict "Label" "Precheck" "Code" . "Open" $open)}}{{end}}
+    {{with $p.Test}}{{template "script" (dict "Label" "Test" "Note" (printf "tries: %d, every %s, timeout %s" .Retries .Interval .Timeout) "Code" .Run "Open" $open)}}{{end}}
+    {{with $p.Revert}}{{template "script" (dict "Label" "Revert" "Code" .Run "Open" $open)}}{{with .Test}}{{template "script" (dict "Label" "Revert test" "Code" .Run "Open" $open)}}{{end}}{{end}}
+    {{with $p.Backup}}{{template "script" (dict "Label" "Backup" "Code" .Run "Open" $open)}}{{with .Test}}{{template "script" (dict "Label" "Backup test" "Code" .Run "Open" $open)}}{{end}}{{end}}
+    <details class="info">
+      <summary>{{template "infoicon"}} Details</summary>
+      <dl class="kv">
+        <dt>Part ID</dt><dd><code>{{$p.ID}}</code></dd>
+        <dt>Executor</dt><dd>{{$p.Executor}}</dd>
+        <dt>Language</dt><dd>{{$p.Language}}</dd>
+        {{with $p.Inputs}}<dt>Inputs</dt><dd>{{join . ", "}}</dd>{{end}}
+        {{with $p.Outputs}}<dt>Outputs</dt><dd>{{join . ", "}}</dd>{{end}}
+        <dt>Timeout</dt><dd>{{$p.Timeout}}</dd>
+        {{if $p.DryRun}}<dt>Dry run</dt><dd>{{deref $p.DryRun}}</dd>{{end}}
+      </dl>
+    </details>
+  </div>
+</section>
+{{end}}
+{{define "riskline"}}<p class="riskline">{{template "chip" .Risk}} <span>Overall risk: <strong>{{.Risk}}</strong></span> <span class="muted">· {{.Parts}} {{if eq .Parts 1}}part{{else}}parts{{end}}</span></p>{{if eq .Risk "irreversible"}}<p class="muted riskhint">Some parts cannot be undone.{{if .Confirm}} Approving asks for a second confirmation.{{end}}</p>{{end}}{{end}}

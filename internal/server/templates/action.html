@@ -1,15 +1,23 @@
 {{define "content"}}
-{{with .Data.A}}{{$s := $.Data.S}}
-<h1>{{.Title}}</h1>
-{{with .Description}}<p>{{.}}</p>{{end}}
-<dl class="kv">
-  <dt>ID</dt><dd>{{.ID}}</dd>
-  <dt>Source</dt><dd>{{$s.Source}}{{with $s.VersionNo}}, version {{.}}{{end}}</dd>
-  <dt>Approval</dt><dd>{{$s.Approval}}{{if $s.NoApproval}} <span class="chip irreversible">no approval</span>{{end}}{{if $s.IrreversibleRun}} <span class="chip irreversible">irreversible, runs without confirmation</span>{{end}}</dd>
-  <dt>Code hash</dt><dd><code>{{$.Data.CodeHash}}</code></dd>
-  {{if ne $s.State "active"}}<dt>State</dt><dd><span class="chip">{{$s.State}}</span></dd>{{end}}
-  {{with $s.PendingReview}}<dt>Review</dt><dd><a href="/submissions/{{.}}">new version waiting for review</a></dd>{{end}}
-</dl>
+{{with .Data.A}}{{$s := $.Data.S}}{{$risk := str .Category}}
+<section class="summary cat-{{$risk}}">
+  <h1>{{.Title}}</h1>
+  {{template "riskline" (dict "Risk" $risk "Parts" (len .Parts))}}
+  {{with .Description}}<p>{{.}}</p>{{end}}
+  <dl class="kv">
+    <dt>Approval</dt><dd>{{$s.Approval}}{{if $s.NoApproval}} <span class="chip irreversible">{{template "icon" "irreversible"}}no approval</span>{{end}}{{if $s.IrreversibleRun}} <span class="chip irreversible">{{template "icon" "irreversible"}}irreversible, runs without confirmation</span>{{end}}</dd>
+    {{if ne $s.State "active"}}<dt>State</dt><dd><span class="chip">{{$s.State}}</span></dd>{{end}}
+    {{with $s.PendingReview}}<dt>Review</dt><dd><a href="/submissions/{{.}}">new version waiting for review</a></dd>{{end}}
+  </dl>
+  <details class="info">
+    <summary>{{template "infoicon"}} Details</summary>
+    <dl class="kv">
+      <dt>ID</dt><dd><code>{{.ID}}</code></dd>
+      <dt>Source</dt><dd>{{$s.Source}}{{with $s.VersionNo}}, version {{.}}{{end}}</dd>
+      <dt>Code hash</dt><dd><code>{{$.Data.CodeHash}}</code></dd>
+    </dl>
+  </details>
+</section>
 {{if and $.Approve (ne $s.Approval "disabled") (eq $s.State "active")}}
 <form method="post" action="/actions/{{.ID}}/run" class="card">
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
@@ -27,11 +35,9 @@
   <button class="primary big">{{if $s.NoApproval}}Run now{{else}}Request run{{end}}</button>
 </form>
 {{end}}
-{{range .Parts}}
-<section class="card part">
-  <div class="row"><h2>{{.Title}} <small class="muted">{{.ID}}</small></h2>{{template "chip" (str .Category)}}</div>
-  {{template "part" .}}
-</section>
+<h2 class="section">Parts</h2>
+{{$all := .Parts}}{{range $i, $p := $all}}
+{{template "partcard" (dict "P" $p "N" (inc $i) "Total" (len $all) "Open" (eq (str $p.Category) "irreversible") "Select" false "Run" nil "RunID" "")}}
 {{end}}
 {{template "files" .Files}}
 {{if and (eq $s.Source "saved") $.Approve}}
