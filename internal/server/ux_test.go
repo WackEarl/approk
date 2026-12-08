@@ -1,0 +1,310 @@
+package server
+
+import (
+	"math"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/store"
+)
+
+var (
+	partRe    = regexp.MustCompile(`(?s)<section class="card part cat-(\w+)" id="part-([\w-]+)">(.*?)</section>`)
+	codeRe    = regexp.MustCompile(`<details class="code"( open)?>`)
+	infoRe    = regexp.MustCompile(`(?s)<details class="info">.*?</details>`)
+	chipRe    = regexp.MustCompile(`<span class="chip (safe|reversible|irreversible)"><svg class="icon"[^>]*aria-hidden="true"[^>]*>.*?</svg>(safe|reversible|irreversible)</span>`)
+	summaryRe = regexp.MustCompile(`<section class="summary cat-(\w+)">`)
+)
+
+func mixedAction() action.Action {
+	return action.Action{ID: "mixed", Title: "Mixed change", Parts: []action.Part{
+		part("probe", action.Safe, "echo probe"),
+		part("tweak", action.Reversible, "echo tweak"),
+		part("wipe", action.Irreversible, "echo wipe"),
+	}}
+}
+
+type partHTML struct{ cat, body string }
+
+func partsOf(t *testing.T, page string) map[string]partHTML {
+	t.Helper()
+	out := map[string]partHTML{}
+	for _, m := range partRe.FindAllStringSubmatch(page, -1) {
+		out[m[2]] = partHTML{cat: m[1], body: m[3]}
+	}
+	return out
+}
+
+func TestApprovalPageStructure(t *testing.T) {
+	en := newEnv(t, mixedAction())
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	var rr runResponse
+	bot.do("POST", "/api/v1/actions/mixed/runs", map[string]any{"reason": "needs a change"}, &rr)
+	apID := approvalID(t, rr.ApprovalURL)
+	alice := webLogin(t, en, "alice")
+	run, _ := en.st.GetRun(rr.RunID)
+	if run.CodeHash == "" {
+		t.Fatal("test needs the code hash")
+	}
+
+	_, page := alice.page("/approvals/" + apID)
+
+	// Summary: overall risk is the highest category; count; requester; reason.
+	if m := summaryRe.FindStringSubmatch(page); m == nil || m[1] != "irreversible" {
+		t.Errorf("summary does not carry the overall risk class: %v", m)
+	}
+	for _, want := range []string{"Overall risk: <strong>irreversible</strong>", "3 parts", "client:bot", "needs a change", "Deadline", "Some parts cannot be undone"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("summary lacks %q", want)
+		}
+	}
+
+	// Each part is a card with its category class and a chip that has an icon and a text label.
+	parts := partsOf(t, page)
+	for id, cat := range map[string]string{"probe": "safe", "tweak": "reversible", "wipe": "irreversible"} {
+		p, ok := parts[id]
+		if !ok || p.cat != cat {
+			t.Fatalf("part %s: card with class cat-%s missing (%v)", id, cat, ok)
+		}
+		m := chipRe.FindStringSubmatch(p.body)
+		if m == nil || m[1] != cat || m[2] != cat {
+			t.Errorf("part %s lacks an icon+label chip for %s", id, cat)
+		}
+		if !strings.Contains(p.body, "test "+id) { // purpose
+			t.Errorf("part %s lacks its purpose", id)
+		}
+	}
+
+	// Hashes and IDs live inside a details disclosure and nowhere else.
+	outside := infoRe.ReplaceAllString(page, "")
+	for name, v := range map[string]string{"code hash": run.CodeHash, "run id": run.ID, "approval id": apID} {
+		var inInfo bool
+		for _, blk := range infoRe.FindAllString(page, -1) {
+			inInfo = inInfo || strings.Contains(blk, v)
+		}
+		if !inInfo {
+			t.Errorf("%s is not in the details disclosure", name)
+		}
+		// The approval id is part of the form action URLs, everything else must be out of the main view.
+		if name != "approval id" && name != "run id" && strings.Contains(outside, v) {
+			t.Errorf("%s is shown outside the details disclosure", name)
+		}
+	}
+	if !strings.Contains(infoRe.FindString(page), "Code hash") {
+		t.Error("summary details lack the label Code hash")
+	}
+
+	// A decision is open: every script is expanded, so nothing is approved unseen.
+	opened := codeRe.FindAllStringSubmatch(page, -1)
+	if len(opened) == 0 {
+		t.Fatal("no code disclosure on the page")
+	}
+	for _, m := range opened {
+		if m[1] != " open" {
+			t.Fatalf("a script is collapsed on a pending approval")
+		}
+	}
+	for _, code := range []string{"echo probe", "echo tweak", "echo wipe"} {
+		if !strings.Contains(page, code) {
+			t.Errorf("full code %q is not in the page", code)
+		}
+	}
+
+	// Sticky decision bar: both buttons submit forms that live elsewhere in the page.
+	for _, want := range []string{`<div class="actionbar"`, `<button class="primary" form="approve">Approve</button>`, `<button class="danger" form="deny">Deny</button>`, `id="approve"`, `id="deny"`} {
+		if !strings.Contains(page, want) {
+			t.Errorf("decision bar lacks %s", want)
+		}
+	}
+	// No inline script or style (the CSP forbids them).
+	for _, bad := range []string{"<script>", ` style="`, "<style"} {
+		if strings.Contains(page, bad) {
+			t.Errorf("page contains %q", bad)
+		}
+	}
+
+	// The double confirmation for irreversible parts stays.
+	st, _, body := alice.form("/approvals/"+apID+"/approve", url.Values{"cat_wipe": {"irreversible"}})
+	if st != 200 || !strings.Contains(body, "Confirm irreversible changes") {
+		t.Fatalf("double confirmation is gone: %d", st)
+	}
+	if r, _ := en.st.GetRun(rr.RunID); r.State != store.StatePendingApproval {
+		t.Fatal("ran before the second confirmation")
+	}
+}
+
+func TestRunPageOpensOnlyIrreversibleParts(t *testing.T) {
+	en := newEnv(t, mixedAction())
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	var rr runResponse
+	bot.do("POST", "/api/v1/actions/mixed/runs", map[string]any{"reason": "x"}, &rr)
+	alice := webLogin(t, en, "alice")
+	_, page := alice.page("/runs/" + rr.RunID)
+	parts := partsOf(t, page)
+	if len(parts) != 3 {
+		t.Fatalf("want 3 part cards, got %d", len(parts))
+	}
+	for id, wantOpen := range map[string]bool{"probe": false, "tweak": false, "wipe": true} {
+		ms := codeRe.FindAllStringSubmatch(parts[id].body, -1)
+		if len(ms) == 0 {
+			t.Fatalf("part %s has no code disclosure", id)
+		}
+		for _, m := range ms {
+			if (m[1] == " open") != wantOpen {
+				t.Errorf("part %s: open=%v, want %v", id, m[1] == " open", wantOpen)
+			}
+		}
+		if !strings.Contains(parts[id].body, "echo "+id) {
+			t.Errorf("part %s: code is not in the page, even when collapsed", id)
+		}
+	}
+	if !strings.Contains(page, "Overall risk: <strong>irreversible</strong>") {
+		t.Error("run page lacks the overall risk")
+	}
+	if !strings.Contains(infoRe.FindString(page), "Code hash") {
+		t.Error("run details lack the code hash")
+	}
+}
+
+func TestRunDetailsHoldTheBindingHash(t *testing.T) {
+	rev := action.Action{ID: "tweak", Title: "Tweak", Parts: []action.Part{part("tweak", action.Reversible, "echo tweak")}}
+	en := newEnv(t, rev)
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	var rr runResponse
+	bot.do("POST", "/api/v1/actions/tweak/runs", map[string]any{"reason": "x"}, &rr)
+	alice := webLogin(t, en, "alice")
+	if st, _, _ := alice.form("/approvals/"+approvalID(t, rr.ApprovalURL)+"/approve", url.Values{"cat_tweak": {"reversible"}}); st != 303 {
+		t.Fatal(st)
+	}
+	run := en.waitRun(rr.RunID)
+	if run.BindingHash == "" {
+		t.Fatal("approved run has no binding hash")
+	}
+	_, page := alice.page("/runs/" + rr.RunID)
+	info := strings.Join(infoRe.FindAllString(page, -1), "\n")
+	if !strings.Contains(info, run.BindingHash) || !strings.Contains(info, run.CodeHash) {
+		t.Error("hashes are not in the details disclosure")
+	}
+	if strings.Contains(infoRe.ReplaceAllString(page, ""), run.BindingHash) {
+		t.Error("binding hash is shown outside the details disclosure")
+	}
+}
+
+func TestStorageReviewAndActionPagesUseCards(t *testing.T) {
+	en := newEnv(t)
+	bot := en.bearer(en.client("bot", store.Permissions{SubmitAction: true}))
+	def := map[string]any{"id": "tidy", "title": "Tidy", "approval": "required",
+		"parts": []any{
+			map[string]any{"id": "look", "title": "look", "purpose": "p", "category": "safe", "executor": "local", "language": "bash", "code": "# --- look ---\necho look", "test": map[string]any{"run": "true"}},
+			map[string]any{"id": "drop", "title": "drop", "purpose": "p", "category": "irreversible", "executor": "local", "language": "bash", "code": "# --- drop ---\necho drop", "test": map[string]any{"run": "true"}}}}
+	var sub map[string]any
+	if st := bot.do("POST", "/api/v1/action-submissions", def, &sub); st != 201 {
+		t.Fatal(st, sub)
+	}
+	alice := webLogin(t, en, "alice")
+	_, review := alice.page("/submissions/" + sub["submission_id"].(string))
+	parts := partsOf(t, review)
+	if parts["look"].cat != "safe" || parts["drop"].cat != "irreversible" {
+		t.Fatalf("storage review lacks the category cards: %v", parts)
+	}
+	for _, m := range codeRe.FindAllStringSubmatch(review, -1) {
+		if m[1] != " open" {
+			t.Error("a script is collapsed in a pending storage review")
+		}
+	}
+	if !strings.Contains(infoRe.FindString(review), "Code hash") || !strings.Contains(review, `form="approve">Save action</button>`) {
+		t.Error("storage review lacks the details disclosure or the decision bar")
+	}
+	if st, _, _ := alice.form("/submissions/"+sub["submission_id"].(string)+"/approve", nil); st != 303 {
+		t.Fatalf("approving the review: %d", st)
+	}
+	_, act := alice.page("/actions/tidy")
+	parts = partsOf(t, act)
+	if parts["look"].cat != "safe" || parts["drop"].cat != "irreversible" {
+		t.Fatalf("saved action page lacks the category cards: %v", parts)
+	}
+}
+
+// parseVars reads the --name: #hex declarations of one CSS block.
+func parseVars(block string) map[string]string {
+	out := map[string]string{}
+	for _, m := range regexp.MustCompile(`(--[\w-]+):\s*(#[0-9a-fA-F]{6})`).FindAllStringSubmatch(block, -1) {
+		out[m[1]] = m[2]
+	}
+	return out
+}
+
+func luminance(hex string) float64 {
+	f := func(s string) float64 {
+		v, _ := strconv.ParseUint(s, 16, 8)
+		c := float64(v) / 255
+		if c <= 0.03928 {
+			return c / 12.92
+		}
+		return math.Pow((c+0.055)/1.055, 2.4)
+	}
+	return 0.2126*f(hex[1:3]) + 0.7152*f(hex[3:5]) + 0.0722*f(hex[5:7])
+}
+
+func contrast(a, b string) float64 {
+	la, lb := luminance(a), luminance(b)
+	if la < lb {
+		la, lb = lb, la
+	}
+	return (la + 0.05) / (lb + 0.05)
+}
+
+// TestCategoryColoursMeetWCAGAA checks the colours that are actually in style.css:
+// text at least 4.5:1 (SC 1.4.3) and the border and icon at least 3:1 (SC 1.4.11),
+// on the page, the card and the tinted header, in the light and in both dark blocks.
+func TestCategoryColoursMeetWCAGAA(t *testing.T) {
+	b, err := os.ReadFile("static/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	css := string(b)
+	block := func(start string) map[string]string {
+		i := strings.Index(css, start)
+		if i < 0 {
+			t.Fatalf("style.css lacks %s", start)
+		}
+		j := strings.Index(css[i:], "}")
+		return parseVars(css[i : i+j])
+	}
+	light := block(":root {")
+	themes := map[string]map[string]string{
+		"light":        light,
+		"dark(media)":  block(`:root:not([data-theme="light"]) {`),
+		"dark(forced)": block(`:root[data-theme="dark"] {`),
+	}
+	for name, v := range themes {
+		for _, cat := range []string{"safe", "reversible", "irreversible"} {
+			fg, tint := v["--cat-"+cat], v["--cat-"+cat+"-bg"]
+			if fg == "" || tint == "" {
+				t.Fatalf("%s: --cat-%s variables missing", name, cat)
+			}
+			for what, bg := range map[string]string{"page": v["--bg"], "card": v["--card"], "tint": tint} {
+				if bg == "" {
+					t.Fatalf("%s: background %s missing", name, what)
+				}
+				if c := contrast(fg, bg); c < 4.5 {
+					t.Errorf("%s %s on %s: contrast %.2f < 4.5", name, cat, what, c)
+				}
+			}
+		}
+		// Buttons: label on the button colour.
+		for _, pair := range [][2]string{{"--on-accent", "--accent"}, {"--on-danger", "--danger"}} {
+			if v[pair[0]] == "" || v[pair[1]] == "" {
+				t.Fatalf("%s: %v missing", name, pair)
+			}
+			if c := contrast(v[pair[0]], v[pair[1]]); c < 4.5 {
+				t.Errorf("%s %s on %s: contrast %.2f < 4.5", name, pair[0], pair[1], c)
+			}
+		}
+	}
+}

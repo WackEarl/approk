@@ -1,5 +1,5 @@
 // Caches the UI shell only. Pages and API responses always come from the network.
-const CACHE = "approk-ui-v3";
+const CACHE = "approk-ui-v4";
 const SHELL = ["/static/style.css", "/static/theme.js", "/static/app.js", "/static/logo.svg", "/static/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", (e) => {

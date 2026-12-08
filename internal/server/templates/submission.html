@@ -1,32 +1,44 @@
-{{define "content"}}{{$v := .Data.V}}{{$a := .Data.A}}
-<h1>Storage review: {{$a.Title}}</h1>
-<dl class="kv">
-  <dt>Submitted by</dt><dd>{{.Data.Requester}}</dd>
-  <dt>Action ID</dt><dd>{{$v.ActionID}}</dd>
-  <dt>Version</dt><dd>{{$v.VersionNo}}{{with .Data.Active}} (active: version {{.VersionNo}}){{end}}</dd>
-  <dt>State</dt><dd>{{$v.State}}</dd>
-  <dt>Approval mode</dt><dd>{{if .Data.NoApproval}}<span class="chip irreversible">no approval</span>{{if .Data.Irreversible}} <span class="chip irreversible">irreversible, runs without confirmation</span>{{end}}{{else}}{{or $a.Approval "required"}}{{end}}</dd>
-  <dt>Submitted</dt><dd>{{when $v.SubmittedAt}}</dd>
-  <dt>Expires</dt><dd>{{when $v.ExpiresAt}}</dd>
-  <dt>Code hash</dt><dd><code>{{$v.CodeHash}}</code></dd>
-</dl>
-{{with $a.Description}}<p>{{.}}</p>{{end}}
+{{define "content"}}{{$v := .Data.V}}{{$a := .Data.A}}{{$risk := str $a.Category}}{{$decide := and .Data.Pending .Approve}}
+<section class="summary cat-{{$risk}}">
+  <h1>Storage review: {{$a.Title}}</h1>
+  {{template "riskline" (dict "Risk" $risk "Parts" (len $a.Parts))}}
+  {{with $a.Description}}<p>{{.}}</p>{{end}}
+  <dl class="kv">
+    <dt>Submitted by</dt><dd>{{.Data.Requester}}</dd>
+    <dt>Approval mode</dt><dd>{{if .Data.NoApproval}}<span class="chip irreversible">{{template "icon" "irreversible"}}no approval</span>{{if .Data.Irreversible}} <span class="chip irreversible">{{template "icon" "irreversible"}}irreversible, runs without confirmation</span>{{end}}{{else}}{{or $a.Approval "required"}}{{end}}</dd>
+    <dt>Version</dt><dd>{{$v.VersionNo}}{{with .Data.Active}} <span class="muted">(active: version {{.VersionNo}})</span>{{end}}</dd>
+    <dt>Deadline</dt><dd>{{when $v.ExpiresAt}}{{if .Data.Pending}} <span class="muted">({{left $v.ExpiresAt}})</span>{{end}}</dd>
+    <dt>State</dt><dd>{{$v.State}}</dd>
+  </dl>
+  <details class="info">
+    <summary>{{template "infoicon"}} Details</summary>
+    <dl class="kv">
+      <dt>Action ID</dt><dd><code>{{$v.ActionID}}</code></dd>
+      <dt>Version ID</dt><dd><code>{{$v.ID}}</code></dd>
+      <dt>Submitted</dt><dd>{{when $v.SubmittedAt}}</dd>
+      <dt>Expires</dt><dd>{{when $v.ExpiresAt}}</dd>
+      <dt>Code hash</dt><dd><code>{{$v.CodeHash}}</code></dd>
+    </dl>
+  </details>
+</section>
 {{template "warnings" $v.Warnings}}
 {{with $a.Params}}<h3>Parameter definitions</h3>{{template "paramdefs" .}}{{end}}
-{{range $a.Parts}}
-<section class="card part">
-  <div class="row"><h2>{{.Title}} <small class="muted">{{.ID}}</small></h2>{{template "chip" (str .Category)}}</div>
-  {{template "part" .}}
-</section>
+<h2 class="section">Parts</h2>
+{{range $i, $p := $a.Parts}}
+{{template "partcard" (dict "P" $p "N" (inc $i) "Total" (len $a.Parts) "Open" (or $decide (eq (str $p.Category) "irreversible")) "Select" false "Run" nil "RunID" "")}}
 {{end}}
 {{template "files" $a.Files}}
-{{if and .Data.Pending .Approve}}
-<form method="post" action="/submissions/{{$v.ID}}/approve"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="primary big">Save action</button></form>
-<form method="post" action="/submissions/{{$v.ID}}/deny" class="card">
+{{if $decide}}
+<form method="post" action="/submissions/{{$v.ID}}/approve" id="approve"><input type="hidden" name="csrf" value="{{.CSRF}}"></form>
+<form method="post" action="/submissions/{{$v.ID}}/deny" id="deny" class="card">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <label>Reason for denying <input name="reason" maxlength="2000"></label>
-  <button class="danger big">Deny</button>
+  <label>Reason for denying (optional) <input name="reason" maxlength="2000"></label>
 </form>
+<div class="actionbar" role="group" aria-label="Decision">
+  <span class="bar-risk">{{template "chip" $risk}}</span>
+  <button class="danger" form="deny">Deny</button>
+  <button class="primary" form="approve">Save action</button>
+</div>
 {{end}}
 {{end}}
 {{define "paramdefs"}}<table><tr><th>Name</th><th>Type</th><th>Rules</th></tr>

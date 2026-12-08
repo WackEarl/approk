@@ -68,6 +68,41 @@ var funcs = template.FuncMap{
 		}
 		return ""
 	},
+	// dict builds the argument of a template call that needs several values.
+	"dict": func(kv ...any) (map[string]any, error) {
+		if len(kv)%2 != 0 {
+			return nil, errors.New("dict: odd number of arguments")
+		}
+		m := make(map[string]any, len(kv)/2)
+		for i := 0; i < len(kv); i += 2 {
+			k, ok := kv[i].(string)
+			if !ok {
+				return nil, fmt.Errorf("dict: key %v is not a string", kv[i])
+			}
+			m[k] = kv[i+1]
+		}
+		return m, nil
+	},
+	"inc": func(i int) int { return i + 1 },
+	// lines counts the lines of a script.
+	"lines": func(s string) int { return strings.Count(strings.TrimRight(s, "\n"), "\n") + 1 },
+	// left describes the time until a deadline.
+	"left": func(t time.Time) string {
+		d := time.Until(t)
+		switch {
+		case t.IsZero():
+			return "no deadline"
+		case d <= 0:
+			return "expired"
+		case d < time.Minute:
+			return "in under a minute"
+		case d < time.Hour:
+			return fmt.Sprintf("in %d min", int(d.Minutes()))
+		case d < 48*time.Hour:
+			return fmt.Sprintf("in %d h %d min", int(d.Hours()), int(d.Minutes())%60)
+		}
+		return fmt.Sprintf("in %d days", int(d.Hours()/24))
+	},
 	"categories": func() []string {
 		return []string{string(action.Safe), string(action.Reversible), string(action.Irreversible)}
 	},
