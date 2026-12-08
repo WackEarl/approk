@@ -21,7 +21,7 @@ approk ist ein eigenständiger Dienst, der **Aktionen** ausführt, die Bots (ode
 
 Ziele und Funktionen von approk:
 
-- Bots reichen Aktionen selbst ein, über MCP oder REST. Kein Ablegen von Dateien, kein Config-Eingriff.
+- Bots reichen Aktionen selbst ein, über MCP oder REST: als einmaliges Ad-hoc-Skript oder zum Speichern als feste Aktion („Aktion speichern“, Abschnitt 3.1). Kein Ablegen von Dateien, kein Config-Eingriff.
 - Eine Aktion besteht aus wenigen kurzen Teilen (Obergrenze konfigurierbar, `parts.max_count`). Jeder Teil hat einen Test, und Revert oder Backup, wo die Kategorie das verlangt.
 - Freigabe einmal pro Aktion, mit vollständiger Codevorschau am Handy, Ablehnen-Button und Bindung an exakt den eingereichten Code.
 - Probelauf (Dry-Run) als eigener Modus, Sperren pro Ziel, Zeitlimits, Ratenlimit.
@@ -48,6 +48,8 @@ Nicht-Ziele: kein Workflow-System mit Verzweigungen und Schleifen, kein Ersatz f
 | **Kategorie** | `reversible`, `irreversible` oder `safe` (Abschnitt 8), pro Teil. |
 | **Lauf** (Run) | Eine Ausführung einer Aktion mit Parametern, durch einen Client angefordert. |
 | **Freigabe** (Approval) | Entscheidung eines Menschen über genau einen Lauf: freigeben oder ablehnen. |
+| **Gespeicherte Aktion** | Feste Aktion, die ein Client einreicht und ein Mensch per Speicher-Freigabe freigibt (3.1). |
+| **Speicher-Freigabe** | Prüfung einer eingereichten Aktionsdefinition durch einen Menschen, bevor sie als feste Aktion gespeichert wird. Kein Lauf. |
 | **Client** | Ein Bot, Skript oder Dienst mit API-Token und eigenen Rechten. |
 | **Benutzer** | Ein Mensch mit Login in der Web-UI. Nur Benutzer können freigeben. |
 | **Executor** | Plugin, das Code eines Teils auf einem Ziel ausführt (lokal, SSH, später Docker, HTTP). |
@@ -67,8 +69,42 @@ Zwei Betriebsarten, ein Kern. Intern ist beides dasselbe Objekt: eine Aktion aus
 | Freigabe | pro Aktion konfigurierbar | **immer** |
 | Lebensdauer | bleibt, jeder Aufruf ist ein Lauf | einmalig, nach dem Lauf archiviert |
 | Sichtbar für den Owner | in der Aktionsliste | im Freigabe-Eingang, ohne Config-Eingriff |
+| Herkunft | YAML-Datei vom Admin oder gespeicherte Aktion eines Clients (3.1) | einmalig eingereicht |
 
 Ad-hoc-Skripte dürfen nur auf Executor-Aliasen laufen, die der Admin dafür freigegeben hat (`allow_adhoc: true`, Abschnitt 14).
+
+### 3.1 Aktion speichern
+
+**Entschieden (08.12.2026):** Ein Client mit dem Recht `submit_action` kann eine Aktionsdefinition einreichen, damit sie nach Prüfung durch einen Menschen als feste Aktion gespeichert wird. Das Format ist dasselbe wie bei festen YAML-Aktionen (Abschnitt 5), einschließlich Teile, Kategorien, Parameter, `files:` und Freigabemodus (`approval`). Vom Admin gepflegte YAML-Aktionen funktionieren unverändert weiter.
+
+Ablauf:
+
+1. Der Client reicht die Definition per MCP (`approk_submit_action`) oder REST (`POST /action-submissions`) ein.
+2. Der Dienst validiert sie wie eine YAML-Aktion (Abschnitt 11.3), einschließlich der Bedingung für `approval: none` (4.1). Ist die `id` bereits eine vom Admin gepflegte YAML-Aktion, wird die Einreichung abgelehnt. Ausgeführt wird dabei nichts, auch kein Dry-Run. `allow_adhoc` gilt nur für Ad-hoc-Skripte, nicht für Speicher-Einreichungen; die Kontrolle ist die Speicher-Freigabe.
+3. Es entsteht eine **Speicher-Freigabe** in `pending` mit Frist `approvals.ttl`. Sie ist kein Lauf. Im Freigabe-Eingang ist sie als „Speicher-Freigabe“ gekennzeichnet.
+4. Der Mensch sieht die eingereichte Definition vollständig: Code aller Teile mit `precheck`, `test`, `revert` und `backup`, `files:`, Parameterdefinitionen, Kategorien und Freigabemodus, **nie gekürzt**. Gibt es schon eine aktive Version derselben `id`, zeigt die Ansicht zusätzlich die Unterschiede zu dieser Version (**Vorschlag**). Die Definition wird in dieser Ansicht nicht bearbeitet; wer etwas ändern will, lehnt ab, und der Client reicht neu ein.
+5. **Freigeben:** Die eingereichte Definition wird unverändert als neue Version gespeichert und ist ab dann die aktive feste Aktion. Sie ist an ihren `code_hash` gebunden; `version` (Hash über die kanonisierte Definition, 4.1) hält zusätzlich Kategorien, Parameter und Freigabemodus fest. Vor jedem Lauf einer gespeicherten Aktion prüft der Dienst beide Werte gegen die gespeicherte aktive Version. Weicht etwas ab, startet der Lauf nicht, und es gibt einen Audit-Eintrag.
+6. **Ablehnen** oder Fristablauf: Die Einreichung endet in `denied` bzw. `expired`. Eine bereits aktive Version bleibt aktiv.
+
+**Änderungen:** Eine neue Einreichung mit derselben `id` ist eine neue Version und braucht eine eigene, vollständige Speicher-Freigabe. Bis diese freigegeben ist, bleibt die bisherige aktive Version aktiv; das gilt auch, wenn die neue Version abgelehnt wird oder abläuft. Pro `id` gibt es höchstens eine offene Speicher-Freigabe: Eine identische offene Einreichung liefert die bestehende zurück (Dedup), eine weitere mit anderer Definition wird abgelehnt, bis die offene entschieden ist.
+
+**Speicherort:** Gespeicherte Aktionen und alle ihre Versionen liegen in **SQLite**, nicht im Aktionsverzeichnis. Das Aktionsverzeichnis bleibt den vom Admin gepflegten YAML-Dateien vorbehalten. So gibt es pro Aktion nur eine Quelle, und weder der Dateiwächter noch eine Änderung auf der Platte kann eine ungeprüfte Version aktivieren. Für die Sicherung reicht damit das Datenverzeichnis (14.2).
+
+**Eindeutige IDs:** Eine `id` gehört entweder zu einer YAML-Aktion oder zu einer gespeicherten Aktion. Legt der Admin später eine YAML-Datei mit der `id` einer gespeicherten Aktion an, wird diese Datei als fehlerhaft deaktiviert und steht in der Validierungsliste; die gespeicherte Aktion bleibt aktiv.
+
+**Liste, Deaktivieren, Löschen:**
+- Die Aktionsliste in der UI und `GET /actions` zeigen feste Aktionen beider Quellen, mit Quelle (`yaml` oder `saved`), aktiver Versionsnummer, Freigabemodus und einem Hinweis auf eine offene Speicher-Freigabe. Gelöschte gespeicherte Aktionen erscheinen dort nicht.
+- Deaktivieren und wieder Aktivieren einer gespeicherten Aktion macht ein Mensch in der UI (Rolle `approver` oder `admin`). Eine deaktivierte Aktion ist nicht startbar. Neue Versionen ändern den Zustand `disabled` nicht. YAML-Aktionen werden weiter über die Datei gesperrt (`approval: disabled`).
+- Löschen nur durch einen Menschen in der UI (Rolle `approver` oder `admin`). Clients haben dafür keinen Endpunkt. Das Löschen ist ein Soft Delete: Die Aktion verschwindet aus der Liste und ist nicht startbar, Versionen und Audit bleiben erhalten. Wird dieselbe `id` später wieder eingereicht, braucht sie eine neue Speicher-Freigabe.
+
+**Zustände:**
+
+| Objekt | Zustände |
+|---|---|
+| Gespeicherte Aktion | `active`, `disabled`, `deleted` |
+| Version einer gespeicherten Aktion | `pending`, `active`, `superseded` (frühere aktive Version), `denied`, `expired` |
+
+**Audit:** Einreichung, Speicher-Freigabe freigegeben, abgelehnt oder abgelaufen, gespeicherte Aktion deaktiviert, aktiviert oder gelöscht, Hash-Abweichung vor einem Lauf. Jeweils mit Client bzw. Benutzer, Aktions-ID, Versionsnummer und `code_hash`.
 
 ## 4. Datenmodell
 
@@ -82,13 +118,15 @@ Alle Zeiten UTC in der Datenbank, Anzeige in der Zeitzone des Benutzers. IDs sin
 | `title`, `description` | string | Anzeige und MCP-Beschreibung |
 | `group` | string | optional, für Rechte und UI |
 | `kind` | enum | `fixed` oder `adhoc` |
-| `approval` | enum | `required` (Standard), `none`, `disabled` (gesperrt). Ad-hoc immer `required`. **Entschieden (08.12.2026):** `none` ist nur erlaubt, wenn alle Teile `safe` sind; mit `reversible` oder `irreversible` nicht. |
+| `source` | enum | nur bei `fixed`: `yaml` (vom Admin gepflegt) oder `saved` (per Speicher-Freigabe, 3.1) |
+| `approval` | enum | `required` (Standard), `none`, `disabled` (gesperrt). Ad-hoc immer `required`. **Entschieden (08.12.2026):** Bei festen Aktionen (YAML und gespeichert) ist `none` für alle Kategorien erlaubt (`safe`, `reversible`, `irreversible`), wenn jeder Parameter eingeschränkt ist (4.6). Sonst lehnt die Validierung die Aktion ab. |
 | `params[]` | Liste | Parameterdefinitionen (4.6) |
 | `parts[]` | 1 bis `parts.max_count` | Teile (4.2) |
 | `rate_limit`, `cooldown` | | pro Aktion (Abschnitt 9.4) |
 | `mcp.expose` | bool | als eigenes MCP-Tool anbieten (Standard `true`) |
 | `env` | Objekt | feste Konfigurationswerte der Aktion, als gleichnamige Umgebungsvariable an jeden Teil übergeben (keine Secrets; Secrets siehe 11.5) |
 | `version` | string | Hash über die kanonisierte Definition, geht in die Freigabe-Bindung ein |
+| `version_no` | int | nur bei gespeicherten Aktionen: laufende Nummer der Version (3.1) |
 
 ### 4.2 Teil (`Part`)
 
@@ -129,6 +167,16 @@ Pro Lauf und Teil (`RunPart`): `part_id`, `state` (`pending`, `skipped`, `backup
 ### 4.6 Parameter
 
 Typen: `string` (`pattern`, `min_len`, `max_len`), `int` und `number` (`min`, `max`), `bool`, `choice` (feste Werteliste). Jeder Parameter hat `name` (`[a-z][a-z0-9_]*`), `description`, `required`, `default`, `secret` (bei `true` maskiert in Logs, Audit und Freigabeansicht). Validierung passiert serverseitig vor dem Anlegen des Laufs.
+
+**Eingeschränkte Parameter bei `approval: none`** (**Entschieden (08.12.2026)**): Jeder Parameter muss auf eine feste Wertemenge beschränkt sein, damit ein Client ohne Freigabe keinen freien Text übergeben kann:
+- `choice`: feste Werteliste.
+- `bool`: zwei Werte.
+- `string`: nur mit `pattern`. Das Muster muss mit `^` beginnen und mit `$` enden und darf nicht beliebigen Text zulassen (`^.*$`, `^.+$`, `^[\s\S]*$` werden abgelehnt).
+- `int` und `number`: nur mit `min` **und** `max` (begrenzter Wertebereich, **Vorschlag**).
+- Ein optionaler Parameter ohne `default` lässt den Wert „nicht angegeben“ zu; das gilt als zusätzlicher fester Wert.
+- Eine Aktion ohne Parameter erfüllt die Bedingung.
+
+Sonst lehnt die Validierung `approval: none` ab, beim Laden einer YAML-Aktion und beim Einreichen einer gespeicherten Aktion.
 
 **Parameter werden nie in Code eingesetzt.** Sie erreichen den Teil ausschließlich als Umgebungsvariable `APPROK_PARAM_<NAME>` (Großbuchstaben). So gibt es kein Zusammenbauen von Shell-Strings, und ein freigegebener Code bleibt Byte für Byte derselbe.
 
@@ -333,12 +381,14 @@ Der Bot **schlägt** die Kategorie pro Teil vor, der Mensch **bestätigt** sie i
 | `backup` | nicht vorgesehen | optional, beim Freigeben abwählbar, mit eigenem Test | nicht nötig |
 | `test` | Pflicht | Pflicht | optional, `safe` ist selbst der Test |
 | Freigabe | einmal | einmal **plus doppelte Bestätigung durch einen Menschen** | einmal (bei `approval: required`) |
+| bei `approval: none` | läuft ohne Freigabe | läuft ohne Freigabe und ohne doppelte Bestätigung | läuft ohne Freigabe |
 
 Regeln:
 
 - Die Kategorie einer Aktion ist die strengste ihrer Teile (`irreversible` > `reversible` > `safe`). Sie steht in der Freigabeansicht, in der Audit-Zeile und im Callback.
 - Eine Aktion mit `irreversible`-Teil wird **immer auch ohne Backup angeboten**: das Backup ist ein Angebot, kein Zwang. Die Wahl trifft der Mensch in der Freigabe, Standard ist „Backup an“ (Vorschlag).
 - Die doppelte Bestätigung gibt es nur, wenn mindestens ein Teil `irreversible` ist. Sie kommt von einem Menschen (zweiter Schritt in der UI, Vorschlag: ausdrückliche Bestätigung mit Text „Nicht rückgängig zu machen“). Ein Client kann nie bestätigen.
+- **Entschieden (08.12.2026):** Bei `approval: none` gibt es keine Freigabe und damit auch keine doppelte Bestätigung. Teile jeder Kategorie, auch `irreversible`, laufen dann ohne Bestätigung durch einen Menschen. Das ist die ausdrückliche Entscheidung des Owners für diese Aktion. Bei gespeicherten Aktionen prüft der Mensch die Definition einmal in der Speicher-Freigabe (3.1). Die UI kennzeichnet solche Aktionen deutlich: Hinweis „ohne Freigabe“, bei `irreversible`-Teilen zusätzlich „irreversibel, läuft ohne Bestätigung“. Bei `approval: none` gibt es beim Lauf keine Backup-Auswahl durch einen Menschen: Ein definiertes `backup` läuft (Vorschlag).
 - Im ersten Wurf gibt es **keine Verbotsliste** für `safe`. Der Dienst prüft nicht, ob ein `safe`-Teil wirklich nichts ändert. **Entschieden (08.12.2026):** Die Freigabeansicht zeigt bei `safe`-Teilen einen Hinweis, wenn der Code auffällige Muster enthält (z. B. `rm`, `>`-Umleitung, `mv`, `dd`, `sed -i`, `docker rm`). Die Musterliste ist kurz und konfigurierbar. Der Hinweis blockiert nichts.
 
 ## 9. Freigabe, Auth und Rechte
@@ -384,12 +434,13 @@ Rechte pro Client:
 |---|---|
 | `actions` | Liste von Aktions-IDs oder Gruppen (Muster erlaubt), die der Client aufrufen darf |
 | `submit_adhoc` | darf Ad-hoc-Skripte einreichen (nur auf erlaubten Executor-Aliasen) |
+| `submit_action` | darf Aktionsdefinitionen zum Speichern als feste Aktion einreichen (3.1) |
 | `dry_run_adhoc` | reserviert; löst bei Ad-hoc-Skripten keinen Dry-Run vor der Freigabe aus (9.2, entschieden 08.12.2026) |
 | `read_runs` | eigene Läufe lesen (Standard), `read_all_runs` alle |
 | `read_audit` | Audit durchsuchen |
 | `cancel` | eigene Läufe abbrechen |
 
-Ratenlimit und Abklingzeit pro Aktion (`rate_limit: {max, per}`, `cooldown`) gelten pro Client und zusätzlich global (Vorschlag). Überschreitung: Anforderung wird abgelehnt (HTTP 429, MCP-Fehler) und im Audit vermerkt. Zusätzlich gibt es ein Limit offener Freigaben pro Client (Vorschlag), gegen Freigabe-Flut.
+Ratenlimit und Abklingzeit pro Aktion (`rate_limit: {max, per}`, `cooldown`) gelten pro Client und zusätzlich global (Vorschlag). Überschreitung: Anforderung wird abgelehnt (HTTP 429, MCP-Fehler) und im Audit vermerkt. Zusätzlich gibt es ein Limit offener Freigaben pro Client (Vorschlag), gegen Freigabe-Flut; offene Speicher-Freigaben zählen mit.
 
 ## 10. Executor-Plugins
 
@@ -467,7 +518,7 @@ Verbindet sich per SSH mit einem Ziel. Konfiguration pro Alias: Host, Port, Benu
 
 ### 11.1 SQLite
 
-Alle Freigaben, Läufe, Teilzustände, Clients, Benutzer und das Audit liegen in einer SQLite-Datenbank im Datenverzeichnis (WAL-Modus, **Vorschlag**: `modernc.org/sqlite`, damit das Binary ohne CGO statisch bleibt). Nach einem Neustart sind offene Freigaben und Verlauf vollständig da. Schema-Migrationen sind versioniert.
+Alle Freigaben, Läufe, Teilzustände, Clients, Benutzer, das Audit sowie gespeicherte Aktionen mit allen Versionen und Speicher-Freigaben (3.1) liegen in einer SQLite-Datenbank im Datenverzeichnis (WAL-Modus, **Vorschlag**: `modernc.org/sqlite`, damit das Binary ohne CGO statisch bleibt). Nach einem Neustart sind offene Freigaben und Verlauf vollständig da. Schema-Migrationen sind versioniert.
 
 ### 11.2 Archiv pro Lauf
 
@@ -491,7 +542,7 @@ Feste Aktionen liegen als YAML im Aktionsverzeichnis (Speicherort konfigurierbar
 
 ### 11.4 Audit
 
-Append-only-Tabelle: Zeit, Akteur (Benutzer oder Client), Ereignis, Lauf, Aktion, Details. Ereignisse u. a.: Anforderung, Validierung, Dry-Run, Freigabe angelegt, freigegeben, abgelehnt, abgelaufen, Teilstart, Teilende, Test, Revert, Abbruch, Login, Fehlversuche, Token erzeugt und widerrufen, Konfiguration geladen. Durchsuchbar (Filter nach Akteur, Aktion, Zeit, Zustand, Volltext über SQLite FTS5, **Vorschlag**) und per API lesbar. **Interne Hintergrundjobs** (Reload, Aufräumen, Statusabfragen) erscheinen nicht im Verlauf, nur im technischen Log von approk. Secrets und `secret`-Parameter stehen nicht im Audit.
+Append-only-Tabelle: Zeit, Akteur (Benutzer oder Client), Ereignis, Lauf, Aktion, Details. Ereignisse u. a.: Anforderung, Validierung, Dry-Run, Freigabe angelegt, freigegeben, abgelehnt, abgelaufen, Teilstart, Teilende, Test, Revert, Abbruch, Login, Fehlversuche, Token erzeugt und widerrufen, Konfiguration geladen, Speicher-Einreichung, Speicher-Freigabe freigegeben, abgelehnt oder abgelaufen, gespeicherte Aktion deaktiviert, aktiviert oder gelöscht, Hash-Abweichung vor einem Lauf, Lauf ohne Freigabe gestartet (`approval: none`). Durchsuchbar (Filter nach Akteur, Aktion, Zeit, Zustand, Volltext über SQLite FTS5, **Vorschlag**) und per API lesbar. **Interne Hintergrundjobs** (Reload, Aufräumen, Statusabfragen) erscheinen nicht im Verlauf, nur im technischen Log von approk. Secrets und `secret`-Parameter stehen nicht im Audit.
 
 ### 11.5 Secrets in Logs
 
@@ -504,9 +555,10 @@ Mobile-first, als **PWA** (Manifest, installierbar), große Buttons, Hell/Dunkel
 | Ansicht | Inhalt |
 |---|---|
 | Anmeldung | Benutzername, Passwort, TOTP |
-| **Freigabe-Eingang** | offene Freigaben mit Zähler, sortiert nach Alter, Client, Aktion, Kategorie-Chips |
+| **Freigabe-Eingang** | offene Freigaben mit Zähler, sortiert nach Alter, Client, Aktion, Kategorie-Chips. Auch offene Speicher-Freigaben, gekennzeichnet als „Speicher-Freigabe“ |
+| **Speicher-Freigabe** | einreichender Client, Aktions-ID, Versionsnummer, Freigabemodus, Parameterdefinitionen, jeder Teil mit Kategorie, Executor und Ziel, **vollständiger Code** (mit `precheck`, `test`, `revert`, `backup`) und `files:`, Lint-Hinweise, Unterschiede zur aktiven Version (Vorschlag). Buttons **Speichern** und **Ablehnen** (mit Grund) |
 | **Freigabeansicht** | Client, Grund, Ticket, Parameter, jeder Teil mit Titel, Zweck, Kategorie-Chip (vom Bot vorgeschlagen, vom Menschen änderbar), Executor und Ziel, **vollständiger Code** (umbrechend, mit Syntax-Hervorhebung, Test, Revert, Backup), Dry-Run-Plan, Lint-Hinweise, Backup-Schalter (bei `irreversible`), Bindungs-Hash. Buttons **Freigeben** und **Ablehnen** (mit Grund). Bei `irreversible` zweiter Bestätigungsschritt |
-| Aktionen | feste Aktionen als große Buttons, nach Gruppen. Parameterformular, Dry-Run-Knopf. Live-Status neben der Aktion (Stufe 2) |
+| Aktionen | feste Aktionen als große Buttons, nach Gruppen, mit Quelle (`yaml` oder `saved`) und Versionsnummer. Parameterformular, Dry-Run-Knopf. Kennzeichnung „ohne Freigabe“ bei `approval: none`, zusätzlich „irreversibel, läuft ohne Bestätigung“ bei `irreversible`-Teilen. Für gespeicherte Aktionen: Deaktivieren, Aktivieren, Löschen (nur Mensch). Live-Status neben der Aktion (Stufe 2) |
 | Läufe | laufende Läufe mit **Live-Log** (Server-Sent Events), Fortschritt pro Teil, Abbrechen |
 | Verlauf und Archiv | abgeschlossene Läufe, Filter, Detailseite mit Code, Logs pro Teil, Tests, Revert |
 | Audit | Suche und Filter |
@@ -528,6 +580,8 @@ Tools (jedes nur, wenn das Client-Recht es zulässt):
 | `action_<id>` | jede feste Aktion als eigenes Tool mit typisiertem Parameter-Schema (wenn `mcp.expose`). Antwort sofort mit `run_id`, `state`, `approval_url`. Optionaler Parameter `wait_seconds` wartet begrenzt auf das Ergebnis |
 | `approk_run_action` | dasselbe generisch: `{action, params, reason, ticket, dry_run}` |
 | `approk_submit_script` | Ad-hoc-Aktion einreichen (Format Abschnitt 13.3) |
+| `approk_submit_action` | Aktionsdefinition zum Speichern einreichen (Recht `submit_action`, Format wie feste YAML-Aktionen, Abschnitt 5). Antwort mit `submission_id`, `state`, `version_no` |
+| `approk_get_action_submission` | Zustand der eingereichten Version (`pending`, `active`, `superseded`, `denied`, `expired`) |
 | `approk_get_run` | Zustand, Teile, Exit-Codes, Testergebnisse, Log-Pfad |
 | `approk_get_logs` | Log eines Laufs oder Teils (Auszug, Zeilengrenze) |
 | `approk_list_runs` | eigene Läufe, Filter nach Zustand und Aktion |
@@ -547,13 +601,19 @@ JSON, Bearer-Token oder Sitzungs-Cookie. Fehler als JSON `{error, code, details}
 | `POST /me/totp`, `DELETE /me/totp` | TOTP einrichten bzw. entfernen |
 | `GET /actions`, `GET /actions/{id}` | Aktionen und Details |
 | `POST /actions/{id}/runs` | Lauf anfordern `{params, reason, ticket, dry_run}` |
+| `POST /action-submissions` | Aktionsdefinition zum Speichern einreichen (Recht `submit_action`) |
+| `GET /action-submissions/{id}` | Zustand einer Speicher-Freigabe |
+| `POST /action-submissions/{id}/approve`, `POST /action-submissions/{id}/deny` | Speicher-Freigabe entscheiden (nur Benutzer-Sitzung) |
+| `POST /actions/{id}/disable`, `POST /actions/{id}/enable` | gespeicherte Aktion deaktivieren bzw. aktivieren (nur Benutzer-Sitzung) |
+| `DELETE /actions/{id}` | gespeicherte Aktion löschen (Soft Delete, nur Benutzer-Sitzung) |
 | `POST /runs` | Ad-hoc-Skript einreichen |
 | `GET /runs`, `GET /runs/{id}` | Läufe auflisten, Detail |
 | `GET /runs/{id}/logs?part=` | Log, `GET /runs/{id}/stream` als SSE |
 | `POST /runs/{id}/cancel` | abbrechen |
 | `POST /runs/{id}/dry-run` | Probelauf nachträglich starten (9.2) |
 | `POST /runs/{id}/revert` | Revert nach `halted` oder `interrupted` anstoßen (Vorschlag, Freigabe nötig) |
-| `GET /approvals`, `GET /approvals/{id}` | Freigaben (nur Benutzer) |
+| `GET /approvals` | Freigaben von Läufen und Speicher-Freigaben, mit Typ gekennzeichnet (nur Benutzer) |
+| `GET /approvals/{id}` | Freigabe eines Laufs (nur Benutzer) |
 | `POST /approvals/{id}/approve` | freigeben `{categories, backup, double_confirm}` (nur Benutzer-Sitzung) |
 | `POST /approvals/{id}/deny` | ablehnen `{reason}` (nur Benutzer-Sitzung) |
 | `GET /audit?q=&actor=&from=&to=` | Audit |
@@ -652,7 +712,7 @@ Repo `WackEarl/approk`, MIT-Lizenz, `SPEC.md` im Root. Layout: `cmd/approk`, `in
 
 Jeder Client hat eine eigene **Callback-URL** (Webhook). approk sendet `POST` mit JSON, wenn ein Lauf einen Zustand erreicht, den der Client wissen muss.
 
-Ereignisse (Vorschlag): `approval_requested`, `approved`, `denied`, `expired`, `run_finished` (`succeeded`, `reverted`, `halted`, `queued_timeout`, `interrupted`).
+Ereignisse (Vorschlag): `approval_requested`, `approved`, `denied`, `expired`, `action_submission_approved`, `action_submission_denied`, `action_submission_expired`, `run_finished` (`succeeded`, `reverted`, `halted`, `queued_timeout`, `interrupted`).
 
 Inhalt, **ohne Skriptinhalte, ohne Parameterwerte und ohne Secrets**:
 
@@ -689,6 +749,8 @@ Ein Fehler beim Callback ändert nie das Ergebnis des Laufs. Wiederholung mit Ba
 - **SSH:** Host-Key-Prüfung Pflicht, Forced-Command-Wrapper mit Namensprüfung, Symlink-Sperre und Zeitlimit, Schlüssel nur lesend im Container.
 - **Geschützte Pfade:** Ob Bots bestimmte Laufwerke oder Pfade lesen oder beschreiben dürfen, legt der Betreiber fest. approk erzwingt das nicht technisch (ein Skript mit den Rechten des Executors könnte sie lesen). Die Kontrolle ist die Freigabe: Der Mensch sieht jeden Pfad im Code. **Entschieden (08.12.2026):** Es gibt eine allgemeine, konfigurierbare Liste von Pfadmustern (`ui.warn_paths`), Standard leer. Ein Treffer erzeugt eine Warnung in der Freigabeansicht und einen Audit-Eintrag, keine Blockade.
 - **Falsche Kategorie:** Ohne Verbotsliste (Entscheidung Owner) fällt ein falsch als `safe` eingestufter Teil erst durch den Menschen oder nach dem Lauf auf. Gegenmittel im ersten Wurf: Hinweis in der Freigabeansicht (Abschnitt 8) und Audit.
+- **Gespeicherte Aktionen:** Ein Bot kann eine Definition einreichen, die nach einmaliger Prüfung dauerhaft als feste Aktion läuft. Gegenmittel: Jede Version braucht eine eigene Speicher-Freigabe mit vollständigem, nie gekürztem Code; die aktive Version ist an `code_hash` und `version` gebunden und wird vor jedem Lauf geprüft; Löschen und Deaktivieren nur durch einen Menschen in der UI; Audit für Einreichung, Entscheidung und Zustandswechsel; Limit offener Freigaben pro Client (3.1).
+- **`approval: none`:** Läufe fester und gespeicherter Aktionen mit `approval: none` laufen ohne Menschen, auch mit `irreversible`-Teilen. Bei YAML-Aktionen sieht den Code nur, wer die Datei pflegt; bei gespeicherten Aktionen prüft der Mensch ihn einmal in der Speicher-Freigabe. Gegenmittel: `none` nur mit eingeschränkten Parametern (feste Werteliste oder striktes, verankertes Muster, 4.6), Prüfung des gepinnten `code_hash` vor jedem Lauf, Kennzeichnung in der UI, Audit-Eintrag für jeden Lauf ohne Freigabe, Ratenlimit und Abklingzeit pro Aktion.
 - **Dry-Run vor der Freigabe** führt ungeprüften Code aus (9.2): bei Ad-hoc-Skripten deshalb nur per Button nach der Sichtung (18, Punkt 3).
 - **Denial of Service:** Ratenlimit, Limit offener Freigaben pro Client, Obergrenzen für Codegröße, Teilzahl, Logs (Vorschlag: Log-Größe pro Teil begrenzt, danach abgeschnitten mit Hinweis).
 - **Aufbewahrung:** Archivierter Code und Logs können sensible Inhalte enthalten. Zugriff nur für Benutzer und Clients mit Leserecht.
@@ -700,13 +762,15 @@ Ein Fehler beim Callback ändert nie das Ergebnis des Laufs. Wiederholung mit Ba
 **Stufe 1a** (Kern):
 - Login: lokale Benutzer mit Passwort, API-Token pro Client mit Rechten
 - Aktionsmodell: feste Aktionen (YAML) und Ad-hoc-Skripte, konfigurierbare Obergrenze für Teile (`parts.max_count`), Zeichengrenze, `files:`, Kategorien `reversible`, `irreversible`, `safe`
-- Freigabe einmal pro Aktion mit Codevorschau, Ablehnen, doppelte Bestätigung bei `irreversible`, Bindung über `code_hash` und `binding_hash`
+- Freigabe einmal pro Aktion mit Codevorschau, Ablehnen, doppelte Bestätigung bei `irreversible` (außer bei `approval: none`), Bindung über `code_hash` und `binding_hash`
 - Tests mit Wiederholung, Revert, Backup, Zeitlimit pro Teil, Sperre pro Ziel, Dry-Run
 - SQLite, Archiv, durchsuchbares Audit
 - REST-API und MCP-Server (generische Tools, ohne ein Tool pro fester Aktion)
 - Executoren `script` und `ssh`
 - Ratenlimit, Abklingzeit, YAML-Validierung mit Hot Reload
 - mobile Web-UI als PWA (Freigabe-Eingang, Freigabeansicht, Aktionen, Läufe, Audit)
+- „Aktion speichern“: gespeicherte Aktionen von Clients mit Recht `submit_action`, Speicher-Freigabe, Versionen in SQLite, Deaktivieren und Löschen durch einen Menschen (3.1)
+- `approval: none` für alle Kategorien bei festen und gespeicherten Aktionen, mit eingeschränkten Parametern (4.1, 4.6)
 
 **Stufe 1b** (Rest von Stufe 1):
 - MCP-Tools pro fester Aktion (`action_<id>`)
@@ -737,7 +801,7 @@ Alle Punkte wurden im Review geklärt und am 08.12.2026 vom Owner freigegeben.
 6. **Revert nach `halted` – entschieden:** Stopp am irreversiblen Teil. Der Button „Restlichen Revert starten“ kommt in Stufe 2. In Stufe 1 reicht die genaue Meldung; Zurückdrehen geht über ein neues Ad-hoc-Skript mit Freigabe (7.2).
 7. **Abbruch und Neustart – entschieden:** SIGTERM, nach 10 s SIGKILL, danach Revert. Bei SSH wird die ganze Prozessgruppe auf dem Ziel beendet. Der Wrapper legt eine PID-Datei ab, damit die UI bei `interrupted` zeigt, ob der Prozess noch läuft. Kein Auto-Resume (7.2).
 8. **Freigabe-Frist und Wiedereinreichung – entschieden:** `approvals.ttl` Standard 24 h. Dedup statt `superseded`: eine identische offene Anforderung liefert den bestehenden Lauf zurück (9.1).
-9. **`approval: none` bei festen Aktionen – entschieden:** nur, wenn alle Teile `safe` sind. Nicht für `reversible` und nicht für `irreversible` (4.1).
+9. **`approval: none` bei festen Aktionen – Entschieden (08.12.2026):** `none` ist bei festen Aktionen (YAML und gespeichert) für alle Kategorien erlaubt (`safe`, `reversible`, `irreversible`). Bedingung: Jeder Parameter ist auf eine feste Werteliste oder ein striktes, verankertes Muster beschränkt, kein freier Text; sonst lehnt die Validierung ab (4.6). Ad-hoc-Skripte bleiben immer `required`. Mit `none` gibt es keine Freigabe und keine doppelte Bestätigung, auch `irreversible`-Teile laufen dann ohne Bestätigung; das ist die ausdrückliche Entscheidung des Owners, und die UI kennzeichnet solche Aktionen deutlich (4.1, 8).
 10. **Rollen und Passwort-Recovery – entschieden:** Rollen `admin`, `approver`, `viewer`. Für den Anfang reicht ein Benutzer. Passwort-Reset nur per CLI im Container (`approk user reset-password`), Wiederherstellungscodes nur für TOTP.
 11. **Lint – entschieden:** Syntaxfehler blockieren. `shellcheck` und `ruff` bleiben immer Warnung. Überschriften pro Block werden nicht erzwungen, nur Hinweis (6.1, 6.5).
 12. **Hinweis bei auffälligen Mustern in `safe`-Teilen – entschieden:** als Hinweis ohne Blockade, mit kurzer konfigurierbarer Musterliste (8).
@@ -747,6 +811,7 @@ Alle Punkte wurden im Review geklärt und am 08.12.2026 vom Owner freigegeben.
 16. **Callback-Signatur und Ereignisse – entschieden:** `X-Approk-Signature: t=<unix>,v1=<HMAC-SHA256(secret, t + "." + body)>`, Zustell-ID und Zeitlimit. Ereignisliste wie in Abschnitt 15. Statt `log_path` eine `run_url`. Callback-URL nur `https` (oder `http` im LAN), keine Weiterleitungen.
 17. **Schema und Bibliotheken – entschieden:** `modernc.org/sqlite` (ohne CGO), Migrationen als eingebettete, nummerierte SQL-Dateien mit eigener kleiner Routine, UI mit `html/template` und wenig JavaScript, Image auf Alpine mit `bash`, `openssh-client`, optional `shellcheck`, Multi-Arch `amd64` und `arm64`.
 18. **Name und Namensraum – entschieden:** Repo `WackEarl/approk`, Go-Modul `github.com/WackEarl/approk`, Binary `approk`.
+19. **Aktion speichern – Entschieden (08.12.2026):** Clients mit Recht `submit_action` reichen Aktionsdefinitionen ein; nach einer Speicher-Freigabe durch einen Menschen werden sie als feste, versionierte Aktion gespeichert, gebunden an `code_hash`. Jede neue Version braucht eine vollständige Speicher-Freigabe, bis dahin bleibt die alte aktiv. Gespeicherte Aktionen liegen in SQLite, nicht im Aktionsverzeichnis. Löschen nur durch einen Menschen in der UI (3.1). Stufe 1a.
 
 ## 19. Erfolgskriterium (Stufe 1)
 
@@ -759,6 +824,8 @@ Abnahmekriterien für Stufe 1 (**Vorschlag**):
 - Ein `irreversible`-Teil stoppt den Rückweg mit genauer Meldung.
 - Ablehnen funktioniert.
 - Ein Neustart von approk verliert keine offene Freigabe.
+- Ein Client reicht eine Aktionsdefinition zum Speichern ein; sie erscheint als Speicher-Freigabe mit vollständigem Code, wird freigegeben und ist danach als feste Aktion startbar. Eine neue Version derselben `id` braucht eine neue Speicher-Freigabe, bis dahin läuft die alte Version.
+- `approval: none` wird bei eingeschränkten Parametern für alle Kategorien angenommen und bei freiem Text abgelehnt; die UI kennzeichnet solche Aktionen.
 
 ## 20. Tests
 
@@ -769,3 +836,5 @@ Abnahmekriterien für Stufe 1 (**Vorschlag**):
 - Validierung der Aktions-YAML und des Ad-hoc-Formats mit Beispieldateien, darunter die Beispiele aus Abschnitt 5.
 - Der `ssh`-Executor wird gegen einen lokalen SSH-Server in einem Testcontainer geprüft, einschließlich Wrapper, Prozessgruppen-Abbruch und PID-Datei.
 - Jeder Bugfix bekommt einen Regressionstest, der ohne den Fix fehlschlägt und mit dem Fix besteht.
+- **Gespeicherte Aktionen:** Einreichen ohne Recht `submit_action` wird abgelehnt. Eine Einreichung erscheint als Speicher-Freigabe `pending` und ist vorher nicht startbar. Nach der Freigabe ist die Version aktiv und an `code_hash` gebunden. Eine neue Einreichung mit derselben `id` erzeugt eine neue Version mit eigener Speicher-Freigabe, während die alte aktiv bleibt; Ablehnen oder Ablaufen der neuen Version lässt die alte aktiv. Eine `id` einer YAML-Aktion wird beim Einreichen abgelehnt, eine später angelegte YAML-Datei mit der `id` einer gespeicherten Aktion wird deaktiviert. Deaktivieren, Aktivieren und Löschen gehen nur mit Benutzer-Sitzung, nicht mit Client-Token. Eine manipulierte gespeicherte Version (abweichender `code_hash` oder `version`) startet nicht und erzeugt einen Audit-Eintrag. Offene Speicher-Freigaben überleben einen Neustart.
+- **`approval: none`:** Für `safe`, `reversible` und `irreversible` wird `none` angenommen, wenn alle Parameter eingeschränkt sind, und abgelehnt bei freiem `string` ohne `pattern`, bei nicht verankertem oder beliebigem Muster und bei Ad-hoc-Skripten. Ein Lauf mit `approval: none` und `irreversible`-Teil läuft ohne Freigabe und ohne doppelte Bestätigung und bekommt einen Audit-Eintrag.
