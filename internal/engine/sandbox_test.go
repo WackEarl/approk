@@ -168,3 +168,32 @@ func TestRestartClosesApprovalsWithChangedIsolation(t *testing.T) {
 		}
 	}
 }
+
+// A manual dry run on an open approval must not run with an isolation
+// other than the one stored when the run was requested.
+func TestIsolationChangeBlocksManualDryRun(t *testing.T) {
+	for _, change := range []bool{false, true} {
+		en, iso := newIsoEnv(t)
+		en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}})
+		r := en.request("act", nil)
+		if change {
+			iso.set("profile workdir, write paths /srv/wp")
+		}
+		err := en.e.StartDryRun(r.ID, approver)
+		en.e.Wait()
+		got, _ := en.st.GetRun(r.ID)
+		if change {
+			if err == nil {
+				t.Error("manual dry run started although the isolation changed")
+			}
+			if got.State != store.StateStale {
+				t.Errorf("run %s, want stale", got.State)
+			}
+			if calls := en.fake.Calls(); len(calls) != 0 {
+				t.Errorf("dry run ran the script: %v", calls)
+			}
+		} else if err != nil || got.State == store.StateStale {
+			t.Errorf("unchanged isolation: dry run refused: %v (%s)", err, got.State)
+		}
+	}
+}

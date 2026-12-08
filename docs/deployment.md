@@ -126,8 +126,8 @@ limits changes the isolation of the affected executors. An open approval
 whose stored isolation (the one shown on the approval page, recorded when
 the run was requested) differs from the current configuration is closed as
 `stale`: approk checks this at startup, when the approval page is opened
-and when someone approves. The approver cannot approve it; the client has
-to request the run again. An approval that was already given is checked
+and before someone approves or starts a manual dry run. The approver cannot
+approve it; the client has to request the run again. An approval that was already given is checked
 before every part, and the run stops as `halted` if the binding no longer
 matches.
 

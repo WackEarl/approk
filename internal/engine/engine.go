@@ -801,6 +801,9 @@ func (e *Engine) StartDryRun(runID string, u *store.User) error {
 	} else if err != nil {
 		return err
 	}
+	if r.State == store.StatePendingApproval && e.staleIfIsolationChanged(r) {
+		return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
+	}
 	if r.State != store.StatePendingApproval || r.DryRunState == "running" {
 		return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
 	}
