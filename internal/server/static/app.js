@@ -57,14 +57,16 @@ if (live && window.EventSource) {
   narrow.addEventListener("change", () => setOpen(false));
 })();
 
-// Live status next to fixed actions: every probe is asked on its own, so a slow
-// target does not hold back the others. The server caches the answers; "Check
-// again" asks for a newer one but never causes a probe within 5 s of the last.
+// Live status next to fixed actions: one request per executor alias answers all
+// of its probes, so a page with six probes does not send six requests. The
+// server caches the answers; "Check again" asks for a newer one but never causes
+// a probe within 5 s of the last.
 (() => {
   const marks = document.querySelectorAll("[data-probe]");
   if (!marks.length || !window.fetch) return;
   const text = { ok: "ok", failed: "not ok", unknown: "unknown", pending: "checking…" };
   const keys = [...new Set([...marks].map((el) => el.dataset.probe))];
+  const aliases = [...new Set(keys.map((k) => k.split("/")[0]))];
 
   function show(key, r) {
     const state = r.state in text ? r.state : "unknown";
@@ -87,20 +89,27 @@ if (live && window.EventSource) {
     });
   }
 
-  async function load(key, refresh) {
+  async function load(alias, refresh) {
+    const mine = keys.filter((k) => k.split("/")[0] === alias);
     try {
-      const resp = await fetch("/probes/" + key.split("/").map(encodeURIComponent).join("/") + (refresh ? "?refresh=1" : ""), {
+      const resp = await fetch("/probes/" + encodeURIComponent(alias) + (refresh ? "?refresh=1" : ""), {
         credentials: "same-origin",
         headers: { Accept: "application/json" },
       });
       if (!resp.ok) throw new Error("HTTP " + resp.status);
-      show(key, await resp.json());
+      const answer = await resp.json();
+      const byKey = new Map((answer.probes || []).map((r) => [r.key, r]));
+      for (const key of mine) {
+        show(key, byKey.get(key) || { state: "unknown", detail: "The status could not be loaded (not in the answer)." });
+      }
     } catch (err) {
-      show(key, { state: "unknown", detail: "The status could not be loaded (" + err.message + ")." });
+      for (const key of mine) {
+        show(key, { state: "unknown", detail: "The status could not be loaded (" + err.message + ")." });
+      }
     }
   }
 
-  const loadAll = (refresh) => Promise.all(keys.map((k) => load(k, refresh)));
+  const loadAll = (refresh) => Promise.all(aliases.map((a) => load(a, refresh)));
   loadAll(false);
   setInterval(() => { if (!document.hidden) loadAll(false); }, 30000);
   document.addEventListener("visibilitychange", () => { if (!document.hidden) loadAll(false); });

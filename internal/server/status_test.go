@@ -224,3 +224,93 @@ func TestStatusAssetsAreAccessible(t *testing.T) {
 		t.Error("app.js must not build markup from the status text")
 	}
 }
+
+type probeListJSON struct {
+	Alias  string
+	Probes []probeJSON
+}
+
+func probeList(t *testing.T, c *caller, path string) (int, probeListJSON) {
+	t.Helper()
+	resp := c.req("GET", path, nil, "")
+	var out probeListJSON
+	if resp.StatusCode == http.StatusOK {
+		if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
+			t.Errorf("content type %q", ct)
+		}
+		if resp.Header.Get("Cache-Control") != "no-store" {
+			t.Errorf("cache-control %q", resp.Header.Get("Cache-Control"))
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return resp.StatusCode, out
+}
+
+// Review nit: a page used to ask for every probe in a request of its own. One
+// request per executor alias answers all of that alias's probes that an
+// action lists, with the same fields and the same caching as the single one.
+func TestProbeCollectionEndpoint(t *testing.T) {
+	en, f := statusEnv(t)
+	alice := webLogin(t, en, "alice")
+	st, list := probeList(t, alice, "/probes/dock")
+	if st != 200 || list.Alias != "dock" || len(list.Probes) != 2 {
+		t.Fatalf("collection: %d %+v", st, list)
+	}
+	// Sorted by key; "hidden" is not listed by any action, so it is not served.
+	healthy, running := list.Probes[0], list.Probes[1]
+	if healthy.Key != "dock/web-healthy" || healthy.State != "ok" || healthy.Title != "Web container" || healthy.Cached {
+		t.Fatalf("first: %+v", healthy)
+	}
+	if running.Key != "dock/web-running" || running.State != "ok" || running.Title != "web-running" {
+		t.Fatalf("second: %+v", running)
+	}
+	first := len(f.Requests())
+	if first == 0 {
+		t.Fatal("the collection did not probe")
+	}
+
+	// The single endpoint stays and shares the cache with the collection.
+	if st, r := probe(t, alice, "/probes/dock/web-healthy"); st != 200 || !r.Cached || r.State != "ok" {
+		t.Fatalf("single after collection: %d %+v", st, r)
+	}
+	for range 5 {
+		if _, l := probeList(t, alice, "/probes/dock?refresh=1"); len(l.Probes) != 2 || !l.Probes[0].Cached || !l.Probes[1].Cached {
+			t.Fatalf("refresh probed again within the minimum interval: %+v", l)
+		}
+	}
+	if got := len(f.Requests()); got != first {
+		t.Fatalf("requests grew from %d to %d", first, got)
+	}
+
+	// A failing target is an unknown entry, not a failed request.
+	st, dead := probeList(t, alice, "/probes/dead")
+	if st != 200 || len(dead.Probes) != 1 || dead.Probes[0].State != "unknown" || dead.Probes[0].Detail == "" || dead.Probes[0].Title != "Dead engine" {
+		t.Fatalf("dead: %d %+v", st, dead)
+	}
+
+	// Aliases without a listed probe, unknown aliases and odd paths are refused without touching a target.
+	n := len(f.Requests())
+	for _, path := range []string{"/probes/nope", "/probes/..%2Fdock", "/probes/", "/probes/dock%2Fweb-healthy"} {
+		if st, _ := probeList(t, alice, path); st == http.StatusOK {
+			t.Errorf("%s answered 200", path)
+		}
+	}
+	if len(f.Requests()) != n {
+		t.Fatalf("a refused request talked to the target: %q", f.Requests()[n:])
+	}
+	anon := &caller{en: en, hc: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	if resp := anon.req("GET", "/probes/dock", nil, ""); resp.StatusCode != http.StatusSeeOther {
+		t.Errorf("anonymous: %d", resp.StatusCode)
+	}
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	bot.hc = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	if resp := bot.req("GET", "/probes/dock", nil, ""); resp.StatusCode != http.StatusSeeOther {
+		t.Errorf("a client token: %d, want a redirect to the login", resp.StatusCode)
+	}
+}
+
+// The page script asks once per executor alias (not once per probe) and shows
+// what it gets, also when an answer is missing or fails.
+func TestProbeScriptAsksOncePerAlias(t *testing.T) { node(t, "probes_test.js", "app.js") }

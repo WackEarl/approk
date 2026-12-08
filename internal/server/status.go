@@ -3,6 +3,8 @@ package server
 import (
 	"net/http"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/WackEarl/approk/internal/action"
@@ -62,5 +64,44 @@ func (s *Server) webProbe(w http.ResponseWriter, r *http.Request, _ *principal) 
 		return err
 	}
 	writeJSON(w, http.StatusOK, res)
+	return nil
+}
+
+// webProbes answers GET /probes/{alias}: the live status of all probes of
+// one executor alias that actions show, in one response, sorted by key. The
+// probes run side by side (the engine still limits how many run at once and
+// shares the cache with the single endpoint); one that cannot be run is an
+// "unknown" entry, so the page can show the others. Pages ask once per alias
+// instead of once per probe.
+func (s *Server) webProbes(w http.ResponseWriter, r *http.Request, _ *principal) error {
+	alias := r.PathValue("alias")
+	var keys []string
+	for _, k := range s.e.ProbeKeys() {
+		if a, _, _ := strings.Cut(k, "/"); a == alias {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return engine.ErrNotFound
+	}
+	refresh := r.URL.Query().Get("refresh") == "1"
+	results := make([]engine.ProbeResult, len(keys))
+	var wg sync.WaitGroup
+	for i, k := range keys {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := s.e.Probe(r.Context(), k, refresh)
+			if err != nil {
+				res = engine.ProbeResult{Key: k, Title: s.e.ProbeTitle(k), State: engine.ProbeUnknown, Detail: "the status could not be read"}
+			}
+			results[i] = res
+		}()
+	}
+	wg.Wait()
+	if err := r.Context().Err(); err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"alias": alias, "probes": results})
 	return nil
 }

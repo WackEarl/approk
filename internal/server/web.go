@@ -278,6 +278,7 @@ func (s *Server) routesWeb() {
 
 	m.HandleFunc("GET /actions", s.web(userOnly, s.webActions))
 	m.HandleFunc("GET /actions/{id}", s.web(userOnly, s.webAction))
+	m.HandleFunc("GET /probes/{alias}", s.web(userOnly, s.webProbes))
 	m.HandleFunc("GET /probes/{alias}/{name}", s.web(userOnly, s.webProbe))
 	m.HandleFunc("POST /actions/{id}/run", s.web(approverReq, s.webRunAction))
 	m.HandleFunc("POST /actions/{id}/state", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
