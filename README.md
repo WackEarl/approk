@@ -46,7 +46,7 @@ submitted, so nothing can be swapped in afterwards.
 - **One small service** instead of a workflow platform: no branches, no loops, no replacement for configuration management.
 - **Fixed actions** you define in YAML, **saved actions** that clients submit for a one-time storage review, and one-time **ad-hoc scripts**.
 - **Built-in accounts** with optional TOTP, and per-client API tokens with their own permissions. No dependency on an external authentication proxy.
-- **Sandboxed local scripts:** scripts of the `script` executor can run as a separate unprivileged user and under Landlock, so they cannot read approk's database, keys or archive.
+- **Sandboxed local scripts:** scripts of the `script` executor can run as a separate unprivileged user and under Landlock, which limits what they can read and write, for example approk's database, keys or archive.
 
 ## 🔁 How it works
 
