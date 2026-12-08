@@ -308,3 +308,145 @@ func TestCategoryColoursMeetWCAGAA(t *testing.T) {
 		}
 	}
 }
+
+// allScriptsOpen reports whether the page has script disclosures and all of them are expanded.
+func allScriptsOpen(page string) bool {
+	ms := codeRe.FindAllStringSubmatch(page, -1)
+	for _, m := range ms {
+		if m[1] != " open" {
+			return false
+		}
+	}
+	return len(ms) > 0
+}
+
+func submitTidy(t *testing.T, en *env) string {
+	t.Helper()
+	bot := en.bearer(en.client("submitter", store.Permissions{SubmitAction: true}))
+	def := map[string]any{"id": "tidy", "title": "Tidy", "approval": "required",
+		"parts": []any{
+			map[string]any{"id": "look", "title": "look", "purpose": "p", "category": "safe", "executor": "local", "language": "bash", "code": "# --- look ---\necho look", "test": map[string]any{"run": "true"}},
+			map[string]any{"id": "drop", "title": "drop", "purpose": "p", "category": "irreversible", "executor": "local", "language": "bash", "code": "# --- drop ---\necho drop", "test": map[string]any{"run": "true"}}}}
+	var sub map[string]any
+	if st := bot.do("POST", "/api/v1/action-submissions", def, &sub); st != 201 {
+		t.Fatal(st, sub)
+	}
+	return sub["submission_id"].(string)
+}
+
+// F2: while a decision is open, viewers see every script expanded, like deciders.
+func TestViewerSeesAllScriptsOfOpenDecisions(t *testing.T) {
+	en := newEnv(t, mixedAction())
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	var rr runResponse
+	bot.do("POST", "/api/v1/actions/mixed/runs", map[string]any{"reason": "x"}, &rr)
+	subID := submitTidy(t, en)
+	victor := webLogin(t, en, "victor")
+
+	for name, path := range map[string]string{
+		"approval":       "/approvals/" + approvalID(t, rr.ApprovalURL),
+		"storage review": "/submissions/" + subID,
+	} {
+		st, page := victor.page(path)
+		if st != 200 {
+			t.Fatalf("%s: %d", name, st)
+		}
+		if strings.Contains(page, `<div class="actionbar"`) {
+			t.Errorf("%s: viewer sees the decision bar", name)
+		}
+		if !allScriptsOpen(page) {
+			t.Errorf("%s: viewer sees collapsed scripts", name)
+		}
+	}
+}
+
+// F3: the second-confirmation hint only appears on a run's approval page, where
+// approving an irreversible run really asks for a second confirmation.
+func TestSecondConfirmationHintOnlyOnApprovalPage(t *testing.T) {
+	const hint = "Approving asks for a second confirmation"
+	en := newEnv(t, mixedAction())
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	var rr runResponse
+	bot.do("POST", "/api/v1/actions/mixed/runs", map[string]any{"reason": "x"}, &rr)
+	subID := submitTidy(t, en)
+	alice := webLogin(t, en, "alice")
+
+	if _, page := alice.page("/approvals/" + approvalID(t, rr.ApprovalURL)); !strings.Contains(page, hint) {
+		t.Error("approval page lacks the second-confirmation hint")
+	}
+	if _, review := alice.page("/submissions/" + subID); !strings.Contains(review, "Some parts cannot be undone") {
+		t.Error("storage review lacks the irreversible hint")
+	} else if strings.Contains(review, hint) {
+		t.Error("storage review claims a second confirmation")
+	}
+	if st, _, _ := alice.form("/submissions/"+subID+"/approve", nil); st != 303 {
+		t.Fatalf("approving the review: %d", st)
+	}
+	for name, path := range map[string]string{"saved action": "/actions/tidy", "run details": "/runs/" + rr.RunID} {
+		_, page := alice.page(path)
+		if !strings.Contains(page, "Some parts cannot be undone") {
+			t.Errorf("%s lacks the irreversible hint", name)
+		}
+		if strings.Contains(page, hint) {
+			t.Errorf("%s claims a second confirmation", name)
+		}
+	}
+}
+
+// F4: the line count of a script uses the singular for one line.
+func TestScriptLineCountPluralization(t *testing.T) {
+	one := part("solo", action.Safe, "echo one")
+	one.Code = "echo one"
+	one.Test = nil
+	many := part("trio", action.Safe, "echo a")
+	many.Code = "echo a\necho b\necho c"
+	en := newEnv(t, action.Action{ID: "count", Title: "Count", Parts: []action.Part{one, many}})
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	var rr runResponse
+	bot.do("POST", "/api/v1/actions/count/runs", map[string]any{"reason": "x"}, &rr)
+	alice := webLogin(t, en, "alice")
+	_, page := alice.page("/approvals/" + approvalID(t, rr.ApprovalURL))
+	parts := partsOf(t, page)
+	if !strings.Contains(parts["solo"].body, ">1 line<") {
+		t.Errorf("one-line script is not labelled \"1 line\": %s", parts["solo"].body)
+	}
+	if !strings.Contains(parts["trio"].body, ">3 lines<") {
+		t.Errorf("three-line script is not labelled \"3 lines\"")
+	}
+}
+
+// F4: summary rows are at least 44px tall touch targets.
+func TestSummaryTouchTarget(t *testing.T) {
+	b, err := os.ReadFile("static/style.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := cssBlock(t, string(b), "details > summary {")
+	if !strings.Contains(sum, "min-height: 2.75rem") {
+		t.Errorf("summary is not a 44px touch target: %s", sum)
+	}
+}
+
+// cssBlock returns the block that starts with start, up to its closing brace.
+func cssBlock(t *testing.T, css, start string) string {
+	t.Helper()
+	i := strings.Index(css, start)
+	if i < 0 {
+		t.Fatalf("style.css lacks %q", start)
+	}
+	rest := css[i:]
+	depth := 0
+	for j, c := range rest {
+		switch c {
+		case '{':
+			depth++
+		case '}':
+			depth--
+			if depth == 0 {
+				return rest[:j+1]
+			}
+		}
+	}
+	t.Fatalf("unbalanced block %q", start)
+	return ""
+}

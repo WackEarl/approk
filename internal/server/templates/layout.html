@@ -64,11 +64,11 @@
   <div class="part-body">
     {{with $p.Purpose}}<p class="purpose">{{.}}</p>{{end}}
     {{with $p.Targets}}<p class="targets"><span class="muted">Targets</span> {{range .}}<code>{{.}}</code> {{end}}</p>{{end}}
-    {{with .Run}}{{if ne .State "pending"}}<p class="runres"><span class="state {{.State}}">{{.State}}</span> <span class="muted">exit {{deref .ExitCode}} · test {{deref .TestPassed}} ({{.TestAttempts}} attempts){{if .Reverted}} · reverted{{end}}{{with .Message}} · {{.}}{{end}}</span>{{with $.RunID}} · <a href="/runs/{{.}}?part={{$p.ID}}#log">log</a>{{end}}</p>{{end}}{{end}}
+    {{with .Run}}{{if ne .State "pending"}}<p class="runres"><span class="state {{.State}}">{{.State}}</span> <span class="muted">exit {{deref .ExitCode}} · test {{deref .TestPassed}} ({{count .TestAttempts "attempt" "attempts"}}){{if .Reverted}} · reverted{{end}}{{with .Message}} · {{.}}{{end}}</span>{{with $.RunID}} · <a href="/runs/{{.}}?part={{$p.ID}}#log">log</a>{{end}}</p>{{end}}{{end}}
     {{if .Select}}<label class="catsel">Category
       <select name="cat_{{$p.ID}}">{{range categories}}<option value="{{.}}"{{if eq . (str $p.Category)}} selected{{end}}>{{.}}</option>{{end}}</select>
     </label>{{end}}
-    {{template "script" (dict "Label" "Code" "Note" (printf "%d lines" (lines $p.Code)) "Code" $p.Code "Open" $open)}}
+    {{template "script" (dict "Label" "Code" "Note" (count (lines $p.Code) "line" "lines") "Code" $p.Code "Open" $open)}}
     {{with $p.Precheck}}{{template "script" (dict "Label" "Precheck" "Code" . "Open" $open)}}{{end}}
     {{with $p.Test}}{{template "script" (dict "Label" "Test" "Note" (printf "tries: %d, every %s, timeout %s" .Retries .Interval .Timeout) "Code" .Run "Open" $open)}}{{end}}
     {{with $p.Revert}}{{template "script" (dict "Label" "Revert" "Code" .Run "Open" $open)}}{{with .Test}}{{template "script" (dict "Label" "Revert test" "Code" .Run "Open" $open)}}{{end}}{{end}}
@@ -88,4 +88,4 @@
   </div>
 </section>
 {{end}}
-{{define "riskline"}}<p class="riskline">{{template "chip" .Risk}} <span>Overall risk: <strong>{{.Risk}}</strong></span> <span class="muted">· {{.Parts}} {{if eq .Parts 1}}part{{else}}parts{{end}}</span></p>{{if eq .Risk "irreversible"}}<p class="muted riskhint">Some parts cannot be undone. Approving asks for a second confirmation.</p>{{end}}{{end}}
+{{define "riskline"}}<p class="riskline">{{template "chip" .Risk}} <span>Overall risk: <strong>{{.Risk}}</strong></span> <span class="muted">· {{.Parts}} {{if eq .Parts 1}}part{{else}}parts{{end}}</span></p>{{if eq .Risk "irreversible"}}<p class="muted riskhint">Some parts cannot be undone.{{if .Confirm}} Approving asks for a second confirmation.{{end}}</p>{{end}}{{end}}

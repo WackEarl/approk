@@ -115,7 +115,7 @@ h2.section { font-size: 1.05rem; margin: 1.4rem 0 .2rem; color: var(--muted); te
 .catsel { display: block; margin: .4rem 0; }
 .catsel select { margin-left: .4rem; }
 details.code, details.info { margin: .5rem 0; }
-details > summary { cursor: pointer; padding: .35rem 0; min-height: 1.5rem; }
+details > summary { cursor: pointer; padding: .6rem 0; min-height: 2.75rem; }
 details.info > summary { color: var(--muted); font-size: .9rem; }
 details.info[open] > summary { margin-bottom: .2rem; }
 details.code > summary { font-weight: 600; }

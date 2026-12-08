@@ -1,4 +1,4 @@
-{{define "content"}}{{$v := .Data.V}}{{$a := .Data.A}}{{$risk := str $a.Category}}{{$decide := and .Data.Pending .Approve}}
+{{define "content"}}{{$pending := .Data.Pending}}{{$v := .Data.V}}{{$a := .Data.A}}{{$risk := str $a.Category}}{{$decide := and $pending .Approve}}
 <section class="summary cat-{{$risk}}">
   <h1>Storage review: {{$a.Title}}</h1>
   {{template "riskline" (dict "Risk" $risk "Parts" (len $a.Parts))}}
@@ -25,7 +25,7 @@
 {{with $a.Params}}<h3>Parameter definitions</h3>{{template "paramdefs" .}}{{end}}
 <h2 class="section">Parts</h2>
 {{range $i, $p := $a.Parts}}
-{{template "partcard" (dict "P" $p "N" (inc $i) "Total" (len $a.Parts) "Open" (or $decide (eq (str $p.Category) "irreversible")) "Select" false "Run" nil "RunID" "")}}
+{{template "partcard" (dict "P" $p "N" (inc $i) "Total" (len $a.Parts) "Open" (or $pending (eq (str $p.Category) "irreversible")) "Select" false "Run" nil "RunID" "")}}
 {{end}}
 {{template "files" $a.Files}}
 {{if $decide}}

@@ -84,6 +84,13 @@ var funcs = template.FuncMap{
 		return m, nil
 	},
 	"inc": func(i int) int { return i + 1 },
+	// count formats n with the singular or plural form of a noun.
+	"count": func(n int, singular, plural string) string {
+		if n == 1 {
+			return "1 " + singular
+		}
+		return strconv.Itoa(n) + " " + plural
+	},
 	// lines counts the lines of a script.
 	"lines": func(s string) int { return strings.Count(strings.TrimRight(s, "\n"), "\n") + 1 },
 	// left describes the time until a deadline.
