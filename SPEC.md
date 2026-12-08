@@ -22,7 +22,7 @@ approk ist ein eigenständiger Dienst, der **Aktionen** ausführt, die Bots (ode
 Ziele und Funktionen von approk:
 
 - Bots reichen Aktionen selbst ein, über MCP oder REST. Kein Ablegen von Dateien, kein Config-Eingriff.
-- Eine Aktion besteht aus höchstens 5 kurzen Teilen. Jeder Teil hat einen Test, und Revert oder Backup, wo die Kategorie das verlangt.
+- Eine Aktion besteht aus wenigen kurzen Teilen (Obergrenze konfigurierbar, `parts.max_count`). Jeder Teil hat einen Test, und Revert oder Backup, wo die Kategorie das verlangt.
 - Freigabe einmal pro Aktion, mit vollständiger Codevorschau am Handy, Ablehnen-Button und Bindung an exakt den eingereichten Code.
 - Probelauf (Dry-Run) als eigener Modus, Sperren pro Ziel, Zeitlimits, Ratenlimit.
 - Eigener Login (Passwort, optional TOTP) und API-Token pro Client mit eigenen Rechten. Kein Authelia-Zwang.
@@ -43,7 +43,7 @@ Nicht-Ziele: kein Workflow-System mit Verzweigungen und Schleifen, kein Ersatz f
 
 | Begriff | Bedeutung |
 |---|---|
-| **Aktion** | Eine benannte Folge von 1–5 Teilen. Entweder fest (YAML) oder ad-hoc (eingereicht). |
+| **Aktion** | Eine benannte Folge von 1 bis `parts.max_count` Teilen. Entweder fest (YAML) oder ad-hoc (eingereicht). |
 | **Teil** | Ein Schritt mit einem weit gefassten Zweck: eigener Prozess, eigener Test, eigene Kategorie. |
 | **Kategorie** | `reversible`, `irreversible` oder `safe` (Abschnitt 8), pro Teil. |
 | **Lauf** (Run) | Eine Ausführung einer Aktion mit Parametern, durch einen Client angefordert. |
@@ -57,7 +57,7 @@ Nicht-Ziele: kein Workflow-System mit Verzweigungen und Schleifen, kein Ersatz f
 
 ## 3. Betriebsarten
 
-Zwei Betriebsarten, ein Kern. Intern ist beides dasselbe Objekt: eine Aktion aus höchstens 5 Teilen.
+Zwei Betriebsarten, ein Kern. Intern ist beides dasselbe Objekt: eine Aktion aus höchstens `parts.max_count` Teilen.
 
 | | Feste Aktion | Ad-hoc-Skript |
 |---|---|---|
@@ -84,7 +84,7 @@ Alle Zeiten UTC in der Datenbank, Anzeige in der Zeitzone des Benutzers. IDs sin
 | `kind` | enum | `fixed` oder `adhoc` |
 | `approval` | enum | `required` (Standard), `none`, `disabled` (gesperrt). Ad-hoc immer `required`. **Entschieden (08.12.2026):** `none` ist nur erlaubt, wenn alle Teile `safe` sind; mit `reversible` oder `irreversible` nicht. |
 | `params[]` | Liste | Parameterdefinitionen (4.6) |
-| `parts[]` | 1–5 | Teile (4.2) |
+| `parts[]` | 1 bis `parts.max_count` | Teile (4.2) |
 | `rate_limit`, `cooldown` | | pro Aktion (Abschnitt 9.4) |
 | `mcp.expose` | bool | als eigenes MCP-Tool anbieten (Standard `true`) |
 | `env` | Objekt | feste Konfigurationswerte der Aktion, als gleichnamige Umgebungsvariable an jeden Teil übergeben (keine Secrets; Secrets siehe 11.5) |
@@ -108,7 +108,7 @@ Alle Zeiten UTC in der Datenbank, Anzeige in der Zeitzone des Benutzers. IDs sin
 | `timeout` | Zeitlimit für `code` (Standard und Maximum in der Server-Konfiguration) |
 | `dry_run` | `true` (Standard): der Teil wird im Dry-Run-Modus mit `APPROK_DRY_RUN=1` ausgeführt und soll nur seinen Plan ausgeben. `false`: der Teil wird im Dry-Run nicht ausgeführt, nur im Plan erwähnt |
 
-`revert` und `backup` zählen nicht gegen die Obergrenze von 5 Teilen, laufen aber genauso (Executor, Zeitlimit, Log) und werden genauso geprüft (eigener `test`). Für ihre Länge gilt dieselbe Zeichengrenze wie für Teile (**Vorschlag**).
+`revert` und `backup` zählen nicht gegen die Obergrenze `parts.max_count`, laufen aber genauso (Executor, Zeitlimit, Log) und werden genauso geprüft (eigener `test`). Für ihre Länge gilt dieselbe Zeichengrenze wie für Teile (**Vorschlag**).
 
 ### 4.3 Lauf (`Run`)
 
@@ -222,13 +222,13 @@ parts:
 
 Die Zeichenketten `<…>` sind Platzhalter. Schlägt Teil 2 fehl, wird er selbst nicht zurückgedreht, weil er `safe` ist und nichts zurückgedreht werden muss. Er blockiert den Rückweg aber auch nicht, weil er nicht `irreversible` ist. Deshalb läuft danach der Revert von Teil 1 (Konfigurationswert zurück).
 
-Validierung beim Laden (Abschnitt 11.3) prüft unter anderem: 1–5 Teile, Zeichengrenze, bekannte Kategorie und Executor, Test und Revert, wo die Kategorie sie verlangt, Parameterdefinitionen, `inputs` eines Teils verweisen nur auf `outputs` **früherer** Teile, nie auf eigene (ein Teil listet seinen eigenen Output nicht in `inputs`; `revert` und `backup` erhalten die eigenen `outputs` automatisch, 6.4). In `targets` steht `${name}` für einen Parameter- oder `env`-Wert, nicht `APPROK_PARAM_<NAME>`; Syntax-Check der Skripte.
+Validierung beim Laden (Abschnitt 11.3) prüft unter anderem: 1 bis `parts.max_count` Teile, Zeichengrenze, bekannte Kategorie und Executor, Test und Revert, wo die Kategorie sie verlangt, Parameterdefinitionen, `inputs` eines Teils verweisen nur auf `outputs` **früherer** Teile, nie auf eigene (ein Teil listet seinen eigenen Output nicht in `inputs`; `revert` und `backup` erhalten die eigenen `outputs` automatisch, 6.4). In `targets` steht `${name}` für einen Parameter- oder `env`-Wert, nicht `APPROK_PARAM_<NAME>`; Syntax-Check der Skripte.
 
 ## 6. Teile, Code und Arbeitsordner
 
 ### 6.1 Regeln für Code
 
-- Höchstens 5 Teile pro Aktion. Mehr lehnt der Dienst beim Laden bzw. Einreichen ab.
+- Höchstens `parts.max_count` Teile pro Aktion (Server-Konfiguration, Standard 5). Mehr lehnt der Dienst beim Laden bzw. Einreichen ab. Kurze Teile bleiben das Ziel, damit jeder Teil einzeln prüfbar und testbar ist.
 - Ein Teil hat einen Zweck, der weit gefasst sein darf. Jeder Teil funktioniert für sich.
 - Kommentare nur minimal, der Code erklärt sich selbst. Jeder Block bekommt eine kurze Überschrift (`# --- Überschrift ---`). **Entschieden (08.12.2026):** wird nicht erzwungen, nur Hinweis in der Validierung.
 - Einheitlicher Code, gelintet, soweit es einfach geht (6.5).
@@ -613,7 +613,7 @@ paths:
   actions: "<AKTIONSVERZEICHNIS>"
   archive: "<ARCHIVVERZEICHNIS>"
 limits:
-  parts: { soft_limit_chars: <ZAHL>, hard_limit_chars: <ZAHL> }
+  parts: { max_count: <ZAHL>, soft_limit_chars: <ZAHL>, hard_limit_chars: <ZAHL> }
   part_timeout_default: <DAUER>
   part_timeout_max: <DAUER>
   run_timeout_max: <DAUER>
@@ -699,7 +699,7 @@ Ein Fehler beim Callback ändert nie das Ergebnis des Laufs. Wiederholung mit Ba
 
 **Stufe 1a** (Kern):
 - Login: lokale Benutzer mit Passwort, API-Token pro Client mit Rechten
-- Aktionsmodell: feste Aktionen (YAML) und Ad-hoc-Skripte, höchstens 5 Teile, Zeichengrenze, `files:`, Kategorien `reversible`, `irreversible`, `safe`
+- Aktionsmodell: feste Aktionen (YAML) und Ad-hoc-Skripte, konfigurierbare Obergrenze für Teile (`parts.max_count`), Zeichengrenze, `files:`, Kategorien `reversible`, `irreversible`, `safe`
 - Freigabe einmal pro Aktion mit Codevorschau, Ablehnen, doppelte Bestätigung bei `irreversible`, Bindung über `code_hash` und `binding_hash`
 - Tests mit Wiederholung, Revert, Backup, Zeitlimit pro Teil, Sperre pro Ziel, Dry-Run
 - SQLite, Archiv, durchsuchbares Audit
