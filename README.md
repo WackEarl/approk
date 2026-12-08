@@ -31,7 +31,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/approval-view-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/approval-view.png">
-    <img src="docs/assets/approval-view.png" alt="approk approval view: who requested the run, why, the parameters, and the complete code of the part with its test and revert, followed by Approve and Deny" width="900">
+    <img src="docs/assets/approval-view.png" alt="approk approval view: a summary at the top shows the overall risk, who requested the run, why and the deadline; each part is a card coloured by category (safe, reversible, irreversible) with its complete code and a line about the sandbox; Approve and Deny sit in a bar at the bottom; the theme switch is in the header" width="900">
   </picture>
 </p>
 
@@ -46,6 +46,7 @@ submitted, so nothing can be swapped in afterwards.
 - **One small service** instead of a workflow platform: no branches, no loops, no replacement for configuration management.
 - **Fixed actions** you define in YAML, **saved actions** that clients submit for a one-time storage review, and one-time **ad-hoc scripts**.
 - **Built-in accounts** with optional TOTP, and per-client API tokens with their own permissions. No dependency on an external authentication proxy.
+- **Sandboxed local scripts:** scripts of the `script` executor can run as a separate unprivileged user and under Landlock, which limits what they can read and write, for example approk's database, keys or archive.
 
 ## 🔁 How it works
 
@@ -262,6 +263,8 @@ volumes:
 
 `APPROK_SECRET_KEY` encrypts secret parameter values, TOTP secrets and callback secrets at rest. Keep the key safe and stable: changing it makes stored secrets unreadable. More in [Deployment](docs/deployment.md).
 
+For health checks, `GET /livez` answers 200 while the process runs, and `GET /readyz` answers 200 when startup has finished and the database responds (otherwise 503). Both need no sign-in and reveal no details.
+
 <a id="mcp"></a>
 
 ## 🔌 MCP
@@ -293,6 +296,7 @@ The tool list follows the client's permissions: `approk_list_actions`, one typed
 - **Clients cannot approve.** Approving needs a signed-in user with the role `approver` or `admin` in the web UI.
 - **No shell strings from parameters.** Parameters are validated by type and passed as environment variables.
 - **Secrets stay protected.** Tokens are stored as hashes, passwords with argon2id, and TOTP and callback secrets are encrypted. Secrets are masked in logs.
+- **Sandboxed local scripts.** Scripts of the `script` executor can run as a separate unprivileged user (`sandbox.run_as`) and, where the kernel supports it, under Landlock. The approval and run pages show the isolation of every part. Details: [Deployment, Hardening](docs/deployment.md#hardening).
 - **Hardened web and SSH.** Secure session cookies, CSRF protection, a strict Content Security Policy and a login rate limit; SSH host key checks and a forced-command wrapper on the target.
 - **Safe documents.** Shared documents are sanitized and only visible to signed-in users.
 
