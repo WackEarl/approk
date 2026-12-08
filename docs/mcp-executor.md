@@ -65,7 +65,7 @@ executors:
 |---|---|
 | `tool` | The tool name on the server (1 to 128 of `A-Z`, `a-z`, `0-9`, `_`, `-`, `.`). |
 | `arguments` | A map of argument names to values. Values can be any YAML (strings, numbers, lists, maps); placeholders work in string values only, never in names. |
-| `read_only` | The call changes nothing: it is also made in a dry run and may be used by probes. approk cannot verify this; the run log notes when the server does not mark the tool as read-only (`readOnlyHint`). |
+| `read_only` | The call changes nothing: it is also made in a dry run and may be used by probes. approk enforces what the protocol allows: the call is **refused** (nothing called, in a request check, a dry run, a probe and a run) unless the server itself marks the tool read-only with the `readOnlyHint` annotation; a tool without the annotation, or with `readOnlyHint: false`, is refused. The hint is the server's own statement, and approk cannot prove it is true, so only point `read_only` at a server you trust to describe its tools honestly. |
 | `expect.json` | Checks on the result, each with `path` and either `equals` (a value; strings may contain placeholders) or `exists: true`. They look at the structured result (`structuredContent`), or, when the tool returns none, at its text parsed as one JSON document. |
 | `expect.text_contains` | A text that the text content of the result must contain. |
 
@@ -103,11 +103,18 @@ approk checks every call against the server's tool list:
   tool of the action exists and that its arguments, filled with the
   request's parameters, match the tool's input schema (JSON Schema). A
   mismatch refuses the request with an error that names the call, the tool
-  and the problem; nothing is called. If the server cannot be reached, the
-  request goes on with a warning (`tool schemas not checked`).
+  and the problem; nothing is called. A call configured `read_only` whose
+  tool is not marked read-only by the server is refused the same way. This
+  check is advisory (the next one runs before the script), so it is short:
+  it stops after 4 seconds. If the server cannot be reached or does not
+  answer in time, the request goes on with a warning (`tool schemas not
+  checked`), and for the next 30 seconds further requests skip the check and
+  carry the same warning without waiting. A request is held up by a server
+  that is down once, for at most 4 seconds.
 - **Before a script runs**, approk lists the tools again and checks all calls
   of the script before it makes the first one. A tool that is gone or a
-  schema that changed fails the part with `nothing called`.
+  schema that changed fails the part with `nothing called`, and so does a
+  `read_only` call on a tool that is not marked read-only.
 
 A tool without an input schema, or with references to other documents
 (remote `$ref`) in it, cannot be checked and fails the call. Error messages can quote parameter values;

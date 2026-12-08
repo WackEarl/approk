@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
@@ -38,6 +39,14 @@ const (
 	mcpDefaultMaxResponse = 256 << 10
 	// mcpMaxToolPages bounds the pages of tools/list approk reads.
 	mcpMaxToolPages = 20
+	// mcpCheckTimeout bounds the schema check that runs when a run is
+	// requested. The check is only advisory (it runs again before each
+	// call), so a server that does not answer must not hold up a request.
+	mcpCheckTimeout = 4 * time.Second
+	// mcpDownFor is how long after a failed check the next requests skip
+	// it and only warn, so a server that is down delays one request, not
+	// every one.
+	mcpDownFor = 30 * time.Second
 )
 
 var (
@@ -67,6 +76,12 @@ type MCP struct {
 	isolation string
 	mask      *strings.Replacer
 	version   string // approk's version, sent as the client version
+
+	// checkTimeout and downFor are fields so tests can shorten them.
+	checkTimeout time.Duration
+	downFor      time.Duration
+	mu           sync.Mutex
+	downUntil    time.Time // the check is skipped until then
 }
 
 func newMCP(alias string, c config.Executor, opts Options) (Executor, error) {
@@ -110,6 +125,7 @@ func newMCP(alias string, c config.Executor, opts Options) (Executor, error) {
 	m := &MCP{
 		alias: alias, endpoint: u, headers: c.Headers, calls: c.Calls,
 		maxResp: c.MaxResponseBytes, secrets: map[string]string{}, version: cmp.Or(opts.Version, "dev"),
+		checkTimeout: mcpCheckTimeout, downFor: mcpDownFor,
 	}
 	if m.maxResp == 0 {
 		m.maxResp = mcpDefaultMaxResponse
@@ -655,35 +671,81 @@ func coerceScalar(s string, types []string) any {
 }
 
 // CheckCalls implements CallChecker: when a run is requested it checks
-// that the server offers each tool that code calls and that the arguments,
+// that the server offers each tool that code calls, that the tool is marked
+// read-only where a call is configured read_only, and that the arguments,
 // filled with the request's parameters, match the tool's input schema.
-// An unreachable server is only a warning: the check runs again before
-// each call.
+//
+// The check is advisory, because the same check runs again before every
+// call, so it is kept short. It stops after mcpCheckTimeout, and after a
+// failed attempt the following requests skip it for mcpDownFor and only
+// warn. An unreachable server is a warning, never a refusal.
 func (m *MCP) CheckCalls(ctx context.Context, code string, env map[string]string) (string, error) {
 	names, err := m.parse(code)
 	if err != nil {
 		return "", err
 	}
-	cs, err := m.connect(ctx)
+	if m.checkSkipped() {
+		return m.mask.Replace(fmt.Sprintf("executor %s: tool schemas not checked: the server did not answer a moment ago; they are checked before each call", m.alias)), nil
+	}
+	cctx, cancel := context.WithTimeout(ctx, m.checkTimeout)
+	defer cancel()
+	cs, err := m.connect(cctx)
 	if err != nil {
-		return m.mask.Replace(fmt.Sprintf("executor %s: tool schemas not checked: %v", m.alias, err)), nil
+		return m.checkFailed(err), nil
 	}
 	defer cs.Close()
-	tools, err := listMCPTools(ctx, cs)
+	tools, err := listMCPTools(cctx, cs)
 	if err != nil {
-		return m.mask.Replace(fmt.Sprintf("executor %s: tool schemas not checked: %v", m.alias, err)), nil
+		return m.checkFailed(err), nil
 	}
+	m.markUp()
 	for _, n := range names {
 		c := m.calls[n]
 		tool, ok := tools[c.Tool]
 		if !ok {
 			return "", fmt.Errorf("executor %s: call %s: the server does not offer tool %s", m.alias, n, c.Tool)
 		}
+		if err := m.checkReadOnly(n, tool); err != nil {
+			return "", fmt.Errorf("executor %s: %w", m.alias, err)
+		}
 		if _, err := m.arguments(n, env, tool); err != nil {
 			return "", errors.New(m.mask.Replace(fmt.Sprintf("executor %s: %v", m.alias, err)))
 		}
 	}
 	return "", nil
+}
+
+func (m *MCP) checkSkipped() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return time.Now().Before(m.downUntil)
+}
+
+func (m *MCP) checkFailed(err error) string {
+	m.mu.Lock()
+	m.downUntil = time.Now().Add(m.downFor)
+	m.mu.Unlock()
+	return m.mask.Replace(fmt.Sprintf("executor %s: tool schemas not checked: %v", m.alias, err))
+}
+
+func (m *MCP) markUp() {
+	m.mu.Lock()
+	m.downUntil = time.Time{}
+	m.mu.Unlock()
+}
+
+// checkReadOnly enforces read_only as far as the protocol allows: a call
+// that is configured read_only (so it is made in a dry run and may be a
+// probe) is only allowed when the server itself marks the tool read-only
+// with the readOnlyHint annotation. A tool without the annotation, or with
+// it set to false, is refused before anything is called. The hint is the
+// server's own statement; approk cannot prove it is true.
+func (m *MCP) checkReadOnly(name string, tool *mcpsdk.Tool) error {
+	c := m.calls[name]
+	if c.ReadOnly && (tool.Annotations == nil || !tool.Annotations.ReadOnlyHint) {
+		return fmt.Errorf("call %s is configured read_only, but the server does not mark tool %s as read-only (readOnlyHint)", name, c.Tool)
+	}
+	return nil
 }
 
 type mcpSession struct{ m *MCP }
@@ -777,8 +839,8 @@ func (s *mcpSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) (
 		if args[i], err = m.arguments(n, req.Env, tool); err != nil {
 			return res, errors.New(m.mask.Replace(err.Error() + "; nothing called"))
 		}
-		if c.ReadOnly && (tool.Annotations == nil || !tool.Annotations.ReadOnlyHint) {
-			fmt.Fprintf(log, "note: the server does not mark tool %s as read-only (call %s is configured read_only)\n", c.Tool, n)
+		if err := m.checkReadOnly(n, tool); err != nil {
+			return res, errors.New(m.mask.Replace(err.Error() + "; nothing called"))
 		}
 	}
 	for i, n := range names {

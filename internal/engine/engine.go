@@ -558,7 +558,7 @@ func (e *Engine) create(req Requester, a *action.Action, params map[string]strin
 }
 
 // callCheckTimeout bounds the checks of executor.CallChecker per request.
-const callCheckTimeout = 15 * time.Second
+const callCheckTimeout = 10 * time.Second
 
 // checkCalls lets executors that implement executor.CallChecker check the
 // scripts of each part against their target (mcp: tools and input
