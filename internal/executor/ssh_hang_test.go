@@ -256,12 +256,18 @@ func TestSSHStalledHandshakeHonoursContext(t *testing.T) {
 	ex := h.executor(t, l.Addr().(*net.TCPAddr).Port, time.Second)
 	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
 	defer cancel()
-	start := time.Now()
 	err = within(t, 5*time.Second, func() error { _, err := ex.Prepare(ctx, "run1"); return err })
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("prepare with a stalled handshake: %v, want the context deadline", err)
 	}
-	t.Logf("returned after %s", time.Since(start))
+
+	// A cancel without a deadline ends the handshake too.
+	ctx2, cancel2 := context.WithCancel(t.Context())
+	time.AfterFunc(300*time.Millisecond, cancel2)
+	err = within(t, 5*time.Second, func() error { _, err := ex.Prepare(ctx2, "run1"); return err })
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("prepare with a stalled handshake: %v, want context canceled", err)
+	}
 }
 
 // A request that ended with its context closed the connection, so the

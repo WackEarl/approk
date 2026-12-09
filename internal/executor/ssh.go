@@ -90,18 +90,12 @@ func (s *SSH) dial(ctx context.Context) (*ssh.Client, error) {
 	}
 	// ClientConfig.Timeout only covers the TCP connect. Bound the handshake
 	// too, so a target that never sends an SSH banner cannot hang the run.
-	// The handshake ends at the connect timeout or at the context deadline,
-	// whichever comes first. A canceled context without a deadline ends it
-	// too: closing the connection is the only way to interrupt it.
-	deadline := time.Time{}
+	// A context that ends first, by cancel or by its deadline, closes the
+	// connection: that is the only way to interrupt the handshake. The
+	// deadline stays the connect timeout, so a socket timeout is never
+	// reported before the context itself is done.
 	if s.cfg.Timeout > 0 {
-		deadline = time.Now().Add(s.cfg.Timeout)
-	}
-	if d, ok := ctx.Deadline(); ok && (deadline.IsZero() || d.Before(deadline)) {
-		deadline = d
-	}
-	if !deadline.IsZero() {
-		if err := conn.SetDeadline(deadline); err != nil {
+		if err := conn.SetDeadline(time.Now().Add(s.cfg.Timeout)); err != nil {
 			_ = conn.Close()
 			return nil, fmt.Errorf("executor %s: %w", s.alias, err)
 		}
