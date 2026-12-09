@@ -87,10 +87,12 @@ type Engine struct {
 	catMu   sync.Mutex
 	probes  *probes
 
-	// Tunables (tests shorten them).
+	// Tunables (tests shorten them). They are read by run and background
+	// goroutines without locking, so change them only while none is active.
 	LockPoll      time.Duration
 	SweepInterval time.Duration
 	ReloadPoll    time.Duration
+	UnlockPauses  []time.Duration // waits between the attempts to release a run's locks
 }
 
 // New creates an engine. execs maps executor aliases to executors.
@@ -104,6 +106,7 @@ func New(cfg *config.Config, st *store.Store, execs map[string]executor.Executor
 		sem: make(chan struct{}, cfg.Limits.MaxParallelRuns), ctx: ctx, stop: stop,
 		active: map[string]context.CancelFunc{}, probes: newProbes(),
 		LockPoll: 500 * time.Millisecond, SweepInterval: 30 * time.Second, ReloadPoll: 5 * time.Second,
+		UnlockPauses: []time.Duration{100 * time.Millisecond, time.Second},
 	}
 	for alias, ex := range execs {
 		if d, ok := ex.(executor.Declarative); ok {
@@ -341,9 +344,6 @@ func (e *Engine) logStoreErr(op, runID string, err error) {
 	}
 }
 
-// unlockPauses are the waits between the attempts to release a run's locks.
-var unlockPauses = []time.Duration{100 * time.Millisecond, time.Second}
-
 // releaseRunLocks frees the locks of a run that ended. A failure (e.g. a
 // busy database) is retried; locks that stay held are logged and audited,
 // so an operator can release them by hand instead of later runs on the same
@@ -354,11 +354,11 @@ func (e *Engine) releaseRunLocks(ctx context.Context, runID, actionID string) {
 		if err = e.store.Unlock(ctx, runID); err == nil {
 			return
 		}
-		if i == len(unlockPauses) {
+		if i == len(e.UnlockPauses) {
 			break
 		}
 		e.log.Warn("release locks failed, retrying", "run", runID, "error", err)
-		timer := time.NewTimer(unlockPauses[i])
+		timer := time.NewTimer(e.UnlockPauses[i])
 		select {
 		case <-timer.C:
 		case <-e.ctx.Done(): // shutting down: do not hold the shutdown for the pause

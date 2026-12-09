@@ -29,6 +29,14 @@ type env struct {
 	cfg   *config.Config
 	dbDir string
 	log   *slog.Logger // engine logger, discarded when nil
+	// opened lists every engine and store this env opened, including ones a
+	// simulated crash replaced, so the cleanup can stop all of them.
+	opened []openedEngine
+}
+
+type openedEngine struct {
+	e  *Engine
+	st *store.Store
 }
 
 var approver = &store.User{ID: "u1", Username: "alice", Role: "approver"}
@@ -79,7 +87,41 @@ func (en *env) open() {
 	if err := en.e.Start(context.Background()); err != nil {
 		en.t.Fatal(err)
 	}
-	en.t.Cleanup(func() { en.close() })
+	en.opened = append(en.opened, openedEngine{e: en.e, st: st})
+	en.t.Cleanup(en.stopOpened)
+}
+
+// stopOpened stops every engine the env opened and waits for its run
+// goroutines, then closes its store. A test that simulates a crash replaces
+// the engine without shutting it down; without this, its run goroutines
+// would outlive the test and race with later tests.
+func (en *env) stopOpened() {
+	for _, o := range en.opened {
+		o.e.cancelActive()
+		o.e.Shutdown(5 * time.Second)
+		done := make(chan struct{})
+		go func() { o.e.Wait(); close(done) }()
+		select {
+		case <-done:
+			_ = o.st.Close()
+		case <-time.After(10 * time.Second):
+			// Leave the store open: closing it under a running goroutine
+			// would be a race of its own.
+			en.t.Errorf("run goroutines of an engine opened by this test are still running")
+		}
+	}
+	en.opened = nil
+	en.e = nil
+}
+
+// cancelActive cancels the context of every active run, like Cancel does,
+// without touching the store (it may already be closed).
+func (e *Engine) cancelActive() {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	for _, cancel := range e.active {
+		cancel()
+	}
 }
 
 func (en *env) close() {
@@ -825,7 +867,9 @@ func TestRestartMarksInterruptedAndKeepsApprovals(t *testing.T) {
 	en.e.stop()
 	en.st.Close()
 	en.e = nil
+	en.fake.mu.Lock()
 	en.fake.running[running.ID] = true
+	en.fake.mu.Unlock()
 	en.open()
 
 	r, _ := en.st.GetRun(t.Context(), running.ID)

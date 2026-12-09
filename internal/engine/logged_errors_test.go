@@ -188,9 +188,7 @@ func TestUnlockRetryDoesNotDelayShutdown(t *testing.T) {
 	en, _ := newLoggedEnv(t)
 	lockedAction(en)
 	injectFailure(t, en, "fail_unlock", "BEFORE DELETE ON locks")
-	old := unlockPauses
-	unlockPauses = []time.Duration{5 * time.Second, 5 * time.Second}
-	t.Cleanup(func() { unlockPauses = old })
+	en.e.UnlockPauses = []time.Duration{5 * time.Second, 5 * time.Second}
 	if holder, err := en.st.TryLock(t.Context(), "run", []string{"file:/x"}); holder != "" || err != nil {
 		t.Fatal(holder, err)
 	}
