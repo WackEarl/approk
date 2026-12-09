@@ -8,8 +8,11 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/WackEarl/approk/internal/action"
@@ -34,6 +37,7 @@ type Server struct {
 	log     *slog.Logger
 	limiter *auth.Limiter // per username
 	ipLimit *auth.Limiter // per client address; looser, a proxy may hide many users
+	xffWarn sync.Once     // X-Forwarded-For seen without trusted proxies
 	version string
 	box     *secretbox.Box
 	docs    *docs.Store
@@ -189,18 +193,81 @@ func csrfOK(r *http.Request, p *principal) bool {
 	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(p.session.CSRF)) == 1
 }
 
-// clientIP is used only as a key for login throttling.
-func clientIP(r *http.Request) string {
-	host, _, err := net.SplitHostPort(r.RemoteAddr)
-	if err != nil {
+// clientIP is used only as a key for login throttling. It is the TCP peer,
+// or, when the peer is a trusted proxy, the rightmost X-Forwarded-For entry
+// that is not a trusted proxy itself. Entries left of it were written by
+// the client and are never used.
+func clientIP(r *http.Request, trusted []netip.Prefix) string {
+	peer, ok := parseHostAddr(r.RemoteAddr)
+	if !ok {
 		return r.RemoteAddr
 	}
-	return host
+	if !inPrefixes(peer, trusted) {
+		return throttleKey(peer)
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	client := peer
+	for _, hop := range slices.Backward(hops) {
+		a, ok := parseHostAddr(strings.TrimSpace(hop))
+		if !ok {
+			break
+		}
+		client = a
+		if !inPrefixes(a, trusted) {
+			break
+		}
+	}
+	return throttleKey(client)
+}
+
+// throttleKey is the per-address key of the login throttle. An IPv6 client
+// usually controls a whole /64, so IPv6 addresses are masked to their /64
+// and rotating within it does not reset the count. IPv4 addresses,
+// IPv4-mapped ones included, stay as they are.
+func throttleKey(a netip.Addr) string {
+	if a.Is6() {
+		p, _ := a.Prefix(64)
+		return p.String()
+	}
+	return a.String()
+}
+
+// parseHostAddr parses "ip", "ip:port" or "[ip]:port".
+func parseHostAddr(s string) (netip.Addr, bool) {
+	if host, _, err := net.SplitHostPort(s); err == nil {
+		s = host
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Addr{}, false
+	}
+	return a.Unmap().WithZone(""), true
+}
+
+func inPrefixes(a netip.Addr, ps []netip.Prefix) bool {
+	for _, p := range ps {
+		if p.Contains(a) {
+			return true
+		}
+	}
+	return false
+}
+
+// loginIP returns the throttling key address of a login request. Without
+// trusted proxies it warns once when requests carry X-Forwarded-For, because
+// then every client behind the proxy shares the proxy's address.
+func (s *Server) loginIP(r *http.Request) string {
+	if len(s.cfg.TrustedProxyNets) == 0 && r.Header.Get("X-Forwarded-For") != "" {
+		s.xffWarn.Do(func() {
+			s.log.Warn("login requests carry X-Forwarded-For but server.trusted_proxies is empty: the per-address login throttle counts all clients behind the proxy together; set server.trusted_proxies to the proxy address")
+		})
+	}
+	return clientIP(r, s.cfg.TrustedProxyNets)
 }
 
 // login checks credentials with throttling and creates a session.
 func (s *Server) login(w http.ResponseWriter, r *http.Request, username, password, code string) (*store.User, string, error) {
-	keyUser, keyIP := "user:"+strings.ToLower(username), "ip:"+clientIP(r)
+	keyUser, keyIP := "user:"+strings.ToLower(username), "ip:"+s.loginIP(r)
 	if !s.limiter.Allowed(keyUser) || !s.ipLimit.Allowed(keyIP) {
 		s.audit("user:"+username, "login_throttled", "", "", "")
 		return nil, "", errThrottled

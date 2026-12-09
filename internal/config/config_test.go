@@ -2,6 +2,7 @@ package config
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -412,6 +413,28 @@ push: { subject: "mailto:ops@example.org", vapid_key_file: keys/vapid.pem }
 		"push: { bogus: 1 }\n",
 	} {
 		if _, err := Parse([]byte(bad)); err == nil || !strings.Contains(err.Error(), "config") {
+			t.Errorf("accepted %q: %v", bad, err)
+		}
+	}
+}
+
+func TestTrustedProxies(t *testing.T) {
+	c, err := Parse([]byte(`server: { trusted_proxies: ["10.0.0.0/8", "192.168.1.7", "fd00::1", "172.16.5.9/12"] }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, p := range c.TrustedProxyNets {
+		got = append(got, p.String())
+	}
+	if want := []string{"10.0.0.0/8", "192.168.1.7/32", "fd00::1/128", "172.16.0.0/12"}; !slices.Equal(got, want) {
+		t.Fatalf("parsed %v, want %v", got, want)
+	}
+	if c, err := Parse(nil); err != nil || len(c.TrustedProxyNets) != 0 {
+		t.Fatalf("default must trust no proxy: %v %v", c.TrustedProxyNets, err)
+	}
+	for _, bad := range []string{"server: { trusted_proxies: [proxy.example] }", "server: { trusted_proxies: [10.0.0.0/33] }"} {
+		if _, err := Parse([]byte(bad)); err == nil || !strings.Contains(err.Error(), "trusted_proxies") {
 			t.Errorf("accepted %q: %v", bad, err)
 		}
 	}

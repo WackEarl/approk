@@ -27,6 +27,9 @@ type fakeExec struct {
 	files   map[string][]byte // workdir/name -> data
 	envs    map[string]map[string]string
 	running map[string]bool
+	removed []string // work directories closed with remove
+
+	closeRemoveErr error // returned by Close(remove=true), and by Prepare while set
 }
 
 func newFake() *fakeExec {
@@ -148,4 +151,23 @@ func (s *fakeSession) Get(_ context.Context, name string, _ int) ([]byte, error)
 	return d, nil
 }
 
-func (s *fakeSession) Close(context.Context, bool) error { return nil }
+func (s *fakeSession) Close(_ context.Context, remove bool) error {
+	s.f.mu.Lock()
+	cerr := s.f.closeRemoveErr
+	s.f.mu.Unlock()
+	if remove && cerr != nil {
+		return cerr
+	}
+	if remove {
+		s.f.mu.Lock()
+		s.f.removed = append(s.f.removed, s.wd)
+		s.f.mu.Unlock()
+	}
+	return nil
+}
+
+func (f *fakeExec) Removed() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.removed...)
+}

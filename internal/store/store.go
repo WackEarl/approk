@@ -236,6 +236,16 @@ func (s *Store) SessionByHash(hash string) (*Session, *User, error) {
 	return &se, u, nil
 }
 
+// PurgeExpiredSessions deletes the sessions that expired before at. It
+// returns the number of deleted sessions.
+func (s *Store) PurgeExpiredSessions(at time.Time) (int64, error) {
+	res, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, ts(at))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
 // DeleteSession removes a session.
 func (s *Store) DeleteSession(hash string) error {
 	_, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash = ?`, hash)
@@ -404,6 +414,36 @@ func like(s string) string {
 
 // SearchAudit returns matching entries, newest first.
 func (s *Store) SearchAudit(f AuditFilter) ([]AuditEntry, error) {
+	q, args := auditQuery(f)
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []AuditEntry
+	for rows.Next() {
+		var e AuditEntry
+		var at string
+		if err := rows.Scan(&e.ID, &at, &e.Actor, &e.Event, &e.RunID, &e.ActionID, &e.Details); err != nil {
+			return nil, err
+		}
+		e.At = pt(at)
+		out = append(out, e)
+	}
+	return out, rows.Err()
+}
+
+// PurgeAudit deletes entries older than before (retention).
+func (s *Store) PurgeAudit(before time.Time) (int64, error) {
+	res, err := s.db.Exec(`DELETE FROM audit WHERE at < ?`, ts(before))
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// auditQuery builds the query of SearchAudit.
+func auditQuery(f AuditFilter) (string, []any) {
 	q := `SELECT id, at, actor, event, run_id, action_id, details FROM audit WHERE 1=1`
 	var args []any
 	if f.Query != "" {
@@ -432,30 +472,6 @@ func (s *Store) SearchAudit(f AuditFilter) ([]AuditEntry, error) {
 	if f.Limit <= 0 || f.Limit > 1000 {
 		f.Limit = 200
 	}
-	q += fmt.Sprintf(` ORDER BY id DESC LIMIT %d`, f.Limit) //nolint:gosec // G202: Limit is an int clamped above; values are bound
-	rows, err := s.db.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []AuditEntry
-	for rows.Next() {
-		var e AuditEntry
-		var at string
-		if err := rows.Scan(&e.ID, &at, &e.Actor, &e.Event, &e.RunID, &e.ActionID, &e.Details); err != nil {
-			return nil, err
-		}
-		e.At = pt(at)
-		out = append(out, e)
-	}
-	return out, rows.Err()
-}
-
-// PurgeAudit deletes entries older than before (retention).
-func (s *Store) PurgeAudit(before time.Time) (int64, error) {
-	res, err := s.db.Exec(`DELETE FROM audit WHERE at < ?`, ts(before))
-	if err != nil {
-		return 0, err
-	}
-	return res.RowsAffected()
+	q += fmt.Sprintf(` ORDER BY id DESC LIMIT %d`, f.Limit)
+	return q, args
 }

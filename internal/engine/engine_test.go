@@ -27,6 +27,7 @@ type env struct {
 	fake  *fakeExec
 	cfg   *config.Config
 	dbDir string
+	log   *slog.Logger // engine logger, discarded when nil
 }
 
 var approver = &store.User{ID: "u1", Username: "alice", Role: "approver"}
@@ -66,7 +67,11 @@ func (en *env) open() {
 	if en.execs != nil {
 		execs = en.execs
 	}
-	en.e = New(en.cfg, st, execs, nil, secretbox.New("test-key"), slog.New(slog.DiscardHandler))
+	log := en.log
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
+	en.e = New(en.cfg, st, execs, nil, secretbox.New("test-key"), log)
 	en.e.LockPoll = 20 * time.Millisecond
 	en.e.SweepInterval = time.Hour
 	en.e.ReloadPoll = time.Hour

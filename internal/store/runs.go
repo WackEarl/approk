@@ -219,6 +219,25 @@ type RunFilter struct {
 
 // ListRuns returns runs (without parts), newest first.
 func (s *Store) ListRuns(f RunFilter) ([]*Run, error) {
+	q, args := runListQuery(f)
+	rows, err := s.db.Query(q, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Run
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// runListQuery builds the query of ListRuns.
+func runListQuery(f RunFilter) (string, []any) {
 	q := `SELECT ` + runCols + ` FROM runs WHERE 1=1`
 	var args []any
 	if f.ClientID != "" {
@@ -238,21 +257,8 @@ func (s *Store) ListRuns(f RunFilter) ([]*Run, error) {
 	if f.Limit <= 0 || f.Limit > 1000 {
 		f.Limit = 100
 	}
-	q += fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT %d`, f.Limit) //nolint:gosec // G202: only placeholders and a validated integer are concatenated; values are bound
-	rows, err := s.db.Query(q, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []*Run
-	for rows.Next() {
-		r, err := scanRun(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	q += fmt.Sprintf(` ORDER BY created_at DESC, id DESC LIMIT %d`, f.Limit)
+	return q, args
 }
 
 // FindPendingDuplicate returns an open run (pending approval or dry run)

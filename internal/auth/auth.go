@@ -121,6 +121,12 @@ func TokenMatches(token, hash string) bool {
 // NewSessionToken returns a random session token and a CSRF token.
 func NewSessionToken() (token, csrf string) { return randomHex(32), randomHex(32) }
 
+const (
+	limiterMaxKeys    = 10000
+	limiterStaleAfter = 24 * time.Hour
+	limiterSweepEvery = time.Minute
+)
+
 // Limiter blocks logins after repeated failures per key (user and IP).
 type Limiter struct {
 	mu       sync.Mutex
@@ -128,6 +134,8 @@ type Limiter struct {
 	lockout  time.Duration
 	failures map[string]*failure
 	now      func() time.Time
+	maxKeys  int       // most entries kept
+	swept    time.Time // last removal of stale entries
 }
 
 type failure struct {
@@ -138,7 +146,7 @@ type failure struct {
 
 // NewLimiter allows maxFailures failures before locking a key for lockout.
 func NewLimiter(maxFailures int, lockout time.Duration) *Limiter {
-	return &Limiter{max: maxFailures, lockout: lockout, failures: map[string]*failure{}, now: time.Now}
+	return &Limiter{max: maxFailures, lockout: lockout, failures: map[string]*failure{}, now: time.Now, maxKeys: limiterMaxKeys}
 }
 
 // Allowed reports whether a login attempt for key may proceed.
@@ -149,17 +157,22 @@ func (l *Limiter) Allowed(key string) bool {
 	return f == nil || l.now().After(f.until)
 }
 
-// Fail records a failure; it returns true if the key is now locked.
+// Fail records a failure; it returns true if the key is now locked. Stale
+// entries are removed at most once a minute, so a failure costs O(1) as
+// long as the limiter is not full; a new key at maxKeys entries evicts one
+// entry (unlocked ones first, one pass over at most maxKeys entries), which
+// bounds both memory and the work per call.
 func (l *Limiter) Fail(key string) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	t := l.now()
-	for k, f := range l.failures { // drop stale entries
-		if t.Sub(f.last) > 24*time.Hour {
-			delete(l.failures, k)
-		}
+	if t.Sub(l.swept) > limiterSweepEvery {
+		l.sweep(t)
 	}
 	f := l.failures[key]
+	if f == nil && len(l.failures) >= l.maxKeys {
+		l.evict(t)
+	}
 	if f == nil || (t.After(f.until) && f.count >= l.max) {
 		f = &failure{}
 		l.failures[key] = f
@@ -171,6 +184,34 @@ func (l *Limiter) Fail(key string) bool {
 		return true
 	}
 	return false
+}
+
+// sweep drops entries without a failure for limiterStaleAfter.
+func (l *Limiter) sweep(t time.Time) {
+	l.swept = t
+	for k, f := range l.failures {
+		if t.Sub(f.last) > limiterStaleAfter {
+			delete(l.failures, k)
+		}
+	}
+}
+
+// evict drops the unlocked entry with the oldest failure, or, when every
+// entry is locked, the one whose lockout ends first.
+func (l *Limiter) evict(t time.Time) {
+	var victim string
+	var vf *failure
+	for k, f := range l.failures {
+		locked, vlocked := t.Before(f.until), vf != nil && t.Before(vf.until)
+		switch {
+		case vf == nil,
+			!locked && vlocked,
+			!locked && !vlocked && f.last.Before(vf.last),
+			locked && vlocked && f.until.Before(vf.until):
+			victim, vf = k, f
+		}
+	}
+	delete(l.failures, victim)
 }
 
 // Reset clears failures after a successful login.

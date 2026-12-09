@@ -259,6 +259,31 @@ default) does not have, and keep the proxy out of reach of `ssh` targets.
 
 ## Reverse proxy
 
+Sign-in failures are throttled per user name and per client address (50
+failures in 15 minutes lock the address for 15 minutes). Behind a reverse
+proxy every request comes from the proxy's address, so set
+`server.trusted_proxies` to the proxy, otherwise one client's failures lock
+out everybody:
+
+```yaml
+server:
+  trusted_proxies: ["172.18.0.0/16"]   # IP addresses or CIDR ranges of your proxies
+```
+
+For requests from a trusted proxy, approk takes the client address from
+`X-Forwarded-For`: the rightmost entry that is not itself a trusted proxy.
+Entries further left were written by the client and are never used, and
+the header is ignored for requests that do not come from a trusted proxy.
+The proxy must append the address it sees (nginx
+`proxy_add_x_forwarded_for`, Caddy and Traefik do it by default). The
+setting is off by default; approk then logs a warning once when sign-in
+requests carry `X-Forwarded-For`. It only affects login throttling.
+
+Make sure that approk is not reachable directly from other peers inside a
+trusted proxy network (for example other containers in the same Docker
+network), because such a peer could forge `X-Forwarded-For` and pick its own
+throttling address.
+
 The live log (`GET /api/v1/runs/{id}/stream`) uses Server-Sent Events; turn
 off response buffering for it (approk sends `X-Accel-Buffering: no`). The MCP
 endpoint (`server.mcp_path`) rejects requests that reach approk on a loopback
@@ -333,6 +358,7 @@ A cleanup job removes old data. The periods are in the `retention` and `document
 | `retention.audit` | 8760 h (365 days) | audit log entries |
 | `retention.workdir` | 168 h (7 days) | work directories that were kept for inspection after a reverted, halted or interrupted run |
 | `documents.retention` | 4320 h (180 days) | shared documents |
+| `auth.session_ttl` | 12 h | sign-in sessions, once they have expired |
 
 Archived code and logs may contain sensitive content; shorten the periods if that matters to you.
 

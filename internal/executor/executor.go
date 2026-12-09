@@ -4,6 +4,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -290,3 +291,8 @@ type CallChecker interface {
 type ContainerUser interface {
 	TouchedContainers(code string) []string
 }
+
+// ErrWorkdirNotRemoved is returned by Session.Close(ctx, true) when the
+// remote work directory could not be removed, not even over a new
+// connection. The caller schedules a later cleanup then.
+var ErrWorkdirNotRemoved = errors.New("remote work directory not removed")

@@ -68,3 +68,14 @@ executors:
   still alive (run page, "Check targets").
 - Optional limits: `APPROK_WRAPPER_MAX_SECONDS`, `APPROK_WRAPPER_MAX_BYTES`,
   `APPROK_WRAPPER_MAX_GET`, `APPROK_WRAPPER_KILL_GRACE`.
+
+## When the target stops answering
+
+`connect_timeout` bounds the TCP connect and the SSH handshake. After that,
+every request to the wrapper has a deadline, and approk closes the
+connection when it passes, also when the target hangs or the network path
+drops packets: file transfers and output reads end with the run (cancel or
+`limits.run_timeout_max`), a status check with the page or API request
+that asked for it, and the cleanup of a work directory after a minute. A
+kill request gets the kill grace plus 5 seconds. Outputs are cut off at
+`limits.max_value_bytes` while they are read.

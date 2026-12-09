@@ -3,6 +3,7 @@ server:
   listen: ":8080"
   base_url: "https://approk.example.com"   # used for approval links and secure cookies
   mcp_path: /mcp       # MCP endpoint (Streamable HTTP, client tokens)
+  trusted_proxies: []  # reverse proxies (IPs or CIDRs) whose X-Forwarded-For is used for login throttling
 paths:
   data: /data          # SQLite database and executor state
   actions: /actions    # fixed actions (*.yaml), reloaded automatically

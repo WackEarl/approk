@@ -41,6 +41,10 @@ var fileName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`)
 // ErrInvalid marks a rejected document; the message is safe to show.
 var ErrInvalid = errors.New("invalid document")
 
+// ErrTooLarge marks a document over the size limit. It also matches
+// ErrInvalid.
+var ErrTooLarge = fmt.Errorf("%w: too large", ErrInvalid)
+
 func invalid(format string, args ...any) error {
 	return fmt.Errorf("%w: %s", ErrInvalid, fmt.Sprintf(format, args...))
 }
@@ -139,7 +143,7 @@ func (s *Store) Create(clientID string, in Input) (*store.Document, error) {
 		d.Size += f.Size
 	}
 	if d.Size > s.maxBytes {
-		return nil, invalid("document is %d bytes, the limit is %d", d.Size, s.maxBytes)
+		return nil, fmt.Errorf("%w: %d bytes, the limit is %d", ErrTooLarge, d.Size, s.maxBytes)
 	}
 	d.Path = filepath.Join(s.dir, d.ID)
 	if err := os.MkdirAll(filepath.Join(d.Path, "files"), 0o750); err != nil {
