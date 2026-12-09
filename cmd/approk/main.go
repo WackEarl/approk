@@ -177,7 +177,8 @@ func secretKey() (string, error) {
 }
 
 // minSecretKeyLen is the length below which the key is likely a hand-picked
-// passphrase instead of random data. The key is hashed once, not stretched.
+// passphrase instead of random data. The key is stretched with Argon2id, which
+// slows guessing down but does not make a short passphrase safe.
 const minSecretKeyLen = 16
 
 // checkSecretKey logs a warning for a missing or short secret key.
