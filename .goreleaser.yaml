@@ -47,13 +47,16 @@ signs:
     args: ["sign-blob", "--yes", "--bundle=${signature}", "${artifact}"]
     output: true
 
-changelog:
-  disable: true
+# The changelog pipe is not disabled: disabling it also skips loading the
+# notes passed with --release-notes (the CHANGELOG.md section from
+# contrib/release-notes.sh in release.yml), which left the release body empty.
 
 release:
   github:
     owner: WackEarl
     name: approk
+  # Release title like the earlier releases ("approk v1.0.0-rc1").
+  name_template: "{{ .ProjectName }} {{ .Tag }}"
   # Versions with a suffix (1.0.0-rc4) are marked as pre-releases.
   prerelease: auto
   # A release that already exists keeps its notes; its assets are replaced.
