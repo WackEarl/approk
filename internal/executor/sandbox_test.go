@@ -304,7 +304,7 @@ grep -E '^(Groups|CapPrm|CapEff|CapAmb|NoNewPrivs):' /proc/self/status
 			}
 			if c.runAs.Set {
 				// No supplementary groups of root, no capabilities, no way to gain them again.
-				for _, line := range strings.SplitSeq(out, "\n") {
+				for line := range strings.SplitSeq(out, "\n") {
 					if strings.HasPrefix(line, "Groups:") && strings.TrimSpace(strings.TrimPrefix(line, "Groups:")) != "" {
 						t.Fatalf("the script user kept supplementary groups: %q", line)
 					}
