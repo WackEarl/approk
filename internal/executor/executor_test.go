@@ -182,20 +182,28 @@ func suite(t *testing.T, ex Executor) {
 			res, err := s.Exec(cctx, ExecRequest{Mode: ModeRun, Part: "stubborn", Language: "bash", Code: code, Timeout: time.Minute}, &log)
 			done <- r{res, err}
 		}()
-		// Wait until the PID file exists and status reports the process.
+		// Wait until status reports the process and the script itself is
+		// ready. The pid file behind status only shows that the executor
+		// started the process, not that the script ran its first lines. The
+		// script writes out/stubborn after it ignores SIGTERM and has started
+		// its child, so that file is the ready marker. Canceling earlier can kill
+		// the script before it ignores SIGTERM or before it writes the file.
 		deadline := time.Now().Add(5 * time.Second)
+		var b []byte
 		for {
 			running, detail, err := ex.Status(ctx, run)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if running && strings.Contains(detail, "stubborn") {
+			b, err = s.Get(ctx, "out/stubborn", 64)
+			child, perr := strconv.Atoi(strings.TrimSpace(string(b)))
+			if running && strings.Contains(detail, "stubborn") && err == nil && perr == nil && child > 1 {
 				break
 			}
 			if time.Now().After(deadline) {
-				t.Fatalf("status never reported running: %q", detail)
+				t.Fatalf("script never became ready: status %q, out/stubborn %q (%v)", detail, b, err)
 			}
-			time.Sleep(50 * time.Millisecond)
+			time.Sleep(20 * time.Millisecond)
 		}
 		if _, err := os.Stat(filepath.Join(s.Workdir(), "pids", "stubborn.run.pid")); err != nil {
 			t.Fatalf("pid file: %v", err)
@@ -205,11 +213,10 @@ func suite(t *testing.T, ex Executor) {
 		if got.err != nil || !got.res.Canceled || got.res.OK() {
 			t.Fatalf("%+v %v", got.res, got.err)
 		}
-		b, err := s.Get(ctx, "out/stubborn", 64)
+		pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
 		if err != nil {
 			t.Fatal(err)
 		}
-		pid, _ := strconv.Atoi(strings.TrimSpace(string(b)))
 		waitGone(t, pid)
 		running, detail, err := ex.Status(ctx, run)
 		if err != nil || running {
