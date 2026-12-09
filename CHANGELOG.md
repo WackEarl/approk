@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 
 - Script executor: when the kernel has no Landlock and there is no separate script user, nothing would confine a script, so approk now refuses the part (fail closed) instead of running it unconfined. The approval view shows the refusal beforehand, the start-up log and `approk doctor` warn, and `approk doctor` exits with 1. The new `sandbox.allow_unconfined: true` runs such scripts anyway, for hosts where the surrounding container or machine is the isolation; it is part of the isolation that open approvals are bound to. A separate script user (`run_as`, root) or Landlock keeps working as before, and profile `none` is unaffected. Scripts of every profile except `none` now also run with `no_new_privs` (Landlock sets it itself; without Landlock the separate user is the only confinement, and a setuid program must not lift it). This matters for kernels without Landlock (for example Unraid), where scripts used to run unconfined with only a warning.
+- Fuzz tests for the action parser, the validator, the hashes (`code_hash`, `version`, `binding_hash`), parameter checking and target resolution (`internal/action/fuzz_test.go`); CI runs each target for a short time.
 
 ### Fixed
 
@@ -37,6 +38,7 @@ Fixes for the known findings of the stage 2 review:
 - `http` executor: the TLS client certificate is only presented to the `base_url` host, not to `redirect_hosts`.
 - Live status: `GET /probes/<alias>` returns all probes of one executor alias in one response, and the pages use it, so a page sends one request per alias instead of one per probe. `GET /probes/<alias>/<probe>` stays.
 - A halted run whose remaining revert reverted everything that can be reverted now ends as `halted_reverted` ("halted, rest reverted") instead of `halted` again, so it can be told apart from a run that still has parts to revert. It still notifies like a halted run.
+- Parameters: a string value with invalid UTF-8 is refused. JSON turns invalid bytes into U+FFFD, so two different values could have had the same binding hash (found by the new fuzz test; not reachable through the JSON API, which never delivers invalid UTF-8).
 
 ### Changed
 
