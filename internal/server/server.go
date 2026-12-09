@@ -38,7 +38,7 @@ type Server struct {
 	box     *secretbox.Box
 	docs    *docs.Store
 	pusher  Pusher // nil: Web Push is off
-	mux     *http.ServeMux
+	mux     *routeMux
 
 	// StreamPoll is how often the live log checks for new output.
 	StreamPoll time.Duration
@@ -54,7 +54,7 @@ func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
 		e: e, st: e.Store(), cfg: e.Config(), log: log, version: version,
 		limiter: auth.NewLimiter(5, 15*time.Minute),
 		ipLimit: auth.NewLimiter(50, 15*time.Minute),
-		mux:     http.NewServeMux(),
+		mux:     &routeMux{ServeMux: http.NewServeMux()},
 		box:     e.Box(),
 		docs:    docs.New(e.Store(), filepath.Join(e.Config().Paths.Archive, "documents"), e.Config().Documents.MaxBytes),
 
@@ -70,6 +70,24 @@ func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
 	s.routesStage1b()
 	s.routesPush()
 	return s, nil
+}
+
+// routeMux is the router of the server. It also remembers every pattern that
+// is registered, so that a test can compare the routes with the OpenAPI
+// description in api/openapi.yaml.
+type routeMux struct {
+	*http.ServeMux
+	patterns []string
+}
+
+func (m *routeMux) Handle(pattern string, h http.Handler) {
+	m.patterns = append(m.patterns, pattern)
+	m.ServeMux.Handle(pattern, h)
+}
+
+func (m *routeMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	m.patterns = append(m.patterns, pattern)
+	m.ServeMux.HandleFunc(pattern, h)
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
