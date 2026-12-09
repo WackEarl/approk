@@ -13,10 +13,11 @@ import (
 // RequestAgain creates a new request from a stale one: the same action and
 // parameters, checked against the configuration as it is now. The new run
 // needs its own approval like any other request; this never approves, and
-// it never starts anything: if the action no longer needs an approval, it
-// is refused (that action can be run from the action page). Only a stale
-// run can be requested again. Asking twice for the same stale run gives the
-// same open request back.
+// it never starts anything: if the action no longer needs an approval, even
+// if that changes while this request is being created, it is refused (that
+// action can be run from the action page). Only a stale run can be requested
+// again. Asking twice for the same stale run gives the same open request
+// back.
 func (e *Engine) RequestAgain(runID string, u *store.User) (*Created, error) {
 	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
 		return nil, ErrForbidden
@@ -44,6 +45,8 @@ func (e *Engine) RequestAgain(runID string, u *store.User) (*Created, error) {
 	if r.Kind == action.KindAdhoc {
 		c, err = e.requestAdhocAgain(req, r, params, reason)
 	} else {
+		// Refuses early with a clear message; the check in create is the one
+		// that cannot be overtaken by a reload.
 		cur, ok := e.Catalog().Actions[r.ActionID]
 		switch {
 		case !ok:
@@ -55,14 +58,10 @@ func (e *Engine) RequestAgain(runID string, u *store.User) (*Created, error) {
 		for k, v := range params {
 			raw[k] = v
 		}
-		c, err = e.RequestFixed(req, r.ActionID, raw, reason, r.Ticket, false)
+		c, err = e.requestFixed(req, r.ActionID, raw, reason, r.Ticket, false, true)
 	}
 	if err != nil {
 		return nil, err
-	}
-	// Whatever the configuration says, a new request waits for a human.
-	if !c.Deduped && c.Run.State != store.StatePendingApproval {
-		e.log.Error("request again did not wait for an approval", "run", c.Run.ID, "state", c.Run.State)
 	}
 	e.audit(req.Actor, "requested_again", c.Run.ID, c.Run.ActionID, "from stale run "+r.ID)
 	return c, nil
@@ -93,5 +92,5 @@ func (e *Engine) requestAdhocAgain(req Requester, r *store.Run, params map[strin
 	if err != nil {
 		return nil, err
 	}
-	return e.create(req, &a, resolved, reason, r.Ticket, res, false)
+	return e.create(req, &a, resolved, reason, r.Ticket, res, false, false)
 }

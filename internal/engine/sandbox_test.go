@@ -4,7 +4,9 @@ import (
 	"database/sql"
 
 	"context"
+	"errors"
 	"io"
+	"log/slog"
 	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
@@ -258,5 +260,35 @@ func TestSupervisorLostPartMessage(t *testing.T) {
 	}
 	if r.State == store.StateSucceeded {
 		t.Errorf("run succeeded although the supervisor was lost")
+	}
+}
+
+// Review stage 2, B3: when the isolation changed but the approval cannot be
+// loaded, users see a fixed text; the store error only goes to the log.
+func TestUnreadableApprovalIsNotShownToUsers(t *testing.T) {
+	en, iso := newIsoEnv(t)
+	var logs strings.Builder
+	en.e.log = slog.New(slog.NewTextHandler(&logs, nil))
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}})
+	r := en.request("act", nil)
+	db, err := sql.Open("sqlite", filepath.Join(en.dbDir, "approk.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`DELETE FROM approvals WHERE run_id = ?`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	iso.set("profile none")
+
+	err = en.e.StartDryRun(r.ID, approver)
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("dry run: %v", err)
+	}
+	if strings.Contains(err.Error(), "not found") || !strings.Contains(err.Error(), "check the server log") {
+		t.Fatalf("the user sees %q", err)
+	}
+	if !strings.Contains(logs.String(), "approval not loaded") || !strings.Contains(logs.String(), "not found") {
+		t.Fatalf("the cause is not logged:\n%s", logs.String())
 	}
 }

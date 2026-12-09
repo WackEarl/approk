@@ -1886,7 +1886,9 @@ paths:
       description: |
         What the service worker calls when the browser replaced a
         subscription by itself. The device keeps its ID, label and age. A
-        device that is not registered is not brought back.
+        device that is not registered is not brought back (404), and a new
+        endpoint that belongs to another account is refused (409
+        `endpoint_in_use`), never taken over.
       x-approk-access: user
       security:
         - cookieAuth: []

@@ -56,8 +56,10 @@ older than five minutes). Use the delivery ID to drop duplicates.
   final and is not repeated.
 - Redirects are not followed and proxy settings are ignored.
 - The URL must be `https`, or `http` to a private (LAN) address. Loopback,
-  link-local (including cloud metadata addresses), multicast and unspecified
-  addresses are refused; this is checked for every resolved address at
+  link-local (including cloud metadata addresses), multicast, unspecified and
+  reserved addresses (`192.0.0.0/24`, `198.18.0.0/15`, `240.0.0.0/4`,
+  `fec0::/10`, Teredo) are refused; a NAT64 (`64:ff9b::/96`) or 6to4
+  (`2002::/16`) address is judged by the IPv4 address it contains; this is checked for every resolved address at
   connect time. `callbacks.allow_loopback: true` allows loopback targets.
 - The result of each event (delivered or failed) is written to the audit
   log. A failed callback never changes the run.

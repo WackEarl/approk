@@ -321,6 +321,12 @@ type Created struct {
 
 // RequestFixed requests a run of a fixed action.
 func (e *Engine) RequestFixed(req Requester, actionID string, raw map[string]any, reason, ticket string, dryRun bool) (*Created, error) {
+	return e.requestFixed(req, actionID, raw, reason, ticket, dryRun, false)
+}
+
+// requestFixed is RequestFixed; with mustWait the request is refused instead
+// of started when the action needs no approval (see create).
+func (e *Engine) requestFixed(req Requester, actionID string, raw map[string]any, reason, ticket string, dryRun, mustWait bool) (*Created, error) {
 	c := e.Catalog()
 	a, ok := c.Actions[actionID]
 	if !ok {
@@ -343,7 +349,7 @@ func (e *Engine) RequestFixed(req Requester, actionID string, raw map[string]any
 		e.audit(req.Actor, "validation_failed", "", a.ID, err.Error())
 		return nil, err
 	}
-	return e.create(req, a, params, reason, ticket, nil, dryRun)
+	return e.create(req, a, params, reason, ticket, nil, dryRun, mustWait)
 }
 
 // SubmitAdhoc validates and records an ad-hoc submission.
@@ -364,7 +370,7 @@ func (e *Engine) SubmitAdhoc(req Requester, sub *action.Submission) (*Created, e
 		return nil, err
 	}
 	// Ad-hoc code never runs before a human has seen it: no automatic dry run.
-	return e.create(req, a, params, sub.Reason, sub.Ticket, res, false)
+	return e.create(req, a, params, sub.Reason, sub.Ticket, res, false, false)
 }
 
 func paramsHash(p map[string]string) string {
@@ -427,7 +433,14 @@ func (e *Engine) checkRate(req Requester, a *action.Action) error {
 	return nil
 }
 
-func (e *Engine) create(req Requester, a *action.Action, params map[string]string, reason, ticket string, res *action.Result, dryRun bool) (*Created, error) {
+// create records a new run. With mustWait it refuses an action that needs no
+// approval, because the caller promised a human decides before anything
+// runs; the check uses the same action that is recorded, so a configuration
+// reload cannot slip in between.
+func (e *Engine) create(req Requester, a *action.Action, params map[string]string, reason, ticket string, res *action.Result, dryRun, mustWait bool) (*Created, error) {
+	if mustWait && a.Approval == action.ApprovalNone {
+		return nil, fmt.Errorf("%w: action %s needs no approval any more; run it from the action page", ErrConflict, a.ID)
+	}
 	if res == nil {
 		res = &action.Result{}
 		// Fixed actions were validated on load; collect their warnings again.
@@ -1055,11 +1068,16 @@ func (e *Engine) isolationChanges(r *store.Run) []string {
 
 const staleMsg = "sandbox configuration changed since the request, request the run again"
 
+// approvalUnreadableMsg is what users see when the isolation changed but the
+// approval could not be loaded; the store error itself only goes to the log.
+const approvalUnreadableMsg = "sandbox configuration changed since the request, but its approval could not be loaded; try again or check the server log"
+
 // staleIfIsolationChanged closes a pending approval whose stored isolation
 // differs from the current configuration. It reports whether the action
 // must be refused: true on a mismatch, even if closing the approval as
 // stale failed (fail closed), and true with an error if the approval could
-// not be loaded. Callers reject on true or on an error.
+// not be loaded. Callers reject on true or on an error; that error is safe
+// to show to users, the cause is logged.
 func (e *Engine) staleIfIsolationChanged(r *store.Run) (bool, error) {
 	changes := e.isolationChanges(r)
 	if len(changes) == 0 {
@@ -1067,7 +1085,8 @@ func (e *Engine) staleIfIsolationChanged(r *store.Run) (bool, error) {
 	}
 	ap, err := e.store.ApprovalByRun(r.ID)
 	if err != nil {
-		return true, fmt.Errorf("isolation changed, approval not loaded: %w", err)
+		e.log.Error("isolation changed, approval not loaded", "run", r.ID, "error", err)
+		return true, errors.New(approvalUnreadableMsg)
 	}
 	if ap.State != "pending" {
 		return true, nil // already closed (for example stale); never proceed
