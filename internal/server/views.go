@@ -1,9 +1,11 @@
 package server
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
-	"path/filepath"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -161,15 +163,25 @@ func (s *Server) inbox() ([]approvalItem, error) {
 	return out, nil
 }
 
-// readLog returns the tail of a run log (whole run or one part).
+// readLog returns the tail of a run log (whole run or one part). It reads
+// through an os.Root on the run's archive, so no name taken from a request or
+// from an archived definition can lead outside of it.
 func readLog(r *store.Run, a *action.Action, part string, maxLines int, dry bool) (string, bool, error) {
+	root, err := os.OpenRoot(r.ArchivePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	defer func() { _ = root.Close() }()
 	var files []string
 	if part == "" {
 		name := "run.log"
 		if dry {
 			name = "dryrun.log"
 		}
-		files = []string{filepath.Join(r.ArchivePath, name)}
+		files = []string{name}
 	} else {
 		idx := -1
 		if a != nil {
@@ -182,13 +194,20 @@ func readLog(r *store.Run, a *action.Action, part string, maxLines int, dry bool
 		if idx < 0 {
 			return "", false, store.ErrNotFound
 		}
-		m, _ := filepath.Glob(filepath.Join(r.ArchivePath, "parts", fmt.Sprintf("%02d-%s", idx+1, part), "*.log"))
-		sort.Strings(m)
-		files = m
+		dir := fmt.Sprintf("parts/%02d-%s", idx+1, a.Parts[idx].ID)
+		entries, err := fs.ReadDir(root.FS(), dir)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return "", false, err
+		}
+		for _, e := range entries { // sorted by name
+			if !e.IsDir() && strings.HasSuffix(e.Name(), ".log") {
+				files = append(files, dir+"/"+e.Name())
+			}
+		}
 	}
 	var b strings.Builder
 	for _, f := range files {
-		data, err := os.ReadFile(f) //nolint:gosec // G703: files come from a glob below the run archive; the part ID is checked against the action
+		data, err := root.ReadFile(f)
 		if err != nil {
 			if os.IsNotExist(err) {
 				continue
@@ -196,7 +215,7 @@ func readLog(r *store.Run, a *action.Action, part string, maxLines int, dry bool
 			return "", false, err
 		}
 		if part != "" {
-			b.WriteString("== " + strings.TrimSuffix(filepath.Base(f), ".log") + " ==\n")
+			b.WriteString("== " + strings.TrimSuffix(path.Base(f), ".log") + " ==\n")
 		}
 		b.Write(data)
 	}

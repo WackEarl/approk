@@ -17,32 +17,53 @@ func (e *Engine) archiveDir(runID string, t time.Time) string {
 	return filepath.Join(e.cfg.Paths.Archive, t.UTC().Format("2006"), runID)
 }
 
+// partRel is the directory of a part below the run archive, relative to it.
+func partRel(idx int, p action.Part) string {
+	return "parts/" + fmt.Sprintf("%02d-%s", idx+1, p.ID)
+}
+
 func partDir(base string, idx int, p action.Part) string {
-	return filepath.Join(base, "parts", fmt.Sprintf("%02d-%s", idx+1, p.ID))
+	return filepath.Join(base, filepath.FromSlash(partRel(idx, p)))
 }
 
 // writeArchive copies the submitted definition into the archive. The
 // engine later executes only this copy (action.json); the per-script
 // files are for humans.
+//
+// The validator already restricts part IDs and file names, but this is the
+// place that writes them, so it checks them again right before use and
+// writes through an os.Root, which makes a path that leaves the archive
+// impossible instead of merely unlikely.
 func writeArchive(dir string, a *action.Action) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
 	b, err := json.MarshalIndent(a, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "action.json"), b, 0o400); err != nil {
+	if err := root.WriteFile("action.json", b, 0o400); err != nil {
 		return err
 	}
 	for i, p := range a.Parts {
-		pd := partDir(dir, i, p)
-		if err := os.MkdirAll(pd, 0o700); err != nil {
+		if !action.ValidPartID(p.ID) {
+			return fmt.Errorf("part %d: invalid id %q", i+1, p.ID)
+		}
+		pd := partRel(i, p)
+		if err := root.MkdirAll(pd, 0o700); err != nil {
 			return err
 		}
 		_, ext, err := executor.Interpreter(p.Language)
 		if err != nil {
 			ext = p.Language // a declarative language, e.g. code.docker
+		}
+		if ext != "" && !executor.ValidName(ext) {
+			return fmt.Errorf("part %d: invalid language %q", i+1, p.Language)
 		}
 		files := map[string]string{"code": p.Code, "precheck": p.Precheck}
 		if p.Test != nil {
@@ -64,22 +85,24 @@ func writeArchive(dir string, a *action.Action) error {
 			if content == "" {
 				continue
 			}
-			if err := os.WriteFile(filepath.Join(pd, name+"."+ext), []byte(content), 0o400); err != nil {
+			if err := root.WriteFile(pd+"/"+name+"."+ext, []byte(content), 0o400); err != nil {
 				return err
 			}
 		}
 	}
 	if len(a.Files) > 0 {
-		fd := filepath.Join(dir, "files")
-		if err := os.MkdirAll(fd, 0o700); err != nil {
+		if err := root.MkdirAll("files", 0o700); err != nil {
 			return err
 		}
 		for _, f := range a.Files {
+			if !action.ValidFileName(f.Name) {
+				return fmt.Errorf("file %q: invalid name", f.Name)
+			}
 			data, err := action.FileData(f)
 			if err != nil {
 				return err
 			}
-			if err := os.WriteFile(filepath.Join(fd, f.Name), data, 0o400); err != nil {
+			if err := root.WriteFile("files/"+f.Name, data, 0o400); err != nil {
 				return err
 			}
 		}

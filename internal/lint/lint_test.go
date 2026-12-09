@@ -41,3 +41,17 @@ func TestShellcheckFindingsAreWarnings(t *testing.T) {
 		t.Fatal("expected a shellcheck warning for unquoted $1")
 	}
 }
+
+// Only the fixed interpreter names are ever started; any other language is
+// not checked at all, and nothing of it reaches exec.
+func TestShellNameOnlyReturnsFixedInterpreters(t *testing.T) {
+	for in, want := range map[string]string{"bash": "bash", "sh": "sh", "": "", "zsh": "", "../../bin/sh": "", "bash -c id": ""} {
+		if got := shellName(in); got != want {
+			t.Errorf("shellName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	warnings, err := Local{UseShellcheck: true}.Check("../../bin/sh", "touch /tmp/should-not-exist\n")
+	if err != nil || len(warnings) != 0 {
+		t.Errorf("unknown language: %v %v", warnings, err)
+	}
+}

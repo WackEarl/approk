@@ -60,7 +60,7 @@ func newMasker(secrets []string) *strings.Replacer {
 		return nil
 	}
 	sort.SliceStable(list, func(i, j int) bool { return len(list[i]) > len(list[j]) })
-	pairs := make([]string, 0, 2*len(list))
+	var pairs []string // appended, not pre-sized from len(list), so there is no size arithmetic
 	for _, s := range list {
 		pairs = append(pairs, s, "***")
 	}

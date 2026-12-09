@@ -255,6 +255,13 @@ func (v *validator) params(a *Action) {
 	}
 }
 
+// ValidPartID reports whether s is a legal part ID. Code that turns an ID
+// into a path checks it again with this right before use.
+func ValidPartID(s string) bool { return partIDRE.MatchString(s) }
+
+// ValidFileName reports whether s is a legal name for a file of an action.
+func ValidFileName(s string) bool { return fileNameRE.MatchString(s) }
+
 func (v *validator) files(a *Action) {
 	maxBytes := v.o.MaxFileBytes
 	if maxBytes <= 0 {
