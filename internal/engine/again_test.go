@@ -242,3 +242,24 @@ func removeAction(en *env, id string) error {
 	_, err := en.e.Reload()
 	return err
 }
+
+// Review stage 2, N2: if the action stops needing an approval after "Request
+// again" looked at it, creating the request is refused, so nothing runs
+// without a human. The check uses the action that would be recorded.
+func TestCreateWithMustWaitRefusesAnActionWithoutApproval(t *testing.T) {
+	en := newEnv(t, nil)
+	free := action.Action{ID: "free", Title: "t", Approval: action.ApprovalNone, Parts: []action.Part{part("a", action.Safe, "exit 0")}}
+	en.addAction(free)
+	if _, err := en.e.requestFixed(bot, "free", nil, "x", "", false, true); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "needs no approval") {
+		t.Fatalf("approval none: %v", err)
+	}
+	if runs, _ := en.st.ListRuns(store.RunFilter{}); len(runs) != 0 {
+		t.Fatalf("%d runs, a refused request created one", len(runs))
+	}
+	// A normal request of the same action still runs without approval.
+	c, err := en.e.RequestFixed(bot, "free", nil, "x", "", false)
+	if err != nil || c.Run.State == store.StatePendingApproval {
+		t.Fatalf("normal request: %+v %v", c, err)
+	}
+	en.wait(c.Run.ID)
+}

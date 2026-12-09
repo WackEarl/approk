@@ -127,9 +127,14 @@ func (s *secretSet) remember1(v string) {
 	s.rebuild()
 }
 
+// rebuild replaces the mask. A Replacer takes the first matching value in
+// argument order, so longer values go first: when an old token is the prefix
+// of a new one, the whole new token is masked, not just the old part.
 func (s *secretSet) rebuild() {
-	pairs := make([]string, 0, 2*len(s.values))
-	for _, v := range s.values {
+	values := slices.Clone(s.values)
+	slices.SortStableFunc(values, func(a, b string) int { return len(b) - len(a) })
+	pairs := make([]string, 0, 2*len(values))
+	for _, v := range values {
 		pairs = append(pairs, v, "[secret]")
 	}
 	s.mask.Store(strings.NewReplacer(pairs...))

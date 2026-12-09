@@ -180,7 +180,8 @@ func (s *Server) apiPushSubscribe(w http.ResponseWriter, r *http.Request, p *pri
 // apiPushResubscribe is what the service worker calls when the browser
 // replaced a subscription by itself (pushsubscriptionchange): the device
 // keeps its ID, label and age and gets the new endpoint and keys. A device
-// that is not registered (the user removed it) is not brought back.
+// that is not registered (the user removed it) is not brought back, and an
+// endpoint that belongs to another account is refused, never taken over.
 func (s *Server) apiPushResubscribe(w http.ResponseWriter, r *http.Request, p *principal) error {
 	if b := s.pushUnavailable(p); b != nil {
 		return b.err()
@@ -197,9 +198,12 @@ func (s *Server) apiPushResubscribe(w http.ResponseWriter, r *http.Request, p *p
 		return errf(http.StatusBadRequest, "bad_subscription", err.Error())
 	}
 	sub, err := s.st.ReplacePushEndpoint(p.user.ID, in.OldEndpoint, in.Endpoint, p256dh, auth)
-	if errors.Is(err, store.ErrNotFound) {
+	switch {
+	case errors.Is(err, store.ErrNotFound):
 		return errf(http.StatusNotFound, "not_registered", "the old subscription is not registered for this account")
-	} else if err != nil {
+	case errors.Is(err, store.ErrEndpointInUse):
+		return errf(http.StatusConflict, "endpoint_in_use", "the new subscription is registered for another account; subscribe again from the account page")
+	case err != nil:
 		return err
 	}
 	s.audit(p.actor(), "push_resubscribed", "", "", "device="+sub.ID+" label="+sub.Label+" host="+push.EndpointHost(in.Endpoint))

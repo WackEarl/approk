@@ -185,6 +185,32 @@ func TestReplacePushEndpoint(t *testing.T) {
 	}
 }
 
+// Review stage 2, B2: renewing a subscription never deletes or takes over
+// the device of another user that already has the new endpoint.
+func TestReplacePushEndpointRefusesAnEndpointOfAnotherUser(t *testing.T) {
+	s := open(t)
+	pushUsers(t, s)
+	mine, _, err := s.SavePushSubscription("ua", "https://push.example/mine", "k1", "a1", "Phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	theirs, _, err := s.SavePushSubscription("ub", "https://push.example/theirs", "k2", "a2", "Tablet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplacePushEndpoint("ua", "https://push.example/mine", "https://push.example/theirs", "k3", "a3"); !errors.Is(err, ErrEndpointInUse) {
+		t.Fatalf("an endpoint of another user: %v", err)
+	}
+	got, err := s.PushSubscriptionByEndpoint("ub", "https://push.example/theirs")
+	if err != nil || got.ID != theirs.ID || got.P256dh != "k2" || got.UserID != "ub" {
+		t.Fatalf("the other user's device was touched: %+v %v", got, err)
+	}
+	got, err = s.PushSubscriptionByEndpoint("ua", "https://push.example/mine")
+	if err != nil || got.ID != mine.ID || got.P256dh != "k1" {
+		t.Fatalf("the device must stay as it was: %+v %v", got, err)
+	}
+}
+
 // A "gone" answer removes a device only while it still has the endpoint that was asked.
 func TestDeleteGonePushSubscriptionMatchesTheEndpoint(t *testing.T) {
 	s := open(t)

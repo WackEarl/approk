@@ -14,6 +14,10 @@ const MaxPushSubscriptions = 10
 // ErrTooManyDevices is returned when a user has reached MaxPushSubscriptions.
 var ErrTooManyDevices = errors.New("too many devices registered for notifications")
 
+// ErrEndpointInUse is returned when a subscription endpoint already belongs
+// to another user.
+var ErrEndpointInUse = errors.New("the push endpoint is registered for another account")
+
 // PushSubscription is a browser's Web Push subscription of a user.
 type PushSubscription struct {
 	ID            string
@@ -218,7 +222,10 @@ func (s *Store) PushTargets() ([]PushTarget, error) {
 // replaced its subscription). The device keeps its ID, label and age. A
 // device that already has the new endpoint (a second registration of it)
 // is merged into this one. It returns ErrNotFound when the user has no
-// device with the old endpoint, for example because the user removed it.
+// device with the old endpoint, for example because the user removed it, and
+// ErrEndpointInUse when the new endpoint belongs to another user: unlike
+// SavePushSubscription, which a person triggers on purpose, this runs in the
+// background and must never take over or delete the device of someone else.
 func (s *Store) ReplacePushEndpoint(userID, oldEndpoint, endpoint, p256dh, auth string) (*PushSubscription, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
@@ -230,7 +237,15 @@ func (s *Store) ReplacePushEndpoint(userID, oldEndpoint, endpoint, p256dh, auth 
 		return nil, err
 	}
 	if endpoint != oldEndpoint {
-		if _, err := tx.Exec(`DELETE FROM push_subscriptions WHERE endpoint = ? AND id <> ?`, endpoint, cur.ID); err != nil {
+		var owner string
+		switch err := tx.QueryRow(`SELECT user_id FROM push_subscriptions WHERE endpoint = ? AND id <> ?`, endpoint, cur.ID).Scan(&owner); {
+		case errors.Is(err, sql.ErrNoRows):
+		case err != nil:
+			return nil, err
+		case owner != userID:
+			return nil, ErrEndpointInUse
+		}
+		if _, err := tx.Exec(`DELETE FROM push_subscriptions WHERE endpoint = ? AND id <> ? AND user_id = ?`, endpoint, cur.ID, userID); err != nil {
 			return nil, err
 		}
 	}

@@ -583,6 +583,25 @@ func TestPushResubscribeKeepsTheDevice(t *testing.T) {
 	if list, _ := en.st.PushSubscriptions(aid); len(list) != 1 || list[0].Endpoint != fresh {
 		t.Fatalf("device was touched: %+v", list)
 	}
+	// Another user's endpoint is refused: nothing is deleted or taken over.
+	var bobSub struct {
+		ID string `json:"id"`
+	}
+	bobEndpoint := "https://fcm.googleapis.com/fcm/send/BOB-SECRET"
+	if code := admin.do("POST", "/api/v1/me/push/subscriptions", subscription(t, bobEndpoint), &bobSub); code != 201 {
+		t.Fatalf("subscribe admin: %d", code)
+	}
+	takeover := subscription(t, bobEndpoint)
+	takeover["old_endpoint"] = fresh
+	if code := alice.do("POST", "/api/v1/me/push/resubscribe", takeover, &e); code != 409 || e.Code != "endpoint_in_use" {
+		t.Fatalf("another user's endpoint: %d %+v", code, e)
+	}
+	if list, _ := en.st.PushSubscriptions(userID(t, en, "admin")); len(list) != 1 || list[0].ID != bobSub.ID || list[0].Endpoint != bobEndpoint {
+		t.Fatalf("the other user's device was touched: %+v", list)
+	}
+	if list, _ := en.st.PushSubscriptions(aid); len(list) != 1 || list[0].Endpoint != fresh {
+		t.Fatalf("the caller's device must stay as it was: %+v", list)
+	}
 	// The new subscription is validated like a first one.
 	badIn := subscription(t, "http://push.example/plain")
 	badIn["old_endpoint"] = fresh

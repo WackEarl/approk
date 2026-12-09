@@ -8,11 +8,68 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"syscall"
 	"time"
 )
 
 var cgnat = mustCIDR("100.64.0.0/10")
+
+// IPv6 ranges that carry an IPv4 address: a NAT64 gateway or a 6to4 relay
+// forwards a packet to that address, so it is checked as the IPv4 address.
+var (
+	nat64     = netip.MustParsePrefix("64:ff9b::/96")
+	sixToFour = netip.MustParsePrefix("2002::/16")
+)
+
+// reserved lists ranges that are not part of the public internet and have no
+// use as a callback or push target: the local-use NAT64 prefix (it embeds
+// the address in a way that depends on the prefix length), Teredo, site-local
+// IPv6, the IETF protocol assignments, the benchmarking range and the
+// reserved class E block (which includes the broadcast address).
+var reserved = []netip.Prefix{
+	netip.MustParsePrefix("64:ff9b:1::/48"),
+	netip.MustParsePrefix("2001::/32"),
+	netip.MustParsePrefix("fec0::/10"),
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("198.18.0.0/15"),
+	netip.MustParsePrefix("240.0.0.0/4"),
+}
+
+// canonical returns the address that a packet to ip finally reaches: the
+// IPv4 form of an IPv4-mapped address, and the embedded IPv4 address of a
+// NAT64 or 6to4 address, so that the IPv4 rules apply to them as well.
+func canonical(ip net.IP) net.IP {
+	if v4 := ip.To4(); v4 != nil {
+		return v4
+	}
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return ip
+	}
+	b := addr.As16()
+	switch {
+	case nat64.Contains(addr):
+		return net.IP(b[12:16])
+	case sixToFour.Contains(addr):
+		return net.IP(b[2:6])
+	}
+	return ip
+}
+
+func isReserved(ip net.IP) bool {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return false
+	}
+	addr = addr.Unmap()
+	for _, p := range reserved {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
 
 func mustCIDR(s string) *net.IPNet {
 	_, n, err := net.ParseCIDR(s)
@@ -23,13 +80,12 @@ func mustCIDR(s string) *net.IPNet {
 }
 
 // CheckIP enforces the rules for one resolved address: no unspecified,
-// multicast or link-local addresses (this covers cloud metadata), loopback
-// only when allowed, and with plainHTTP only private (LAN or CGNAT)
-// addresses.
+// multicast or link-local addresses (this covers cloud metadata), no
+// reserved ranges, loopback only when allowed, and with plainHTTP only
+// private (LAN or CGNAT) addresses. A NAT64 or 6to4 address is judged by the
+// IPv4 address it embeds.
 func CheckIP(ip net.IP, plainHTTP, allowLoopback bool) error {
-	if v4 := ip.To4(); v4 != nil {
-		ip = v4
-	}
+	ip = canonical(ip)
 	switch {
 	case ip.IsLoopback():
 		if !allowLoopback {
@@ -38,7 +94,7 @@ func CheckIP(ip net.IP, plainHTTP, allowLoopback bool) error {
 		return nil
 	case ip.IsUnspecified(), ip.IsMulticast(), ip.IsLinkLocalUnicast(), ip.IsLinkLocalMulticast(), ip.IsInterfaceLocalMulticast():
 		return fmt.Errorf("target %s is not allowed", ip)
-	case ip.To4() != nil && ip[0] == 0:
+	case ip.To4() != nil && ip[0] == 0, isReserved(ip):
 		return fmt.Errorf("target %s is not allowed", ip)
 	}
 	if plainHTTP && !ip.IsPrivate() && !cgnat.Contains(ip) {
@@ -51,6 +107,7 @@ func CheckIP(ip net.IP, plainHTTP, allowLoopback bool) error {
 // CheckIP refuses, plus loopback, private (RFC 1918, unique local) and
 // CGNAT addresses.
 func CheckPublicIP(ip net.IP) error {
+	ip = canonical(ip)
 	if err := CheckIP(ip, false, false); err != nil {
 		return err
 	}
@@ -84,9 +141,6 @@ func newClient(timeout time.Duration, check func(net.IP) error) *http.Client {
 			ip := net.ParseIP(host)
 			if ip == nil {
 				return fmt.Errorf("unexpected address %q", address)
-			}
-			if v4 := ip.To4(); v4 != nil {
-				ip = v4
 			}
 			return check(ip)
 		},

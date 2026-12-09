@@ -67,7 +67,7 @@ Every device is switched on by its owner, once, from the page: **Account → Not
 ## Data and audit
 
 - A subscription (endpoint and the two keys) is stored in the database per user and device. The endpoint is a capability to send that browser notifications, so treat the database like the other secrets it holds. Removing a device deletes the row.
-- **The browser replaces its subscription.** Push services expire and rotate subscriptions. The service worker handles `pushsubscriptionchange`: it reads the server key, subscribes again when the browser did not, and calls `POST /me/push/resubscribe`, so the device keeps working without anyone opening the page. It needs the signed-in session cookie (the worker reads the CSRF token with `GET /me`). If the session has expired, the device was removed from the list, the permission is gone or the browser does not name the old subscription, nothing changes, and the account page offers to turn notifications on again. The audit log records `push_resubscribed`.
+- **The browser replaces its subscription.** Push services expire and rotate subscriptions. The service worker handles `pushsubscriptionchange`: it reads the server key, subscribes again when the browser did not, and calls `POST /me/push/resubscribe`, so the device keeps working without anyone opening the page. It needs the signed-in session cookie (the worker reads the CSRF token with `GET /me`). If the session has expired, the device was removed from the list, the permission is gone, the browser does not name the old subscription or the new endpoint belongs to another account, nothing changes, and the account page offers to turn notifications on again. The audit log records `push_resubscribed`.
 - The same browser profile is one device: when another user registers it, it moves to that user, so the previous user stops getting these notifications.
 - The audit log records `push_subscribed` and `push_unsubscribed` (user, device, label and the host of the push service, never the endpoint path) and `push_device_removed`.
 
@@ -82,7 +82,7 @@ Every device is switched on by its owner, once, from the page: **Account → Not
 | `GET /me/push` | `{enabled, reason, public_key, devices[], prefs}`; never the endpoints or keys |
 | `POST /me/push/subscriptions` | register the browser's `PushSubscription` (`endpoint`, `keys.p256dh`, `keys.auth`); 201 new, 200 known |
 | `POST /me/push/status` | `{endpoint}` → `{registered, id}` |
-| `POST /me/push/resubscribe` | `{old_endpoint, endpoint, keys}` → `{id, label}`: the browser replaced its subscription; the device keeps its ID, label and age (404 `not_registered` when the old one is unknown) |
+| `POST /me/push/resubscribe` | `{old_endpoint, endpoint, keys}` → `{id, label}`: the browser replaced its subscription; the device keeps its ID, label and age (404 `not_registered` when the old one is unknown; 409 `endpoint_in_use` when the new endpoint belongs to another account, which is never taken over) |
 | `DELETE /me/push/subscriptions/{id}`, `POST /me/push/unsubscribe` | remove a device by ID, or by endpoint |
 | `POST /me/push/test` | `{endpoint?}` → 202 `{queued}` |
 | `PUT /me/push/prefs` | `{on_halted, on_failed}` |

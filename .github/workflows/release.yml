@@ -96,8 +96,9 @@ jobs:
           # Provenance and SBOM are attached as signed GitHub attestations below.
           provenance: false
           sbom: false
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # No build cache: a signed release image must not depend on cache
+          # entries that other workflow runs could have written.
+          no-cache: true
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Sign the image (keyless)
         env:
