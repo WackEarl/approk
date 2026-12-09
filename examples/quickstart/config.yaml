@@ -1,0 +1,12 @@
+# Server configuration of the quick start. All options: examples/config.yaml.
+server:
+  listen: ":8080"
+  base_url: "http://localhost:8080"   # your https:// URL behind a reverse proxy
+paths:
+  data: /data
+  actions: /actions
+  archive: /archive
+executors:
+  local:
+    type: script
+    allow_adhoc: false   # bots may only call the fixed actions; set true to let them submit scripts for approval
