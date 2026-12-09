@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The favicon, the PWA icons (192, 512 and maskable) and the `apple-touch-icon` show the green "ok" of the logo instead of the grey "a"; the UI cache is now `approk-ui-v18`.
+- No white tile for the icons anymore, like the logo on GitHub: the browser favicon (`icon.svg`) is the green "ok" on a transparent background, and the app icons (PNG 192 and 512, maskable, `apple-touch-icon`) have an opaque near-black background (`#1f1f1f`); the UI cache is now `approk-ui-v19`.
 
 ## [1.0.0-rc4] - 2026-12-09
 

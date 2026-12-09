@@ -183,30 +183,46 @@ func TestMaskableIconFillsTheSquareAndKeepsTheGlyphInTheSafeZone(t *testing.T) {
 	}
 }
 
-// The icons show the green "ok" of the logo, not the grey "a" they showed
-// before. The check looks at the colours of the glyph pixels: the brand green
-// #28af45 and the grey #565658 of the "appr" letters.
+// The icons show the green "ok" of the logo without a white tile: the browser
+// favicon (icon.svg) is transparent like the logo on GitHub, and the app icons
+// (PNG 192 and 512, maskable, apple-touch-icon) have the opaque dark background
+// #1f1f1f. The check looks at the colours of the pixels: the brand green
+// #28af45 of the "ok" and the grey #565658 of the old "a".
 func TestIconsShowTheGreenOK(t *testing.T) {
-	green := func(r, g, b uint32) bool { return g > r+(40<<8) && g > b+(40<<8) }
-	grey := func(r, g, b uint32) bool {
+	type rgb struct{ r, g, b uint32 }
+	green := func(c rgb) bool { return c.g > c.r+(40<<8) && c.g > c.b+(40<<8) }
+	grey := func(c rgb) bool {
 		near := func(x, y uint32) bool { return x+(12<<8) >= y && y+(12<<8) >= x }
-		return near(r, g) && near(g, b) && r < 200<<8
+		// Lighter than the dark background and its antialiased edge with the
+		// green glyph, which is a very dark grey-green.
+		return near(c.r, c.g) && near(c.g, c.b) && c.r > 70<<8 && c.r < 200<<8
 	}
-	check := func(name string, img image.Image) {
-		g, gr := 0, 0
+	white := func(c rgb) bool { return c.r > 240<<8 && c.g > 240<<8 && c.b > 240<<8 }
+	pixel := func(img image.Image, x, y int) (rgb, uint32) {
+		r, g, b, a := img.At(x, y).RGBA()
+		return rgb{r, g, b}, a
+	}
+	for _, name := range []string{"static/icon-192.png", "static/icon-512.png", "static/icon-maskable-512.png", "static/apple-touch-icon.png"} {
+		img := decodePNG(t, name)
 		b := img.Bounds()
+		bg, bgAlpha := pixel(img, b.Min.X, b.Min.Y)
+		if bgAlpha != 0xffff {
+			t.Errorf("%s: the background is not opaque (platforms fill transparency themselves)", name)
+		}
+		if white(bg) {
+			t.Errorf("%s: the background is white", name)
+		}
+		g, gr := 0, 0
 		for y := b.Min.Y; y < b.Max.Y; y++ {
 			for x := b.Min.X; x < b.Max.X; x++ {
-				r, gg, bb, a := img.At(x, y).RGBA()
-				// Only fully opaque pixels: the antialiased edge of the rounded
-				// corner is partly transparent white, which is premultiplied grey.
-				if a != 0xffff {
+				c, a := pixel(img, x, y)
+				if a != 0xffff || c == bg {
 					continue
 				}
 				switch {
-				case green(r, gg, bb):
+				case green(c):
 					g++
-				case grey(r, gg, bb):
+				case grey(c):
 					gr++
 				}
 			}
@@ -218,14 +234,55 @@ func TestIconsShowTheGreenOK(t *testing.T) {
 			t.Errorf("%s: %d grey glyph pixels (the old grey a?)", name, gr)
 		}
 	}
-	for _, name := range []string{"static/icon-192.png", "static/icon-512.png", "static/icon-maskable-512.png", "static/apple-touch-icon.png"} {
-		check(name, decodePNG(t, name))
+
+	// The favicon itself: a transparent background and the green ok.
+	fav := readFile(t, "static/icon.svg")
+	if strings.Contains(fav, "<rect") {
+		t.Error("static/icon.svg: the favicon must have no background tile")
 	}
-	for _, name := range []string{"static/icon.svg", "static/icon-maskable.svg"} {
-		svg := readFile(t, name)
-		if !strings.Contains(svg, `fill="#28af45"`) || strings.Contains(svg, `fill="#565658"`) {
-			t.Errorf("%s: the glyph must be the brand green #28af45, not the grey #565658", name)
+	if !strings.Contains(fav, `fill="#28af45"`) || strings.Contains(fav, `fill="#565658"`) {
+		t.Error("static/icon.svg: the glyph must be the brand green #28af45")
+	}
+	if mask := readFile(t, "static/icon-maskable.svg"); !strings.Contains(mask, `<rect x="250" y="270" width="170" height="170" fill="#1f1f1f"/>`) {
+		t.Error("static/icon-maskable.svg: the maskable icon needs the opaque dark background #1f1f1f")
+	}
+	if bin, err := exec.LookPath("rsvg-convert"); err == nil {
+		out := filepath.Join(t.TempDir(), "favicon.png")
+		if b, err := exec.Command(bin, "-w", "32", "-h", "32", "static/icon.svg", "-o", out).CombinedOutput(); err != nil {
+			t.Fatalf("rsvg-convert: %v\n%s", err, b)
 		}
+		data, err := os.ReadFile(out)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		transparent, g := 0, 0
+		b := img.Bounds()
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			for x := b.Min.X; x < b.Max.X; x++ {
+				c, a := pixel(img, x, y)
+				switch {
+				case a == 0:
+					transparent++
+				case green(c):
+					g++
+				}
+			}
+		}
+		if _, a := pixel(img, b.Min.X, b.Min.Y); a != 0 {
+			t.Error("rendered favicon: the corner is not transparent")
+		}
+		if transparent < b.Dx()*b.Dy()/4 {
+			t.Errorf("rendered favicon: only %d transparent pixels, the background is not transparent", transparent)
+		}
+		if g < b.Dx()*b.Dy()/20 {
+			t.Errorf("rendered favicon: the green ok is missing (%d green pixels)", g)
+		}
+	} else {
+		t.Log("rsvg-convert not installed: the rendered favicon is not checked, only its SVG source")
 	}
 }
 
@@ -286,8 +343,8 @@ func TestServiceWorkerShellIsServed(t *testing.T) {
 // The cache version changes with the UI assets. It is the only place that
 // names it, so a change of the assets is one edit here and one in sw.js.
 func TestServiceWorkerCacheVersion(t *testing.T) {
-	if sw := readFile(t, "static/sw.js"); !strings.Contains(sw, `const CACHE = "approk-ui-v18";`) {
-		t.Error("sw.js: the cache version must be approk-ui-v18 after the ok favicon (bump it with every change of the UI assets)")
+	if sw := readFile(t, "static/sw.js"); !strings.Contains(sw, `const CACHE = "approk-ui-v19";`) {
+		t.Error("sw.js: the cache version must be approk-ui-v19 after the transparent ok favicon (bump it with every change of the UI assets)")
 	}
 }
 

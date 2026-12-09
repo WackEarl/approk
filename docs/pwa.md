@@ -13,6 +13,6 @@ The web UI can be installed on a phone or desktop ("Add to Home Screen" or "Inst
 ## For maintainers
 
 - The cache name in `internal/server/static/sw.js` (`approk-ui-v<N>`) is raised whenever a cached file changes. A test checks the current value and that every file in the list exists.
-- `contrib/make-icons.sh` renders `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` and `apple-touch-icon.png` from `icon.svg` and `icon-maskable.svg` (needs `rsvg-convert`). The maskable icon is opaque and keeps its glyph inside the safe zone; a test checks both.
+- `contrib/make-icons.sh` renders `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` and `apple-touch-icon.png` from `icon.svg` and `icon-maskable.svg` (needs `rsvg-convert`). The favicon `icon.svg` is the green "ok" on a transparent background; the PNG app icons are opaque with the near-black background `#1f1f1f` (`icon-192.png` and `icon-512.png` get it from `rsvg-convert -b`, `icon-maskable.svg` has it as a rectangle). The maskable icon keeps its glyph inside the safe zone; a test checks both.
 - The behaviour of the service worker and of the update prompt is tested with Node scripts (`internal/server/testdata/*_test.js`) that run inside the Go tests. Without Node the tests are skipped; set `APPROK_REQUIRE_NODE=1` to fail instead (CI does).
 - Notifications (Web Push) are described in [Push notifications](push.md); `push.js` and the `push` and `notificationclick` handlers of the service worker belong to them.
