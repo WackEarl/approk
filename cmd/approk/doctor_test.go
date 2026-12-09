@@ -32,15 +32,47 @@ func TestDoctorWithoutLandlock(t *testing.T) {
 	skipRoot(t)
 	t.Setenv(sandbox.TestABIEnv, "0")
 	cfg, _ := writeConfig(t, "127.0.0.1:0")
+	// No Landlock and scripts on approk's own user: nothing confines them, so doctor fails.
 	code, out, _ := cli(t, "", "-config", cfg, "doctor")
-	if code != 0 || !strings.Contains(out, "Landlock: not available") || !strings.Contains(out, "NOT enforced") {
+	if code != 1 || !strings.Contains(out, "Landlock: not available") || !strings.Contains(out, "probe failed") ||
+		!strings.Contains(out, "nothing would confine scripts, so script parts are refused") {
 		t.Fatal(code, out)
 	}
 	b, _ := os.ReadFile(cfg)
+	os.WriteFile(cfg, append(b, "sandbox: { allow_unconfined: true }\n"...), 0o600)
+	code, out, _ = cli(t, "", "-config", cfg, "doctor")
+	if code != 0 || !strings.Contains(out, "sandbox.allow_unconfined: true") || !strings.Contains(out, "NOT enforced") || strings.Contains(out, "probe failed") {
+		t.Fatal(code, out)
+	}
+	b, _ = os.ReadFile(cfg)
+	b = []byte(strings.Replace(string(b), "sandbox: { allow_unconfined: true }\n", "", 1))
+	os.WriteFile(cfg, b, 0o600)
 	os.WriteFile(cfg, append(b, "sandbox: { required: true }\n"...), 0o600)
 	code, out, e := cli(t, "", "-config", cfg, "doctor")
 	if code != 1 || !strings.Contains(out, "probe failed") || !strings.Contains(out, "script parts are refused") {
 		t.Fatal(code, out, e)
+	}
+}
+
+func TestSandboxWarningsSayWhenNothingConfinesScripts(t *testing.T) {
+	c, err := config.Parse([]byte("executors:\n  local: { type: script }\nsandbox: { allow_unconfined: false }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	has := func(so executor.SandboxOptions, abi int) bool {
+		return strings.Contains(strings.Join(sandboxWarnings(c, so, abi), "\n"), "nothing would confine scripts, so script parts are refused")
+	}
+	if !has(executor.SandboxOptions{}, 0) {
+		t.Error("no warning without Landlock and without a separate user")
+	}
+	if has(executor.SandboxOptions{AllowUnconfined: true}, 0) {
+		t.Error("warns although allow_unconfined is set")
+	}
+	if has(executor.SandboxOptions{RunAs: sandbox.RunAs{UID: 1, GID: 1, Set: true}}, 0) {
+		t.Error("warns although a separate user confines scripts")
+	}
+	if has(executor.SandboxOptions{}, 6) {
+		t.Error("warns although Landlock confines scripts")
 	}
 }
 

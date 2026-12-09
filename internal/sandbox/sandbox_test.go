@@ -121,8 +121,46 @@ func TestWithin(t *testing.T) {
 	}
 }
 
+// Unraid and other kernels have no Landlock. Without a separate script user as
+// well, nothing at all would confine a script, so the sandbox refuses unless the
+// operator asks for it (sandbox.allow_unconfined).
+func TestNoLandlockAndNoSeparateUserFailsClosed(t *testing.T) {
+	spec := Spec{Profile: Workdir, Network: NetAllow, Workdir: "/w"}
+	if st, err := enforce(spec, 0); !errors.Is(err, ErrUnconfined) || st.Landlock != "unavailable" {
+		t.Fatalf("no user, no Landlock: %+v %v", st, err)
+	}
+	spec.AllowUnconfined = true
+	if st, err := enforce(spec, 0); err != nil || st.Landlock != "unavailable" {
+		t.Fatalf("allow_unconfined: %+v %v", st, err)
+	}
+	spec.AllowUnconfined = false
+	spec.RunAs = RunAs{UID: 10001, GID: 10001, Set: true}
+	if _, err := enforce(spec, 0); err != nil {
+		t.Fatalf("a separate user is a confinement of its own: %v", err)
+	}
+	// Back to no user: refused again.
+	spec.RunAs = RunAs{}
+	if _, err := enforce(spec, 0); !errors.Is(err, ErrUnconfined) {
+		t.Fatal("still must refuse")
+	}
+	// What the approval view predicts says the same.
+	t.Setenv(TestABIEnv, "0")
+	if sum := Expected(Spec{Profile: Workdir}).Summary(); !strings.Contains(sum, "refused") || !strings.Contains(sum, "sandbox.allow_unconfined") {
+		t.Fatalf("approval view: %q", sum)
+	}
+	if sum := Expected(Spec{Profile: Workdir, AllowUnconfined: true}).Summary(); strings.Contains(sum, "refused") {
+		t.Fatalf("approval view with allow_unconfined: %q", sum)
+	}
+	if sum := Expected(Spec{Profile: Workdir, RunAs: RunAs{UID: 1, GID: 1, Set: true}}).Summary(); strings.Contains(sum, "refused") {
+		t.Fatalf("approval view with a separate user: %q", sum)
+	}
+	if sum := Expected(Spec{Profile: None}).Summary(); strings.Contains(sum, "refused") {
+		t.Fatalf("profile none is an explicit choice: %q", sum)
+	}
+}
+
 func TestEnforceWithoutLandlock(t *testing.T) {
-	spec := Spec{Profile: Workdir, Network: NetDeny, Workdir: "/w"}
+	spec := Spec{Profile: Workdir, Network: NetDeny, Workdir: "/w", AllowUnconfined: true}
 	st, err := enforce(spec, 0)
 	if err != nil || st.Landlock != "unavailable" || st.FS || !strings.Contains(st.Net, "NOT enforced") {
 		t.Fatalf("not required: %+v %v", st, err)
@@ -130,6 +168,7 @@ func TestEnforceWithoutLandlock(t *testing.T) {
 	if !strings.Contains(st.Summary(), "NOT enforced") {
 		t.Fatal(st.Summary())
 	}
+	spec.AllowUnconfined = false
 	spec.Required = true
 	if _, err := enforce(spec, 0); !errors.Is(err, ErrUnavailable) {
 		t.Fatalf("required: %v", err)

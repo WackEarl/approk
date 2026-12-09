@@ -110,6 +110,12 @@ type Sandbox struct {
 	// cannot enforce. Off by default: many kernels ship without Landlock,
 	// and the separate user (RunAs) still protects approk's own files.
 	Required bool `yaml:"required"`
+	// AllowUnconfined lets scripts run when nothing confines them: no
+	// Landlock in the kernel and no separate script user. Off by default:
+	// that combination is refused (fail closed). Set it only when the host
+	// or container around approk is the isolation (for example a container
+	// that is thrown away, or a host that holds nothing a script could use).
+	AllowUnconfined bool `yaml:"allow_unconfined"`
 	// RunAs is "auto" (default), "none" or "UID:GID" (see sandbox.ParseRunAs).
 	RunAs string `yaml:"run_as"`
 	// ReadPaths and WritePaths extend the Landlock rules.

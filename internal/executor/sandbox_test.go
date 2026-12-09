@@ -206,14 +206,37 @@ func TestLandlockNetwork(t *testing.T) {
 
 func TestSandboxWithoutLandlock(t *testing.T) {
 	t.Setenv(sandbox.TestABIEnv, "0") // pretend the kernel has no Landlock
-	t.Run("not required runs and says so", func(t *testing.T) {
+	t.Run("nothing confines the script: refused unless allowed", func(t *testing.T) {
 		b := newSbox(t, config.Executor{}, SandboxOptions{})
+		marker := filepath.Join(b.root, "marker")
+		res, _, err := b.run(`touch "$MARKER"`, map[string]string{"MARKER": marker})
+		if err == nil || !strings.Contains(err.Error(), "sandbox refused") || !strings.Contains(err.Error(), "sandbox.allow_unconfined") {
+			t.Fatalf("err %v", err)
+		}
+		if _, err := os.Stat(marker); err == nil {
+			t.Fatal("the script ran although nothing confines it")
+		}
+		if !strings.Contains(res.Sandbox, "refused") {
+			t.Fatalf("summary: %q", res.Sandbox)
+		}
+	})
+	t.Run("allow_unconfined runs and says so", func(t *testing.T) {
+		b := newSbox(t, config.Executor{}, SandboxOptions{AllowUnconfined: true})
 		res, out, err := b.run("echo ran", nil)
 		if err != nil || !res.OK() || !strings.Contains(out, "ran") {
 			t.Fatalf("%v %+v %q", err, res, out)
 		}
 		if !strings.Contains(res.Sandbox, "NOT enforced") {
 			t.Fatalf("summary: %q", res.Sandbox)
+		}
+	})
+	// Without Landlock nothing else stops a script from gaining privileges through a setuid
+	// program, so the second stage forbids it (Landlock sets this flag itself).
+	t.Run("a script cannot gain privileges", func(t *testing.T) {
+		b := newSbox(t, config.Executor{}, SandboxOptions{AllowUnconfined: true})
+		_, out, err := b.run(`grep '^NoNewPrivs:' /proc/self/status`, nil)
+		if err != nil || !strings.Contains(out, "NoNewPrivs:\t1") {
+			t.Fatalf("%v %q", err, out)
 		}
 	})
 	t.Run("required refuses", func(t *testing.T) {
@@ -256,7 +279,7 @@ func TestRunAsSeparateUser(t *testing.T) {
 		{"separate user", sandbox.RunAs{UID: sandbox.DefaultUID, GID: sandbox.DefaultGID, Set: true}, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			b := newSbox(t, config.Executor{}, SandboxOptions{RunAs: c.runAs, Helper: helper})
+			b := newSbox(t, config.Executor{}, SandboxOptions{RunAs: c.runAs, AllowUnconfined: !c.runAs.Set, Helper: helper})
 			env := secretFixture(t, b.root)
 			if err := b.s.Put(context.Background(), "in/value", []byte("41")); err != nil {
 				t.Fatal(err)
@@ -266,6 +289,7 @@ id -u
 cat "$APPROK_WORKDIR/in/value" >/dev/null && echo READ-IN
 echo 42 > "$APPROK_OUT/answer" && echo WROTE-OUT
 echo x > "$APPROK_WORKDIR/pids/fake.pid" 2>/dev/null && echo WROTE-PIDS
+grep -E '^(Groups|CapPrm|CapEff|CapAmb|NoNewPrivs):' /proc/self/status
 `
 			res, out, err := b.run(code, env)
 			if err != nil || !strings.Contains(out, "finished") {
@@ -279,6 +303,20 @@ echo x > "$APPROK_WORKDIR/pids/fake.pid" 2>/dev/null && echo WROTE-PIDS
 				t.Fatalf("inputs and outputs must work: %q", out)
 			}
 			if c.runAs.Set {
+				// No supplementary groups of root, no capabilities, no way to gain them again.
+				for line := range strings.SplitSeq(out, "\n") {
+					if strings.HasPrefix(line, "Groups:") && strings.TrimSpace(strings.TrimPrefix(line, "Groups:")) != "" {
+						t.Fatalf("the script user kept supplementary groups: %q", line)
+					}
+				}
+				if !strings.Contains(out, "Groups:") {
+					t.Fatalf("no Groups line in %q", out)
+				}
+				for _, want := range []string{"CapPrm:\t0000000000000000", "CapEff:\t0000000000000000", "CapAmb:\t0000000000000000", "NoNewPrivs:\t1"} {
+					if !strings.Contains(out, want) {
+						t.Fatalf("the script user lacks %q: %q", want, out)
+					}
+				}
 				if !strings.Contains(out, strconv.Itoa(sandbox.DefaultUID)) || strings.Contains(out, "WROTE-PIDS") {
 					t.Fatalf("user or pids/: %q", out)
 				}
@@ -416,5 +454,20 @@ func TestFixedEnvironmentWinsOverRequest(t *testing.T) {
 	}
 	if strings.Contains(out, "evil") || !strings.Contains(out, "x=kept") || !strings.Contains(out, "lang=C.UTF-8") {
 		t.Fatalf("request overrode a fixed variable: %q", out)
+	}
+}
+
+// allow_unconfined changes what a script can reach, so it is part of the
+// isolation that open approvals are bound to.
+func TestAllowUnconfinedIsPartOfTheIsolation(t *testing.T) {
+	iso := func(so SandboxOptions) string {
+		ex, err := New("local", config.Executor{Type: "script"}, Options{DataDir: t.TempDir(), Sandbox: so})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ex.(Isolator).Isolation()
+	}
+	if a, b := iso(SandboxOptions{}), iso(SandboxOptions{AllowUnconfined: true}); a == b || !strings.Contains(b, "allow unconfined true") {
+		t.Fatalf("isolation does not change with allow_unconfined:\n%s\n%s", a, b)
 	}
 }

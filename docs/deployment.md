@@ -33,6 +33,8 @@ scripts as the separate, unprivileged user `approk-run` (`10001:10001`,
 `sandbox.run_as: auto`, the default). If approk runs as a non-root user
 (e.g. `--user`), scripts run as that same user: `auto` and `none` both keep
 approk's user, and `UID:GID` needs root (approk refuses to start otherwise).
+On a kernel without Landlock such a script part is then refused, unless
+`sandbox.allow_unconfined: true` is set (see [Local scripts: Landlock](#local-scripts-landlock)).
 See [Hardening](#hardening).
 
 ## Environment variables
@@ -102,7 +104,8 @@ scripts on cancel or timeout). Drop all others.
 If approk does not run as root (e.g. `--user`), `auto` keeps scripts on
 approk's own user and approk logs a warning: such scripts can read and write
 everything approk's user can (database, keys, archive) unless Landlock hides
-it, and without Landlock nothing does.
+it. Without Landlock nothing does, so approk refuses to run the script part
+unless `sandbox.allow_unconfined: true` is set.
 
 Whatever the user, approk itself only touches a work directory through a
 handle rooted at that directory: it never follows symbolic links when it
@@ -146,7 +149,7 @@ What is enforced depends on the ABI:
 
 | ABI | Enforced |
 |---|---|
-| none | nothing from Landlock; only the separate user protects approk's files |
+| none | nothing from Landlock; only the separate user protects approk's files (without a separate user the part is refused unless `allow_unconfined`) |
 | 1–3 | file system rules |
 | 4–5 | plus TCP bind and connect for `network: deny` |
 | 6–8 | plus scoped signals and abstract unix sockets |
@@ -154,8 +157,24 @@ What is enforced depends on the ABI:
 | 10+ | plus UDP |
 
 `sandbox.required: false` (default) runs scripts without Landlock when the
-kernel lacks it and records "landlock unavailable: files and network NOT
-enforced" for the part. Set `sandbox.required: true` to refuse script parts
+kernel lacks it **if a separate script user confines them** (see above) and
+records "landlock unavailable: files and network NOT enforced" for the part.
+If the kernel has no Landlock **and** there is no separate script user
+(approk does not run as root and `run_as` is `auto` or `none`), nothing at
+all would confine a script, so approk **refuses the part** (fail closed):
+the approval view says so before the run, the start-up log and
+`approk doctor` warn, and `approk doctor` exits with 1. Profile `none` is an
+explicit choice and is not affected. If the container or host around approk
+is the isolation (for example a container that is thrown away after the
+run), set `sandbox.allow_unconfined: true` to run scripts anyway; the run
+view then records that nothing is enforced. `allow_unconfined` is part of the
+isolation that open approvals are bound to.
+
+On a host whose kernel has no Landlock at all (Unraid is one), the options are,
+from best to worst: run approk as root so that scripts run as the separate
+user `approk-run` (`run_as: auto`, protects approk's files but not the
+network), run the work on another machine with the `ssh` executor, or accept
+unconfined scripts with `allow_unconfined: true`. Set `sandbox.required: true` to refuse script parts
 instead. The same applies to `network: deny` when the kernel's ABI is below
 4: with `sandbox.required: true` the part is refused, otherwise the run view
 and `approk doctor` say that the rule is not enforced. The run view shows
@@ -225,8 +244,9 @@ default) does not have, and keep the proxy out of reach of `ssh` targets.
 - A script that forks faster than the supervisor can kill (without a
   `processes` limit) may delay the end of its part; `--pids-limit` on the
   container bounds it.
-- Without Landlock and without a separate user, scripts can read approk's
-  files and signal its processes.
+- Without Landlock and without a separate user, scripts could read approk's
+  files and signal its processes; approk refuses to run them unless
+  `sandbox.allow_unconfined: true` is set.
 - Without a separate user and below Landlock ABI 6 a script can kill the
   supervisor. approk then fails the run and stops the process group, but a
   process that left it with `setsid` is not found. Use a separate user, or

@@ -49,6 +49,7 @@ documents:
   retention: 4320h     # 180 days
 sandbox:               # confinement of script executors (see docs/deployment.md)
   required: false      # true: refuse to run scripts when the kernel has no Landlock
+  allow_unconfined: false  # true: run scripts even if nothing confines them (no Landlock and no separate user)
   run_as: auto         # auto (10001:10001 when approk runs as root), none, or "UID:GID"
   read_paths: []       # extra read-only paths (directories or files) for scripts, e.g. ["/opt/tools"]
   write_paths: []      # extra writable paths (directories or files), profile workdir only

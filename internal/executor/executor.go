@@ -170,10 +170,13 @@ type Options struct {
 
 // SandboxOptions are the server-wide sandbox settings (config sandbox.*).
 type SandboxOptions struct {
-	Required   bool
-	RunAs      sandbox.RunAs
-	ReadPaths  []string
-	WritePaths []string
+	Required bool
+	// AllowUnconfined: run scripts although no Landlock and no separate user
+	// confine them (config sandbox.allow_unconfined).
+	AllowUnconfined bool
+	RunAs           sandbox.RunAs
+	ReadPaths       []string
+	WritePaths      []string
 	// Limits are the effective resource limits of every script.
 	Limits sandbox.Limits
 	// Helper is the binary started as "<helper> sandbox-exec"; empty means

@@ -28,7 +28,7 @@ func sandboxOptions(cfg *config.Config) (executor.SandboxOptions, error) {
 		return executor.SandboxOptions{}, err
 	}
 	l := cfg.Sandbox.Limits
-	return executor.SandboxOptions{Required: cfg.Sandbox.Required, RunAs: runAs,
+	return executor.SandboxOptions{Required: cfg.Sandbox.Required, AllowUnconfined: cfg.Sandbox.AllowUnconfined, RunAs: runAs,
 		ReadPaths: cfg.Sandbox.ReadPaths, WritePaths: cfg.Sandbox.WritePaths,
 		Limits: sandbox.ResolveLimits(l.Processes, l.OpenFiles, l.FileSizeMB, runAs.Set)}, nil
 }
@@ -105,6 +105,8 @@ func sandboxWarnings(cfg *config.Config, so executor.SandboxOptions, abi int) []
 			continue
 		}
 		switch {
+		case abi == 0 && !so.Required && !so.RunAs.Set && !so.AllowUnconfined:
+			w = append(w, fmt.Sprintf("executor %s: no Landlock in this kernel and no separate script user: nothing would confine scripts, so script parts are refused; run approk as root with sandbox.run_as, or set sandbox.allow_unconfined: true if the container or host around approk is the isolation", alias))
 		case abi == 0 && so.Required:
 			w = append(w, fmt.Sprintf("executor %s: Landlock is not available in this kernel and sandbox.required is on: script parts are refused", alias))
 		case abi == 0:
@@ -276,6 +278,7 @@ func (a *app) doctor(args []string) error {
 	fmt.Fprintf(out, "Process: uid %d, gid %d\n", os.Geteuid(), os.Getegid())
 	fmt.Fprintf(out, "sandbox.run_as: %s -> scripts run as %s\n", cfg.Sandbox.RunAs, so.RunAs)
 	fmt.Fprintf(out, "sandbox.required: %v\n", so.Required)
+	fmt.Fprintf(out, "sandbox.allow_unconfined: %v\n", so.AllowUnconfined)
 	fmt.Fprintf(out, "sandbox.limits: %s\n", so.Limits)
 	failed := false
 	for _, alias := range sortedAliases(cfg) {

@@ -282,7 +282,7 @@ func (a *app) serve(args []string) error {
 	}
 	if hasScriptExecutor(cfg) {
 		abi := sandbox.ABI()
-		a.log.Info("script sandbox", "landlock_abi", abi, "run_as", so.RunAs.String(), "required", so.Required)
+		a.log.Info("script sandbox", "landlock_abi", abi, "run_as", so.RunAs.String(), "required", so.Required, "allow_unconfined", so.AllowUnconfined)
 		for _, w := range sandboxWarnings(cfg, so, abi) {
 			a.log.Warn("sandbox: " + w)
 		}
