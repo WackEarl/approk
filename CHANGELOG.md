@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Calmer approval list and decision bar: every label is the same chip (same height, radius and font size, a subtle tinted fill without an outline). On an approval card the kind ("ad-hoc", "storage review") is a neutral chip and sits in one row with the risk chips (safe, reversible, irreversible: subtle semantic colours) and the dry run chip, directly below the title. The action ID is smaller, monospace, muted and cut with an ellipsis (the full ID is in its tooltip and on the detail page); the line with requester and time is smaller and muted and no longer starts with a separator dot. In the decision bar **Approve** uses the brand green of the logo (with dark text for contrast) and **Deny** is a quiet neutral outline; the UI cache is now `approk-ui-v20`.
+
 - The favicon, the PWA icons (192, 512 and maskable) and the `apple-touch-icon` show the green "ok" of the logo instead of the grey "a"; the UI cache is now `approk-ui-v18`.
 - No white tile for the icons anymore, like the logo on GitHub: the browser favicon (`icon.svg`) is the green "ok" on a transparent background, and the app icons (PNG 192 and 512, maskable, `apple-touch-icon`) have an opaque near-black background (`#1f1f1f`); the UI cache is now `approk-ui-v19`.
 

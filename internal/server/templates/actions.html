@@ -10,7 +10,7 @@
   <div class="muted">{{.Source}}{{with .VersionNo}} · v{{.}}{{end}}</div>
   <div>{{range .Categories}}{{template "chip" .}} {{end}}</div>
   {{with index $.Data.Probes .ID}}<div class="probes">{{range .}}{{template "probe" .}}{{end}}</div>{{end}}
-  <div>{{if .NoApproval}}<span class="chip irreversible">no approval</span>{{end}}{{if .IrreversibleRun}} <span class="chip irreversible">irreversible, runs without confirmation</span>{{end}}{{if or (eq .Approval "disabled") (ne .State "active")}} <span class="chip">disabled</span>{{end}}{{if .PendingReview}} <span class="chip review">review pending</span>{{end}}</div>
+  <div>{{if .NoApproval}}<span class="chip irreversible">no approval</span>{{end}}{{if .IrreversibleRun}} <span class="chip irreversible">irreversible, runs without confirmation</span>{{end}}{{if or (eq .Approval "disabled") (ne .State "active")}} <span class="chip">disabled</span>{{end}}{{if .PendingReview}} <span class="chip">review pending</span>{{end}}</div>
 </a>
 {{end}}
 </div>
