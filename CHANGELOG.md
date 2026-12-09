@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Security
 
+- Login throttling behind a reverse proxy: the per-address limit (50 failures in 15 minutes) counted every client behind the proxy as one address, so anybody could lock out all sign-ins. The new opt-in setting `server.trusted_proxies` (IP addresses or CIDR ranges) makes approk take the client address from `X-Forwarded-For` for requests from those proxies: the rightmost entry that is not a trusted proxy, so entries a client writes itself are never used. Without the setting the header is ignored as before, and approk logs a warning once when sign-in requests carry it. See [Reverse proxy](docs/deployment.md#reverse-proxy).
+- The login limiter keeps at most 10 000 keys and removes stale ones at most once a minute instead of on every failure, so failed logins for many different user names can no longer grow its memory without bound or make every failure scan all keys (1.3 ms per failure at 100 000 keys before, at most about 0.16 ms now; 0.2 µs in the normal case). When it is full, unlocked keys are dropped first.
+- `ssh` executor: file transfers, output reads, status checks, kill and cleanup now end with their deadline (the run's cancel and `limits.run_timeout_max`, the request, or a fixed time) by closing the connection. Before, a target that stopped answering after the handshake (a hanging wrapper or a network black hole) blocked these calls forever, and cancel and the run timeout did not help. A kill request is bounded by the kill grace plus 5 s. Outputs are cut off at `limits.max_value_bytes` while they are read instead of after the whole answer was buffered, and the other wrapper answers and stderr are capped at 64 KiB.
 - Outbound requests to callback and push endpoints (`netguard`): a NAT64 address (`64:ff9b::/96`) or a 6to4 address (`2002::/16`) is now judged by the IPv4 address it contains, so it can no longer reach a private, link-local (cloud metadata) or loopback target; the local-use NAT64 prefix, Teredo, `fec0::/10`, `192.0.0.0/24`, `198.18.0.0/15` and `240.0.0.0/4` (including `255.255.255.255`) are refused, and push endpoints no longer count them as public. A callback to one of these reserved ranges over plain HTTP is refused now too.
 - Web Push: `POST /me/push/resubscribe` no longer deletes the device of another account that already has the new endpoint. It answers 409 `endpoint_in_use` and changes nothing; the account page's normal subscribe still moves an endpoint on purpose.
 - Approvals: when the sandbox configuration changed and the approval cannot be loaded, users see a fixed message instead of the raw database error (UI and API); the error is written to the server log.
@@ -38,6 +41,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Security basics: `SECURITY.md` (private reporting through GitHub), `docs/security.md` (what approk protects against and what it does not), Dependabot for Go modules, GitHub Actions and the Dockerfile, and CodeQL for Go, JavaScript and the workflows.
 
 ### Fixed
+
+Fixes for the findings of the architecture review before 1.0:
+
+- A manual reload of the actions (`POST /api/v1/admin/reload`, the admin page) raced with the background poll for changed files (data race on the stored directory signature). The signature is now only read and written under the catalog lock.
+- Retention: kept work directories (after a reverted, halted or interrupted run) were never removed, because the cleanup did not load the parts of the run and so found no executor; it then cleared the due time as if it had succeeded. The cleanup now removes them, and the archive cleanup skips directories that are not runs (such as `documents`) explicitly. Errors of the retention job (reading the archive, removing a directory, database errors) are logged instead of being dropped. Expired sign-in sessions are deleted by the same job; before, every login left a row behind for good.
+- Releasing the locks of a finished run is retried twice when the database fails (for example busy). If they still cannot be released, approk logs an error and writes the audit entry `locks_release_failed`, so the locks can be released by hand instead of later runs on the same targets timing out without a visible cause. Failed writes of a dry run result and of a work directory cleanup time are logged. The run page now offers **Release locks** for every finished run that still holds locks, not only for interrupted runs (the API already allowed it).
+- A run resolves its lock targets once, with the error checked, instead of a second time with the error dropped; an attached file that cannot be decoded fails the part instead of being sent empty.
+- Shared documents: the HTTP status of a rejected document no longer depends on the wording of the error. A document over the size limit answers 413 `too_large` (error class `docs.ErrTooLarge`), every other rejection 400; before, a bad attachment name that contained "the limit is" answered 413. The message of the size error is now `invalid document: too large: N bytes, the limit is M`.
 
 Fixes for the known findings of the stage 2 review:
 
@@ -57,6 +68,9 @@ Fixes for the known findings of the stage 2 review:
 - Docker executor: a test and documentation pin that names are looked up again on every run and every operation, so a container that dockerMan recreated (same name, new ID) is reached under its new ID and never under the old one. No behavior changed; the lookup already worked this way.
 
 ### Changed
+
+- Run logs: the last 64 KiB of a part's output (shown in summaries and dry run plans) are kept in a ring buffer instead of being copied on every line once the output passed 64 KiB, and the masker is skipped once the part log is truncated. Writing a 1 MiB log in 20-byte lines takes about 29 ms and 1.3 MB of allocations instead of 860 ms and 3.2 GB (200-byte lines: 3.9 ms instead of 69 ms). `BenchmarkLogWriter` measures it.
+- Database: new indexes for the run list (newest first, and per client) and for the audit entries of a run (migration `0006_indexes.sql`), so these queries no longer scan and sort the whole table, which grows with every run.
 
 - The `mcp` executor reports approk's real version in the MCP client info instead of `1`.
 - The start-up warning about unencrypted executor targets (`http` and `mcp` executors) is logged with the prefix `plaintext:` instead of `http:`.

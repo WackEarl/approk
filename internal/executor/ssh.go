@@ -142,26 +142,53 @@ func (h header) encode() []byte {
 }
 
 // call runs one wrapper request and returns stdout and the exit status.
-func call(client *ssh.Client, command string, h header, stdout io.Writer) (int, string, error) {
+// When ctx ends first, the client connection is closed: that is the only way
+// to stop a request to a target that no longer answers (there is no
+// deadline on the connection after the handshake). The client is unusable
+// afterwards and the error wraps the context's error.
+func call(ctx context.Context, client *ssh.Client, command string, h header, stdout *limitWriter) (int, string, error) {
+	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
+	defer stop()
+	canceled := func(err error) error {
+		if !stop() && ctx.Err() != nil {
+			return fmt.Errorf("wrapper %s: %w", h.mode, context.Cause(ctx))
+		}
+		return err
+	}
 	sess, err := client.NewSession()
 	if err != nil {
-		return 0, "", err
+		return 0, "", canceled(err)
 	}
 	defer sess.Close()
 	var stderr bytes.Buffer
 	sess.Stdin = bytes.NewReader(h.encode())
+	stdout.onLimit = func() { _ = sess.Close() }
 	sess.Stdout = stdout
-	sess.Stderr = &stderr
+	sess.Stderr = &limitWriter{max: 64 << 10, discard: true, w: &stderr}
 	err = sess.Run(command)
+	if err := canceled(nil); err != nil {
+		return 0, "", err
+	}
 	if ee, ok := errors.AsType[*ssh.ExitError](err); ok {
 		return ee.ExitStatus(), strings.TrimSpace(stderr.String()), nil
 	}
 	return 0, strings.TrimSpace(stderr.String()), err
 }
 
-func callOK(client *ssh.Client, command string, h header) ([]byte, error) {
+// answerLimit caps the stdout of wrapper requests other than get, which
+// answer with a path, a status line or nothing.
+const answerLimit = 64 << 10
+
+// callOK runs a wrapper request that must succeed and returns its stdout.
+// stdout is capped while it is read: at limit+1 bytes the request is ended
+// and errLimit returned.
+func callOK(ctx context.Context, client *ssh.Client, command string, h header, limit int) ([]byte, error) {
 	var out bytes.Buffer
-	code, stderr, err := call(client, command, h, &out)
+	lw := &limitWriter{w: &out, max: max(limit, 0)}
+	code, stderr, err := call(ctx, client, command, h, lw)
+	if lw.over {
+		return nil, errLimit
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -169,6 +196,42 @@ func callOK(client *ssh.Client, command string, h header) ([]byte, error) {
 		return nil, fmt.Errorf("wrapper %s failed (%d): %s", h.mode, code, stderr)
 	}
 	return out.Bytes(), nil
+}
+
+var errLimit = errors.New("output over the limit")
+
+// limitWriter passes at most max bytes to w. On the first byte over the
+// limit it sets over and calls onLimit (which ends the ssh session), or,
+// with discard, silently drops the rest.
+type limitWriter struct {
+	w       io.Writer
+	max     int
+	n       int
+	over    bool
+	discard bool
+	onLimit func()
+}
+
+func (l *limitWriter) Write(p []byte) (int, error) {
+	if l.over {
+		return len(p), nil
+	}
+	if l.n+len(p) > l.max {
+		keep := l.max - l.n
+		l.n = l.max
+		if l.discard {
+			_, err := l.w.Write(p[:keep])
+			l.over = true
+			return len(p), err
+		}
+		l.over = true
+		if l.onLimit != nil {
+			l.onLimit()
+		}
+		return 0, errLimit
+	}
+	l.n += len(p)
+	return l.w.Write(p)
 }
 
 // Prepare implements Executor.
@@ -180,7 +243,7 @@ func (s *SSH) Prepare(ctx context.Context, runID string) (Session, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := callOK(client, s.command, header{mode: "prepare", run: runID})
+	out, err := callOK(ctx, client, s.command, header{mode: "prepare", run: runID}, answerLimit)
 	if err != nil {
 		_ = client.Close()
 		return nil, fmt.Errorf("executor %s: %w", s.alias, err)
@@ -198,7 +261,7 @@ func (s *SSH) Status(ctx context.Context, runID string) (bool, string, error) {
 		return false, "", err
 	}
 	defer client.Close()
-	out, err := callOK(client, s.command, header{mode: "status", run: runID})
+	out, err := callOK(ctx, client, s.command, header{mode: "status", run: runID}, answerLimit)
 	if err != nil {
 		return false, "", err
 	}
@@ -273,45 +336,49 @@ func (ss *sshSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) 
 
 // kill asks the wrapper to terminate the remote process group (SIGTERM,
 // then SIGKILL after the wrapper's grace period), then waits for the exec
-// session to end.
+// session to end. Both steps together take at most the grace period plus
+// 5 s; when the target does not answer in time, the connection is closed,
+// which also ends the exec session.
 func (ss *sshSession) kill(key string, done <-chan error) error {
-	_, _ = callOK(ss.client, ss.s.command, header{mode: "kill", run: ss.run, name: key})
+	ctx, cancel := context.WithTimeout(context.Background(), ss.s.grace+5*time.Second)
+	defer cancel()
+	_, _ = callOK(ctx, ss.client, ss.s.command, header{mode: "kill", run: ss.run, name: key}, answerLimit)
 	select {
 	case err := <-done:
 		return err
-	case <-time.After(ss.s.grace + 5*time.Second):
+	case <-ctx.Done():
+		_ = ss.client.Close()
 		return errors.New("remote process did not stop")
 	}
 }
 
-func (ss *sshSession) Put(_ context.Context, name string, data []byte) error {
+func (ss *sshSession) Put(ctx context.Context, name string, data []byte) error {
 	if _, _, err := SplitPath(name, "in", "files"); err != nil {
 		return err
 	}
-	_, err := callOK(ss.client, ss.s.command, header{mode: "put", run: ss.run, name: name, body: data})
+	_, err := callOK(ctx, ss.client, ss.s.command, header{mode: "put", run: ss.run, name: name, body: data}, answerLimit)
 	return err
 }
 
-func (ss *sshSession) Get(_ context.Context, name string, limit int) ([]byte, error) {
+// Get reads an output file. The size limit applies while reading: at
+// limit+1 bytes the request is ended.
+func (ss *sshSession) Get(ctx context.Context, name string, limit int) ([]byte, error) {
 	if _, _, err := SplitPath(name, "out"); err != nil {
 		return nil, err
 	}
-	out, err := callOK(ss.client, ss.s.command, header{mode: "get", run: ss.run, name: name})
-	if err != nil {
-		return nil, err
-	}
-	if len(out) > limit {
+	out, err := callOK(ctx, ss.client, ss.s.command, header{mode: "get", run: ss.run, name: name}, limit)
+	if errors.Is(err, errLimit) {
 		return nil, fmt.Errorf("%s exceeds %d bytes", name, limit)
 	}
-	return out, nil
+	return out, err
 }
 
-func (ss *sshSession) Close(_ context.Context, remove bool) error {
+func (ss *sshSession) Close(ctx context.Context, remove bool) error {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	var err error
 	if remove {
-		_, err = callOK(ss.client, ss.s.command, header{mode: "cleanup", run: ss.run})
+		_, err = callOK(ctx, ss.client, ss.s.command, header{mode: "cleanup", run: ss.run}, answerLimit)
 	}
 	if cerr := ss.client.Close(); err == nil && cerr != nil && !errors.Is(cerr, net.ErrClosed) {
 		err = cerr

@@ -75,7 +75,7 @@ type Engine struct {
 	bg      sync.WaitGroup // background loop
 	mu      sync.Mutex
 	active  map[string]context.CancelFunc
-	dirSig  string
+	dirSig  string          // guarded by catMu
 	started atomic.Bool     // Start finished and Shutdown has not begun
 	yaml    []action.Loaded // last YAML load, before merging saved actions
 	listen  []func(Event)
@@ -168,6 +168,21 @@ func (e *Engine) Reload() (*Catalog, error) {
 	return e.rebuildCatalog()
 }
 
+// reloadIfChanged reloads the action directory when its signature differs
+// from the one of the last load. The stored signature is only read and
+// written under catMu.
+func (e *Engine) reloadIfChanged() (bool, error) {
+	sig := dirSignature(e.cfg.Paths.Actions)
+	e.catMu.Lock()
+	same := sig == e.dirSig
+	e.catMu.Unlock()
+	if same {
+		return false, nil
+	}
+	_, err := e.Reload()
+	return true, err
+}
+
 func dirSignature(dir string) string {
 	h := sha256.New()
 	_ = filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
@@ -205,7 +220,7 @@ func (e *Engine) Start() error {
 			e.goExecute(r.ID)
 			continue
 		}
-		_ = e.store.SetDryRun(r.ID, "failed", "dry run interrupted by a restart")
+		e.logStoreErr("store dry run result", r.ID, e.store.SetDryRun(r.ID, "failed", "dry run interrupted by a restart"))
 		e.afterDryRun(r.ID)
 	}
 	e.staleApprovals()
@@ -254,12 +269,11 @@ func (e *Engine) background() {
 				lastJanitor = time.Now()
 			}
 		case <-reload.C:
-			if dirSignature(e.cfg.Paths.Actions) != e.dirSig {
-				if _, err := e.Reload(); err != nil {
-					e.log.Error("reload failed", "error", err)
-				} else {
-					e.log.Info("actions reloaded")
-				}
+			switch changed, err := e.reloadIfChanged(); {
+			case err != nil:
+				e.log.Error("reload failed", "error", err)
+			case changed:
+				e.log.Info("actions reloaded")
 			}
 		}
 	}
@@ -302,6 +316,37 @@ func (e *Engine) emit(ev Event) {
 	for _, f := range e.listen {
 		f(ev)
 	}
+}
+
+// logStoreErr logs a failed store write that the caller cannot undo, so it
+// does not vanish without a trace.
+func (e *Engine) logStoreErr(op, runID string, err error) {
+	if err != nil {
+		e.log.Error(op+" failed", "run", runID, "error", err)
+	}
+}
+
+// unlockPauses are the waits between the attempts to release a run's locks.
+var unlockPauses = []time.Duration{100 * time.Millisecond, time.Second}
+
+// releaseRunLocks frees the locks of a run that ended. A failure (e.g. a
+// busy database) is retried; locks that stay held are logged and audited,
+// so an operator can release them by hand instead of later runs on the same
+// targets timing out without a visible cause.
+func (e *Engine) releaseRunLocks(runID, actionID string) {
+	var err error
+	for i := 0; ; i++ {
+		if err = e.store.Unlock(runID); err == nil {
+			return
+		}
+		if i == len(unlockPauses) {
+			break
+		}
+		e.log.Warn("release locks failed, retrying", "run", runID, "error", err)
+		time.Sleep(unlockPauses[i])
+	}
+	e.log.Error("release locks failed, locks still held until released by hand", "run", runID, "error", err)
+	e.audit("system", "locks_release_failed", runID, actionID, err.Error())
 }
 
 func (e *Engine) audit(actor, event, runID, actionID, details string) {
@@ -989,26 +1034,71 @@ func (e *Engine) ReleaseLocks(runID string, u *store.User) error {
 
 // ---- retention ----
 
-// Janitor applies retention: archive, audit and kept work directories.
+// Janitor applies retention: archive, audit, expired sessions and kept work
+// directories. Errors are logged; the next run retries.
 func (e *Engine) Janitor() {
-	cutoff := time.Now().Add(-e.cfg.Retention.Archive.D())
-	years, _ := os.ReadDir(e.cfg.Paths.Archive)
-	for _, y := range years {
-		runs, _ := os.ReadDir(filepath.Join(e.cfg.Paths.Archive, y.Name()))
-		for _, rd := range runs {
-			p := filepath.Join(e.cfg.Paths.Archive, y.Name(), rd.Name())
-			r, err := e.store.GetRun(rd.Name())
-			if err != nil || !store.Final(r.State) || r.FinishedAt.IsZero() || r.FinishedAt.After(cutoff) {
-				continue
-			}
-			_ = os.RemoveAll(p)
-		}
-	}
+	e.purgeArchives(time.Now().Add(-e.cfg.Retention.Archive.D()))
 	if _, err := e.store.PurgeAudit(time.Now().Add(-e.cfg.Retention.Audit.D())); err != nil {
 		e.log.Error("audit retention", "error", err)
 	}
-	due, _ := e.store.RunsWithWorkdirDue(time.Now())
-	for _, r := range due {
+	if _, err := e.store.PurgeExpiredSessions(time.Now()); err != nil {
+		e.log.Error("session retention", "error", err)
+	}
+	e.cleanupWorkdirs()
+}
+
+// purgeArchives removes the archive directories (<archive>/<year>/<run>) of
+// final runs that finished before cutoff. Directories that are not runs,
+// such as the documents store, are left alone. The run rows stay.
+func (e *Engine) purgeArchives(cutoff time.Time) {
+	years, err := os.ReadDir(e.cfg.Paths.Archive)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			e.log.Error("archive retention: read archive", "error", err)
+		}
+		return
+	}
+	for _, y := range years {
+		if !y.IsDir() {
+			continue
+		}
+		dir := filepath.Join(e.cfg.Paths.Archive, y.Name())
+		runs, err := os.ReadDir(dir)
+		if err != nil {
+			e.log.Error("archive retention: read directory", "dir", dir, "error", err)
+			continue
+		}
+		for _, rd := range runs {
+			r, err := e.store.GetRun(rd.Name())
+			if errors.Is(err, store.ErrNotFound) {
+				continue // not a run
+			} else if err != nil {
+				e.log.Error("archive retention: load run", "run", rd.Name(), "error", err)
+				continue
+			}
+			if !store.Final(r.State) || r.FinishedAt.IsZero() || r.FinishedAt.After(cutoff) {
+				continue
+			}
+			if err := os.RemoveAll(filepath.Join(dir, rd.Name())); err != nil {
+				e.log.Error("archive retention: remove archive", "run", r.ID, "error", err)
+			}
+		}
+	}
+}
+
+// cleanupWorkdirs removes kept work directories whose cleanup time passed.
+func (e *Engine) cleanupWorkdirs() {
+	due, err := e.store.RunsWithWorkdirDue(time.Now())
+	if err != nil {
+		e.log.Error("work directory cleanup: list runs", "error", err)
+		return
+	}
+	for _, d := range due {
+		r, err := e.store.GetRun(d.ID) // the list has no parts, so no executors
+		if err != nil {
+			e.log.Error("work directory cleanup: load run", "run", d.ID, "error", err)
+			continue
+		}
 		seen := map[string]bool{}
 		ok := true
 		for _, p := range r.Parts {
@@ -1032,7 +1122,7 @@ func (e *Engine) Janitor() {
 			}
 		}
 		if ok {
-			_ = e.store.SetWorkdirCleanup(r.ID, time.Time{})
+			e.logStoreErr("clear work directory cleanup time", r.ID, e.store.SetWorkdirCleanup(r.ID, time.Time{}))
 		}
 	}
 }

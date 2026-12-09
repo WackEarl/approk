@@ -4,6 +4,7 @@ package config
 import (
 	"bytes"
 	"fmt"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -25,6 +26,10 @@ type Config struct {
 		Listen  string `yaml:"listen"`
 		BaseURL string `yaml:"base_url"`
 		MCPPath string `yaml:"mcp_path"`
+		// TrustedProxies lists the reverse proxies (IP addresses or CIDR
+		// ranges) whose X-Forwarded-For header names the client address.
+		// Empty: the client address is the TCP peer.
+		TrustedProxies []string `yaml:"trusted_proxies"`
 	} `yaml:"server"`
 	Paths struct {
 		Data    string `yaml:"data"`
@@ -102,6 +107,8 @@ type Config struct {
 
 	// SafeRegexps is compiled from UI.SafePatterns.
 	SafeRegexps []*regexp.Regexp `yaml:"-"`
+	// TrustedProxyNets is parsed from Server.TrustedProxies.
+	TrustedProxyNets []netip.Prefix `yaml:"-"`
 }
 
 // Sandbox configures how the script executor confines scripts.
@@ -458,6 +465,20 @@ func (c *Config) defaults() {
 
 var aliasRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 
+// parsePrefix parses a CIDR range or a single address (as a /32 or /128).
+func parsePrefix(s string) (netip.Prefix, error) {
+	if strings.Contains(s, "/") {
+		p, err := netip.ParsePrefix(s)
+		return p.Masked(), err
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return netip.Prefix{}, err
+	}
+	a = a.Unmap()
+	return netip.PrefixFrom(a, a.BitLen()), nil
+}
+
 func (c *Config) check() error {
 	var problems []string
 	for _, p := range c.UI.SafePatterns {
@@ -467,6 +488,14 @@ func (c *Config) check() error {
 			continue
 		}
 		c.SafeRegexps = append(c.SafeRegexps, re)
+	}
+	for _, p := range c.Server.TrustedProxies {
+		n, err := parsePrefix(p)
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("server.trusted_proxies: %q is not an IP address or CIDR range", p))
+			continue
+		}
+		c.TrustedProxyNets = append(c.TrustedProxyNets, n)
 	}
 	if c.Limits.Parts.MaxCount < 1 || c.Limits.Parts.MaxCount > 100 {
 		problems = append(problems, "limits.parts.max_count must be between 1 and 100")

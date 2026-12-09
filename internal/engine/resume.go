@@ -165,7 +165,7 @@ func (e *Engine) StartRemainingRevert(runID string, u *store.User, plan string, 
 	// The work directory is needed until the revert is done: push its
 	// cleanup out, so the janitor leaves it alone (and still removes it
 	// later if the service dies before the revert ends).
-	_ = e.store.SetWorkdirCleanup(r.ID, time.Now().Add(e.cfg.Retention.Workdir.D()))
+	e.logStoreErr("store work directory cleanup time", r.ID, e.store.SetWorkdirCleanup(r.ID, time.Now().Add(e.cfg.Retention.Workdir.D())))
 	e.audit(actor, "revert_started", r.ID, r.ActionID, "parts: "+strings.Join(p.Parts, ", ")+"; irreversible parts stay: "+list(p.Irreversible))
 	e.writeRunJSON(r.ID)
 	e.wg.Go(func() { e.remainingRevert(r.ID, r.Message) })
@@ -193,7 +193,7 @@ func (e *Engine) remainingRevert(runID, earlier string) {
 		if earlier != "" {
 			msg += " (halted before: " + earlier + ")"
 		}
-		_ = e.store.SetWorkdirCleanup(runID, time.Now().Add(e.cfg.Retention.Workdir.D()))
+		e.logStoreErr("store work directory cleanup time", runID, e.store.SetWorkdirCleanup(runID, time.Now().Add(e.cfg.Retention.Workdir.D())))
 		if ok, _ := e.store.SetRunState(runID, []string{store.StateReverting}, state, msg); ok {
 			e.audit("system", "run_finished", runID, r.ActionID, "remaining revert: "+state+": "+msg)
 			e.emit(Event{Name: EventRunFinished, RunID: runID})
@@ -221,17 +221,16 @@ func (e *Engine) remainingRevert(runID, earlier string) {
 		finish(store.StateHalted, "remaining revert refused, the configuration changed since the run: "+err.Error())
 		return
 	}
-	_, all, _ := e.resolveTargets(rc.act, rc.params)
-	if state, msg, quit := e.lockAll(ctx, runID, all); quit {
+	if state, msg, quit := e.lockAll(ctx, runID, rc.locks); quit {
 		return
 	} else if state != "" {
 		finish(store.StateHalted, "remaining revert not started: "+msg)
 		return
 	}
-	defer func() { _ = e.store.Unlock(runID) }()
 
 	state, msg := rc.revertRemaining(ctx)
 	rc.closeSessions(false)
+	e.releaseRunLocks(runID, r.ActionID)
 	finish(state, msg)
 }
 

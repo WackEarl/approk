@@ -30,7 +30,7 @@
 <div class="row">
   {{if not (final $r.State)}}<form method="post" action="/runs/{{$r.ID}}/cancel" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="danger" data-confirm="Cancel this run?">Cancel</button></form>{{end}}
   <a class="button" href="/runs/{{$r.ID}}?status=1">Check targets</a>
-  {{if .Data.Locks}}{{if eq $r.State "interrupted"}}<form method="post" action="/runs/{{$r.ID}}/release-locks" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button data-confirm="Release the locks of this interrupted run?">Release locks</button></form>{{end}}{{end}}
+  {{if .Data.Locks}}{{if final $r.State}}<form method="post" action="/runs/{{$r.ID}}/release-locks" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button data-confirm="Release the locks of this finished run?">Release locks</button></form>{{end}}{{end}}
 </div>
 {{end}}
 {{with .Data.Revert}}{{if .Offered}}

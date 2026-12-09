@@ -126,8 +126,12 @@ func TestCreateRejects(t *testing.T) {
 		"big with file": {Title: "t", Format: FormatMarkdown, Content: strings.Repeat("x", 60), Attachments: []Attachment{{Name: "a.png", Mime: "image/png", Data: png1}}},
 	}
 	for name, in := range cases {
-		if _, err := ds.Create("c1", in); !errors.Is(err, ErrInvalid) {
+		_, err := ds.Create("c1", in)
+		if !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v", name, err)
+		}
+		if big := strings.HasPrefix(name, "big") || name == "too big"; errors.Is(err, ErrTooLarge) != big {
+			t.Errorf("%s: ErrTooLarge is %v, want %v (%v)", name, !big, big, err)
 		}
 	}
 }

@@ -194,7 +194,9 @@ paths:
       description: |
         Checks the password and, when TOTP is on, the authenticator or
         recovery code. Failed attempts are throttled per user name and per
-        client address.
+        client address. Behind a reverse proxy listed in
+        `server.trusted_proxies`, the client address comes from
+        `X-Forwarded-For`.
       security: []
       requestBody:
         required: true

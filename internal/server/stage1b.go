@@ -413,7 +413,7 @@ func (s *Server) shareDocument(c *store.Client, in docs.Input) (*store.Document,
 	d, err := s.docs.Create(c.ID, in)
 	if errors.Is(err, docs.ErrInvalid) {
 		code, status := "bad_request", http.StatusBadRequest
-		if strings.Contains(err.Error(), "the limit is") {
+		if errors.Is(err, docs.ErrTooLarge) {
 			code, status = "too_large", http.StatusRequestEntityTooLarge
 		}
 		return nil, errf(status, code, err.Error())

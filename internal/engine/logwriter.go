@@ -24,7 +24,8 @@ type logWriter struct {
 	written   int
 	truncated bool
 	buf       bytes.Buffer
-	tail      bytes.Buffer // last bytes for summaries
+	tail      tailRing // last bytes for summaries
+	stamp     []byte   // reused buffer for the run log line
 }
 
 // minMaskFragment is the shortest line of a multi-line secret that is masked
@@ -97,40 +98,73 @@ func (w *logWriter) Write(p []byte) (int, error) {
 }
 
 func (w *logWriter) emit(line string) {
-	if w.masker != nil {
-		line = w.masker.Replace(line)
-	}
 	if w.truncated {
 		return
+	}
+	if w.masker != nil {
+		line = w.masker.Replace(line)
 	}
 	if w.limit > 0 && w.written+len(line) > w.limit {
 		w.truncated = true
 		note := fmt.Sprintf("[approk: log truncated after %d bytes]\n", w.written)
 		w.part.WriteString(note) //nolint:errcheck // best-effort run log; the line is also kept in the tail and the run log
 		w.writeRun(note)
-		w.addTail(note)
+		w.tail.add(note)
 		return
 	}
 	w.written += len(line)
 	w.part.WriteString(line) //nolint:errcheck // best-effort run log; the line is also kept in the tail and the run log
 	w.writeRun(line)
-	w.addTail(line)
+	w.tail.add(line)
 }
 
 func (w *logWriter) writeRun(line string) {
-	if w.run != nil {
-		fmt.Fprintf(w.run, "%s %s %s", time.Now().UTC().Format("15:04:05.000"), w.prefix, line)
+	if w.run == nil {
+		return
+	}
+	b := time.Now().UTC().AppendFormat(w.stamp[:0], "15:04:05.000")
+	b = append(b, ' ')
+	b = append(b, w.prefix...)
+	b = append(b, ' ')
+	b = append(b, line...)
+	w.stamp = b
+	w.run.Write(b) //nolint:errcheck // best-effort run log, like the part log above
+}
+
+// tailRing keeps the last tailSize bytes written to it in a fixed buffer,
+// so adding a line costs O(len(line)) no matter how long the output is.
+type tailRing struct {
+	buf  []byte // allocated on first use, len tailSize
+	pos  int    // next write position
+	full bool   // buf wrapped at least once
+}
+
+func (r *tailRing) add(s string) {
+	if r.buf == nil {
+		r.buf = make([]byte, tailSize)
+	}
+	if len(s) >= tailSize {
+		copy(r.buf, s[len(s)-tailSize:])
+		r.pos, r.full = 0, true
+		return
+	}
+	n := copy(r.buf[r.pos:], s)
+	if n < len(s) {
+		r.pos = copy(r.buf, s[n:])
+		r.full = true
+		return
+	}
+	r.pos += n
+	if r.pos == tailSize {
+		r.pos, r.full = 0, true
 	}
 }
 
-func (w *logWriter) addTail(line string) {
-	w.tail.WriteString(line)
-	if w.tail.Len() > tailSize {
-		b := w.tail.Bytes()
-		keep := append([]byte(nil), b[len(b)-tailSize:]...)
-		w.tail.Reset()
-		w.tail.Write(keep)
+func (r *tailRing) String() string {
+	if !r.full {
+		return string(r.buf[:r.pos])
 	}
+	return string(r.buf[r.pos:]) + string(r.buf[:r.pos])
 }
 
 // Note writes an approk message (not script output) to the logs.

@@ -69,6 +69,7 @@ type runCtx struct {
 	act      *action.Action
 	params   map[string]string
 	targets  map[string][]string
+	locks    []string // every target of the run, sorted (resolved once in prepareRun)
 	cats     map[string]action.Category
 	backup   bool
 	sessions map[string]executor.Session
@@ -102,7 +103,10 @@ func (rc *runCtx) session(ctx context.Context, alias string) (executor.Session, 
 	}
 	rc.sessions[alias] = s
 	for _, f := range rc.act.Files {
-		data, _ := action.FileData(f)
+		data, err := action.FileData(f)
+		if err != nil {
+			return nil, fmt.Errorf("file %s: %w", f.Name, err)
+		}
 		if err := s.Put(ctx, "files/"+f.Name, data); err != nil {
 			return nil, err
 		}
@@ -259,7 +263,7 @@ func (e *Engine) prepareRun(r *store.Run, dry bool) (*runCtx, error) {
 	if err != nil {
 		return nil, err
 	}
-	targets, _, err := e.resolveTargets(a, params)
+	targets, locks, err := e.resolveTargets(a, params)
 	if err != nil {
 		return nil, err
 	}
@@ -270,7 +274,7 @@ func (e *Engine) prepareRun(r *store.Run, dry bool) (*runCtx, error) {
 		}
 	}
 	masker := newMasker(secrets)
-	rc := &runCtx{e: e, run: r, act: a, params: params, targets: targets, cats: map[string]action.Category{},
+	rc := &runCtx{e: e, run: r, act: a, params: params, targets: targets, locks: locks, cats: map[string]action.Category{},
 		sessions: map[string]executor.Session{}, outputs: map[string][]byte{}, masker: masker, dryRun: dry, sandbox: map[string]string{},
 		backup: r.BackupEnabled}
 	for _, p := range r.Parts {
@@ -301,7 +305,7 @@ func (e *Engine) dryRun(runID string) {
 	}
 	rc, err := e.prepareRun(r, true)
 	if err != nil {
-		_ = e.store.SetDryRun(runID, "failed", "dry run could not start: "+err.Error())
+		e.logStoreErr("store dry run result", runID, e.store.SetDryRun(runID, "failed", "dry run could not start: "+err.Error()))
 		return
 	}
 	defer rc.runFile.Close()
@@ -340,7 +344,7 @@ func (e *Engine) dryRun(runID string) {
 		}
 	}
 	rc.closeSessions(true)
-	_ = e.store.SetDryRun(runID, state, plan.String())
+	e.logStoreErr("store dry run result", runID, e.store.SetDryRun(runID, state, plan.String()))
 	e.audit("system", "dry_run", runID, r.ActionID, state)
 }
 
@@ -416,15 +420,15 @@ func (e *Engine) execute(runID string) {
 	}
 
 	// Take all locks in sorted order, waiting up to locks.wait_timeout.
-	_, all, _ := e.resolveTargets(rc.act, rc.params)
-	if state, msg, quit := e.lockAll(ctx, runID, all); quit {
+	if state, msg, quit := e.lockAll(ctx, runID, rc.locks); quit {
 		return
 	} else if state != "" {
 		finish(state, msg)
 		return
 	}
-	if ok, _ := e.store.SetRunState(runID, []string{store.StateQueued}, store.StateRunning, ""); !ok {
-		_ = e.store.Unlock(runID)
+	if ok, err := e.store.SetRunState(runID, []string{store.StateQueued}, store.StateRunning, ""); !ok {
+		e.logStoreErr("start run", runID, err)
+		e.releaseRunLocks(runID, r.ActionID)
 		return
 	}
 	e.audit("system", "run_started", runID, r.ActionID, "")
@@ -435,9 +439,9 @@ func (e *Engine) execute(runID string) {
 	keep := state == store.StateReverted || state == store.StateHalted || state == store.StateInterrupted
 	rc.closeSessions(!keep)
 	if keep {
-		_ = e.store.SetWorkdirCleanup(runID, time.Now().Add(e.cfg.Retention.Workdir.D()))
+		e.logStoreErr("store work directory cleanup time", runID, e.store.SetWorkdirCleanup(runID, time.Now().Add(e.cfg.Retention.Workdir.D())))
 	}
-	_ = e.store.Unlock(runID)
+	e.releaseRunLocks(runID, r.ActionID)
 	finish(state, msg)
 }
 

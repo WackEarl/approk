@@ -239,6 +239,63 @@ func suite(t *testing.T, ex Executor) {
 // is the reference wrapper. It returns nil (test skipped) without sshd.
 func startSSH(t *testing.T) Executor {
 	t.Helper()
+	wrapper, _ := filepath.Abs("../../contrib/approk-wrapper.sh")
+	h := startSSHD(t, func(base string) string {
+		return fmt.Sprintf("APPROK_WRAPPER_BASE=%s APPROK_WRAPPER_KILL_GRACE=1 %s", base, wrapper)
+	})
+	if h == nil {
+		return nil
+	}
+	ex := h.executor(t, h.port, grace)
+	if _, _, err := ex.Status(context.Background(), "probe"); err != nil {
+		t.Fatalf("wrapper status: %v", err)
+	}
+
+	// Host key checking is mandatory: a wrong known_hosts entry must fail.
+	other, _ := os.ReadFile(filepath.Join(h.dir, "client.pub"))
+	ok, _, _, _, _ := ssh.ParseAuthorizedKey(other)
+	os.WriteFile(filepath.Join(h.dir, "known_hosts_bad"), []byte(knownhosts.Line([]string{knownhosts.Normalize(h.addr(h.port))}, ok)+"\n"), 0o600)
+	bad := h.ecfg
+	bad.KnownHosts = filepath.Join(h.dir, "known_hosts_bad")
+	badEx, err := New("bad", bad, Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := badEx.Prepare(context.Background(), "x"); err == nil {
+		t.Fatal("connection with mismatching host key succeeded")
+	}
+	return ex
+}
+
+// sshdHarness is a throwaway sshd on 127.0.0.1 with one forced command.
+type sshdHarness struct {
+	dir     string
+	port    int
+	hostKey ssh.PublicKey
+	ecfg    config.Executor
+}
+
+func (h *sshdHarness) addr(port int) string { return fmt.Sprintf("127.0.0.1:%d", port) }
+
+// executor returns an ssh executor that connects to port (the sshd itself
+// or a proxy in front of it) and waits until a status call works.
+func (h *sshdHarness) executor(t *testing.T, port int, killGrace time.Duration) Executor {
+	t.Helper()
+	kh := filepath.Join(h.dir, fmt.Sprintf("known_hosts_%d", port))
+	os.WriteFile(kh, []byte(knownhosts.Line([]string{knownhosts.Normalize(h.addr(port))}, h.hostKey)+"\n"), 0o600)
+	ecfg := h.ecfg
+	ecfg.Port, ecfg.KnownHosts = port, kh
+	ex, err := New("test-ssh", ecfg, Options{KillGrace: killGrace})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ex
+}
+
+// startSSHD starts sshd with the forced command returned by forced (given
+// a private base directory). It returns nil (test skipped) without sshd.
+func startSSHD(t *testing.T, forced func(base string) string) *sshdHarness {
+	t.Helper()
 	sshd, err := exec.LookPath("sshd")
 	if err != nil {
 		if _, err2 := os.Stat("/usr/sbin/sshd"); err2 == nil {
@@ -253,21 +310,19 @@ func startSSH(t *testing.T) Executor {
 	dir := t.TempDir()
 	base := filepath.Join(dir, "base")
 	os.Mkdir(base, 0o700)
-	wrapper, _ := filepath.Abs("../../contrib/approk-wrapper.sh")
 	for _, k := range []string{"host", "client"} {
 		if out, err := exec.Command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", filepath.Join(dir, k)).CombinedOutput(); err != nil {
 			t.Fatalf("ssh-keygen: %v %s", err, out)
 		}
 	}
 	pub, _ := os.ReadFile(filepath.Join(dir, "client.pub"))
-	forced := fmt.Sprintf(`command="APPROK_WRAPPER_BASE=%s APPROK_WRAPPER_KILL_GRACE=1 %s",no-pty,no-port-forwarding %s`, base, wrapper, pub)
-	os.WriteFile(filepath.Join(dir, "authorized_keys"), []byte(forced), 0o600)
+	line := fmt.Sprintf(`command="%s",no-pty,no-port-forwarding %s`, forced(base), pub)
+	os.WriteFile(filepath.Join(dir, "authorized_keys"), []byte(line), 0o600)
 
-	l, err := netListen()
+	port, err := netListen()
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := l
 	cfg := fmt.Sprintf("Port %d\nListenAddress 127.0.0.1\nHostKey %s/host\nAuthorizedKeysFile %s/authorized_keys\nPidFile %s/sshd.pid\nStrictModes no\nUsePAM no\nPasswordAuthentication no\nKbdInteractiveAuthentication no\nLogLevel ERROR\n", port, dir, dir, dir)
 	os.WriteFile(filepath.Join(dir, "sshd_config"), []byte(cfg), 0o600)
 	cmd := exec.Command(sshd, "-D", "-e", "-f", filepath.Join(dir, "sshd_config"))
@@ -283,20 +338,23 @@ func startSSH(t *testing.T) Executor {
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	os.WriteFile(filepath.Join(dir, "known_hosts"), []byte(knownhosts.Line([]string{knownhosts.Normalize(addr)}, hk)+"\n"), 0o600)
 	u, _ := user.Current()
-	ecfg := config.Executor{Type: "ssh", Host: "127.0.0.1", Port: port, User: u.Username,
-		KeyFile: filepath.Join(dir, "client"), KnownHosts: filepath.Join(dir, "known_hosts"), Wrapper: "approk-wrapper"}
-	ex, err := New("test-ssh", ecfg, Options{KillGrace: grace})
+	h := &sshdHarness{dir: dir, port: port, hostKey: hk, ecfg: config.Executor{Type: "ssh", Host: "127.0.0.1", User: u.Username,
+		KeyFile: filepath.Join(dir, "client"), Wrapper: "approk-wrapper"}}
+	// Wait for sshd to accept connections (any answer of the forced
+	// command, even a failing one, means the login works).
+	cc := &ssh.ClientConfig{User: u.Username, HostKeyCallback: ssh.FixedHostKey(hk), Timeout: time.Second}
+	key, _ := os.ReadFile(filepath.Join(dir, "client"))
+	signer, err := ssh.ParsePrivateKey(key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Wait for sshd to accept connections.
+	cc.Auth = []ssh.AuthMethod{ssh.PublicKeys(signer)}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		_, _, err := ex.Status(context.Background(), "probe")
+		c, err := ssh.Dial("tcp", h.addr(port), cc)
 		if err == nil {
+			c.Close()
 			break
 		}
 		if time.Now().After(deadline) {
@@ -304,21 +362,7 @@ func startSSH(t *testing.T) Executor {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-
-	// Host key checking is mandatory: a wrong known_hosts entry must fail.
-	other, _ := os.ReadFile(filepath.Join(dir, "client.pub"))
-	ok, _, _, _, _ := ssh.ParseAuthorizedKey(other)
-	os.WriteFile(filepath.Join(dir, "known_hosts_bad"), []byte(knownhosts.Line([]string{knownhosts.Normalize(addr)}, ok)+"\n"), 0o600)
-	bad := ecfg
-	bad.KnownHosts = filepath.Join(dir, "known_hosts_bad")
-	badEx, err := New("bad", bad, Options{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := badEx.Prepare(context.Background(), "x"); err == nil {
-		t.Fatal("connection with mismatching host key succeeded")
-	}
-	return ex
+	return h
 }
 
 // A relative data directory must not break the script executor: the code file
