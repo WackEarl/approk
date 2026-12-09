@@ -136,8 +136,11 @@ func LoadArchivedAction(r *store.Run) (*action.Action, error) {
 }
 
 // writeRunJSON stores the run metadata (masked parameters) in the archive.
+// It reads the run detached from ctx: it follows a state change that is
+// already made, and the archive must show it even when the caller's context
+// ended meanwhile.
 func (e *Engine) writeRunJSON(ctx context.Context, runID string) {
-	r, err := e.store.GetRun(ctx, runID)
+	r, err := e.store.GetRun(context.WithoutCancel(ctx), runID)
 	if err != nil {
 		return
 	}

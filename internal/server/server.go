@@ -309,8 +309,11 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 
 // audit records an event. A failing audit write is logged and does not fail
 // the request: the action it describes has already happened.
+// audit records an audit entry. The write is detached from ctx: it records
+// a change that is already made or a refused attempt (failed logins), and a
+// client that goes away must not drop that entry.
 func (s *Server) audit(ctx context.Context, actor, event, runID, actionID, details string) {
-	if err := s.st.Audit(ctx, actor, event, runID, actionID, details); err != nil {
+	if err := s.st.Audit(context.WithoutCancel(ctx), actor, event, runID, actionID, details); err != nil {
 		s.log.Error("audit write failed", "event", event, "error", err)
 	}
 }
@@ -348,6 +351,10 @@ func errf(status int, code, msg string) *apiError {
 	return &apiError{status: status, code: code, msg: msg}
 }
 
+// statusClientClosed is the status for a request that the client abandoned
+// (the nginx convention), so it does not show up as a server error.
+const statusClientClosed = 499
+
 // toAPIError maps engine errors to HTTP errors.
 func (s *Server) toAPIError(err error) *apiError {
 	var ae *apiError
@@ -365,6 +372,10 @@ func (s *Server) toAPIError(err error) *apiError {
 		return errf(http.StatusTooManyRequests, "rate_limited", err.Error())
 	case errors.Is(err, engine.ErrConflict):
 		return errf(http.StatusConflict, "conflict", err.Error())
+	case errors.Is(err, context.Canceled):
+		// The client went away and its request context stopped the work.
+		// This is not a server failure and nobody reads the answer.
+		return errf(statusClientClosed, "canceled", "request canceled")
 	}
 	s.log.Error("request failed", "err", err)
 	return errf(http.StatusInternalServerError, "internal", "internal error")

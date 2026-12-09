@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -84,5 +85,21 @@ func TestAuditFailureIsLoggedNotFatal(t *testing.T) {
 
 	if !strings.Contains(buf.String(), "audit write failed") || !strings.Contains(buf.String(), "user_created") {
 		t.Fatalf("failed audit write was not logged: %q", buf.String())
+	}
+}
+
+// The audit entry of a change that is made survives a cancelled context.
+func TestAuditSurvivesCancelledContext(t *testing.T) {
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	audit(ctx, st, "t", "user_created", "bob")
+	es, err := st.SearchAudit(t.Context(), store.AuditFilter{Limit: 10})
+	if err != nil || len(es) != 1 || es[0].Event != "user_created" {
+		t.Fatalf("audit %v, %v", es, err)
 	}
 }

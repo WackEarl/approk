@@ -187,7 +187,9 @@ func (s *Store) Remove(ctx context.Context, d *store.Document) error {
 	if err := os.RemoveAll(d.Path); err != nil {
 		return err
 	}
-	return s.st.RemoveDocument(ctx, d.ID)
+	// The files are gone: the row must go too, or the document would
+	// point at nothing. The write does not depend on the caller's context.
+	return s.st.RemoveDocument(context.WithoutCancel(ctx), d.ID)
 }
 
 var (

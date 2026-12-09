@@ -1,6 +1,7 @@
 package docs
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"os"
@@ -133,5 +134,27 @@ func TestCreateRejects(t *testing.T) {
 		if big := strings.HasPrefix(name, "big") || name == "too big"; errors.Is(err, ErrTooLarge) != big {
 			t.Errorf("%s: ErrTooLarge is %v, want %v (%v)", name, !big, big, err)
 		}
+	}
+}
+
+// Remove deletes the files first. The row must go with them even when the
+// caller's context ended meanwhile, or the document would point at nothing.
+func TestRemoveDeletesRowWithCancelledContext(t *testing.T) {
+	ds, st := newStore(t, 1024)
+	d, err := ds.Create(t.Context(), "c1", Input{Title: "Report", Format: FormatMarkdown, Content: "hi"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.DocumentByID(t.Context(), d.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := ds.Remove(ctx, got); err != nil {
+		t.Fatalf("remove: %v", err)
+	}
+	if _, err := st.DocumentByID(t.Context(), d.ID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("row left behind after the files were removed: %v", err)
 	}
 }

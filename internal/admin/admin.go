@@ -20,8 +20,10 @@ var nameRe = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`)
 
 // audit records an administrative change. The change itself already
 // happened, so a failing audit write is logged and does not fail the call.
+// The write is detached from ctx, so a cancelled caller does not drop the
+// entry.
 func audit(ctx context.Context, st *store.Store, actor, event, details string) {
-	if err := st.Audit(ctx, actor, event, "", "", details); err != nil {
+	if err := st.Audit(context.WithoutCancel(ctx), actor, event, "", "", details); err != nil {
 		slog.Error("audit write failed", "event", event, "error", err)
 	}
 }

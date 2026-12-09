@@ -91,7 +91,7 @@ type Service struct {
 	o   Options
 
 	queue chan func()
-	ctx   context.Context
+	ctx   context.Context // lifetime of the delivery goroutines, owned by the service
 	stop  context.CancelFunc
 	wg    sync.WaitGroup
 

@@ -134,7 +134,7 @@ func (e *Engine) SubmitAction(ctx context.Context, req Requester, data []byte) (
 	for _, p := range res.PathHits {
 		e.audit(ctx, req.Actor, "warn_path", "", a.ID, "mentions protected path "+p)
 	}
-	_, _ = e.rebuildCatalog(ctx)
+	_, _ = e.rebuildCatalog(context.WithoutCancel(ctx))
 	e.emit(Event{Name: EventSubmissionRequested, SubmissionID: v.ID})
 	return v, false, nil
 }
@@ -180,7 +180,7 @@ func (e *Engine) ApproveSubmission(ctx context.Context, id string, u *store.User
 	}
 	e.audit(ctx, "user:"+u.Username, "action_submission_approved", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash))
 	e.emit(Event{Name: EventSubmissionApproved, SubmissionID: v.ID})
-	_, err = e.rebuildCatalog(ctx)
+	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))
 	return err
 }
 
@@ -203,7 +203,7 @@ func (e *Engine) DenySubmission(ctx context.Context, id string, u *store.User, r
 	}
 	e.audit(ctx, "user:"+u.Username, "action_submission_denied", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s %s", v.VersionNo, v.CodeHash, reason))
 	e.emit(Event{Name: EventSubmissionDenied, SubmissionID: v.ID})
-	_, err = e.rebuildCatalog(ctx)
+	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))
 	return err
 }
 
@@ -225,7 +225,7 @@ func (e *Engine) SetSavedState(ctx context.Context, id, state string, u *store.U
 	}
 	event := map[string]string{store.SavedActive: "saved_action_enabled", store.SavedDisabled: "saved_action_disabled", store.SavedDeleted: "saved_action_deleted"}[state]
 	e.audit(ctx, "user:"+u.Username, event, "", id, fmt.Sprintf("version=%d", h.ActiveVersionNo))
-	_, err = e.rebuildCatalog(ctx)
+	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))
 	return err
 }
 
@@ -244,7 +244,8 @@ func (e *Engine) expireSubmissions(ctx context.Context) {
 		}
 	}
 	if changed {
-		_, _ = e.rebuildCatalog(ctx)
+		// A version was closed: the catalog must follow even during a shutdown.
+		_, _ = e.rebuildCatalog(context.WithoutCancel(ctx))
 	}
 }
 

@@ -169,7 +169,10 @@ func (e *Engine) Reload(ctx context.Context) (*Catalog, error) {
 	e.yaml = loaded
 	e.dirSig = sig
 	e.catMu.Unlock()
-	return e.rebuildCatalog(ctx)
+	// The new load is stored and its signature is remembered, so the catalog
+	// must be rebuilt now: a cancelled ctx would leave the old catalog in
+	// place and the poll would not notice, the directory did not change.
+	return e.rebuildCatalog(context.WithoutCancel(ctx))
 }
 
 // reloadIfChanged reloads the action directory when its signature differs
@@ -366,8 +369,11 @@ func (e *Engine) releaseRunLocks(ctx context.Context, runID, actionID string) {
 	e.audit(ctx, "system", "locks_release_failed", runID, actionID, err.Error())
 }
 
+// audit records an audit entry. The write is detached from ctx: callers
+// audit a change that is already made (or an attempt that was refused), and
+// a client that goes away or a shutdown must not drop that entry.
 func (e *Engine) audit(ctx context.Context, actor, event, runID, actionID, details string) {
-	if err := e.store.Audit(ctx, actor, event, runID, actionID, details); err != nil {
+	if err := e.store.Audit(context.WithoutCancel(ctx), actor, event, runID, actionID, details); err != nil {
 		e.log.Error("audit write failed", "error", err)
 	}
 }
@@ -924,11 +930,13 @@ func (e *Engine) ExpireApprovals(ctx context.Context) {
 		if err := e.store.CloseApproval(ctx, ap.ID, "expired", "system", "", store.StateExpired, "approval deadline passed"); err != nil {
 			continue
 		}
-		r, _ := e.store.GetRun(ctx, ap.RunID)
+		// The approval is closed: record it even if a shutdown begins now.
+		bk := context.WithoutCancel(ctx)
+		r, _ := e.store.GetRun(bk, ap.RunID)
 		if r != nil {
-			e.audit(ctx, "system", "expired", r.ID, r.ActionID, "")
+			e.audit(bk, "system", "expired", r.ID, r.ActionID, "")
 			e.emit(Event{Name: EventExpired, RunID: r.ID})
-			e.writeRunJSON(ctx, r.ID)
+			e.writeRunJSON(bk, r.ID)
 		}
 	}
 }
