@@ -42,6 +42,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `ssh` executor: the SSH handshake now also ends with the caller's context, not only with `connect_timeout`, so a target that accepts the TCP connection but never sends an SSH banner cannot hold a canceled call.
+- `ssh` executor: when a request ended with its context, the connection was closed, so the cleanup of the remote work directory at the end of the run failed and left it behind. The cleanup now reconnects once. If it still cannot remove the work directory, the run gets a cleanup time and the janitor removes it later.
+- Login throttling: IPv6 client addresses are counted per /64, so a client cannot reset its count by rotating within its /64. IPv4 addresses are unchanged.
+- Releasing the locks of a finished run no longer waits for the pauses between retries while the service shuts down.
+
 Fixes for the findings of the architecture review before 1.0:
 
 - A manual reload of the actions (`POST /api/v1/admin/reload`, the admin page) raced with the background poll for changed files (data race on the stored directory signature). The signature is now only read and written under the catalog lock.

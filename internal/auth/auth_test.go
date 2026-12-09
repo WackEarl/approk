@@ -98,3 +98,26 @@ func TestLimiterDropsStaleEntries(t *testing.T) {
 		t.Fatalf("%d entries after a day, want only the new one", n)
 	}
 }
+
+// When every entry is locked, a new key evicts the locked entry whose
+// lockout ends first.
+func TestLimiterEvictsEarliestLockoutWhenAllLocked(t *testing.T) {
+	l := NewLimiter(1, time.Minute)
+	l.maxKeys = 2
+	now := time.Now()
+	l.now = func() time.Time { return now }
+	l.Fail("first") // locked until now+1m
+	now = now.Add(10 * time.Second)
+	l.Fail("second") // locked until now+1m, later than first
+	now = now.Add(time.Second)
+	l.Fail("third") // full: evicts first
+	if n := len(l.failures); n != 2 {
+		t.Fatalf("%d entries, want 2", n)
+	}
+	if _, ok := l.failures["first"]; ok {
+		t.Fatal("the lockout that ends first was kept")
+	}
+	if l.Allowed("second") || l.Allowed("third") {
+		t.Fatal("second and third must stay locked")
+	}
+}

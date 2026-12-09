@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/store"
@@ -178,5 +179,25 @@ func TestWorkdirCleanupStoreErrorIsLogged(t *testing.T) {
 	}
 	if len(rec.find("ERROR", "work directory cleanup", r.ID, "injected")) == 0 {
 		t.Fatal("workdir cleanup store error not logged")
+	}
+}
+
+// While the service shuts down, the pauses between unlock attempts do not
+// delay the shutdown.
+func TestUnlockRetryDoesNotDelayShutdown(t *testing.T) {
+	en, _ := newLoggedEnv(t)
+	lockedAction(en)
+	injectFailure(t, en, "fail_unlock", "BEFORE DELETE ON locks")
+	old := unlockPauses
+	unlockPauses = []time.Duration{5 * time.Second, 5 * time.Second}
+	t.Cleanup(func() { unlockPauses = old })
+	if holder, err := en.st.TryLock("run", []string{"file:/x"}); holder != "" || err != nil {
+		t.Fatal(holder, err)
+	}
+	en.e.stop() // shutdown began
+	start := time.Now()
+	en.e.releaseRunLocks("run", "act")
+	if d := time.Since(start); d > 2*time.Second {
+		t.Fatalf("release locks took %s after shutdown began", d)
 	}
 }

@@ -279,6 +279,11 @@ The proxy must append the address it sees (nginx
 setting is off by default; approk then logs a warning once when sign-in
 requests carry `X-Forwarded-For`. It only affects login throttling.
 
+Make sure that approk is not reachable directly from other peers inside a
+trusted proxy network (for example other containers in the same Docker
+network), because such a peer could forge `X-Forwarded-For` and pick its own
+throttling address.
+
 The live log (`GET /api/v1/runs/{id}/stream`) uses Server-Sent Events; turn
 off response buffering for it (approk sends `X-Accel-Buffering: no`). The MCP
 endpoint (`server.mcp_path`) rejects requests that reach approk on a loopback

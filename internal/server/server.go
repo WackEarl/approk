@@ -203,7 +203,7 @@ func clientIP(r *http.Request, trusted []netip.Prefix) string {
 		return r.RemoteAddr
 	}
 	if !inPrefixes(peer, trusted) {
-		return peer.String()
+		return throttleKey(peer)
 	}
 	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	client := peer
@@ -217,7 +217,19 @@ func clientIP(r *http.Request, trusted []netip.Prefix) string {
 			break
 		}
 	}
-	return client.String()
+	return throttleKey(client)
+}
+
+// throttleKey is the per-address key of the login throttle. An IPv6 client
+// usually controls a whole /64, so IPv6 addresses are masked to their /64
+// and rotating within it does not reset the count. IPv4 addresses,
+// IPv4-mapped ones included, stay as they are.
+func throttleKey(a netip.Addr) string {
+	if a.Is6() {
+		p, _ := a.Prefix(64)
+		return p.String()
+	}
+	return a.String()
 }
 
 // parseHostAddr parses "ip", "ip:port" or "[ip]:port".
