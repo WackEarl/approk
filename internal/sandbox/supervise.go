@@ -18,6 +18,7 @@ const confineArg = "confine"
 
 const (
 	prSetDumpable       = 4
+	prSetNoNewPrivs     = 38
 	prSetChildSubreaper = 36
 )
 

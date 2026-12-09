@@ -262,6 +262,14 @@ func Main(args []string) int {
 	}
 	st, err := Enforce(spec)
 	st.UID, st.GID = os.Getuid(), os.Getgid()
+	if err == nil && spec.Profile != None {
+		// Landlock sets this itself. Without it (no Landlock in the kernel) the
+		// separate user is the confinement, and a setuid program must not be able
+		// to lift it.
+		if perr := prctl(prSetNoNewPrivs, 1); perr != nil {
+			err = fmt.Errorf("no_new_privs: %w", perr)
+		}
+	}
 	if err == nil {
 		err = spec.Limits.apply()
 	}

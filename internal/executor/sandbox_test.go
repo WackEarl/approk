@@ -230,6 +230,15 @@ func TestSandboxWithoutLandlock(t *testing.T) {
 			t.Fatalf("summary: %q", res.Sandbox)
 		}
 	})
+	// Without Landlock nothing else stops a script from gaining privileges through a setuid
+	// program, so the second stage forbids it (Landlock sets this flag itself).
+	t.Run("a script cannot gain privileges", func(t *testing.T) {
+		b := newSbox(t, config.Executor{}, SandboxOptions{AllowUnconfined: true})
+		_, out, err := b.run(`grep '^NoNewPrivs:' /proc/self/status`, nil)
+		if err != nil || !strings.Contains(out, "NoNewPrivs:\t1") {
+			t.Fatalf("%v %q", err, out)
+		}
+	})
 	t.Run("required refuses", func(t *testing.T) {
 		b := newSbox(t, config.Executor{}, SandboxOptions{Required: true})
 		marker := filepath.Join(b.root, "marker")
@@ -280,6 +289,7 @@ id -u
 cat "$APPROK_WORKDIR/in/value" >/dev/null && echo READ-IN
 echo 42 > "$APPROK_OUT/answer" && echo WROTE-OUT
 echo x > "$APPROK_WORKDIR/pids/fake.pid" 2>/dev/null && echo WROTE-PIDS
+grep -E '^(Groups|CapPrm|CapEff|CapAmb|NoNewPrivs):' /proc/self/status
 `
 			res, out, err := b.run(code, env)
 			if err != nil || !strings.Contains(out, "finished") {
@@ -293,6 +303,20 @@ echo x > "$APPROK_WORKDIR/pids/fake.pid" 2>/dev/null && echo WROTE-PIDS
 				t.Fatalf("inputs and outputs must work: %q", out)
 			}
 			if c.runAs.Set {
+				// No supplementary groups of root, no capabilities, no way to gain them again.
+				for _, line := range strings.SplitSeq(out, "\n") {
+					if strings.HasPrefix(line, "Groups:") && strings.TrimSpace(strings.TrimPrefix(line, "Groups:")) != "" {
+						t.Fatalf("the script user kept supplementary groups: %q", line)
+					}
+				}
+				if !strings.Contains(out, "Groups:") {
+					t.Fatalf("no Groups line in %q", out)
+				}
+				for _, want := range []string{"CapPrm:\t0000000000000000", "CapEff:\t0000000000000000", "CapAmb:\t0000000000000000", "NoNewPrivs:\t1"} {
+					if !strings.Contains(out, want) {
+						t.Fatalf("the script user lacks %q: %q", want, out)
+					}
+				}
 				if !strings.Contains(out, strconv.Itoa(sandbox.DefaultUID)) || strings.Contains(out, "WROTE-PIDS") {
 					t.Fatalf("user or pids/: %q", out)
 				}
