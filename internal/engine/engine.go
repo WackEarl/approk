@@ -343,7 +343,12 @@ func (e *Engine) releaseRunLocks(runID, actionID string) {
 			break
 		}
 		e.log.Warn("release locks failed, retrying", "run", runID, "error", err)
-		time.Sleep(unlockPauses[i])
+		timer := time.NewTimer(unlockPauses[i])
+		select {
+		case <-timer.C:
+		case <-e.ctx.Done(): // shutting down: do not hold the shutdown for the pause
+			timer.Stop()
+		}
 	}
 	e.log.Error("release locks failed, locks still held until released by hand", "run", runID, "error", err)
 	e.audit("system", "locks_release_failed", runID, actionID, err.Error())
@@ -1110,15 +1115,17 @@ func (e *Engine) cleanupWorkdirs() {
 			if ex == nil {
 				continue
 			}
-			ctx, cancel := context.WithTimeout(e.ctx, time.Minute)
-			s, err := ex.Prepare(ctx, r.ID)
-			if err == nil {
-				err = s.Close(ctx, true)
-			}
-			cancel()
-			if err != nil {
-				ok = false
-				e.log.Warn("work directory cleanup failed", "run", r.ID, "error", err)
+			for _, wid := range []string{r.ID, r.ID + dryRunWorkdirSuffix} {
+				ctx, cancel := context.WithTimeout(e.ctx, time.Minute)
+				s, err := ex.Prepare(ctx, wid)
+				if err == nil {
+					err = s.Close(ctx, true)
+				}
+				cancel()
+				if err != nil {
+					ok = false
+					e.log.Warn("work directory cleanup failed", "run", r.ID, "error", err)
+				}
 			}
 		}
 		if ok {

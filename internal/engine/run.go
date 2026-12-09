@@ -62,6 +62,10 @@ func (e *Engine) afterDryRun(runID string) {
 	}
 }
 
+// dryRunWorkdirSuffix is appended to the run id for the work directory of a
+// dry run, so it does not share it with the run itself.
+const dryRunWorkdirSuffix = "-dryrun"
+
 // runCtx is the state of one execution.
 type runCtx struct {
 	e        *Engine
@@ -95,7 +99,7 @@ func (rc *runCtx) session(ctx context.Context, alias string) (executor.Session, 
 	}
 	wid := rc.run.ID
 	if rc.dryRun {
-		wid += "-dryrun"
+		wid += dryRunWorkdirSuffix
 	}
 	s, err := ex.Prepare(ctx, wid)
 	if err != nil {
@@ -114,14 +118,19 @@ func (rc *runCtx) session(ctx context.Context, alias string) (executor.Session, 
 	return s, nil
 }
 
-func (rc *runCtx) closeSessions(remove bool) {
+// closeSessions closes the sessions of the run and, with remove, removes
+// their work directories. It reports whether a work directory could not be
+// removed, so the caller can let the janitor remove it later.
+func (rc *runCtx) closeSessions(remove bool) (left bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	for alias, s := range rc.sessions {
 		if err := s.Close(ctx, remove); err != nil {
 			rc.e.log.Warn("closing session failed", "run", rc.run.ID, "executor", alias, "error", err)
+			left = left || (remove && errors.Is(err, executor.ErrWorkdirNotRemoved))
 		}
 	}
+	return left
 }
 
 // baseEnv is the environment shared by every script of a part.
@@ -343,7 +352,10 @@ func (e *Engine) dryRun(runID string) {
 			state = "failed"
 		}
 	}
-	rc.closeSessions(true)
+	if rc.closeSessions(true) {
+		// The dry run work directory could not be removed: let the janitor retry.
+		e.logStoreErr("store work directory cleanup time", runID, e.store.SetWorkdirCleanup(runID, time.Now().Add(e.cfg.Retention.Workdir.D())))
+	}
 	e.logStoreErr("store dry run result", runID, e.store.SetDryRun(runID, state, plan.String()))
 	e.audit("system", "dry_run", runID, r.ActionID, state)
 }
@@ -437,7 +449,9 @@ func (e *Engine) execute(runID string) {
 
 	state, msg := rc.runParts(runCtxT)
 	keep := state == store.StateReverted || state == store.StateHalted || state == store.StateInterrupted
-	rc.closeSessions(!keep)
+	if rc.closeSessions(!keep) {
+		keep = true // a work directory could not be removed: let the janitor retry
+	}
 	if keep {
 		e.logStoreErr("store work directory cleanup time", runID, e.store.SetWorkdirCleanup(runID, time.Now().Add(e.cfg.Retention.Workdir.D())))
 	}

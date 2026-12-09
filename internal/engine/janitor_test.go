@@ -2,6 +2,7 @@ package engine
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/executor"
 	"github.com/WackEarl/approk/internal/store"
 )
 
@@ -98,14 +100,14 @@ func TestJanitorWorkdirCleanup(t *testing.T) {
 	setRunTimes(t, en, later.ID, later.FinishedAt, time.Now().Add(time.Hour))
 
 	en.e.Janitor()
-	if got := en.fake.Removed(); !slices.Equal(got, []string{"/fake/" + due.ID}) {
+	if got := en.fake.Removed(); !slices.Equal(got, []string{"/fake/" + due.ID, "/fake/" + due.ID + "-dryrun"}) {
 		t.Fatalf("removed work directories %v, want only the due one", got)
 	}
 	if left, _ := en.st.RunsWithWorkdirDue(time.Now().Add(time.Minute)); len(left) != 0 {
 		t.Fatalf("cleanup time not cleared: %v", left[0].ID)
 	}
 	en.e.Janitor()
-	if got := en.fake.Removed(); len(got) != 1 {
+	if got := en.fake.Removed(); len(got) != 2 {
 		t.Fatalf("work directory removed twice: %v", got)
 	}
 }
@@ -164,5 +166,55 @@ func TestJanitorLogsErrors(t *testing.T) {
 	en.e.Janitor()
 	if len(rec.find("ERROR", "archive retention", old.ID)) == 0 {
 		t.Fatal("failed archive removal not logged")
+	}
+}
+
+// A run that succeeded but whose work directory could not be removed (the
+// connection was lost and a new one could not be opened) gets a cleanup
+// time, so the janitor removes the work directory later.
+func TestUnremovedWorkdirIsScheduledForCleanup(t *testing.T) {
+	en, _ := newLoggedEnv(t)
+	en.cfg.Retention.Workdir = action.Duration(time.Hour)
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}})
+	en.fake.mu.Lock()
+	en.fake.closeRemoveErr = fmt.Errorf("%w: connection lost", executor.ErrWorkdirNotRemoved)
+	en.fake.mu.Unlock()
+	r := finishedRun(t, en, "act")
+	if r.State != store.StateSucceeded {
+		t.Fatalf("state %s", r.State)
+	}
+	stored, err := en.st.GetRun(r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.WorkdirCleanupAt.IsZero() {
+		t.Fatal("no cleanup time for a work directory that could not be removed")
+	}
+	// Once the target answers again, the janitor removes it when due.
+	en.fake.mu.Lock()
+	en.fake.closeRemoveErr = nil
+	en.fake.mu.Unlock()
+	setRunTimes(t, en, r.ID, r.FinishedAt, time.Now().Add(-time.Minute))
+	en.e.Janitor()
+	if got := en.fake.Removed(); !slices.Equal(got, []string{"/fake/" + r.ID, "/fake/" + r.ID + "-dryrun"}) {
+		t.Fatalf("removed work directories %v, want the run's", got)
+	}
+}
+
+// A dry run whose work directory could not be removed schedules a cleanup
+// too, and the janitor removes the dry run work directory (<run>-dryrun)
+// together with the run's.
+func TestDryRunUnremovedWorkdirIsScheduledForCleanup(t *testing.T) {
+	en, _ := newLoggedEnv(t)
+	en.cfg.Retention.Workdir = action.Duration(time.Hour)
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}})
+	en.fake.mu.Lock()
+	en.fake.closeRemoveErr = fmt.Errorf("%w: connection lost", executor.ErrWorkdirNotRemoved)
+	en.fake.mu.Unlock()
+	r := en.request("act", nil)
+	en.e.dryRun(r.ID)
+	stored, _ := en.st.GetRun(r.ID)
+	if stored.WorkdirCleanupAt.IsZero() {
+		t.Fatal("no cleanup time after a dry run whose work directory could not be removed")
 	}
 }

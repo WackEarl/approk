@@ -227,3 +227,65 @@ func TestSSHBlackholedConnectionHonoursContext(t *testing.T) {
 		t.Fatalf("put over a dead connection: %v, want the context deadline", err)
 	}
 }
+
+// A target that accepts the TCP connection but never sends an SSH banner
+// used to hold Prepare until the connect timeout, even when the caller's
+// context ended before. The handshake now ends with the context.
+func TestSSHStalledHandshakeHonoursContext(t *testing.T) {
+	wrapper, _ := filepath.Abs("../../contrib/approk-wrapper.sh")
+	h := startSSHD(t, func(base string) string {
+		return "APPROK_WRAPPER_BASE=" + base + " " + wrapper
+	})
+	if h == nil {
+		return
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			t.Cleanup(func() { c.Close() }) // hold the connection open, send nothing
+		}
+	}()
+	ex := h.executor(t, l.Addr().(*net.TCPAddr).Port, time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err = within(t, 5*time.Second, func() error { _, err := ex.Prepare(ctx, "run1"); return err })
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("prepare with a stalled handshake: %v, want the context deadline", err)
+	}
+	t.Logf("returned after %s", time.Since(start))
+}
+
+// A request that ended with its context closed the connection, so the
+// cleanup at Close used to fail and leave the remote work directory behind.
+// Close now removes it over a new connection.
+func TestSSHCloseRemovesWorkdirAfterCancelledRequest(t *testing.T) {
+	ex := startSSH(t)
+	if ex == nil {
+		return
+	}
+	s, err := ex.Prepare(t.Context(), "run1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wd := s.Workdir()
+	if _, err := os.Stat(wd); err != nil {
+		t.Fatal(err)
+	}
+	// End the connection the way a canceled request does.
+	s.(*sshSession).client.Close()
+	if err := s.Close(context.Background(), true); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if _, err := os.Stat(wd); !os.IsNotExist(err) {
+		t.Fatalf("work directory still there after close: %v", err)
+	}
+}

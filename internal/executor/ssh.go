@@ -90,13 +90,32 @@ func (s *SSH) dial(ctx context.Context) (*ssh.Client, error) {
 	}
 	// ClientConfig.Timeout only covers the TCP connect. Bound the handshake
 	// too, so a target that never sends an SSH banner cannot hang the run.
+	// The handshake ends at the connect timeout or at the context deadline,
+	// whichever comes first. A canceled context without a deadline ends it
+	// too: closing the connection is the only way to interrupt it.
+	deadline := time.Time{}
 	if s.cfg.Timeout > 0 {
-		if err := conn.SetDeadline(time.Now().Add(s.cfg.Timeout)); err != nil {
+		deadline = time.Now().Add(s.cfg.Timeout)
+	}
+	if d, ok := ctx.Deadline(); ok && (deadline.IsZero() || d.Before(deadline)) {
+		deadline = d
+	}
+	if !deadline.IsZero() {
+		if err := conn.SetDeadline(deadline); err != nil {
 			_ = conn.Close()
 			return nil, fmt.Errorf("executor %s: %w", s.alias, err)
 		}
 	}
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	c, chans, reqs, err := ssh.NewClientConn(conn, s.addr, s.cfg)
+	if !stop() && ctx.Err() != nil {
+		if err == nil {
+			_ = c.Close()
+		} else {
+			_ = conn.Close()
+		}
+		return nil, fmt.Errorf("executor %s: handshake: %w", s.alias, context.Cause(ctx))
+	}
 	if err != nil {
 		_ = conn.Close()
 		return nil, fmt.Errorf("executor %s: %w", s.alias, err)
@@ -383,5 +402,25 @@ func (ss *sshSession) Close(ctx context.Context, remove bool) error {
 	if cerr := ss.client.Close(); err == nil && cerr != nil && !errors.Is(cerr, net.ErrClosed) {
 		err = cerr
 	}
+	if remove && err != nil && ctx.Err() == nil {
+		// An earlier request that ended with its context closed the
+		// connection. Remove the remote work directory over a new one.
+		err = ss.cleanupAgain(ctx, err)
+	}
 	return err
+}
+
+// cleanupAgain removes the remote work directory over a new connection.
+// When that fails too, the error is earlier, wrapped in
+// ErrWorkdirNotRemoved so the caller can schedule a later cleanup.
+func (ss *sshSession) cleanupAgain(ctx context.Context, earlier error) error {
+	client, err := ss.s.dial(ctx)
+	if err == nil {
+		defer client.Close()
+		_, err = callOK(ctx, client, ss.s.command, header{mode: "cleanup", run: ss.run}, answerLimit)
+	}
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrWorkdirNotRemoved, earlier)
+	}
+	return nil
 }
