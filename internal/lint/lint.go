@@ -35,18 +35,31 @@ func available(name string) bool {
 	return err == nil
 }
 
+// shellName maps a script language to the name of its interpreter. The result
+// is always one of a few fixed names, never the caller's string, so the
+// program that run starts is not influenced by the script being checked.
+func shellName(language string) string {
+	switch language {
+	case "bash":
+		return "bash"
+	case "sh":
+		return "sh"
+	}
+	return ""
+}
+
 // Check implements action.Linter.
 func (l Local) Check(language, code string) (warnings []string, syntaxErr error) {
 	switch language {
 	case "bash", "sh":
-		if !available(language) {
-			return []string{language + " not available, syntax not checked"}, nil
+		shell := shellName(language)
+		if !available(shell) {
+			return []string{shell + " not available, syntax not checked"}, nil
 		}
-		if out, err := run(language, code, "-n"); err != nil {
+		if out, err := run(shell, code, "-n"); err != nil {
 			syntaxErr = errors.New(cleanShell(out))
 		}
 		if syntaxErr == nil && l.UseShellcheck && available("shellcheck") {
-			shell := language
 			out, err := run("shellcheck", code, "-s", shell, "-f", "gcc", "-")
 			var ee *exec.ExitError
 			if err != nil && errors.As(err, &ee) && out != "" {

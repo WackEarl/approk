@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -853,5 +854,20 @@ func TestAllowedAction(t *testing.T) {
 	}
 	if AllowedAction([]string{"group:*"}, &action.Action{ID: "x"}) {
 		t.Error("empty group matched")
+	}
+}
+
+// A large set of secrets is masked completely, longest first.
+func TestNewMaskerHandlesManySecrets(t *testing.T) {
+	var secrets []string
+	for i := range 500 {
+		secrets = append(secrets, "secret-value-"+strconv.Itoa(1000+i))
+	}
+	m := newMasker(secrets)
+	if m == nil {
+		t.Fatal("no masker")
+	}
+	if got := m.Replace("a secret-value-1000 b secret-value-1499 c"); got != "a *** b *** c" {
+		t.Errorf("masked = %q", got)
 	}
 }

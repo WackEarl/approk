@@ -404,6 +404,11 @@ func safeNext(n string) string {
 	if !strings.HasPrefix(n, "/") || strings.HasPrefix(n, "//") {
 		return "/"
 	}
+	// A second slash or backslash after the first one makes the target
+	// protocol-relative ("/\host" and "//host" both are for browsers).
+	if len(n) > 1 && (n[1] == '/' || n[1] == '\\') {
+		return "/"
+	}
 	for _, r := range n {
 		if r == '\\' || unicode.IsControl(r) || unicode.IsSpace(r) {
 			return "/"
