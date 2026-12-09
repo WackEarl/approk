@@ -75,6 +75,17 @@ POST ^/(v1\.[0-9]+/)?(containers/[0-9a-f]{64}/(start|stop|restart|exec)|exec/[0-
 recreated, so a path filter cannot pin the containers of the requests after
 the lookup by name; the `GET …/json` lookup itself still uses the name.
 
+### Containers that are recreated
+
+dockerMan and similar tools recreate a container on every update: the name
+stays, the ID changes. approk never keeps an ID. Every operation looks the
+container up by its exact name first and uses the full ID from that answer
+for the one action that follows, so the first run after an update reaches the
+new container and no run reaches the old one. If the container is replaced in
+the short time between the lookup and the action, the action fails (the old
+ID is gone) instead of reaching anything else; the run reports the error and
+can be started again.
+
 ## Configuration
 
 ```yaml
