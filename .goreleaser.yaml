@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=https://goreleaser.com/static/schema.json
+# GoReleaser configuration for approk. It is run by .github/workflows/release.yml
+# for version tags; see docs/releasing.md.
+version: 2
+project_name: approk
+
+builds:
+  - id: approk
+    main: ./cmd/approk
+    binary: approk
+    env:
+      - CGO_ENABLED=0
+    # approk relies on Linux features (Landlock, process groups), so Linux only.
+    goos: [linux]
+    goarch: [amd64, arm64]
+    flags: [-trimpath]
+    ldflags:
+      - -s -w -X main.version={{ .Tag }}
+    mod_timestamp: "{{ .CommitTimestamp }}"
+
+# Plain binaries, named like the assets of the earlier releases.
+archives:
+  - id: binary
+    formats: [binary]
+    name_template: "approk-{{ .Tag }}-{{ .Os }}-{{ .Arch }}"
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256
+
+# One SPDX SBOM per binary (needs syft on the PATH; the workflow installs it).
+sboms:
+  - id: binary
+    artifacts: binary
+    documents: ["{{ .ArtifactName }}.spdx.json"]
+    cmd: syft
+    args: ["$artifact", "--output", "spdx-json=$document"]
+
+# Keyless signature of the checksum file with the workflow's OIDC identity.
+# No key or secret is involved. The bundle holds the signature, certificate
+# and the transparency log entry.
+signs:
+  - id: checksums
+    cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args: ["sign-blob", "--yes", "--bundle=${signature}", "${artifact}"]
+    output: true
+
+changelog:
+  disable: true
+
+release:
+  github:
+    owner: WackEarl
+    name: approk
+  # Versions with a suffix (1.0.0-rc4) are marked as pre-releases.
+  prerelease: auto
+  # A release that already exists keeps its notes; its assets are replaced.
+  mode: keep-existing
+  replace_existing_artifacts: true
