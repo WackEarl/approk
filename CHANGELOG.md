@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The favicon, the PWA icons (192, 512 and maskable) and the `apple-touch-icon` show the green "ok" of the logo instead of the grey "a"; the UI cache is now `approk-ui-v18`.
+
 ## [1.0.0-rc4] - 2026-12-09
 
 Fourth release candidate: new executors (http, mcp), Web Push, live status, the remaining revert and "Request again", and the fixes of the review rounds before 1.0.
