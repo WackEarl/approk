@@ -21,9 +21,6 @@ import (
 // maxWait caps wait_seconds; it stays below the HTTP write timeout.
 const maxWait = 90
 
-// MCPWaitPoll is how often wait_seconds re-checks a run (tests shorten it).
-var MCPWaitPoll = 500 * time.Millisecond
-
 // mcpHandler serves MCP over Streamable HTTP. Only API clients (bearer
 // tokens) may use it; every request builds a server whose tool list matches
 // the client's rights. Approvals are never offered over MCP.
@@ -184,7 +181,7 @@ func (s *Server) created(ctx context.Context, c *engine.Created, wait int) (any,
 	}
 	if wait > 0 {
 		deadline := time.Now().Add(time.Duration(wait) * time.Second)
-		t := time.NewTicker(MCPWaitPoll)
+		t := time.NewTicker(s.MCPWaitPoll)
 		defer t.Stop()
 		for time.Now().Before(deadline) {
 			if r, err := s.st.GetRun(ctx, c.Run.ID); err == nil && store.Final(r.State) {

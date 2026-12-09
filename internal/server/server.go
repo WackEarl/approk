@@ -47,7 +47,11 @@ type Server struct {
 
 	// StreamPoll is how often the live log checks for new output.
 	StreamPoll time.Duration
-	pages      *pages
+	// MCPWaitPoll is how often an MCP call with wait_seconds re-checks a
+	// run. Like StreamPoll it is read by request goroutines without
+	// locking, so change it only before the server serves.
+	MCPWaitPoll time.Duration
+	pages       *pages
 
 	// test is set only by EnableTestMode.
 	test *testState
@@ -63,7 +67,8 @@ func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
 		box:     e.Box(),
 		docs:    docs.New(e.Store(), filepath.Join(e.Config().Paths.Archive, "documents"), e.Config().Documents.MaxBytes),
 
-		StreamPoll: 250 * time.Millisecond,
+		StreamPoll:  250 * time.Millisecond,
+		MCPWaitPoll: 500 * time.Millisecond,
 	}
 	p, err := loadPages(e.Plan)
 	if err != nil {

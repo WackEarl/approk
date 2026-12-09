@@ -192,7 +192,7 @@ func TestMCPRunFlow(t *testing.T) {
 	}
 
 	// wait_seconds returns the finished run for actions without approval.
-	MCPWaitPoll = 20 * time.Millisecond
+	en.s.MCPWaitPoll = 20 * time.Millisecond
 	done, isErr, text := call(t, cs, "action_auto", map[string]any{"wait_seconds": 10})
 	if isErr || done["state"] != store.StateSucceeded || done["run"] == nil {
 		t.Fatalf("%v %s", done, text)
