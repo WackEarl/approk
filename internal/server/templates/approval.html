@@ -1,4 +1,4 @@
-{{define "content"}}{{$d := .Data.D}}{{$csrf := .CSRF}}{{$pending := .Data.Pending}}{{$decide := and $pending .Approve}}{{$parts := .Data.Parts}}{{$risk := str .Data.Risk}}
+{{define "content"}}{{$d := .Data.D}}{{$csrf := .CSRF}}{{$pending := .Data.Pending}}{{$blocked := .Data.Blocked}}{{$decide := and $pending (not $blocked) .Approve}}{{$parts := .Data.Parts}}{{$risk := str .Data.Risk}}
 <section class="summary cat-{{$risk}}">
   <h1>{{$d.Run.Title}}</h1>
   {{template "riskline" (dict "Risk" $risk "Parts" (len $parts) "Confirm" $pending)}}
@@ -24,6 +24,7 @@
   </details>
 </section>
 {{if and (eq $d.Run.State "stale") .Approve}}{{template "again" (dict "ID" $d.Run.ID "CSRF" $csrf)}}{{end}}
+{{with $blocked}}<div class="warn" role="alert"><strong>This approval cannot be decided.</strong> {{.}}. approk could not record this in its database, so it refuses every decision on it. Check the logs and the database, then request the run again.</div>{{end}}
 {{template "warnings" $d.Run.Warnings}}
 {{with $d.Run.DryRunState}}
 <h3>Dry run: {{.}}</h3>
