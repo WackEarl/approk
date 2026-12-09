@@ -72,7 +72,7 @@ func FuzzParseDefinition(f *testing.F) {
 	for _, p := range []string{"../../examples/actions/set-log-level.yaml", "../../examples/adhoc.json"} {
 		seedFile(f, p)
 	}
-	f.Fuzz(func(t *testing.T, data []byte) {
+	f.Fuzz(func(_ *testing.T, data []byte) {
 		a, err := ParseDefinition(data)
 		if err != nil {
 			return
@@ -93,10 +93,10 @@ func FuzzResolveParams(f *testing.F) {
 	f.Add("number", "", "1e308", -1.0, 1.0)
 	f.Add("bool", "", "true", 0.0, 0.0)
 	f.Add("choice", "", "b", 0.0, 0.0)
-	f.Fuzz(func(t *testing.T, typ, pattern, value string, min, max float64) {
+	f.Fuzz(func(t *testing.T, typ, pattern, value string, lo, hi float64) {
 		d := Param{Name: "p", Type: typ, Pattern: pattern, Values: []string{"a", "b"}}
 		if typ == "int" || typ == "number" {
-			d.Min, d.Max = &min, &max
+			d.Min, d.Max = &lo, &hi
 		}
 		if d.Pattern != "" && typ != "string" {
 			d.Pattern = ""
