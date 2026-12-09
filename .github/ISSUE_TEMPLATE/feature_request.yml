@@ -1,0 +1,29 @@
+name: Feature request
+description: An idea or an improvement
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please describe the problem first; the solution can follow. approk makes security decisions, so features that change what runs, who approves or what a script can reach are discussed before they are built.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem do you want to solve?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like approk to do?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+  - type: textarea
+    id: risk
+    attributes:
+      label: Security impact
+      description: Could this let something run without approval, widen what a script can reach, or expose data?

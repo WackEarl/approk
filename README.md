@@ -360,6 +360,7 @@ What does not change: approvals work exactly as without test mode. They are boun
 | [MCP server](docs/mcp.md) | Tools, permissions, `wait_seconds` |
 | [Callbacks](docs/callbacks.md) | Events, signature format, verification, delivery rules |
 | [Example action](examples/actions/set-log-level.yaml) | Fixed action with parameters, tests and revert |
+| [Stability](docs/stability.md) | What stays compatible between versions: configuration, API, action YAML, database; upgrades and downgrades |
 | [Docker example action](examples/actions/restart-web.yaml) | Configuration test and restart through the `docker` executor |
 | [HTTP example action](examples/actions/enable-maintenance.yaml) | Health check, maintenance mode with test and revert through the `http` executor |
 | [MCP example action](examples/actions/pause-backups.yaml) | Pause backups with test and revert through the `mcp` executor |
@@ -387,6 +388,8 @@ What does not change: approvals work exactly as without test mode. They are boun
 - OIDC sign-in and passkeys (WebAuthn).
 
 ## 🧑‍💻 Development
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the full guide (build, tests, style, pull requests), [docs/stability.md](docs/stability.md) for what stays compatible between versions, and the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ```sh
 go vet ./...
