@@ -33,6 +33,8 @@ scripts as the separate, unprivileged user `approk-run` (`10001:10001`,
 `sandbox.run_as: auto`, the default). If approk runs as a non-root user
 (e.g. `--user`), scripts run as that same user: `auto` and `none` both keep
 approk's user, and `UID:GID` needs root (approk refuses to start otherwise).
+On a kernel without Landlock such a script part is then refused, unless
+`sandbox.allow_unconfined: true` is set (see [Local scripts: Landlock](#local-scripts-landlock)).
 See [Hardening](#hardening).
 
 ## Environment variables
@@ -102,7 +104,8 @@ scripts on cancel or timeout). Drop all others.
 If approk does not run as root (e.g. `--user`), `auto` keeps scripts on
 approk's own user and approk logs a warning: such scripts can read and write
 everything approk's user can (database, keys, archive) unless Landlock hides
-it, and without Landlock nothing does.
+it. Without Landlock nothing does, so approk refuses to run the script part
+unless `sandbox.allow_unconfined: true` is set.
 
 Whatever the user, approk itself only touches a work directory through a
 handle rooted at that directory: it never follows symbolic links when it
