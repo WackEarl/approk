@@ -114,4 +114,4 @@
   </div>
 </section>
 {{end}}
-{{define "riskline"}}<p class="riskline">{{template "chip" .Risk}} <span>Overall risk: <strong>{{.Risk}}</strong></span> <span class="muted">· {{.Parts}} {{if eq .Parts 1}}part{{else}}parts{{end}}</span></p>{{if eq .Risk "irreversible"}}<p class="muted riskhint">Some parts cannot be undone.{{if .Confirm}} Approving asks for a second confirmation.{{end}}</p>{{end}}{{end}}
+{{define "riskline"}}<p class="riskline">{{template "chip" .Risk}} <span>Overall risk: <strong>{{.Risk}}</strong></span> <span class="muted">{{.Parts}} {{if eq .Parts 1}}part{{else}}parts{{end}}</span></p>{{if eq .Risk "irreversible"}}<p class="muted riskhint">Some parts cannot be undone.{{if .Confirm}} Approving asks for a second confirmation.{{end}}</p>{{end}}{{end}}

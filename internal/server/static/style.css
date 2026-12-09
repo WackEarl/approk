@@ -6,6 +6,10 @@
   --cat-reversible: #8a5a00; --cat-reversible-bg: #fff4d6;
   --cat-irreversible: #b3261e; --cat-irreversible-bg: #fdecea;
   --on-accent: #ffffff; --on-danger: #ffffff;
+  /* Neutral chips (kind "ad-hoc", storage review, dry run, state): a grey tint of the card, text in the text colour. */
+  --chip-bg: #e7e7ea; --chip-fg: #1d1d1f;
+  /* Approve in the decision bar: the brand green of the logo, with dark text (white would be 2.9:1). */
+  --brand: #28af45; --brand-edge: #1a7a30; --on-brand: #0b2410;
   color-scheme: light dark;
 }
 /* System (no data-theme) follows the browser; the theme switch sets
@@ -16,7 +20,8 @@
     --cat-safe: #56d364; --cat-safe-bg: #14301d;
     --cat-reversible: #f3c969; --cat-reversible-bg: #33290d;
     --cat-irreversible: #ff8b84; --cat-irreversible-bg: #3d1816;
-    --on-accent: #0d1b2a; --on-danger: #2a0b09; }
+    --on-accent: #0d1b2a; --on-danger: #2a0b09;
+    --chip-bg: #343438; --chip-fg: #ececf0; }
   :root:not([data-theme="light"]) .logo-text { fill: #e6e6e6; }
 }
 :root[data-theme="dark"] { --bg: #151517; --fg: #ececf0; --muted: #a0a0a8; --card: #222226; --line: #3a3a40;
@@ -24,7 +29,7 @@
   --cat-safe: #56d364; --cat-safe-bg: #14301d;
   --cat-reversible: #f3c969; --cat-reversible-bg: #33290d;
   --cat-irreversible: #ff8b84; --cat-irreversible-bg: #3d1816;
-  --on-accent: #0d1b2a; --on-danger: #2a0b09; color-scheme: dark; }
+  --on-accent: #0d1b2a; --on-danger: #2a0b09; --chip-bg: #343438; --chip-fg: #ececf0; color-scheme: dark; }
 :root[data-theme="dark"] .logo-text { fill: #e6e6e6; }
 :root[data-theme="light"] { color-scheme: light; }
 * { box-sizing: border-box; }
@@ -57,12 +62,12 @@ h4 { margin: .8rem 0 .2rem; font-size: .95rem; }
 .row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: .5rem; }
 .muted { color: var(--muted); }
 .count { display: inline-block; min-width: 1.4em; padding: 0 .4em; border-radius: 1em; background: var(--danger); color: var(--on-danger); font-size: .8em; text-align: center; }
-.chip { display: inline-flex; align-items: center; gap: .3rem; white-space: nowrap; padding: .05rem .55rem; border-radius: 1rem; font-size: .8rem; border: 1px solid var(--line); }
-.chip.safe { border-color: var(--cat-safe); color: var(--cat-safe); font-weight: 600; background: var(--bg); }
-.chip.reversible { border-color: var(--cat-reversible); color: var(--cat-reversible); font-weight: 600; background: var(--bg); }
-.chip.irreversible { border-color: var(--cat-irreversible); color: var(--cat-irreversible); font-weight: 700; background: var(--bg); }
+.chip { display: inline-flex; align-items: center; gap: .25rem; white-space: nowrap; min-height: 1.4rem; padding: .05rem .5rem; border-radius: .4rem; font-size: .75rem; font-weight: 500; line-height: 1.3; border: 0; background: var(--chip-bg); color: var(--chip-fg); }
+.chip.safe { background: var(--cat-safe-bg); color: var(--cat-safe); font-weight: 600; }
+.chip.reversible { background: var(--cat-reversible-bg); color: var(--cat-reversible); font-weight: 600; }
+.chip.irreversible { background: var(--cat-irreversible-bg); color: var(--cat-irreversible); font-weight: 600; }
 .chip .icon, .info .icon { flex: none; vertical-align: -.2em; }
-.chip.review, .chip.adhoc { border-color: var(--warn); color: var(--warn); }
+.chip .icon { width: .85rem; height: .85rem; }
 .state { font-size: .85rem; font-weight: 600; }
 .state.succeeded { color: var(--ok); }
 .state.halted, .state.halted_reverted, .state.denied, .state.expired, .state.stale, .state.interrupted, .state.queued_timeout { color: var(--danger); }
@@ -142,7 +147,10 @@ h2.section { font-size: 1.05rem; margin: 1.4rem 0 .2rem; color: var(--muted); te
 .summary { border: 1px solid var(--line); border-left: 6px solid var(--line); border-radius: .75rem; background: var(--card); padding: .8rem 1rem; margin: .75rem 0; }
 .summary h1 { margin: 0 0 .4rem; font-size: 1.3rem; overflow-wrap: anywhere; }
 .summary dl.kv { margin: .5rem 0; }
-.riskline { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin: .3rem 0; }
+/* Each piece stays together, so a narrow screen wraps before the part count
+   instead of leaving a separator dot at the start of the next line. */
+.riskline { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; margin: .3rem 0; }
+.riskline > * { white-space: nowrap; }
 .riskhint { margin: .2rem 0 .4rem; }
 .cat-safe { --cat: var(--cat-safe); --cat-bg: var(--cat-safe-bg); }
 .cat-reversible { --cat: var(--cat-reversible); --cat-bg: var(--cat-reversible-bg); }
@@ -165,10 +173,20 @@ details.info > summary { color: var(--muted); font-size: .9rem; }
 details.info[open] > summary { margin-bottom: .2rem; }
 details.code > summary { font-weight: 600; }
 details.code pre.code { margin: .3rem 0; max-height: 28rem; overflow: auto; }
+/* Approval list cards: title, one row of chips, then a small ID and meta line. */
+.item-title { display: block; overflow-wrap: anywhere; }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-top: .45rem; }
+.item-id { margin-top: .4rem; font: .75rem/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item-meta { display: flex; flex-wrap: nowrap; gap: .35rem; font-size: .78rem; line-height: 1.4; min-width: 0; }
+.item-meta > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item-meta > span + span::before { content: "·"; margin-right: .35rem; }
+
 .actionbar { display: flex; gap: .6rem; align-items: center; margin: 1rem 0; }
 .actionbar .bar-risk { margin-right: auto; }
 .actionbar button { min-height: 2.75rem; padding: .5rem 1.4rem; }
-.actionbar button.danger { background: var(--card); color: var(--danger); }
+/* Decision bar: Approve in the brand green, Deny quiet (neutral outline, text in the text colour). */
+.actionbar button.primary { background: var(--brand); border-color: var(--brand-edge); color: var(--on-brand); font-weight: 600; }
+.actionbar button.danger { background: transparent; border-color: var(--muted); color: var(--fg); }
 @media (max-width: 40rem) {
   .actionbar { position: sticky; bottom: 0; z-index: 5; margin: 1rem -1rem 0; padding: .6rem 1rem calc(.6rem + env(safe-area-inset-bottom)); background: var(--bg); border-top: 1px solid var(--line); }
   .actionbar button { flex: 1; min-height: 3rem; font-size: 1.05rem; padding: .5rem .5rem; white-space: nowrap; }
