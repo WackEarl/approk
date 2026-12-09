@@ -152,7 +152,7 @@ func TestHTTPFailedTestRunsRevert(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(en.cfg.Paths.Actions, "enable-maintenance.yaml"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := en.e.Reload(); err != nil {
+	if _, err := en.e.Reload(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	r := en.request("enable-maintenance", map[string]any{"reason": "Upgrade"})
@@ -190,7 +190,7 @@ func TestHTTPConfigChangeMakesApprovalStale(t *testing.T) {
 		t.Fatal("approval accepted after the http configuration changed")
 	}
 	en.e.Wait()
-	if got, _ := en.st.GetRun(r.ID); got.State != store.StateStale {
+	if got, _ := en.st.GetRun(t.Context(), r.ID); got.State != store.StateStale {
 		t.Fatalf("state %s, want stale", got.State)
 	}
 	if n := len(a.requests()); n != 0 {

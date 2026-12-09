@@ -70,7 +70,7 @@ func TestJanitorArchiveRetention(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	en.e.Janitor()
+	en.e.Janitor(t.Context())
 	if exists(old.ArchivePath) {
 		t.Error("archive of an old final run kept")
 	}
@@ -79,7 +79,7 @@ func TestJanitorArchiveRetention(t *testing.T) {
 			t.Errorf("%s removed: %s", name, p)
 		}
 	}
-	if got, err := en.st.GetRun(old.ID); err != nil || got.State != store.StateSucceeded {
+	if got, err := en.st.GetRun(t.Context(), old.ID); err != nil || got.State != store.StateSucceeded {
 		t.Errorf("run row must stay after its archive is removed: %v", err)
 	}
 	if l := rec.find("ERROR"); len(l) != 0 {
@@ -99,14 +99,14 @@ func TestJanitorWorkdirCleanup(t *testing.T) {
 	setRunTimes(t, en, due.ID, due.FinishedAt, time.Now().Add(-time.Minute))
 	setRunTimes(t, en, later.ID, later.FinishedAt, time.Now().Add(time.Hour))
 
-	en.e.Janitor()
+	en.e.Janitor(t.Context())
 	if got := en.fake.Removed(); !slices.Equal(got, []string{"/fake/" + due.ID, "/fake/" + due.ID + "-dryrun"}) {
 		t.Fatalf("removed work directories %v, want only the due one", got)
 	}
-	if left, _ := en.st.RunsWithWorkdirDue(time.Now().Add(time.Minute)); len(left) != 0 {
+	if left, _ := en.st.RunsWithWorkdirDue(t.Context(), time.Now().Add(time.Minute)); len(left) != 0 {
 		t.Fatalf("cleanup time not cleared: %v", left[0].ID)
 	}
-	en.e.Janitor()
+	en.e.Janitor(t.Context())
 	if got := en.fake.Removed(); len(got) != 2 {
 		t.Fatalf("work directory removed twice: %v", got)
 	}
@@ -116,15 +116,15 @@ func TestJanitorWorkdirCleanup(t *testing.T) {
 // deleted and valid ones stay.
 func TestJanitorPurgesExpiredSessions(t *testing.T) {
 	en, _ := newLoggedEnv(t)
-	if err := en.st.CreateUser(&store.User{ID: "u1", Username: "alice", PasswordHash: "h", Role: "admin"}); err != nil {
+	if err := en.st.CreateUser(t.Context(), &store.User{ID: "u1", Username: "alice", PasswordHash: "h", Role: "admin"}); err != nil {
 		t.Fatal(err)
 	}
 	for hash, exp := range map[string]time.Time{"expired": time.Now().Add(-time.Minute), "valid": time.Now().Add(time.Hour)} {
-		if err := en.st.CreateSession(&store.Session{TokenHash: hash, UserID: "u1", CSRF: "c", ExpiresAt: exp}); err != nil {
+		if err := en.st.CreateSession(t.Context(), &store.Session{TokenHash: hash, UserID: "u1", CSRF: "c", ExpiresAt: exp}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	en.e.Janitor()
+	en.e.Janitor(t.Context())
 	db, err := sql.Open("sqlite", filepath.Join(en.dbDir, "approk.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -163,7 +163,7 @@ func TestJanitorLogsErrors(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(year, 0o700) })
 
-	en.e.Janitor()
+	en.e.Janitor(t.Context())
 	if len(rec.find("ERROR", "archive retention", old.ID)) == 0 {
 		t.Fatal("failed archive removal not logged")
 	}
@@ -183,7 +183,7 @@ func TestUnremovedWorkdirIsScheduledForCleanup(t *testing.T) {
 	if r.State != store.StateSucceeded {
 		t.Fatalf("state %s", r.State)
 	}
-	stored, err := en.st.GetRun(r.ID)
+	stored, err := en.st.GetRun(t.Context(), r.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestUnremovedWorkdirIsScheduledForCleanup(t *testing.T) {
 	en.fake.closeRemoveErr = nil
 	en.fake.mu.Unlock()
 	setRunTimes(t, en, r.ID, r.FinishedAt, time.Now().Add(-time.Minute))
-	en.e.Janitor()
+	en.e.Janitor(t.Context())
 	if got := en.fake.Removed(); !slices.Equal(got, []string{"/fake/" + r.ID, "/fake/" + r.ID + "-dryrun"}) {
 		t.Fatalf("removed work directories %v, want the run's", got)
 	}
@@ -213,7 +213,7 @@ func TestDryRunUnremovedWorkdirIsScheduledForCleanup(t *testing.T) {
 	en.fake.mu.Unlock()
 	r := en.request("act", nil)
 	en.e.dryRun(r.ID)
-	stored, _ := en.st.GetRun(r.ID)
+	stored, _ := en.st.GetRun(t.Context(), r.ID)
 	if stored.WorkdirCleanupAt.IsZero() {
 		t.Fatal("no cleanup time after a dry run whose work directory could not be removed")
 	}

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -109,28 +110,28 @@ type approvalItem struct {
 	DryRun     string    `json:"dry_run_state,omitempty"`
 }
 
-func (s *Server) requesterName(clientID, userID string) string {
+func (s *Server) requesterName(ctx context.Context, clientID, userID string) string {
 	if clientID != "" {
-		if c, err := s.st.ClientByID(clientID); err == nil {
+		if c, err := s.st.ClientByID(ctx, clientID); err == nil {
 			return "client:" + c.Name
 		}
 		return "client:" + clientID
 	}
-	if u, err := s.st.UserByID(userID); err == nil {
+	if u, err := s.st.UserByID(ctx, userID); err == nil {
 		return "user:" + u.Username
 	}
 	return ""
 }
 
 // inbox lists open run approvals and storage reviews, oldest first.
-func (s *Server) inbox() ([]approvalItem, error) {
-	aps, err := s.st.PendingApprovals()
+func (s *Server) inbox(ctx context.Context) ([]approvalItem, error) {
+	aps, err := s.st.PendingApprovals(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out []approvalItem
 	for _, ap := range aps {
-		r, err := s.st.GetRun(ap.RunID)
+		r, err := s.st.GetRun(ctx, ap.RunID)
 		if err != nil {
 			continue
 		}
@@ -144,15 +145,15 @@ func (s *Server) inbox() ([]approvalItem, error) {
 		}
 		sort.Strings(list)
 		out = append(out, approvalItem{Type: "run", ID: ap.ID, RunID: r.ID, ActionID: r.ActionID, Title: r.Title, Kind: r.Kind,
-			Categories: list, Requester: s.requesterName(r.ClientID, r.UserID), CreatedAt: ap.CreatedAt, ExpiresAt: ap.ExpiresAt, DryRun: r.DryRunState})
+			Categories: list, Requester: s.requesterName(ctx, r.ClientID, r.UserID), CreatedAt: ap.CreatedAt, ExpiresAt: ap.ExpiresAt, DryRun: r.DryRunState})
 	}
-	subs, err := s.st.PendingSavedVersions()
+	subs, err := s.st.PendingSavedVersions(ctx)
 	if err != nil {
 		return nil, err
 	}
 	for _, v := range subs {
 		it := approvalItem{Type: "action_submission", ID: v.ID, ActionID: v.ActionID, VersionNo: v.VersionNo,
-			Requester: s.requesterName(v.ClientID, ""), CreatedAt: v.SubmittedAt, ExpiresAt: v.ExpiresAt}
+			Requester: s.requesterName(ctx, v.ClientID, ""), CreatedAt: v.SubmittedAt, ExpiresAt: v.ExpiresAt}
 		if a, err := engine.SubmissionAction(v); err == nil {
 			it.Title = a.Title
 			it.Categories = summarize(a, &engine.Catalog{}).Categories

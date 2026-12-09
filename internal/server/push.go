@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -14,7 +15,7 @@ import (
 // (push off or not configured) turns the endpoints into "not available".
 type Pusher interface {
 	PublicKey() string
-	SendTest(userID, endpoint string) (int, error)
+	SendTest(ctx context.Context, userID, endpoint string) (int, error)
 }
 
 // SetPusher enables Web Push. Call it before the server handles requests.
@@ -87,17 +88,17 @@ func devicesOf(subs []*store.PushSubscription) []pushDevice {
 }
 
 // pushStateOf collects what the account page and the API show.
-func (s *Server) pushStateOf(p *principal) (*pushState, error) {
+func (s *Server) pushStateOf(ctx context.Context, p *principal) (*pushState, error) {
 	st := &pushState{Devices: []pushDevice{}}
 	if b := s.pushUnavailable(p); b != nil {
 		st.Reason = b.msg
 		return st, nil
 	}
-	subs, err := s.st.PushSubscriptions(p.user.ID)
+	subs, err := s.st.PushSubscriptions(ctx, p.user.ID)
 	if err != nil {
 		return nil, err
 	}
-	prefs, err := s.st.PushPrefsOf(p.user.ID)
+	prefs, err := s.st.PushPrefsOf(ctx, p.user.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -106,8 +107,9 @@ func (s *Server) pushStateOf(p *principal) (*pushState, error) {
 	return st, nil
 }
 
-func (s *Server) apiPushState(w http.ResponseWriter, _ *http.Request, p *principal) error {
-	st, err := s.pushStateOf(p)
+func (s *Server) apiPushState(w http.ResponseWriter, r *http.Request, p *principal) error {
+	ctx := r.Context()
+	st, err := s.pushStateOf(ctx, p)
 	if err != nil {
 		return err
 	}
@@ -137,7 +139,7 @@ func (s *Server) apiPushStatus(w http.ResponseWriter, r *http.Request, p *princi
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	sub, err := s.st.PushSubscriptionByEndpoint(p.user.ID, in.Endpoint)
+	sub, err := s.st.PushSubscriptionByEndpoint(r.Context(), p.user.ID, in.Endpoint)
 	if errors.Is(err, store.ErrNotFound) {
 		writeJSON(w, http.StatusOK, map[string]any{"registered": false})
 		return nil
@@ -160,14 +162,14 @@ func (s *Server) apiPushSubscribe(w http.ResponseWriter, r *http.Request, p *pri
 	if err != nil {
 		return errf(http.StatusBadRequest, "bad_subscription", err.Error())
 	}
-	sub, again, err := s.st.SavePushSubscription(p.user.ID, in.Endpoint, p256dh, auth, deviceLabel(r.UserAgent()))
+	sub, again, err := s.st.SavePushSubscription(r.Context(), p.user.ID, in.Endpoint, p256dh, auth, deviceLabel(r.UserAgent()))
 	if errors.Is(err, store.ErrTooManyDevices) {
 		return errf(http.StatusConflict, "too_many_devices", "this account already has the maximum number of devices; remove one first")
 	} else if err != nil {
 		return err
 	}
 	if !again { // a repeated registration of the same device is not news
-		s.audit(p.actor(), "push_subscribed", "", "", "device="+sub.ID+" label="+sub.Label+" host="+push.EndpointHost(in.Endpoint))
+		s.audit(r.Context(), p.actor(), "push_subscribed", "", "", "device="+sub.ID+" label="+sub.Label+" host="+push.EndpointHost(in.Endpoint))
 	}
 	status := http.StatusOK
 	if !again {
@@ -197,7 +199,7 @@ func (s *Server) apiPushResubscribe(w http.ResponseWriter, r *http.Request, p *p
 	if err != nil {
 		return errf(http.StatusBadRequest, "bad_subscription", err.Error())
 	}
-	sub, err := s.st.ReplacePushEndpoint(p.user.ID, in.OldEndpoint, in.Endpoint, p256dh, auth)
+	sub, err := s.st.ReplacePushEndpoint(r.Context(), p.user.ID, in.OldEndpoint, in.Endpoint, p256dh, auth)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		return errf(http.StatusNotFound, "not_registered", "the old subscription is not registered for this account")
@@ -206,29 +208,29 @@ func (s *Server) apiPushResubscribe(w http.ResponseWriter, r *http.Request, p *p
 	case err != nil:
 		return err
 	}
-	s.audit(p.actor(), "push_resubscribed", "", "", "device="+sub.ID+" label="+sub.Label+" host="+push.EndpointHost(in.Endpoint))
+	s.audit(r.Context(), p.actor(), "push_resubscribed", "", "", "device="+sub.ID+" label="+sub.Label+" host="+push.EndpointHost(in.Endpoint))
 	writeJSON(w, http.StatusOK, map[string]any{"id": sub.ID, "label": sub.Label})
 	return nil
 }
 
 // removePush deletes a device of the caller and records it.
-func (s *Server) removePush(p *principal, sub *store.PushSubscription) error {
-	ok, err := s.st.DeletePushSubscription(p.user.ID, sub.ID)
+func (s *Server) removePush(ctx context.Context, p *principal, sub *store.PushSubscription) error {
+	ok, err := s.st.DeletePushSubscription(ctx, p.user.ID, sub.ID)
 	if err != nil {
 		return err
 	}
 	if ok {
-		s.audit(p.actor(), "push_unsubscribed", "", "", "device="+sub.ID+" label="+sub.Label+" host="+push.EndpointHost(sub.Endpoint))
+		s.audit(ctx, p.actor(), "push_unsubscribed", "", "", "device="+sub.ID+" label="+sub.Label+" host="+push.EndpointHost(sub.Endpoint))
 	}
 	return nil
 }
 
 func (s *Server) apiPushDelete(w http.ResponseWriter, r *http.Request, p *principal) error {
-	sub, err := s.st.PushSubscriptionByID(p.user.ID, r.PathValue("id"))
+	sub, err := s.st.PushSubscriptionByID(r.Context(), p.user.ID, r.PathValue("id"))
 	if err != nil {
 		return err
 	}
-	if err := s.removePush(p, sub); err != nil {
+	if err := s.removePush(r.Context(), p, sub); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "removed"})
@@ -249,8 +251,8 @@ func (s *Server) apiPushUnsubscribe(w http.ResponseWriter, r *http.Request, p *p
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	if sub, err := s.st.PushSubscriptionByEndpoint(p.user.ID, in.Endpoint); err == nil {
-		if err := s.removePush(p, sub); err != nil {
+	if sub, err := s.st.PushSubscriptionByEndpoint(r.Context(), p.user.ID, in.Endpoint); err == nil {
+		if err := s.removePush(r.Context(), p, sub); err != nil {
 			return err
 		}
 	} else if !errors.Is(err, store.ErrNotFound) {
@@ -272,7 +274,7 @@ func (s *Server) apiPushTest(w http.ResponseWriter, r *http.Request, p *principa
 			return err
 		}
 	}
-	n, err := s.pusher.SendTest(p.user.ID, in.Endpoint)
+	n, err := s.pusher.SendTest(r.Context(), p.user.ID, in.Endpoint)
 	switch {
 	case errors.Is(err, push.ErrNoDevice):
 		return errf(http.StatusNotFound, "no_device", "no registered device; turn notifications on first")
@@ -295,7 +297,7 @@ func (s *Server) apiPushPrefs(w http.ResponseWriter, r *http.Request, p *princip
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	if err := s.st.SetPushPrefs(p.user.ID, store.PushPrefs{OnHalted: in.OnHalted, OnFailed: in.OnFailed}); err != nil {
+	if err := s.st.SetPushPrefs(r.Context(), p.user.ID, store.PushPrefs{OnHalted: in.OnHalted, OnFailed: in.OnFailed}); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, in)
@@ -307,7 +309,7 @@ func (s *Server) webPushPrefs(w http.ResponseWriter, r *http.Request, p *princip
 		return b.err()
 	}
 	prefs := store.PushPrefs{OnHalted: r.PostFormValue("on_halted") == "1", OnFailed: r.PostFormValue("on_failed") == "1"}
-	if err := s.st.SetPushPrefs(p.user.ID, prefs); err != nil {
+	if err := s.st.SetPushPrefs(r.Context(), p.user.ID, prefs); err != nil {
 		return err
 	}
 	redirect(w, r, "/account", "Notification settings saved")
@@ -315,11 +317,11 @@ func (s *Server) webPushPrefs(w http.ResponseWriter, r *http.Request, p *princip
 }
 
 func (s *Server) webPushDelete(w http.ResponseWriter, r *http.Request, p *principal) error {
-	sub, err := s.st.PushSubscriptionByID(p.user.ID, r.PathValue("id"))
+	sub, err := s.st.PushSubscriptionByID(r.Context(), p.user.ID, r.PathValue("id"))
 	if err != nil {
 		return err
 	}
-	if err := s.removePush(p, sub); err != nil {
+	if err := s.removePush(r.Context(), p, sub); err != nil {
 		return err
 	}
 	redirect(w, r, "/account", "Device removed")

@@ -70,8 +70,8 @@ func (s *Server) routesAPI() {
 	}))
 
 	m.HandleFunc("POST /api/v1/auth/login", s.apiLogin)
-	m.HandleFunc("POST /api/v1/auth/logout", s.api(userOnly, func(w http.ResponseWriter, _ *http.Request, p *principal) error {
-		s.logout(w, p)
+	m.HandleFunc("POST /api/v1/auth/logout", s.api(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		s.logout(r.Context(), w, p)
 		writeJSON(w, 200, map[string]string{"status": "logged out"})
 		return nil
 	}))
@@ -95,7 +95,7 @@ func (s *Server) routesAPI() {
 	m.HandleFunc("GET /api/v1/runs/{id}/logs", s.api(anyCaller, s.apiLogs))
 	m.HandleFunc("POST /api/v1/runs/{id}/cancel", s.api(anyCaller, s.apiCancel))
 	m.HandleFunc("POST /api/v1/runs/{id}/dry-run", s.api(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.StartDryRun(r.PathValue("id"), p.user); err != nil {
+		if err := s.e.StartDryRun(r.Context(), r.PathValue("id"), p.user); err != nil {
 			return err
 		}
 		writeJSON(w, 202, map[string]string{"status": "dry run started"})
@@ -105,15 +105,15 @@ func (s *Server) routesAPI() {
 	m.HandleFunc("POST /api/v1/runs/{id}/revert", s.api(approverReq, s.apiRevert))
 	m.HandleFunc("GET /api/v1/runs/{id}/target-status", s.api(userOnly, s.apiTargetStatus))
 	m.HandleFunc("POST /api/v1/runs/{id}/release-locks", s.api(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.ReleaseLocks(r.PathValue("id"), p.user); err != nil {
+		if err := s.e.ReleaseLocks(r.Context(), r.PathValue("id"), p.user); err != nil {
 			return err
 		}
 		writeJSON(w, 200, map[string]string{"status": "locks released"})
 		return nil
 	}))
 
-	m.HandleFunc("GET /api/v1/approvals", s.api(userOnly, func(w http.ResponseWriter, _ *http.Request, _ *principal) error {
-		items, err := s.inbox()
+	m.HandleFunc("GET /api/v1/approvals", s.api(userOnly, func(w http.ResponseWriter, r *http.Request, _ *principal) error {
+		items, err := s.inbox(r.Context())
 		if err != nil {
 			return err
 		}
@@ -126,8 +126,8 @@ func (s *Server) routesAPI() {
 
 	m.HandleFunc("GET /api/v1/audit", s.api(anyCaller, s.apiAudit))
 
-	m.HandleFunc("GET /api/v1/admin/users", s.api(adminReq, func(w http.ResponseWriter, _ *http.Request, _ *principal) error {
-		us, err := s.st.Users()
+	m.HandleFunc("GET /api/v1/admin/users", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, _ *principal) error {
+		us, err := s.st.Users(r.Context())
 		if err != nil {
 			return err
 		}
@@ -139,14 +139,14 @@ func (s *Server) routesAPI() {
 		if r.PathValue("id") == p.user.ID {
 			return &action.ValidationError{Problems: []string{"you cannot disable yourself"}}
 		}
-		if err := admin.SetUserDisabled(s.st, p.actor(), r.PathValue("id"), true); err != nil {
+		if err := admin.SetUserDisabled(r.Context(), s.st, p.actor(), r.PathValue("id"), true); err != nil {
 			return err
 		}
 		writeJSON(w, 200, map[string]string{"status": "disabled"})
 		return nil
 	}))
-	m.HandleFunc("GET /api/v1/admin/clients", s.api(adminReq, func(w http.ResponseWriter, _ *http.Request, _ *principal) error {
-		cs, err := s.st.Clients()
+	m.HandleFunc("GET /api/v1/admin/clients", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, _ *principal) error {
+		cs, err := s.st.Clients(r.Context())
 		if err != nil {
 			return err
 		}
@@ -155,26 +155,26 @@ func (s *Server) routesAPI() {
 	}))
 	m.HandleFunc("POST /api/v1/admin/clients", s.api(adminReq, s.apiCreateClient))
 	m.HandleFunc("DELETE /api/v1/admin/clients/{id}", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := admin.RevokeClient(s.st, p.actor(), r.PathValue("id")); err != nil {
+		if err := admin.RevokeClient(r.Context(), s.st, p.actor(), r.PathValue("id")); err != nil {
 			return err
 		}
 		writeJSON(w, 200, map[string]string{"status": "revoked"})
 		return nil
 	}))
 	m.HandleFunc("POST /api/v1/admin/clients/{id}/rotate", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		tok, err := admin.RotateClient(s.st, p.actor(), r.PathValue("id"))
+		tok, err := admin.RotateClient(r.Context(), s.st, p.actor(), r.PathValue("id"))
 		if err != nil {
 			return err
 		}
 		writeJSON(w, 200, map[string]string{"token": tok})
 		return nil
 	}))
-	m.HandleFunc("POST /api/v1/admin/reload", s.api(adminReq, func(w http.ResponseWriter, _ *http.Request, p *principal) error {
-		c, err := s.e.Reload()
+	m.HandleFunc("POST /api/v1/admin/reload", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		c, err := s.e.Reload(r.Context())
 		if err != nil {
 			return err
 		}
-		s.audit(p.actor(), "config_reloaded", "", "", "")
+		s.audit(r.Context(), p.actor(), "config_reloaded", "", "", "")
 		writeJSON(w, 200, validationReport(c))
 		return nil
 	}))
@@ -290,12 +290,12 @@ type runResponse struct {
 	Deduped     bool     `json:"deduped,omitempty"`
 }
 
-func (s *Server) respondCreated(w http.ResponseWriter, c *engine.Created) {
+func (s *Server) respondCreated(ctx context.Context, w http.ResponseWriter, c *engine.Created) {
 	resp := runResponse{RunID: c.Run.ID, State: c.Run.State, Warnings: nonNil(c.Warnings), Deduped: c.Deduped}
-	if r, err := s.st.GetRun(c.Run.ID); err == nil {
+	if r, err := s.st.GetRun(ctx, c.Run.ID); err == nil {
 		resp.State = r.State
 	}
-	if ap, err := s.st.ApprovalByRun(c.Run.ID); err == nil {
+	if ap, err := s.st.ApprovalByRun(ctx, c.Run.ID); err == nil {
 		resp.ApprovalURL = strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/approvals/" + ap.ID
 	}
 	status := http.StatusCreated
@@ -321,11 +321,11 @@ func (s *Server) apiRequestRun(w http.ResponseWriter, r *http.Request, p *princi
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	c, err := s.e.RequestFixed(p.requester(), r.PathValue("id"), in.Params, in.Reason, in.Ticket, in.DryRun)
+	c, err := s.e.RequestFixed(r.Context(), p.requester(), r.PathValue("id"), in.Params, in.Reason, in.Ticket, in.DryRun)
 	if err != nil {
 		return err
 	}
-	s.respondCreated(w, c)
+	s.respondCreated(r.Context(), w, c)
 	return nil
 }
 
@@ -340,17 +340,17 @@ func (s *Server) apiSubmitAdhoc(w http.ResponseWriter, r *http.Request, p *princ
 	if err := decodeJSON(r, &sub); err != nil {
 		return err
 	}
-	c, err := s.e.SubmitAdhoc(p.requester(), &sub)
+	c, err := s.e.SubmitAdhoc(r.Context(), p.requester(), &sub)
 	if err != nil {
 		return err
 	}
-	s.respondCreated(w, c)
+	s.respondCreated(r.Context(), w, c)
 	return nil
 }
 
 func (s *Server) apiSavedState(state string) apiHandler {
 	return func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.SetSavedState(r.PathValue("id"), state, p.user); err != nil {
+		if err := s.e.SetSavedState(r.Context(), r.PathValue("id"), state, p.user); err != nil {
 			return err
 		}
 		writeJSON(w, 200, map[string]string{"id": r.PathValue("id"), "state": state})
@@ -366,7 +366,7 @@ func (s *Server) apiSubmitAction(w http.ResponseWriter, r *http.Request, p *prin
 	if err != nil {
 		return errf(http.StatusRequestEntityTooLarge, "too_large", "request body too large")
 	}
-	v, dedup, err := s.e.SubmitAction(p.requester(), body)
+	v, dedup, err := s.e.SubmitAction(r.Context(), p.requester(), body)
 	if err != nil {
 		return err
 	}
@@ -381,7 +381,7 @@ func (s *Server) apiSubmitAction(w http.ResponseWriter, r *http.Request, p *prin
 }
 
 func (s *Server) apiSubmission(w http.ResponseWriter, r *http.Request, p *principal) error {
-	v, err := s.st.SavedVersionByID(r.PathValue("id"))
+	v, err := s.st.SavedVersionByID(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return err
 	}
@@ -402,7 +402,7 @@ func (s *Server) apiSubmissionDecide(approve bool) apiHandler {
 	return func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		id := r.PathValue("id")
 		if approve {
-			if err := s.e.ApproveSubmission(id, p.user); err != nil {
+			if err := s.e.ApproveSubmission(r.Context(), id, p.user); err != nil {
 				return err
 			}
 		} else {
@@ -412,11 +412,11 @@ func (s *Server) apiSubmissionDecide(approve bool) apiHandler {
 			if err := decodeJSON(r, &in); err != nil {
 				return err
 			}
-			if err := s.e.DenySubmission(id, p.user, in.Reason); err != nil {
+			if err := s.e.DenySubmission(r.Context(), id, p.user, in.Reason); err != nil {
 				return err
 			}
 		}
-		v, err := s.st.SavedVersionByID(id)
+		v, err := s.st.SavedVersionByID(r.Context(), id)
 		if err != nil {
 			return err
 		}
@@ -433,7 +433,7 @@ func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, p *principal) e
 	if p.client != nil && !p.client.Permissions.ReadAllRuns {
 		f.ClientID = p.client.ID
 	}
-	runs, err := s.st.ListRuns(f)
+	runs, err := s.st.ListRuns(r.Context(), f)
 	if err != nil {
 		return err
 	}
@@ -448,8 +448,8 @@ func atoi(s string, d int) int {
 	return d
 }
 
-func (s *Server) visibleRun(p *principal, id string) (*store.Run, error) {
-	run, err := s.st.GetRun(id)
+func (s *Server) visibleRun(ctx context.Context, p *principal, id string) (*store.Run, error) {
+	run, err := s.st.GetRun(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -460,7 +460,7 @@ func (s *Server) visibleRun(p *principal, id string) (*store.Run, error) {
 }
 
 func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, p *principal) error {
-	run, err := s.visibleRun(p, r.PathValue("id"))
+	run, err := s.visibleRun(r.Context(), p, r.PathValue("id"))
 	if err != nil {
 		return err
 	}
@@ -468,7 +468,7 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, p *principal) er
 	if plan := s.e.RemainingRevert(run); len(plan.Parts) > 0 {
 		out["remaining_revert"] = plan
 	}
-	if ap, err := s.st.ApprovalByRun(run.ID); err == nil {
+	if ap, err := s.st.ApprovalByRun(r.Context(), run.ID); err == nil {
 		out["approval"] = ap
 		out["approval_url"] = strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/approvals/" + ap.ID
 	}
@@ -477,7 +477,7 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, p *principal) er
 }
 
 func (s *Server) apiLogs(w http.ResponseWriter, r *http.Request, p *principal) error {
-	run, err := s.visibleRun(p, r.PathValue("id"))
+	run, err := s.visibleRun(r.Context(), p, r.PathValue("id"))
 	if err != nil {
 		return err
 	}
@@ -492,7 +492,7 @@ func (s *Server) apiLogs(w http.ResponseWriter, r *http.Request, p *principal) e
 }
 
 func (s *Server) apiCancel(w http.ResponseWriter, r *http.Request, p *principal) error {
-	run, err := s.visibleRun(p, r.PathValue("id"))
+	run, err := s.visibleRun(r.Context(), p, r.PathValue("id"))
 	if err != nil {
 		return err
 	}
@@ -502,7 +502,7 @@ func (s *Server) apiCancel(w http.ResponseWriter, r *http.Request, p *principal)
 	case p.user != nil && !p.canApprove():
 		return errf(http.StatusForbidden, "forbidden", "viewers cannot cancel runs")
 	}
-	if err := s.e.Cancel(run.ID, p.actor()); err != nil {
+	if err := s.e.Cancel(r.Context(), run.ID, p.actor()); err != nil {
 		return err
 	}
 	writeJSON(w, 202, map[string]string{"status": "cancel requested"})
@@ -516,7 +516,7 @@ func (s *Server) apiTargetStatus(w http.ResponseWriter, r *http.Request, _ *prin
 	if err != nil {
 		return err
 	}
-	locks, _ := s.st.LocksOf(r.PathValue("id"))
+	locks, _ := s.st.LocksOf(ctx, r.PathValue("id"))
 	writeJSON(w, 200, map[string]any{"executors": st, "locks": nonNil(locks)})
 	return nil
 }
@@ -532,23 +532,23 @@ type approvalDetail struct {
 	Blocked string `json:"blocked,omitempty"`
 }
 
-func (s *Server) approvalDetail(id string) (*approvalDetail, error) {
+func (s *Server) approvalDetail(ctx context.Context, id string) (*approvalDetail, error) {
 	// Closes a pending approval as stale if its isolation changed. Closing
 	// it as stale is the normal outcome and is not logged; other failures
 	// are. The approval itself is still shown and approving rechecks.
 	blocked := ""
-	if err := s.e.CheckApproval(id); err != nil {
+	if err := s.e.CheckApproval(ctx, id); err != nil {
 		if errors.Is(err, engine.ErrConflict) {
 			blocked = strings.TrimPrefix(err.Error(), engine.ErrConflict.Error()+": ")
 		} else if !errors.Is(err, engine.ErrNotFound) && !errors.Is(err, store.ErrNotFound) {
 			s.log.Warn("approval check failed", "approval", id, "error", err)
 		}
 	}
-	ap, err := s.st.GetApproval(id)
+	ap, err := s.st.GetApproval(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	run, err := s.st.GetRun(ap.RunID)
+	run, err := s.st.GetRun(ctx, ap.RunID)
 	if err != nil {
 		return nil, err
 	}
@@ -563,7 +563,7 @@ func (s *Server) approvalDetail(id string) (*approvalDetail, error) {
 }
 
 func (s *Server) apiApproval(w http.ResponseWriter, r *http.Request, _ *principal) error {
-	d, err := s.approvalDetail(r.PathValue("id"))
+	d, err := s.approvalDetail(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return err
 	}
@@ -580,13 +580,13 @@ func (s *Server) apiApprove(w http.ResponseWriter, r *http.Request, p *principal
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	if err := s.e.CheckApproval(r.PathValue("id")); err != nil {
+	if err := s.e.CheckApproval(r.Context(), r.PathValue("id")); err != nil {
 		return err
 	}
-	if err := s.e.Approve(r.PathValue("id"), p.user, engine.ApprovalInput{Categories: in.Categories, BackupEnabled: in.Backup, DoubleConfirm: in.DoubleConfirm}); err != nil {
+	if err := s.e.Approve(r.Context(), r.PathValue("id"), p.user, engine.ApprovalInput{Categories: in.Categories, BackupEnabled: in.Backup, DoubleConfirm: in.DoubleConfirm}); err != nil {
 		return err
 	}
-	ap, _ := s.st.GetApproval(r.PathValue("id"))
+	ap, _ := s.st.GetApproval(r.Context(), r.PathValue("id"))
 	writeJSON(w, 200, map[string]any{"approval": ap})
 	return nil
 }
@@ -598,10 +598,10 @@ func (s *Server) apiDeny(w http.ResponseWriter, r *http.Request, p *principal) e
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	if err := s.e.Deny(r.PathValue("id"), p.user, in.Reason); err != nil {
+	if err := s.e.Deny(r.Context(), r.PathValue("id"), p.user, in.Reason); err != nil {
 		return err
 	}
-	ap, _ := s.st.GetApproval(r.PathValue("id"))
+	ap, _ := s.st.GetApproval(r.Context(), r.PathValue("id"))
 	writeJSON(w, 200, map[string]any{"approval": ap})
 	return nil
 }
@@ -629,7 +629,7 @@ func (s *Server) apiAudit(w http.ResponseWriter, r *http.Request, p *principal) 
 	if p.client != nil && !p.client.Permissions.ReadAudit {
 		return errf(http.StatusForbidden, "forbidden", "client lacks the read_audit right")
 	}
-	es, err := s.st.SearchAudit(auditFilter(r))
+	es, err := s.st.SearchAudit(r.Context(), auditFilter(r))
 	if err != nil {
 		return err
 	}
@@ -646,7 +646,7 @@ func (s *Server) apiCreateUser(w http.ResponseWriter, r *http.Request, p *princi
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	u, err := admin.CreateUser(s.st, p.actor(), in.Username, in.Password, in.Role)
+	u, err := admin.CreateUser(r.Context(), s.st, p.actor(), in.Username, in.Password, in.Role)
 	if err != nil {
 		return err
 	}
@@ -662,7 +662,7 @@ func (s *Server) apiCreateClient(w http.ResponseWriter, r *http.Request, p *prin
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	c, tok, err := admin.CreateClient(s.st, p.actor(), in.Name, in.Permissions)
+	c, tok, err := admin.CreateClient(r.Context(), s.st, p.actor(), in.Name, in.Permissions)
 	if err != nil {
 		return err
 	}

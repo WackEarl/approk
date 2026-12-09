@@ -3,6 +3,7 @@ package server
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -32,21 +33,21 @@ func (s *Server) routesStage1b() {
 
 	m.HandleFunc("PUT /api/v1/admin/clients/{id}/callback", s.api(adminReq, s.apiSetCallback))
 	m.HandleFunc("DELETE /api/v1/admin/clients/{id}/callback", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		c, err := s.st.ClientByID(r.PathValue("id"))
+		c, err := s.st.ClientByID(r.Context(), r.PathValue("id"))
 		if err != nil {
 			return err
 		}
-		if err := s.st.SetClientCallback(c.ID, "", ""); err != nil {
+		if err := s.st.SetClientCallback(r.Context(), c.ID, "", ""); err != nil {
 			return err
 		}
-		s.audit(p.actor(), "callback_removed", "", "", "client="+c.Name)
+		s.audit(r.Context(), p.actor(), "callback_removed", "", "", "client="+c.Name)
 		writeJSON(w, 200, map[string]string{"status": "callback removed"})
 		return nil
 	}))
 
 	m.HandleFunc("POST /api/v1/documents", s.api(anyCaller, s.apiShareDocument))
-	m.HandleFunc("GET /api/v1/documents", s.api(userOnly, func(w http.ResponseWriter, _ *http.Request, _ *principal) error {
-		ds, err := s.st.Documents(200)
+	m.HandleFunc("GET /api/v1/documents", s.api(userOnly, func(w http.ResponseWriter, r *http.Request, _ *principal) error {
+		ds, err := s.st.Documents(r.Context(), 200)
 		if err != nil {
 			return err
 		}
@@ -54,7 +55,7 @@ func (s *Server) routesStage1b() {
 		return nil
 	}))
 	m.HandleFunc("GET /api/v1/documents/{id}", s.api(userOnly, func(w http.ResponseWriter, r *http.Request, _ *principal) error {
-		d, err := s.st.DocumentByID(r.PathValue("id"))
+		d, err := s.st.DocumentByID(r.Context(), r.PathValue("id"))
 		if err != nil {
 			return err
 		}
@@ -71,11 +72,11 @@ func (s *Server) routesStage1b() {
 	}))
 
 	m.HandleFunc("GET /documents", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		ds, err := s.st.Documents(200)
+		ds, err := s.st.Documents(r.Context(), 200)
 		if err != nil {
 			return err
 		}
-		s.render(w, r, p, 200, "documents", "Documents", map[string]any{"Docs": ds, "Clients": s.clientNames()})
+		s.render(w, r, p, 200, "documents", "Documents", map[string]any{"Docs": ds, "Clients": s.clientNames(r.Context())})
 		return nil
 	}))
 	m.HandleFunc("GET /documents/{id}", s.web(userOnly, s.webDocument))
@@ -95,7 +96,7 @@ func (s *Server) routesStage1b() {
 
 // secondFactor checks the TOTP or recovery code of a user whose password
 // was correct. Users without TOTP pass.
-func (s *Server) secondFactor(u *store.User, code string) error {
+func (s *Server) secondFactor(ctx context.Context, u *store.User, code string) error {
 	if !u.TOTPEnabled {
 		return nil
 	}
@@ -103,7 +104,7 @@ func (s *Server) secondFactor(u *store.User, code string) error {
 	if code == "" {
 		return errNeedCode
 	}
-	ok, err := s.checkCode(u, code)
+	ok, err := s.checkCode(ctx, u, code)
 	if err != nil {
 		return err
 	}
@@ -115,8 +116,8 @@ func (s *Server) secondFactor(u *store.User, code string) error {
 
 // checkCode accepts a current TOTP code (each time step once) or an unused
 // recovery code.
-func (s *Server) checkCode(u *store.User, code string) (bool, error) {
-	t, err := s.st.UserTOTP(u.ID)
+func (s *Server) checkCode(ctx context.Context, u *store.User, code string) (bool, error) {
+	t, err := s.st.UserTOTP(ctx, u.ID)
 	if err != nil {
 		return false, err
 	}
@@ -132,12 +133,12 @@ func (s *Server) checkCode(u *store.User, code string) (bool, error) {
 		if !ok {
 			return false, nil
 		}
-		return s.st.AdvanceTOTPStep(u.ID, step)
+		return s.st.AdvanceTOTPStep(ctx, u.ID, step)
 	}
-	ok, err := s.st.UseRecoveryCode(u.ID, auth.RecoveryHash(code))
+	ok, err := s.st.UseRecoveryCode(ctx, u.ID, auth.RecoveryHash(code))
 	if ok {
-		left, _ := s.st.RecoveryCodesLeft(u.ID)
-		s.audit("user:"+u.Username, "recovery_code_used", "", "", fmt.Sprintf("%d left", left))
+		left, _ := s.st.RecoveryCodesLeft(ctx, u.ID)
+		s.audit(ctx, "user:"+u.Username, "recovery_code_used", "", "", fmt.Sprintf("%d left", left))
 	}
 	return ok, err
 }
@@ -148,7 +149,7 @@ type totpSetup struct {
 	QR     string `json:"qr_png"`
 }
 
-func (s *Server) startTOTP(u *store.User) (*totpSetup, error) {
+func (s *Server) startTOTP(ctx context.Context, u *store.User) (*totpSetup, error) {
 	if u.TOTPEnabled {
 		return nil, errf(http.StatusConflict, "conflict", "TOTP is already enabled; disable it first")
 	}
@@ -163,7 +164,7 @@ func (s *Server) startTOTP(u *store.User) (*totpSetup, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := s.st.SetTOTPPending(u.ID, sealed); err != nil {
+	if err := s.st.SetTOTPPending(ctx, u.ID, sealed); err != nil {
 		return nil, err
 	}
 	return &totpSetup{Secret: secret, URI: uri, QR: qr}, nil
@@ -172,21 +173,21 @@ func (s *Server) startTOTP(u *store.User) (*totpSetup, error) {
 // totpGuard throttles guesses of the password or code when TOTP is changed
 // with a valid session. It uses its own key, so these attempts do not lock
 // the user's login.
-func (s *Server) totpGuard(u *store.User) (string, error) {
+func (s *Server) totpGuard(ctx context.Context, u *store.User) (string, error) {
 	key := "totp:" + u.ID
 	if !s.limiter.Allowed(key) {
-		s.audit("user:"+u.Username, "totp_change_throttled", "", "", "")
+		s.audit(ctx, "user:"+u.Username, "totp_change_throttled", "", "", "")
 		return key, errf(http.StatusTooManyRequests, "throttled", errThrottled.Error())
 	}
 	return key, nil
 }
 
-func (s *Server) confirmTOTP(u *store.User, code string) ([]string, error) {
-	key, err := s.totpGuard(u)
+func (s *Server) confirmTOTP(ctx context.Context, u *store.User, code string) ([]string, error) {
+	key, err := s.totpGuard(ctx, u)
 	if err != nil {
 		return nil, err
 	}
-	t, err := s.st.UserTOTP(u.ID)
+	t, err := s.st.UserTOTP(ctx, u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -204,18 +205,18 @@ func (s *Server) confirmTOTP(u *store.User, code string) ([]string, error) {
 	}
 	s.limiter.Reset(key)
 	codes, hashes := auth.NewRecoveryCodes(recoveryCodeCount)
-	if err := s.st.EnableTOTP(u.ID, step, hashes); err != nil {
+	if err := s.st.EnableTOTP(ctx, u.ID, step, hashes); err != nil {
 		return nil, err
 	}
-	s.audit("user:"+u.Username, "totp_enabled", "", "", "")
+	s.audit(ctx, "user:"+u.Username, "totp_enabled", "", "", "")
 	return codes, nil
 }
 
-func (s *Server) disableTOTP(u *store.User, password, code string) error {
+func (s *Server) disableTOTP(ctx context.Context, u *store.User, password, code string) error {
 	if !u.TOTPEnabled {
 		return errf(http.StatusConflict, "conflict", "TOTP is not enabled")
 	}
-	key, err := s.totpGuard(u)
+	key, err := s.totpGuard(ctx, u)
 	if err != nil {
 		return err
 	}
@@ -223,7 +224,7 @@ func (s *Server) disableTOTP(u *store.User, password, code string) error {
 		s.limiter.Fail(key)
 		return errf(http.StatusForbidden, "bad_login", "wrong password")
 	}
-	ok, err := s.checkCode(u, strings.TrimSpace(code))
+	ok, err := s.checkCode(ctx, u, strings.TrimSpace(code))
 	if err != nil {
 		return err
 	}
@@ -232,15 +233,16 @@ func (s *Server) disableTOTP(u *store.User, password, code string) error {
 		return errf(http.StatusForbidden, "bad_totp", errBadCode.Error())
 	}
 	s.limiter.Reset(key)
-	if err := s.st.DisableTOTP(u.ID); err != nil {
+	if err := s.st.DisableTOTP(ctx, u.ID); err != nil {
 		return err
 	}
-	s.audit("user:"+u.Username, "totp_disabled", "", "", "")
+	s.audit(ctx, "user:"+u.Username, "totp_disabled", "", "", "")
 	return nil
 }
 
-func (s *Server) apiTOTPSetup(w http.ResponseWriter, _ *http.Request, p *principal) error {
-	setup, err := s.startTOTP(p.user)
+func (s *Server) apiTOTPSetup(w http.ResponseWriter, r *http.Request, p *principal) error {
+	ctx := r.Context()
+	setup, err := s.startTOTP(ctx, p.user)
 	if err != nil {
 		return err
 	}
@@ -255,7 +257,7 @@ func (s *Server) apiTOTPConfirm(w http.ResponseWriter, r *http.Request, p *princ
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	codes, err := s.confirmTOTP(p.user, in.Code)
+	codes, err := s.confirmTOTP(r.Context(), p.user, in.Code)
 	if err != nil {
 		return err
 	}
@@ -271,7 +273,7 @@ func (s *Server) apiTOTPDisable(w http.ResponseWriter, r *http.Request, p *princ
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	if err := s.disableTOTP(p.user, in.Password, in.Code); err != nil {
+	if err := s.disableTOTP(r.Context(), p.user, in.Password, in.Code); err != nil {
 		return err
 	}
 	writeJSON(w, 200, map[string]string{"status": "disabled"})
@@ -282,16 +284,16 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, p *princi
 	if data == nil {
 		data = map[string]any{}
 	}
-	u, err := s.st.UserByID(p.user.ID)
+	u, err := s.st.UserByID(r.Context(), p.user.ID)
 	if err != nil {
 		return err
 	}
 	data["Enabled"] = u.TOTPEnabled
 	if u.TOTPEnabled {
-		data["Left"], _ = s.st.RecoveryCodesLeft(u.ID)
+		data["Left"], _ = s.st.RecoveryCodesLeft(r.Context(), u.ID)
 	}
 	data["NoKey"] = s.box == nil
-	ps, err := s.pushStateOf(p)
+	ps, err := s.pushStateOf(r.Context(), p)
 	if err != nil {
 		return err
 	}
@@ -301,7 +303,7 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, p *princi
 }
 
 func (s *Server) webTOTPSetup(w http.ResponseWriter, r *http.Request, p *principal) error {
-	setup, err := s.startTOTP(p.user)
+	setup, err := s.startTOTP(r.Context(), p.user)
 	if err != nil {
 		return err
 	}
@@ -309,7 +311,7 @@ func (s *Server) webTOTPSetup(w http.ResponseWriter, r *http.Request, p *princip
 }
 
 func (s *Server) webTOTPConfirm(w http.ResponseWriter, r *http.Request, p *principal) error {
-	codes, err := s.confirmTOTP(p.user, strings.TrimSpace(r.PostFormValue("code")))
+	codes, err := s.confirmTOTP(r.Context(), p.user, strings.TrimSpace(r.PostFormValue("code")))
 	if err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) && ae.code == "bad_totp" {
@@ -323,7 +325,7 @@ func (s *Server) webTOTPConfirm(w http.ResponseWriter, r *http.Request, p *princ
 }
 
 func (s *Server) webTOTPDisable(w http.ResponseWriter, r *http.Request, p *principal) error {
-	if err := s.disableTOTP(p.user, r.PostFormValue("password"), r.PostFormValue("code")); err != nil {
+	if err := s.disableTOTP(r.Context(), p.user, r.PostFormValue("password"), r.PostFormValue("code")); err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) && ae.status == http.StatusForbidden {
 			redirect(w, r, "/account", ae.msg)
@@ -339,8 +341,8 @@ func (s *Server) webTOTPDisable(w http.ResponseWriter, r *http.Request, p *princ
 
 // setCallback stores a callback URL with a fresh signing secret and returns
 // the secret (shown once).
-func (s *Server) setCallback(actor, clientID, rawURL string) (string, error) {
-	c, err := s.st.ClientByID(clientID)
+func (s *Server) setCallback(ctx context.Context, actor, clientID, rawURL string) (string, error) {
+	c, err := s.st.ClientByID(ctx, clientID)
 	if err != nil {
 		return "", err
 	}
@@ -355,10 +357,10 @@ func (s *Server) setCallback(actor, clientID, rawURL string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := s.st.SetClientCallback(c.ID, rawURL, sealed); err != nil {
+	if err := s.st.SetClientCallback(ctx, c.ID, rawURL, sealed); err != nil {
 		return "", err
 	}
-	s.audit(actor, "callback_set", "", "", "client="+c.Name)
+	s.audit(ctx, actor, "callback_set", "", "", "client="+c.Name)
 	return secret, nil
 }
 
@@ -369,7 +371,7 @@ func (s *Server) apiSetCallback(w http.ResponseWriter, r *http.Request, p *princ
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	secret, err := s.setCallback(p.actor(), r.PathValue("id"), in.URL)
+	secret, err := s.setCallback(r.Context(), p.actor(), r.PathValue("id"), in.URL)
 	if err != nil {
 		return err
 	}
@@ -381,18 +383,18 @@ func (s *Server) apiSetCallback(w http.ResponseWriter, r *http.Request, p *princ
 func (s *Server) webSetCallback(w http.ResponseWriter, r *http.Request, p *principal) error {
 	u := strings.TrimSpace(r.PostFormValue("url"))
 	if u == "" {
-		c, err := s.st.ClientByID(r.PathValue("id"))
+		c, err := s.st.ClientByID(r.Context(), r.PathValue("id"))
 		if err != nil {
 			return err
 		}
-		if err := s.st.SetClientCallback(c.ID, "", ""); err != nil {
+		if err := s.st.SetClientCallback(r.Context(), c.ID, "", ""); err != nil {
 			return err
 		}
-		s.audit(p.actor(), "callback_removed", "", "", "client="+c.Name)
+		s.audit(r.Context(), p.actor(), "callback_removed", "", "", "client="+c.Name)
 		redirect(w, r, "/admin", "callback removed")
 		return nil
 	}
-	secret, err := s.setCallback(p.actor(), r.PathValue("id"), u)
+	secret, err := s.setCallback(r.Context(), p.actor(), r.PathValue("id"), u)
 	if err != nil {
 		return err
 	}
@@ -406,11 +408,11 @@ func (s *Server) docURL(id string) string {
 }
 
 // shareDocument stores a document for a client and audits it.
-func (s *Server) shareDocument(c *store.Client, in docs.Input) (*store.Document, error) {
+func (s *Server) shareDocument(ctx context.Context, c *store.Client, in docs.Input) (*store.Document, error) {
 	if !c.Permissions.ShareDocument {
 		return nil, errf(http.StatusForbidden, "forbidden", "client lacks the share_document right")
 	}
-	d, err := s.docs.Create(c.ID, in)
+	d, err := s.docs.Create(ctx, c.ID, in)
 	if errors.Is(err, docs.ErrInvalid) {
 		code, status := "bad_request", http.StatusBadRequest
 		if errors.Is(err, docs.ErrTooLarge) {
@@ -421,7 +423,7 @@ func (s *Server) shareDocument(c *store.Client, in docs.Input) (*store.Document,
 	if err != nil {
 		return nil, err
 	}
-	s.audit("client:"+c.Name, "document_shared", "", "",
+	s.audit(ctx, "client:"+c.Name, "document_shared", "", "",
 		fmt.Sprintf("document=%s format=%s size=%d", d.ID, d.Format, d.Size))
 	return d, nil
 }
@@ -438,7 +440,7 @@ func (s *Server) apiShareDocument(w http.ResponseWriter, r *http.Request, p *pri
 		}
 		return err
 	}
-	d, err := s.shareDocument(p.client, in)
+	d, err := s.shareDocument(r.Context(), p.client, in)
 	if err != nil {
 		return err
 	}
@@ -446,9 +448,9 @@ func (s *Server) apiShareDocument(w http.ResponseWriter, r *http.Request, p *pri
 	return nil
 }
 
-func (s *Server) clientNames() map[string]string {
+func (s *Server) clientNames(ctx context.Context) map[string]string {
 	out := map[string]string{}
-	if cs, err := s.st.Clients(); err == nil {
+	if cs, err := s.st.Clients(ctx); err == nil {
 		for _, c := range cs {
 			out[c.ID] = c.Name
 		}
@@ -457,11 +459,11 @@ func (s *Server) clientNames() map[string]string {
 }
 
 func (s *Server) webDocument(w http.ResponseWriter, r *http.Request, p *principal) error {
-	d, err := s.st.DocumentByID(r.PathValue("id"))
+	d, err := s.st.DocumentByID(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return err
 	}
-	data := map[string]any{"Doc": d, "Client": s.clientNames()[d.ClientID]}
+	data := map[string]any{"Doc": d, "Client": s.clientNames(r.Context())[d.ClientID]}
 	switch d.Format {
 	case docs.FormatMarkdown:
 		b, err := s.docs.Content(d)
@@ -496,7 +498,7 @@ func serveBytes(w http.ResponseWriter, mime string, b []byte) {
 }
 
 func (s *Server) webDocumentRaw(w http.ResponseWriter, r *http.Request, _ *principal) error {
-	d, err := s.st.DocumentByID(r.PathValue("id"))
+	d, err := s.st.DocumentByID(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return err
 	}
@@ -513,7 +515,7 @@ func (s *Server) webDocumentRaw(w http.ResponseWriter, r *http.Request, _ *princ
 }
 
 func (s *Server) webDocumentFile(w http.ResponseWriter, r *http.Request, _ *principal) error {
-	d, err := s.st.DocumentByID(r.PathValue("id"))
+	d, err := s.st.DocumentByID(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return err
 	}
@@ -526,14 +528,14 @@ func (s *Server) webDocumentFile(w http.ResponseWriter, r *http.Request, _ *prin
 }
 
 // PruneDocuments removes documents older than the retention period.
-func (s *Server) PruneDocuments() (int, error) {
-	old, err := s.st.DocumentsBefore(time.Now().Add(-s.cfg.Documents.Retention.D()))
+func (s *Server) PruneDocuments(ctx context.Context) (int, error) {
+	old, err := s.st.DocumentsBefore(ctx, time.Now().Add(-s.cfg.Documents.Retention.D()))
 	if err != nil {
 		return 0, err
 	}
 	n := 0
 	for _, d := range old {
-		if err := s.docs.Remove(d); err != nil {
+		if err := s.docs.Remove(ctx, d); err != nil {
 			return n, err
 		}
 		n++
@@ -548,7 +550,7 @@ func (s *Server) PruneDocuments() (int, error) {
 // reconnect with Last-Event-ID resumes), "state" events the run state, and
 // a final "end" event when the run is finished and the log fully sent.
 func (s *Server) apiStream(w http.ResponseWriter, r *http.Request, p *principal) error {
-	run, err := s.visibleRun(p, r.PathValue("id"))
+	run, err := s.visibleRun(r.Context(), p, r.PathValue("id"))
 	if err != nil {
 		return err
 	}
@@ -577,7 +579,7 @@ func (s *Server) apiStream(w http.ResponseWriter, r *http.Request, p *principal)
 		return rc.Flush() == nil
 	}
 	for {
-		cur, err := s.st.GetRun(run.ID)
+		cur, err := s.st.GetRun(r.Context(), run.ID)
 		if err != nil {
 			return nil
 		}

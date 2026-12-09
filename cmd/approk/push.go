@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -21,7 +22,7 @@ const vapidFile = "vapid.pem"
 // A configured key file that cannot be read is an error, so a typo does not
 // quietly switch to a new key and orphan every subscription. Key material is
 // never logged. Call it before the engine starts.
-func startPush(cfg *config.Config, st *store.Store, e *engine.Engine, log *slog.Logger) (*push.Service, error) {
+func startPush(ctx context.Context, cfg *config.Config, st *store.Store, e *engine.Engine, log *slog.Logger) (*push.Service, error) {
 	if cfg.Push.Disabled {
 		log.Info("push: off (push.disabled)")
 		return nil, nil
@@ -60,7 +61,7 @@ func startPush(cfg *config.Config, st *store.Store, e *engine.Engine, log *slog.
 		return nil, errors.Join(errors.New("push"), err)
 	}
 	e.OnEvent(svc.Notify)
-	svc.Start()
+	svc.Start(ctx)
 	log.Info("push: on", "subject", subject)
 	return svc, nil
 }

@@ -5,13 +5,14 @@ import (
 	"path/filepath"
 
 	"math"
-	_ "modernc.org/sqlite"
 	"net/url"
 	"os"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
+
+	_ "modernc.org/sqlite"
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/store"
@@ -51,7 +52,7 @@ func TestApprovalPageStructure(t *testing.T) {
 	bot.do("POST", "/api/v1/actions/mixed/runs", map[string]any{"reason": "needs a change"}, &rr)
 	apID := approvalID(t, rr.ApprovalURL)
 	alice := webLogin(t, en, "alice")
-	run, _ := en.st.GetRun(rr.RunID)
+	run, _ := en.st.GetRun(t.Context(), rr.RunID)
 	if run.CodeHash == "" {
 		t.Fatal("test needs the code hash")
 	}
@@ -137,7 +138,7 @@ func TestApprovalPageStructure(t *testing.T) {
 	if st != 200 || !strings.Contains(body, "Confirm irreversible changes") {
 		t.Fatalf("double confirmation is gone: %d", st)
 	}
-	if r, _ := en.st.GetRun(rr.RunID); r.State != store.StatePendingApproval {
+	if r, _ := en.st.GetRun(t.Context(), rr.RunID); r.State != store.StatePendingApproval {
 		t.Fatal("ran before the second confirmation")
 	}
 }
@@ -484,7 +485,7 @@ func TestStaleApprovalPageHasNoApproveButton(t *testing.T) {
 	var rr runResponse
 	bot.do("POST", "/api/v1/actions/mixed/runs", map[string]any{"reason": "x"}, &rr)
 	apID := approvalID(t, rr.ApprovalURL)
-	if err := en.st.CloseApproval(apID, store.StateStale, "system", "sandbox configuration changed since the request, request the run again", store.StateStale, "sandbox configuration changed since the request, request the run again"); err != nil {
+	if err := en.st.CloseApproval(t.Context(), apID, store.StateStale, "system", "sandbox configuration changed since the request, request the run again", store.StateStale, "sandbox configuration changed since the request, request the run again"); err != nil {
 		t.Fatal(err)
 	}
 	alice := webLogin(t, en, "alice")
@@ -539,7 +540,7 @@ func TestPostPathsRefuseAfterIsolationChange(t *testing.T) {
 				t.Errorf("%s: status %d, want 409", path, st)
 			}
 			en.e.Wait()
-			r, _ := en.st.GetRun(rr.RunID)
+			r, _ := en.st.GetRun(t.Context(), rr.RunID)
 			if r.State != store.StateStale {
 				t.Errorf("%s: run %s, want stale", path, r.State)
 			}

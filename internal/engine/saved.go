@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,14 +16,14 @@ import (
 // rebuildCatalog merges the last YAML load with the saved actions from
 // the database. An ID belongs to one source only: a YAML file that reuses
 // the ID of a saved action is disabled.
-func (e *Engine) rebuildCatalog() (*Catalog, error) {
+func (e *Engine) rebuildCatalog(ctx context.Context) (*Catalog, error) {
 	e.catMu.Lock()
 	defer e.catMu.Unlock()
-	heads, versions, err := e.store.SavedActions()
+	heads, versions, err := e.store.SavedActions(ctx)
 	if err != nil {
 		return nil, err
 	}
-	pending, err := e.store.PendingSavedVersions()
+	pending, err := e.store.PendingSavedVersions(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -36,7 +37,7 @@ func (e *Engine) rebuildCatalog() (*Catalog, error) {
 		if err == nil {
 			c.Actions[h.ID] = a
 		} else {
-			e.audit("system", "hash_mismatch", "", h.ID, fmt.Sprintf("version %d: %v", v.VersionNo, err))
+			e.audit(ctx, "system", "hash_mismatch", "", h.ID, fmt.Sprintf("version %d: %v", v.VersionNo, err))
 		}
 		c.Loaded = append(c.Loaded, l)
 	}
@@ -80,14 +81,14 @@ func decodeVersion(v *store.SavedVersion) (*action.Action, error) {
 
 // SubmitAction records a client's action definition for review. Nothing
 // is executed. Identical open submissions are deduplicated.
-func (e *Engine) SubmitAction(req Requester, data []byte) (*store.SavedVersion, bool, error) {
+func (e *Engine) SubmitAction(ctx context.Context, req Requester, data []byte) (*store.SavedVersion, bool, error) {
 	a, err := action.ParseDefinition(data)
 	if err != nil {
 		return nil, false, &action.ValidationError{Problems: []string{err.Error()}}
 	}
 	res, err := action.Validate(a, e.opts)
 	if err != nil {
-		e.audit(req.Actor, "validation_failed", "", a.ID, err.Error())
+		e.audit(ctx, req.Actor, "validation_failed", "", a.ID, err.Error())
 		return nil, false, err
 	}
 	e.catMu.Lock()
@@ -99,7 +100,7 @@ func (e *Engine) SubmitAction(req Requester, data []byte) (*store.SavedVersion, 
 	}
 	e.catMu.Unlock()
 	codeHash := action.CodeHash(a)
-	if p, err := e.store.PendingSavedVersion(a.ID); err == nil {
+	if p, err := e.store.PendingSavedVersion(ctx, a.ID); err == nil {
 		if p.CodeHash == codeHash && p.Version == a.Version {
 			return p, true, nil
 		}
@@ -108,13 +109,13 @@ func (e *Engine) SubmitAction(req Requester, data []byte) (*store.SavedVersion, 
 		return nil, false, err
 	}
 	if req.ClientID != "" {
-		n1, err1 := e.store.CountPending(req.ClientID)
-		n2, err2 := e.store.CountPendingSaved(req.ClientID)
+		n1, err1 := e.store.CountPending(ctx, req.ClientID)
+		n2, err2 := e.store.CountPendingSaved(ctx, req.ClientID)
 		if err := errors.Join(err1, err2); err != nil {
 			return nil, false, err
 		}
 		if n1+n2 >= e.cfg.Limits.MaxPendingPerClient {
-			e.audit(req.Actor, "rate_limited", "", a.ID, "too many open approvals")
+			e.audit(ctx, req.Actor, "rate_limited", "", a.ID, "too many open approvals")
 			return nil, false, fmt.Errorf("%w: too many open approvals (%d)", ErrRateLimited, n1+n2)
 		}
 	}
@@ -126,14 +127,14 @@ func (e *Engine) SubmitAction(req Requester, data []byte) (*store.SavedVersion, 
 		ID: ulid.New(), ActionID: a.ID, Definition: string(def), CodeHash: codeHash, Version: a.Version,
 		Warnings: res.Warnings, ClientID: req.ClientID, ExpiresAt: time.Now().Add(e.cfg.Approvals.TTL.D()),
 	}
-	if err := e.store.CreateSavedVersion(v); err != nil {
+	if err := e.store.CreateSavedVersion(ctx, v); err != nil {
 		return nil, false, fmt.Errorf("%w: %w", ErrConflict, err)
 	}
-	e.audit(req.Actor, "action_submitted", "", a.ID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, codeHash))
+	e.audit(ctx, req.Actor, "action_submitted", "", a.ID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, codeHash))
 	for _, p := range res.PathHits {
-		e.audit(req.Actor, "warn_path", "", a.ID, "mentions protected path "+p)
+		e.audit(ctx, req.Actor, "warn_path", "", a.ID, "mentions protected path "+p)
 	}
-	_, _ = e.rebuildCatalog()
+	_, _ = e.rebuildCatalog(context.WithoutCancel(ctx))
 	e.emit(Event{Name: EventSubmissionRequested, SubmissionID: v.ID})
 	return v, false, nil
 }
@@ -152,18 +153,18 @@ func SubmissionAction(v *store.SavedVersion) (*action.Action, error) {
 }
 
 // ApproveSubmission stores a reviewed version as the active fixed action.
-func (e *Engine) ApproveSubmission(id string, u *store.User) error {
+func (e *Engine) ApproveSubmission(ctx context.Context, id string, u *store.User) error {
 	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
 		return ErrForbidden
 	}
-	v, err := e.store.SavedVersionByID(id)
+	v, err := e.store.SavedVersionByID(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return ErrNotFound
 	} else if err != nil {
 		return err
 	}
 	if _, err := SubmissionAction(v); err != nil {
-		e.audit("user:"+u.Username, "hash_mismatch", "", v.ActionID, err.Error())
+		e.audit(ctx, "user:"+u.Username, "hash_mismatch", "", v.ActionID, err.Error())
 		return err
 	}
 	e.catMu.Lock()
@@ -174,21 +175,21 @@ func (e *Engine) ApproveSubmission(id string, u *store.User) error {
 		}
 	}
 	e.catMu.Unlock()
-	if err := e.store.ActivateSavedVersion(id, "user:"+u.Username); err != nil {
+	if err := e.store.ActivateSavedVersion(ctx, id, "user:"+u.Username); err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
-	e.audit("user:"+u.Username, "action_submission_approved", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash))
+	e.audit(ctx, "user:"+u.Username, "action_submission_approved", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash))
 	e.emit(Event{Name: EventSubmissionApproved, SubmissionID: v.ID})
-	_, err = e.rebuildCatalog()
+	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))
 	return err
 }
 
 // DenySubmission rejects a pending version; an active version stays.
-func (e *Engine) DenySubmission(id string, u *store.User, reason string) error {
+func (e *Engine) DenySubmission(ctx context.Context, id string, u *store.User, reason string) error {
 	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
 		return ErrForbidden
 	}
-	v, err := e.store.SavedVersionByID(id)
+	v, err := e.store.SavedVersionByID(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return ErrNotFound
 	} else if err != nil {
@@ -197,66 +198,67 @@ func (e *Engine) DenySubmission(id string, u *store.User, reason string) error {
 	if len(reason) > 2000 {
 		reason = reason[:2000]
 	}
-	if err := e.store.CloseSavedVersion(id, store.VersionDenied, "user:"+u.Username, reason); err != nil {
+	if err := e.store.CloseSavedVersion(ctx, id, store.VersionDenied, "user:"+u.Username, reason); err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
-	e.audit("user:"+u.Username, "action_submission_denied", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s %s", v.VersionNo, v.CodeHash, reason))
+	e.audit(ctx, "user:"+u.Username, "action_submission_denied", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s %s", v.VersionNo, v.CodeHash, reason))
 	e.emit(Event{Name: EventSubmissionDenied, SubmissionID: v.ID})
-	_, err = e.rebuildCatalog()
+	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))
 	return err
 }
 
 // SetSavedState disables, enables or deletes a saved action. Only humans
 // (approver or admin) can do this.
-func (e *Engine) SetSavedState(id, state string, u *store.User) error {
+func (e *Engine) SetSavedState(ctx context.Context, id, state string, u *store.User) error {
 	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
 		return ErrForbidden
 	}
 	if state != store.SavedActive && state != store.SavedDisabled && state != store.SavedDeleted {
 		return fmt.Errorf("invalid state %q", state)
 	}
-	h, err := e.store.SavedActionByID(id)
+	h, err := e.store.SavedActionByID(ctx, id)
 	if err != nil || h.State == store.SavedDeleted {
 		return ErrNotFound
 	}
-	if err := e.store.SetSavedState(id, state); err != nil {
+	if err := e.store.SetSavedState(ctx, id, state); err != nil {
 		return err
 	}
 	event := map[string]string{store.SavedActive: "saved_action_enabled", store.SavedDisabled: "saved_action_disabled", store.SavedDeleted: "saved_action_deleted"}[state]
-	e.audit("user:"+u.Username, event, "", id, fmt.Sprintf("version=%d", h.ActiveVersionNo))
-	_, err = e.rebuildCatalog()
+	e.audit(ctx, "user:"+u.Username, event, "", id, fmt.Sprintf("version=%d", h.ActiveVersionNo))
+	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))
 	return err
 }
 
-func (e *Engine) expireSubmissions() {
-	list, err := e.store.ExpiredSavedVersions(time.Now())
+func (e *Engine) expireSubmissions(ctx context.Context) {
+	list, err := e.store.ExpiredSavedVersions(ctx, time.Now())
 	if err != nil {
 		e.log.Error("expire submissions", "error", err)
 		return
 	}
 	changed := false
 	for _, v := range list {
-		if err := e.store.CloseSavedVersion(v.ID, store.VersionExpired, "system", ""); err == nil {
-			e.audit("system", "action_submission_expired", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash))
+		if err := e.store.CloseSavedVersion(ctx, v.ID, store.VersionExpired, "system", ""); err == nil {
+			e.audit(ctx, "system", "action_submission_expired", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash))
 			e.emit(Event{Name: EventSubmissionExpired, SubmissionID: v.ID})
 			changed = true
 		}
 	}
 	if changed {
-		_, _ = e.rebuildCatalog()
+		// A version was closed: the catalog must follow even during a shutdown.
+		_, _ = e.rebuildCatalog(context.WithoutCancel(ctx))
 	}
 }
 
 // checkSavedPin verifies that a saved action is still exactly the reviewed
 // version (code hash and version) before a run is created or started.
-func (e *Engine) checkSavedPin(actionID string, versionNo int, codeHash, version string, requireActive bool) error {
+func (e *Engine) checkSavedPin(ctx context.Context, actionID string, versionNo int, codeHash, version string, requireActive bool) error {
 	var v *store.SavedVersion
 	var err error
 	if requireActive {
-		v, err = e.store.ActiveSavedVersion(actionID)
+		v, err = e.store.ActiveSavedVersion(ctx, actionID)
 	} else {
 		var vs []*store.SavedVersion
-		vs, err = e.store.SavedVersionsOf(actionID)
+		vs, err = e.store.SavedVersionsOf(ctx, actionID)
 		for _, x := range vs {
 			if x.VersionNo == versionNo {
 				v = x

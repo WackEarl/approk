@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -17,10 +18,10 @@ type TOTPState struct {
 }
 
 // UserTOTP returns the TOTP state of a user.
-func (s *Store) UserTOTP(id string) (*TOTPState, error) {
+func (s *Store) UserTOTP(ctx context.Context, id string) (*TOTPState, error) {
 	var t TOTPState
 	var en int
-	err := s.db.QueryRow(`SELECT totp_secret, totp_enabled, totp_last_step FROM users WHERE id = ?`, id).Scan(&t.Sealed, &en, &t.LastStep)
+	err := s.db.QueryRowContext(ctx, `SELECT totp_secret, totp_enabled, totp_last_step FROM users WHERE id = ?`, id).Scan(&t.Sealed, &en, &t.LastStep)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -29,30 +30,30 @@ func (s *Store) UserTOTP(id string) (*TOTPState, error) {
 }
 
 // SetTOTPPending stores a new, not yet confirmed secret.
-func (s *Store) SetTOTPPending(id, sealed string) error {
-	_, err := s.db.Exec(`UPDATE users SET totp_secret = ?, totp_enabled = 0, totp_last_step = 0 WHERE id = ? AND totp_enabled = 0`, sealed, id)
+func (s *Store) SetTOTPPending(ctx context.Context, id, sealed string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE users SET totp_secret = ?, totp_enabled = 0, totp_last_step = 0 WHERE id = ? AND totp_enabled = 0`, sealed, id)
 	return err
 }
 
 // EnableTOTP activates TOTP and replaces the recovery codes.
-func (s *Store) EnableTOTP(id string, step int64, codeHashes []string) error {
-	tx, err := s.db.Begin()
+func (s *Store) EnableTOTP(ctx context.Context, id string, step int64, codeHashes []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`UPDATE users SET totp_enabled = 1, totp_last_step = ? WHERE id = ? AND totp_secret != '' AND totp_enabled = 0`, step, id)
+	res, err := tx.ExecContext(ctx, `UPDATE users SET totp_enabled = 1, totp_last_step = ? WHERE id = ? AND totp_secret != '' AND totp_enabled = 0`, step, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	if _, err := tx.Exec(`DELETE FROM recovery_codes WHERE user_id = ?`, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM recovery_codes WHERE user_id = ?`, id); err != nil {
 		return err
 	}
 	for _, h := range codeHashes {
-		if _, err := tx.Exec(`INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)`, id, h); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)`, id, h); err != nil {
 			return err
 		}
 	}
@@ -60,18 +61,18 @@ func (s *Store) EnableTOTP(id string, step int64, codeHashes []string) error {
 }
 
 // DisableTOTP removes the second factor and its recovery codes.
-func (s *Store) DisableTOTP(id string) error {
-	if _, err := s.db.Exec(`UPDATE users SET totp_secret = '', totp_enabled = 0, totp_last_step = 0 WHERE id = ?`, id); err != nil {
+func (s *Store) DisableTOTP(ctx context.Context, id string) error {
+	if _, err := s.db.ExecContext(ctx, `UPDATE users SET totp_secret = '', totp_enabled = 0, totp_last_step = 0 WHERE id = ?`, id); err != nil {
 		return err
 	}
-	_, err := s.db.Exec(`DELETE FROM recovery_codes WHERE user_id = ?`, id)
+	_, err := s.db.ExecContext(ctx, `DELETE FROM recovery_codes WHERE user_id = ?`, id)
 	return err
 }
 
 // AdvanceTOTPStep records a used time step. It fails when the step (or a
 // later one) was used before, which blocks code replay.
-func (s *Store) AdvanceTOTPStep(id string, step int64) (bool, error) {
-	res, err := s.db.Exec(`UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?`, step, id, step)
+func (s *Store) AdvanceTOTPStep(ctx context.Context, id string, step int64) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET totp_last_step = ? WHERE id = ? AND totp_last_step < ?`, step, id, step)
 	if err != nil {
 		return false, err
 	}
@@ -81,8 +82,8 @@ func (s *Store) AdvanceTOTPStep(id string, step int64) (bool, error) {
 
 // UseRecoveryCode marks a recovery code as used. It returns false when the
 // code is unknown or already used.
-func (s *Store) UseRecoveryCode(userID, codeHash string) (bool, error) {
-	res, err := s.db.Exec(`UPDATE recovery_codes SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at = ''`, ts(now()), userID, codeHash)
+func (s *Store) UseRecoveryCode(ctx context.Context, userID, codeHash string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE recovery_codes SET used_at = ? WHERE user_id = ? AND code_hash = ? AND used_at = ''`, ts(now()), userID, codeHash)
 	if err != nil {
 		return false, err
 	}
@@ -91,17 +92,17 @@ func (s *Store) UseRecoveryCode(userID, codeHash string) (bool, error) {
 }
 
 // RecoveryCodesLeft counts unused recovery codes.
-func (s *Store) RecoveryCodesLeft(userID string) (int, error) {
+func (s *Store) RecoveryCodesLeft(ctx context.Context, userID string) (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM recovery_codes WHERE user_id = ? AND used_at = ''`, userID).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM recovery_codes WHERE user_id = ? AND used_at = ''`, userID).Scan(&n)
 	return n, err
 }
 
 // ---- callbacks ----
 
 // SetClientCallback sets (or clears with "") the callback URL and its sealed secret.
-func (s *Store) SetClientCallback(id, url, sealedSecret string) error {
-	res, err := s.db.Exec(`UPDATE clients SET callback_url = ?, callback_secret = ? WHERE id = ?`, url, sealedSecret, id)
+func (s *Store) SetClientCallback(ctx context.Context, id, url, sealedSecret string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE clients SET callback_url = ?, callback_secret = ? WHERE id = ?`, url, sealedSecret, id)
 	if err != nil {
 		return err
 	}
@@ -112,9 +113,9 @@ func (s *Store) SetClientCallback(id, url, sealedSecret string) error {
 }
 
 // ClientCallbackSecret returns the sealed callback secret of a client.
-func (s *Store) ClientCallbackSecret(id string) (string, error) {
+func (s *Store) ClientCallbackSecret(ctx context.Context, id string) (string, error) {
 	var sec string
-	err := s.db.QueryRow(`SELECT callback_secret FROM clients WHERE id = ?`, id).Scan(&sec)
+	err := s.db.QueryRowContext(ctx, `SELECT callback_secret FROM clients WHERE id = ?`, id).Scan(&sec)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrNotFound
 	}
@@ -162,24 +163,24 @@ func scanDoc(r interface{ Scan(...any) error }) (*Document, error) {
 }
 
 // CreateDocument stores document metadata.
-func (s *Store) CreateDocument(d *Document) error {
+func (s *Store) CreateDocument(ctx context.Context, d *Document) error {
 	d.CreatedAt = now()
 	if d.Files == nil {
 		d.Files = []DocFile{}
 	}
 	files, _ := json.Marshal(d.Files)
-	_, err := s.db.Exec(`INSERT INTO documents (`+docCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO documents (`+docCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		d.ID, d.ClientID, d.Title, d.Format, d.Mime, d.Size, string(files), d.Path, ts(d.CreatedAt))
 	return err
 }
 
 // DocumentByID returns a document.
-func (s *Store) DocumentByID(id string) (*Document, error) {
-	return scanDoc(s.db.QueryRow(`SELECT `+docCols+` FROM documents WHERE id = ?`, id))
+func (s *Store) DocumentByID(ctx context.Context, id string) (*Document, error) {
+	return scanDoc(s.db.QueryRowContext(ctx, `SELECT `+docCols+` FROM documents WHERE id = ?`, id))
 }
 
-func (s *Store) queryDocs(q string, args ...any) ([]*Document, error) {
-	rows, err := s.db.Query(q, args...)
+func (s *Store) queryDocs(ctx context.Context, q string, args ...any) ([]*Document, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -196,17 +197,17 @@ func (s *Store) queryDocs(q string, args ...any) ([]*Document, error) {
 }
 
 // Documents lists documents, newest first.
-func (s *Store) Documents(limit int) ([]*Document, error) {
-	return s.queryDocs(`SELECT `+docCols+` FROM documents ORDER BY created_at DESC LIMIT ?`, limit)
+func (s *Store) Documents(ctx context.Context, limit int) ([]*Document, error) {
+	return s.queryDocs(ctx, `SELECT `+docCols+` FROM documents ORDER BY created_at DESC LIMIT ?`, limit)
 }
 
 // DocumentsBefore lists documents created before t (retention).
-func (s *Store) DocumentsBefore(t time.Time) ([]*Document, error) {
-	return s.queryDocs(`SELECT `+docCols+` FROM documents WHERE created_at < ?`, ts(t))
+func (s *Store) DocumentsBefore(ctx context.Context, t time.Time) ([]*Document, error) {
+	return s.queryDocs(ctx, `SELECT `+docCols+` FROM documents WHERE created_at < ?`, ts(t))
 }
 
 // RemoveDocument removes the metadata of an expired document.
-func (s *Store) RemoveDocument(id string) error {
-	_, err := s.db.Exec(`DELETE FROM documents WHERE id = ?`, id)
+func (s *Store) RemoveDocument(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM documents WHERE id = ?`, id)
 	return err
 }

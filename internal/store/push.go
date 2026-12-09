@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"time"
@@ -57,26 +58,26 @@ func scanPush(r interface{ Scan(...any) error }) (*PushSubscription, error) {
 // it moves to this user (so notifications never go to the previous user),
 // and the keys are replaced. It returns the subscription, and whether it
 // already belonged to this user.
-func (s *Store) SavePushSubscription(userID, endpoint, p256dh, auth, label string) (*PushSubscription, bool, error) {
-	tx, err := s.db.Begin()
+func (s *Store) SavePushSubscription(ctx context.Context, userID, endpoint, p256dh, auth, label string) (*PushSubscription, bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, false, err
 	}
 	defer tx.Rollback()
-	old, err := scanPush(tx.QueryRow(`SELECT `+pushCols+` FROM push_subscriptions WHERE endpoint = ?`, endpoint))
+	old, err := scanPush(tx.QueryRowContext(ctx, `SELECT `+pushCols+` FROM push_subscriptions WHERE endpoint = ?`, endpoint))
 	switch {
 	case err == nil:
 		same := old.UserID == userID
 		if !same {
 			var n int
-			if err := tx.QueryRow(`SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?`, userID).Scan(&n); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?`, userID).Scan(&n); err != nil {
 				return nil, false, err
 			}
 			if n >= MaxPushSubscriptions {
 				return nil, false, ErrTooManyDevices
 			}
 		}
-		if _, err := tx.Exec(`UPDATE push_subscriptions SET user_id = ?, p256dh = ?, auth = ?, label = ? WHERE id = ?`,
+		if _, err := tx.ExecContext(ctx, `UPDATE push_subscriptions SET user_id = ?, p256dh = ?, auth = ?, label = ? WHERE id = ?`,
 			userID, p256dh, auth, label, old.ID); err != nil {
 			return nil, false, err
 		}
@@ -86,14 +87,14 @@ func (s *Store) SavePushSubscription(userID, endpoint, p256dh, auth, label strin
 		return nil, false, err
 	}
 	var n int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?`, userID).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM push_subscriptions WHERE user_id = ?`, userID).Scan(&n); err != nil {
 		return nil, false, err
 	}
 	if n >= MaxPushSubscriptions {
 		return nil, false, ErrTooManyDevices
 	}
 	p := &PushSubscription{ID: ulid.New(), UserID: userID, Endpoint: endpoint, P256dh: p256dh, Auth: auth, Label: label, CreatedAt: now()}
-	if _, err := tx.Exec(`INSERT INTO push_subscriptions (`+pushCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '')`,
+	if _, err := tx.ExecContext(ctx, `INSERT INTO push_subscriptions (`+pushCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, '')`,
 		p.ID, userID, endpoint, p256dh, auth, label, ts(p.CreatedAt)); err != nil {
 		return nil, false, err
 	}
@@ -101,8 +102,8 @@ func (s *Store) SavePushSubscription(userID, endpoint, p256dh, auth, label strin
 }
 
 // PushSubscriptions lists the devices of a user, oldest first.
-func (s *Store) PushSubscriptions(userID string) ([]*PushSubscription, error) {
-	rows, err := s.db.Query(`SELECT `+pushCols+` FROM push_subscriptions WHERE user_id = ? ORDER BY created_at, id`, userID)
+func (s *Store) PushSubscriptions(ctx context.Context, userID string) ([]*PushSubscription, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+pushCols+` FROM push_subscriptions WHERE user_id = ? ORDER BY created_at, id`, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -120,23 +121,23 @@ func (s *Store) PushSubscriptions(userID string) ([]*PushSubscription, error) {
 
 // PushSubscriptionByEndpoint returns the subscription of a user for an
 // endpoint, or ErrNotFound.
-func (s *Store) PushSubscriptionByEndpoint(userID, endpoint string) (*PushSubscription, error) {
-	return scanPush(s.db.QueryRow(`SELECT `+pushCols+` FROM push_subscriptions WHERE user_id = ? AND endpoint = ?`, userID, endpoint))
+func (s *Store) PushSubscriptionByEndpoint(ctx context.Context, userID, endpoint string) (*PushSubscription, error) {
+	return scanPush(s.db.QueryRowContext(ctx, `SELECT `+pushCols+` FROM push_subscriptions WHERE user_id = ? AND endpoint = ?`, userID, endpoint))
 }
 
 // PushSubscriptionByID returns a subscription of a user, or ErrNotFound.
-func (s *Store) PushSubscriptionByID(userID, id string) (*PushSubscription, error) {
-	return scanPush(s.db.QueryRow(`SELECT `+pushCols+` FROM push_subscriptions WHERE user_id = ? AND id = ?`, userID, id))
+func (s *Store) PushSubscriptionByID(ctx context.Context, userID, id string) (*PushSubscription, error) {
+	return scanPush(s.db.QueryRowContext(ctx, `SELECT `+pushCols+` FROM push_subscriptions WHERE user_id = ? AND id = ?`, userID, id))
 }
 
 // DeletePushSubscription removes a subscription by ID and reports whether
 // it existed. userID "" matches every user (used for dead endpoints).
-func (s *Store) DeletePushSubscription(userID, id string) (bool, error) {
+func (s *Store) DeletePushSubscription(ctx context.Context, userID, id string) (bool, error) {
 	q, args := `DELETE FROM push_subscriptions WHERE id = ?`, []any{id}
 	if userID != "" {
 		q, args = q+` AND user_id = ?`, append(args, userID)
 	}
-	res, err := s.db.Exec(q, args...)
+	res, err := s.db.ExecContext(ctx, q, args...)
 	if err != nil {
 		return false, err
 	}
@@ -149,8 +150,8 @@ func (s *Store) DeletePushSubscription(userID, id string) (bool, error) {
 // as the ID: when the browser has replaced the subscription since (the
 // entry now holds a new endpoint), the entry stays. It reports whether a
 // device was removed.
-func (s *Store) DeleteGonePushSubscription(id, endpoint string) (bool, error) {
-	res, err := s.db.Exec(`DELETE FROM push_subscriptions WHERE id = ? AND endpoint = ?`, id, endpoint)
+func (s *Store) DeleteGonePushSubscription(ctx context.Context, id, endpoint string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM push_subscriptions WHERE id = ? AND endpoint = ?`, id, endpoint)
 	if err != nil {
 		return false, err
 	}
@@ -159,16 +160,16 @@ func (s *Store) DeleteGonePushSubscription(id, endpoint string) (bool, error) {
 }
 
 // TouchPushSubscription records a successful delivery.
-func (s *Store) TouchPushSubscription(id string) error {
-	_, err := s.db.Exec(`UPDATE push_subscriptions SET last_success_at = ? WHERE id = ?`, ts(now()), id)
+func (s *Store) TouchPushSubscription(ctx context.Context, id string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE push_subscriptions SET last_success_at = ? WHERE id = ?`, ts(now()), id)
 	return err
 }
 
 // PushPrefsOf returns the notification choices of a user (all off by default).
-func (s *Store) PushPrefsOf(userID string) (PushPrefs, error) {
+func (s *Store) PushPrefsOf(ctx context.Context, userID string) (PushPrefs, error) {
 	var p PushPrefs
 	var h, f int
-	err := s.db.QueryRow(`SELECT on_halted, on_failed FROM push_prefs WHERE user_id = ?`, userID).Scan(&h, &f)
+	err := s.db.QueryRowContext(ctx, `SELECT on_halted, on_failed FROM push_prefs WHERE user_id = ?`, userID).Scan(&h, &f)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p, nil
 	}
@@ -176,8 +177,8 @@ func (s *Store) PushPrefsOf(userID string) (PushPrefs, error) {
 }
 
 // SetPushPrefs stores the notification choices of a user.
-func (s *Store) SetPushPrefs(userID string, p PushPrefs) error {
-	_, err := s.db.Exec(`INSERT INTO push_prefs (user_id, on_halted, on_failed) VALUES (?, ?, ?)
+func (s *Store) SetPushPrefs(ctx context.Context, userID string, p PushPrefs) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO push_prefs (user_id, on_halted, on_failed) VALUES (?, ?, ?)
 		ON CONFLICT(user_id) DO UPDATE SET on_halted = excluded.on_halted, on_failed = excluded.on_failed`,
 		userID, b2i(p.OnHalted), b2i(p.OnFailed))
 	return err
@@ -192,8 +193,8 @@ type PushTarget struct {
 
 // PushTargets lists the devices of all enabled users who may approve
 // (admins and approvers).
-func (s *Store) PushTargets() ([]PushTarget, error) {
-	rows, err := s.db.Query(`SELECT p.id, p.user_id, p.endpoint, p.p256dh, p.auth, p.label, p.created_at, p.last_success_at,
+func (s *Store) PushTargets(ctx context.Context) ([]PushTarget, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.user_id, p.endpoint, p.p256dh, p.auth, p.label, p.created_at, p.last_success_at,
 			COALESCE(f.on_halted, 0), COALESCE(f.on_failed, 0)
 		FROM push_subscriptions p
 		JOIN users u ON u.id = p.user_id AND u.disabled = 0 AND u.role IN ('admin', 'approver')
@@ -226,30 +227,30 @@ func (s *Store) PushTargets() ([]PushTarget, error) {
 // ErrEndpointInUse when the new endpoint belongs to another user: unlike
 // SavePushSubscription, which a person triggers on purpose, this runs in the
 // background and must never take over or delete the device of someone else.
-func (s *Store) ReplacePushEndpoint(userID, oldEndpoint, endpoint, p256dh, auth string) (*PushSubscription, error) {
-	tx, err := s.db.Begin()
+func (s *Store) ReplacePushEndpoint(ctx context.Context, userID, oldEndpoint, endpoint, p256dh, auth string) (*PushSubscription, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	cur, err := scanPush(tx.QueryRow(`SELECT `+pushCols+` FROM push_subscriptions WHERE user_id = ? AND endpoint = ?`, userID, oldEndpoint))
+	cur, err := scanPush(tx.QueryRowContext(ctx, `SELECT `+pushCols+` FROM push_subscriptions WHERE user_id = ? AND endpoint = ?`, userID, oldEndpoint))
 	if err != nil {
 		return nil, err
 	}
 	if endpoint != oldEndpoint {
 		var owner string
-		switch err := tx.QueryRow(`SELECT user_id FROM push_subscriptions WHERE endpoint = ? AND id <> ?`, endpoint, cur.ID).Scan(&owner); {
+		switch err := tx.QueryRowContext(ctx, `SELECT user_id FROM push_subscriptions WHERE endpoint = ? AND id <> ?`, endpoint, cur.ID).Scan(&owner); {
 		case errors.Is(err, sql.ErrNoRows):
 		case err != nil:
 			return nil, err
 		case owner != userID:
 			return nil, ErrEndpointInUse
 		}
-		if _, err := tx.Exec(`DELETE FROM push_subscriptions WHERE endpoint = ? AND id <> ? AND user_id = ?`, endpoint, cur.ID, userID); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM push_subscriptions WHERE endpoint = ? AND id <> ? AND user_id = ?`, endpoint, cur.ID, userID); err != nil {
 			return nil, err
 		}
 	}
-	if _, err := tx.Exec(`UPDATE push_subscriptions SET endpoint = ?, p256dh = ?, auth = ?, last_success_at = '' WHERE id = ?`,
+	if _, err := tx.ExecContext(ctx, `UPDATE push_subscriptions SET endpoint = ?, p256dh = ?, auth = ?, last_success_at = '' WHERE id = ?`,
 		endpoint, p256dh, auth, cur.ID); err != nil {
 		return nil, err
 	}

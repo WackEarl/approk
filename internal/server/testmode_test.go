@@ -24,7 +24,7 @@ func testModeEnv(t *testing.T, mode bool) (*env, *caller) {
 	t.Helper()
 	en := newEnv(t, mixedAction(), hello())
 	if mode {
-		if err := en.srv.Config.Handler.(*Server).EnableTestMode(); err != nil {
+		if err := en.srv.Config.Handler.(*Server).EnableTestMode(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -93,7 +93,7 @@ func TestTestModeIsOffByDefault(t *testing.T) {
 			t.Errorf("%s reports test_mode while it is off: %v", path, body)
 		}
 	}
-	if _, err := en.st.UserByName(testmode.Username); err == nil {
+	if _, err := en.st.UserByName(t.Context(), testmode.Username); err == nil {
 		t.Error("the test user was created while test mode is off")
 	}
 }
@@ -204,7 +204,7 @@ func TestTestModeBannerContrastAndLayout(t *testing.T) {
 // can sign in as it, with any password or through the login endpoints.
 func TestTestModeUserCannotSignIn(t *testing.T) {
 	en, anon := testModeEnv(t, true)
-	u, err := en.st.UserByName(testmode.Username)
+	u, err := en.st.UserByName(t.Context(), testmode.Username)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +216,7 @@ func TestTestModeUserCannotSignIn(t *testing.T) {
 			t.Errorf("signed in as %s with password %q", testmode.Username, pw)
 		}
 	}
-	if _, err := admin.CreateUser(en.st, "test", testmode.Username, password, auth.RoleAdmin); err == nil {
+	if _, err := admin.CreateUser(t.Context(), en.st, "test", testmode.Username, password, auth.RoleAdmin); err == nil {
 		t.Error("admin.CreateUser accepted the reserved name")
 	}
 }
@@ -228,10 +228,10 @@ func TestTestModeRefusesForeignUserWithReservedName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := en.st.CreateUser(&store.User{ID: "u-foreign", Username: testmode.Username, PasswordHash: hash, Role: auth.RoleAdmin}); err != nil {
+	if err := en.st.CreateUser(t.Context(), &store.User{ID: "u-foreign", Username: testmode.Username, PasswordHash: hash, Role: auth.RoleAdmin}); err != nil {
 		t.Fatal(err)
 	}
-	if err := en.srv.Config.Handler.(*Server).EnableTestMode(); err == nil {
+	if err := en.srv.Config.Handler.(*Server).EnableTestMode(t.Context()); err == nil {
 		t.Error("test mode took over a real user")
 	}
 }
@@ -244,7 +244,7 @@ func TestTestModeKeepsSecondConfirmation(t *testing.T) {
 	if st := tc.do("POST", "/api/v1/approvals/"+apID+"/approve", map[string]any{}, nil); st != 400 {
 		t.Fatalf("approve without double confirmation: %d, want 400", st)
 	}
-	ap, _ := en.st.GetApproval(apID)
+	ap, _ := en.st.GetApproval(t.Context(), apID)
 	if ap.State != "pending" {
 		t.Fatalf("approval is %s after a refused approve, want pending", ap.State)
 	}
@@ -259,7 +259,7 @@ func TestTestModeKeepsSecondConfirmation(t *testing.T) {
 	if r := en.waitRun(runID); r.State != store.StateSucceeded {
 		t.Errorf("run is %s, want succeeded", r.State)
 	}
-	ap, _ = en.st.GetApproval(apID)
+	ap, _ = en.st.GetApproval(t.Context(), apID)
 	if len(ap.BindingHash) != 64 {
 		t.Errorf("binding hash %q is not a SHA-256", ap.BindingHash)
 	}
@@ -291,11 +291,11 @@ func TestTestModeKeepsExpiry(t *testing.T) {
 	tc := testCaller(t, anon)
 	runID, apID := requestMixed(t, en)
 	time.Sleep(20 * time.Millisecond)
-	en.e.ExpireApprovals()
+	en.e.ExpireApprovals(t.Context())
 	if st := tc.do("POST", "/api/v1/approvals/"+apID+"/approve", map[string]any{"double_confirm": true}, nil); st != 409 {
 		t.Errorf("approve of an expired approval: %d, want 409", st)
 	}
-	if r, _ := en.st.GetRun(runID); r.State != store.StateExpired {
+	if r, _ := en.st.GetRun(t.Context(), runID); r.State != store.StateExpired {
 		t.Errorf("run is %s, want expired", r.State)
 	}
 }
@@ -311,7 +311,7 @@ func TestTestModeKeepsStale(t *testing.T) {
 		t.Errorf("approve of a stale approval: %d, want 409", st)
 	}
 	en.e.Wait()
-	if r, _ := en.st.GetRun(runID); r.State != store.StateStale {
+	if r, _ := en.st.GetRun(t.Context(), runID); r.State != store.StateStale {
 		t.Errorf("run is %s, want stale", r.State)
 	}
 }
@@ -324,7 +324,7 @@ func TestTestModeKeepsCodeBinding(t *testing.T) {
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	var rr runResponse
 	bot.do("POST", "/api/v1/actions/hello/runs", map[string]any{"reason": "x"}, &rr)
-	run, err := en.st.GetRun(rr.RunID)
+	run, err := en.st.GetRun(t.Context(), rr.RunID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,10 +342,10 @@ func TestTestModeKeepsCodeBinding(t *testing.T) {
 		t.Fatal("approved a run whose archived code changed")
 	}
 	en.e.Wait()
-	if ap, _ := en.st.GetApproval(apID); ap.State != "pending" {
+	if ap, _ := en.st.GetApproval(t.Context(), apID); ap.State != "pending" {
 		t.Errorf("approval is %s, want pending", ap.State)
 	}
-	if r, _ := en.st.GetRun(rr.RunID); r.State != store.StatePendingApproval {
+	if r, _ := en.st.GetRun(t.Context(), rr.RunID); r.State != store.StatePendingApproval {
 		t.Errorf("run is %s, want pending_approval", r.State)
 	}
 }

@@ -42,7 +42,7 @@ func pt(s string) time.Time {
 }
 
 // Open opens (and migrates) the database at path. Use ":memory:" in tests.
-func Open(path string) (*Store, error) {
+func Open(ctx context.Context, path string) (*Store, error) {
 	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
 	if path == ":memory:" {
 		dsn = "file::memory:?_pragma=foreign_keys(1)"
@@ -53,7 +53,7 @@ func Open(path string) (*Store, error) {
 	}
 	// One connection serializes writes and keeps lock handling simple.
 	db.SetMaxOpenConns(1)
-	if err := migrate(db, migrationFS); err != nil {
+	if err := migrate(ctx, db, migrationFS); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -69,7 +69,7 @@ func (s *Store) Close() error { return s.db.Close() }
 // Backup writes a consistent copy of the database to path (VACUUM INTO).
 // The copy is created with mode 0600 (it holds password hashes and sealed
 // secrets) and never replaces an existing file.
-func (s *Store) Backup(path string) error {
+func (s *Store) Backup(ctx context.Context, path string) error {
 	// VACUUM INTO accepts an empty file; creating it first fixes the mode
 	// independently of the umask.
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
@@ -82,7 +82,7 @@ func (s *Store) Backup(path string) error {
 		return err
 	}
 	f.Close()
-	if _, err := s.db.Exec(`VACUUM INTO ?`, path); err != nil {
+	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
 		os.Remove(path)
 		return err
 	}
@@ -129,26 +129,26 @@ func scanUser(r interface{ Scan(...any) error }) (*User, error) {
 }
 
 // CreateUser inserts a user.
-func (s *Store) CreateUser(u *User) error {
+func (s *Store) CreateUser(ctx context.Context, u *User) error {
 	u.CreatedAt = now()
-	_, err := s.db.Exec(`INSERT INTO users (`+userCols+`) VALUES (?, ?, ?, ?, ?, ?)`,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO users (`+userCols+`) VALUES (?, ?, ?, ?, ?, ?)`,
 		u.ID, u.Username, u.PasswordHash, u.Role, b2i(u.Disabled), ts(u.CreatedAt))
 	return err
 }
 
 // UserByName returns a user by username.
-func (s *Store) UserByName(name string) (*User, error) {
-	return scanUser(s.db.QueryRow(`SELECT `+userSelect+` FROM users WHERE username = ?`, name))
+func (s *Store) UserByName(ctx context.Context, name string) (*User, error) {
+	return scanUser(s.db.QueryRowContext(ctx, `SELECT `+userSelect+` FROM users WHERE username = ?`, name))
 }
 
 // UserByID returns a user by ID.
-func (s *Store) UserByID(id string) (*User, error) {
-	return scanUser(s.db.QueryRow(`SELECT `+userSelect+` FROM users WHERE id = ?`, id))
+func (s *Store) UserByID(ctx context.Context, id string) (*User, error) {
+	return scanUser(s.db.QueryRowContext(ctx, `SELECT `+userSelect+` FROM users WHERE id = ?`, id))
 }
 
 // Users lists all users.
-func (s *Store) Users() ([]*User, error) {
-	rows, err := s.db.Query(`SELECT ` + userSelect + ` FROM users ORDER BY username`)
+func (s *Store) Users(ctx context.Context) ([]*User, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+userSelect+` FROM users ORDER BY username`)
 	if err != nil {
 		return nil, err
 	}
@@ -165,28 +165,28 @@ func (s *Store) Users() ([]*User, error) {
 }
 
 // CountUsers returns the number of users.
-func (s *Store) CountUsers() (int, error) {
+func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM users`).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n)
 	return n, err
 }
 
 // SetPassword replaces a password hash and ends all sessions of the user.
-func (s *Store) SetPassword(id, hash string) error {
-	res, err := s.db.Exec(`UPDATE users SET password_hash = ? WHERE id = ?`, hash, id)
+func (s *Store) SetPassword(ctx context.Context, id, hash string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET password_hash = ? WHERE id = ?`, hash, id)
 	if err != nil {
 		return err
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return ErrNotFound
 	}
-	_, err = s.db.Exec(`DELETE FROM sessions WHERE user_id = ?`, id)
+	_, err = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, id)
 	return err
 }
 
 // SetUserDisabled enables or disables a user; disabling ends its sessions.
-func (s *Store) SetUserDisabled(id string, disabled bool) error {
-	res, err := s.db.Exec(`UPDATE users SET disabled = ? WHERE id = ?`, b2i(disabled), id)
+func (s *Store) SetUserDisabled(ctx context.Context, id string, disabled bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE users SET disabled = ? WHERE id = ?`, b2i(disabled), id)
 	if err != nil {
 		return err
 	}
@@ -194,7 +194,7 @@ func (s *Store) SetUserDisabled(id string, disabled bool) error {
 		return ErrNotFound
 	}
 	if disabled {
-		_, err = s.db.Exec(`DELETE FROM sessions WHERE user_id = ?`, id)
+		_, err = s.db.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ?`, id)
 	}
 	return err
 }
@@ -208,17 +208,17 @@ type Session struct {
 }
 
 // CreateSession stores a session.
-func (s *Store) CreateSession(se *Session) error {
-	_, err := s.db.Exec(`INSERT INTO sessions (token_hash, user_id, csrf, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
+func (s *Store) CreateSession(ctx context.Context, se *Session) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, csrf, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
 		se.TokenHash, se.UserID, se.CSRF, ts(now()), ts(se.ExpiresAt))
 	return err
 }
 
 // SessionByHash returns a valid session and its (enabled) user.
-func (s *Store) SessionByHash(hash string) (*Session, *User, error) {
+func (s *Store) SessionByHash(ctx context.Context, hash string) (*Session, *User, error) {
 	var se Session
 	var exp string
-	err := s.db.QueryRow(`SELECT token_hash, user_id, csrf, expires_at FROM sessions WHERE token_hash = ?`, hash).
+	err := s.db.QueryRowContext(ctx, `SELECT token_hash, user_id, csrf, expires_at FROM sessions WHERE token_hash = ?`, hash).
 		Scan(&se.TokenHash, &se.UserID, &se.CSRF, &exp)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, ErrNotFound
@@ -229,7 +229,7 @@ func (s *Store) SessionByHash(hash string) (*Session, *User, error) {
 	if now().After(se.ExpiresAt) {
 		return nil, nil, ErrNotFound
 	}
-	u, err := s.UserByID(se.UserID)
+	u, err := s.UserByID(ctx, se.UserID)
 	if err != nil || u.Disabled {
 		return nil, nil, ErrNotFound
 	}
@@ -238,8 +238,8 @@ func (s *Store) SessionByHash(hash string) (*Session, *User, error) {
 
 // PurgeExpiredSessions deletes the sessions that expired before at. It
 // returns the number of deleted sessions.
-func (s *Store) PurgeExpiredSessions(at time.Time) (int64, error) {
-	res, err := s.db.Exec(`DELETE FROM sessions WHERE expires_at < ?`, ts(at))
+func (s *Store) PurgeExpiredSessions(ctx context.Context, at time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE expires_at < ?`, ts(at))
 	if err != nil {
 		return 0, err
 	}
@@ -247,8 +247,8 @@ func (s *Store) PurgeExpiredSessions(at time.Time) (int64, error) {
 }
 
 // DeleteSession removes a session.
-func (s *Store) DeleteSession(hash string) error {
-	_, err := s.db.Exec(`DELETE FROM sessions WHERE token_hash = ?`, hash)
+func (s *Store) DeleteSession(ctx context.Context, hash string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM sessions WHERE token_hash = ?`, hash)
 	return err
 }
 
@@ -297,27 +297,27 @@ func scanClient(r interface{ Scan(...any) error }) (*Client, error) {
 }
 
 // CreateClient inserts a client.
-func (s *Store) CreateClient(c *Client) error {
+func (s *Store) CreateClient(ctx context.Context, c *Client) error {
 	c.CreatedAt = now()
 	perms, _ := json.Marshal(c.Permissions)
-	_, err := s.db.Exec(`INSERT INTO clients (id, name, token_prefix, token_hash, permissions, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+	_, err := s.db.ExecContext(ctx, `INSERT INTO clients (id, name, token_prefix, token_hash, permissions, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
 		c.ID, c.Name, c.TokenPrefix, c.TokenHash, string(perms), ts(c.CreatedAt))
 	return err
 }
 
 // ClientByPrefix returns a client by token prefix.
-func (s *Store) ClientByPrefix(prefix string) (*Client, error) {
-	return scanClient(s.db.QueryRow(`SELECT `+clientCols+` FROM clients WHERE token_prefix = ?`, prefix))
+func (s *Store) ClientByPrefix(ctx context.Context, prefix string) (*Client, error) {
+	return scanClient(s.db.QueryRowContext(ctx, `SELECT `+clientCols+` FROM clients WHERE token_prefix = ?`, prefix))
 }
 
 // ClientByID returns a client by ID.
-func (s *Store) ClientByID(id string) (*Client, error) {
-	return scanClient(s.db.QueryRow(`SELECT `+clientCols+` FROM clients WHERE id = ?`, id))
+func (s *Store) ClientByID(ctx context.Context, id string) (*Client, error) {
+	return scanClient(s.db.QueryRowContext(ctx, `SELECT `+clientCols+` FROM clients WHERE id = ?`, id))
 }
 
 // Clients lists all clients.
-func (s *Store) Clients() ([]*Client, error) {
-	rows, err := s.db.Query(`SELECT ` + clientCols + ` FROM clients ORDER BY name`)
+func (s *Store) Clients(ctx context.Context) ([]*Client, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+clientCols+` FROM clients ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -334,8 +334,8 @@ func (s *Store) Clients() ([]*Client, error) {
 }
 
 // UpdateClientToken replaces the token (rotation).
-func (s *Store) UpdateClientToken(id, prefix, hash string) error {
-	res, err := s.db.Exec(`UPDATE clients SET token_prefix = ?, token_hash = ? WHERE id = ? AND revoked_at = ''`, prefix, hash, id)
+func (s *Store) UpdateClientToken(ctx context.Context, id, prefix, hash string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE clients SET token_prefix = ?, token_hash = ? WHERE id = ? AND revoked_at = ''`, prefix, hash, id)
 	if err != nil {
 		return err
 	}
@@ -346,9 +346,9 @@ func (s *Store) UpdateClientToken(id, prefix, hash string) error {
 }
 
 // UpdateClientPermissions replaces the permissions of a client.
-func (s *Store) UpdateClientPermissions(id string, p Permissions) error {
+func (s *Store) UpdateClientPermissions(ctx context.Context, id string, p Permissions) error {
 	b, _ := json.Marshal(p)
-	res, err := s.db.Exec(`UPDATE clients SET permissions = ? WHERE id = ?`, string(b), id)
+	res, err := s.db.ExecContext(ctx, `UPDATE clients SET permissions = ? WHERE id = ?`, string(b), id)
 	if err != nil {
 		return err
 	}
@@ -359,8 +359,8 @@ func (s *Store) UpdateClientPermissions(id string, p Permissions) error {
 }
 
 // RevokeClient revokes a client's token.
-func (s *Store) RevokeClient(id string) error {
-	res, err := s.db.Exec(`UPDATE clients SET revoked_at = ? WHERE id = ? AND revoked_at = ''`, ts(now()), id)
+func (s *Store) RevokeClient(ctx context.Context, id string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE clients SET revoked_at = ? WHERE id = ? AND revoked_at = ''`, ts(now()), id)
 	if err != nil {
 		return err
 	}
@@ -371,8 +371,8 @@ func (s *Store) RevokeClient(id string) error {
 }
 
 // TouchClient records the last use of a client.
-func (s *Store) TouchClient(id string) {
-	_, _ = s.db.Exec(`UPDATE clients SET last_used_at = ? WHERE id = ?`, ts(now()), id)
+func (s *Store) TouchClient(ctx context.Context, id string) {
+	_, _ = s.db.ExecContext(ctx, `UPDATE clients SET last_used_at = ? WHERE id = ?`, ts(now()), id)
 }
 
 // ---- audit ----
@@ -390,8 +390,8 @@ type AuditEntry struct {
 
 // Audit appends an audit entry. Errors are returned but callers usually
 // only log them.
-func (s *Store) Audit(actor, event, runID, actionID, details string) error {
-	_, err := s.db.Exec(`INSERT INTO audit (at, actor, event, run_id, action_id, details) VALUES (?, ?, ?, ?, ?, ?)`,
+func (s *Store) Audit(ctx context.Context, actor, event, runID, actionID, details string) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO audit (at, actor, event, run_id, action_id, details) VALUES (?, ?, ?, ?, ?, ?)`,
 		ts(now()), actor, event, runID, actionID, details)
 	return err
 }
@@ -413,9 +413,9 @@ func like(s string) string {
 }
 
 // SearchAudit returns matching entries, newest first.
-func (s *Store) SearchAudit(f AuditFilter) ([]AuditEntry, error) {
+func (s *Store) SearchAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, error) {
 	q, args := auditQuery(f)
-	rows, err := s.db.Query(q, args...)
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -434,8 +434,8 @@ func (s *Store) SearchAudit(f AuditFilter) ([]AuditEntry, error) {
 }
 
 // PurgeAudit deletes entries older than before (retention).
-func (s *Store) PurgeAudit(before time.Time) (int64, error) {
-	res, err := s.db.Exec(`DELETE FROM audit WHERE at < ?`, ts(before))
+func (s *Store) PurgeAudit(ctx context.Context, before time.Time) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM audit WHERE at < ?`, ts(before))
 	if err != nil {
 		return 0, err
 	}

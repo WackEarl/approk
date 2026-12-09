@@ -12,7 +12,7 @@ import (
 
 // A failing audit write of a command line change must be logged, not dropped.
 func TestCLIAuditFailureIsLogged(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "a.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +22,7 @@ func TestCLIAuditFailureIsLogged(t *testing.T) {
 	var buf bytes.Buffer
 	a := &app{log: slog.New(slog.NewTextHandler(&buf, nil))}
 
-	a.audit(st, "totp_disabled", "user=alice")
+	a.audit(t.Context(), st, "totp_disabled", "user=alice")
 
 	if out := buf.String(); !strings.Contains(out, "audit write failed") || !strings.Contains(out, "totp_disabled") {
 		t.Fatalf("failed audit write was not logged: %q", out)

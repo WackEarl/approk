@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -149,18 +150,18 @@ func (s *Server) identify(r *http.Request) *principal {
 		if err != nil {
 			return nil
 		}
-		c, err := s.st.ClientByPrefix(prefix)
+		c, err := s.st.ClientByPrefix(r.Context(), prefix)
 		if err != nil || !c.RevokedAt.IsZero() || !auth.TokenMatches(tok, c.TokenHash) {
 			return nil
 		}
-		s.st.TouchClient(c.ID)
+		s.st.TouchClient(r.Context(), c.ID)
 		return &principal{client: c}
 	}
 	ck, err := r.Cookie(sessionCookie)
 	if err != nil || ck.Value == "" {
 		return s.anonymous()
 	}
-	se, u, err := s.st.SessionByHash(auth.SHA256(ck.Value))
+	se, u, err := s.st.SessionByHash(r.Context(), auth.SHA256(ck.Value))
 	if err != nil {
 		return s.anonymous()
 	}
@@ -269,57 +270,60 @@ func (s *Server) loginIP(r *http.Request) string {
 func (s *Server) login(w http.ResponseWriter, r *http.Request, username, password, code string) (*store.User, string, error) {
 	keyUser, keyIP := "user:"+strings.ToLower(username), "ip:"+s.loginIP(r)
 	if !s.limiter.Allowed(keyUser) || !s.ipLimit.Allowed(keyIP) {
-		s.audit("user:"+username, "login_throttled", "", "", "")
+		s.audit(r.Context(), "user:"+username, "login_throttled", "", "", "")
 		return nil, "", errThrottled
 	}
-	u, err := s.st.UserByName(username)
+	u, err := s.st.UserByName(r.Context(), username)
 	if err != nil || u.Disabled {
 		auth.DummyCheck(password)
 		s.limiter.Fail(keyUser)
 		s.ipLimit.Fail(keyIP)
-		s.audit("user:"+username, "login_failed", "", "", "")
+		s.audit(r.Context(), "user:"+username, "login_failed", "", "", "")
 		return nil, "", errBadLogin
 	}
 	if !auth.CheckPassword(u.PasswordHash, password) {
 		s.limiter.Fail(keyUser)
 		s.ipLimit.Fail(keyIP)
-		s.audit("user:"+username, "login_failed", "", "", "")
+		s.audit(r.Context(), "user:"+username, "login_failed", "", "", "")
 		return nil, "", errBadLogin
 	}
-	if err := s.secondFactor(u, code); err != nil {
+	if err := s.secondFactor(r.Context(), u, code); err != nil {
 		if errors.Is(err, errBadCode) {
 			s.limiter.Fail(keyUser)
 			s.ipLimit.Fail(keyIP)
-			s.audit("user:"+u.Username, "login_failed", "", "", "invalid second factor")
+			s.audit(r.Context(), "user:"+u.Username, "login_failed", "", "", "invalid second factor")
 		}
 		return nil, "", err
 	}
 	s.limiter.Reset(keyUser)
 	tok, csrf := auth.NewSessionToken()
 	exp := time.Now().Add(s.cfg.Auth.SessionTTL.D())
-	if err := s.st.CreateSession(&store.Session{TokenHash: auth.SHA256(tok), UserID: u.ID, CSRF: csrf, ExpiresAt: exp}); err != nil {
+	if err := s.st.CreateSession(r.Context(), &store.Session{TokenHash: auth.SHA256(tok), UserID: u.ID, CSRF: csrf, ExpiresAt: exp}); err != nil {
 		return nil, "", err
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", Expires: exp, //nolint:gosec // G124: Secure follows the configured base URL so plain-HTTP LAN setups keep working
 		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteStrictMode})
-	s.audit("user:"+u.Username, "login", "", "", "")
+	s.audit(r.Context(), "user:"+u.Username, "login", "", "", "")
 	return u, csrf, nil
 }
 
 // audit records an event. A failing audit write is logged and does not fail
 // the request: the action it describes has already happened.
-func (s *Server) audit(actor, event, runID, actionID, details string) {
-	if err := s.st.Audit(actor, event, runID, actionID, details); err != nil {
+// audit records an audit entry. The write is detached from ctx: it records
+// a change that is already made or a refused attempt (failed logins), and a
+// client that goes away must not drop that entry.
+func (s *Server) audit(ctx context.Context, actor, event, runID, actionID, details string) {
+	if err := s.st.Audit(context.WithoutCancel(ctx), actor, event, runID, actionID, details); err != nil {
 		s.log.Error("audit write failed", "event", event, "error", err)
 	}
 }
 
-func (s *Server) logout(w http.ResponseWriter, p *principal) {
+func (s *Server) logout(ctx context.Context, w http.ResponseWriter, p *principal) {
 	if p != nil && p.session != nil && !p.synthetic {
-		if err := s.st.DeleteSession(p.session.TokenHash); err != nil {
+		if err := s.st.DeleteSession(ctx, p.session.TokenHash); err != nil {
 			s.log.Warn("delete session", "error", err)
 		}
-		s.audit(p.actor(), "logout", "", "", "")
+		s.audit(ctx, p.actor(), "logout", "", "", "")
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, //nolint:gosec // G124: Secure follows the configured base URL so plain-HTTP LAN setups keep working
 		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteStrictMode})
@@ -347,6 +351,10 @@ func errf(status int, code, msg string) *apiError {
 	return &apiError{status: status, code: code, msg: msg}
 }
 
+// statusClientClosed is the status for a request that the client abandoned
+// (the nginx convention), so it does not show up as a server error.
+const statusClientClosed = 499
+
 // toAPIError maps engine errors to HTTP errors.
 func (s *Server) toAPIError(err error) *apiError {
 	var ae *apiError
@@ -364,6 +372,10 @@ func (s *Server) toAPIError(err error) *apiError {
 		return errf(http.StatusTooManyRequests, "rate_limited", err.Error())
 	case errors.Is(err, engine.ErrConflict):
 		return errf(http.StatusConflict, "conflict", err.Error())
+	case errors.Is(err, context.Canceled):
+		// The client went away and its request context stopped the work.
+		// This is not a server failure and nobody reads the answer.
+		return errf(statusClientClosed, "canceled", "request canceled")
 	}
 	s.log.Error("request failed", "err", err)
 	return errf(http.StatusInternalServerError, "internal", "internal error")

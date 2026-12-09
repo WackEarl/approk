@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
@@ -18,11 +19,11 @@ import (
 // action can be run from the action page). Only a stale run can be requested
 // again. Asking twice for the same stale run gives the same open request
 // back.
-func (e *Engine) RequestAgain(runID string, u *store.User) (*Created, error) {
+func (e *Engine) RequestAgain(ctx context.Context, runID string, u *store.User) (*Created, error) {
 	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
 		return nil, ErrForbidden
 	}
-	r, err := e.store.GetRun(runID)
+	r, err := e.store.GetRun(ctx, runID)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, ErrNotFound
 	} else if err != nil {
@@ -43,7 +44,7 @@ func (e *Engine) RequestAgain(runID string, u *store.User) (*Created, error) {
 
 	var c *Created
 	if r.Kind == action.KindAdhoc {
-		c, err = e.requestAdhocAgain(req, r, params, reason)
+		c, err = e.requestAdhocAgain(ctx, req, r, params, reason)
 	} else {
 		// Refuses early with a clear message; the check in create is the one
 		// that cannot be overtaken by a reload.
@@ -58,18 +59,18 @@ func (e *Engine) RequestAgain(runID string, u *store.User) (*Created, error) {
 		for k, v := range params {
 			raw[k] = v
 		}
-		c, err = e.requestFixed(req, r.ActionID, raw, reason, r.Ticket, false, true)
+		c, err = e.requestFixed(ctx, req, r.ActionID, raw, reason, r.Ticket, false, true)
 	}
 	if err != nil {
 		return nil, err
 	}
-	e.audit(req.Actor, "requested_again", c.Run.ID, c.Run.ActionID, "from stale run "+r.ID)
+	e.audit(ctx, req.Actor, "requested_again", c.Run.ID, c.Run.ActionID, "from stale run "+r.ID)
 	return c, nil
 }
 
 // requestAdhocAgain submits the archived ad-hoc script of a stale run again.
 // It is validated against the current configuration, as a new submission.
-func (e *Engine) requestAdhocAgain(req Requester, r *store.Run, params map[string]string, reason string) (*Created, error) {
+func (e *Engine) requestAdhocAgain(ctx context.Context, req Requester, r *store.Run, params map[string]string, reason string) (*Created, error) {
 	old, err := LoadArchivedAction(r)
 	if err != nil {
 		return nil, fmt.Errorf("%w: the archived script cannot be read: %w", ErrConflict, err)
@@ -78,7 +79,7 @@ func (e *Engine) requestAdhocAgain(req Requester, r *store.Run, params map[strin
 	a.ID = "adhoc-" + ulid.New()
 	res, err := action.Validate(&a, e.opts)
 	if err != nil {
-		e.audit(req.Actor, "validation_failed", "", "adhoc", err.Error())
+		e.audit(ctx, req.Actor, "validation_failed", "", "adhoc", err.Error())
 		return nil, err
 	}
 	if a.Approval == action.ApprovalNone {
@@ -92,5 +93,5 @@ func (e *Engine) requestAdhocAgain(req Requester, r *store.Run, params map[strin
 	if err != nil {
 		return nil, err
 	}
-	return e.create(req, &a, resolved, reason, r.Ticket, res, false, false)
+	return e.create(ctx, req, &a, resolved, reason, r.Ticket, res, false, false)
 }

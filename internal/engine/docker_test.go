@@ -56,7 +56,7 @@ func addExampleAction(t *testing.T, en *env, name string) {
 	if err := os.WriteFile(filepath.Join(en.cfg.Paths.Actions, name), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := en.e.Reload()
+	c, err := en.e.Reload(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -139,7 +139,7 @@ func TestDockerConfigChangeMakesApprovalStale(t *testing.T) {
 		t.Fatal("approval accepted after the docker configuration changed")
 	}
 	en.e.Wait()
-	if got, _ := en.st.GetRun(r.ID); got.State != store.StateStale {
+	if got, _ := en.st.GetRun(t.Context(), r.ID); got.State != store.StateStale {
 		t.Fatalf("state %s, want stale", got.State)
 	}
 	if len(posts(f)) != 0 {

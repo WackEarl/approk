@@ -56,7 +56,7 @@ func newPushEnv(t *testing.T, extra string) *pushEnv {
 	}
 	cfg.Paths.Data, cfg.Paths.Actions, cfg.Paths.Archive = dir+"/data", dir+"/actions", dir+"/archive"
 	os.MkdirAll(cfg.Paths.Actions, 0o700)
-	st, err := openStore(cfg)
+	st, err := openStore(t.Context(), cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func newPushEnv(t *testing.T, extra string) *pushEnv {
 func TestStartPushIsOffWithoutContactOrWhenDisabled(t *testing.T) {
 	en := newPushEnv(t, "")
 	en.cfg.Server.BaseURL = "http://approk.lan:8080"
-	svc, err := startPush(en.cfg, en.st, en.e, en.log)
+	svc, err := startPush(t.Context(), en.cfg, en.st, en.e, en.log)
 	if err != nil || svc != nil {
 		t.Fatalf("plain http without push.subject: %v %v", svc, err)
 	}
@@ -87,7 +87,7 @@ func TestStartPushIsOffWithoutContactOrWhenDisabled(t *testing.T) {
 
 	en = newPushEnv(t, "")
 	en.cfg.Push.Disabled = true
-	if svc, err := startPush(en.cfg, en.st, en.e, en.log); err != nil || svc != nil {
+	if svc, err := startPush(t.Context(), en.cfg, en.st, en.e, en.log); err != nil || svc != nil {
 		t.Fatalf("disabled: %v %v", svc, err)
 	}
 	if _, err := os.Stat(filepath.Join(en.cfg.Paths.Data, vapidFile)); err == nil {
@@ -98,7 +98,7 @@ func TestStartPushIsOffWithoutContactOrWhenDisabled(t *testing.T) {
 	en = newPushEnv(t, "")
 	en.cfg.Server.BaseURL = "http://approk.lan:8080"
 	en.cfg.Push.Subject = "mailto:ops@example.org"
-	svc, err = startPush(en.cfg, en.st, en.e, en.log)
+	svc, err = startPush(t.Context(), en.cfg, en.st, en.e, en.log)
 	if err != nil || svc == nil {
 		t.Fatalf("subject: %v %v", svc, err)
 	}
@@ -107,7 +107,7 @@ func TestStartPushIsOffWithoutContactOrWhenDisabled(t *testing.T) {
 
 func TestStartPushCreatesTheKeyOnceAndNeverLogsIt(t *testing.T) {
 	en := newPushEnv(t, "")
-	svc, err := startPush(en.cfg, en.st, en.e, en.log)
+	svc, err := startPush(t.Context(), en.cfg, en.st, en.e, en.log)
 	if err != nil || svc == nil {
 		t.Fatalf("%v %v", svc, err)
 	}
@@ -119,7 +119,7 @@ func TestStartPushCreatesTheKeyOnceAndNeverLogsIt(t *testing.T) {
 	}
 	pem, _ := os.ReadFile(path)
 	first := svc.PublicKey()
-	again, err := startPush(en.cfg, en.st, en.e, en.log)
+	again, err := startPush(t.Context(), en.cfg, en.st, en.e, en.log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestStartPushUsesTheConfiguredKeyFile(t *testing.T) {
 	}
 	want, _, _ := push.LoadKey(good)
 	en.cfg.Push.VAPIDKeyFile = good
-	svc, err := startPush(en.cfg, en.st, en.e, en.log)
+	svc, err := startPush(t.Context(), en.cfg, en.st, en.e, en.log)
 	if err != nil || svc == nil {
 		t.Fatalf("%v %v", svc, err)
 	}
@@ -164,7 +164,7 @@ func TestStartPushUsesTheConfiguredKeyFile(t *testing.T) {
 	if err := os.Chmod(good, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	svc, err = startPush(en.cfg, en.st, en.e, en.log)
+	svc, err = startPush(t.Context(), en.cfg, en.st, en.e, en.log)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,14 +179,14 @@ func TestStartPushUsesTheConfiguredKeyFile(t *testing.T) {
 	// Missing or broken: the start fails instead of silently using another key.
 	for name, path := range map[string]string{"missing": filepath.Join(en.dir, "nope.pem")} {
 		en.cfg.Push.VAPIDKeyFile = path
-		if svc, err := startPush(en.cfg, en.st, en.e, en.log); err == nil || !strings.Contains(err.Error(), "push.vapid_key_file") || svc != nil {
+		if svc, err := startPush(t.Context(), en.cfg, en.st, en.e, en.log); err == nil || !strings.Contains(err.Error(), "push.vapid_key_file") || svc != nil {
 			t.Errorf("%s: %v %v", name, svc, err)
 		}
 	}
 	bad := filepath.Join(en.dir, "bad.pem")
 	os.WriteFile(bad, []byte("not a key"), 0o600)
 	en.cfg.Push.VAPIDKeyFile = bad
-	if _, err := startPush(en.cfg, en.st, en.e, en.log); err == nil || !strings.Contains(err.Error(), "push.vapid_key_file") {
+	if _, err := startPush(t.Context(), en.cfg, en.st, en.e, en.log); err == nil || !strings.Contains(err.Error(), "push.vapid_key_file") {
 		t.Errorf("garbage: %v", err)
 	}
 }
@@ -198,27 +198,27 @@ func TestStartPushUsesTheConfiguredKeyFile(t *testing.T) {
 func TestStartPushListensToEngineEvents(t *testing.T) {
 	en := newPushEnv(t, "")
 	en.cfg.Push.Attempts = 1 // no waiting between attempts
-	svc, err := startPush(en.cfg, en.st, en.e, en.log)
+	svc, err := startPush(t.Context(), en.cfg, en.st, en.e, en.log)
 	if err != nil || svc == nil {
 		t.Fatalf("%v %v", svc, err)
 	}
 	defer svc.Stop(time.Second)
-	if err := en.st.CreateUser(&store.User{ID: "ua", Username: "alice", PasswordHash: "h", Role: "approver"}); err != nil {
+	if err := en.st.CreateUser(t.Context(), &store.User{ID: "ua", Username: "alice", PasswordHash: "h", Role: "approver"}); err != nil {
 		t.Fatal(err)
 	}
 	fake := pushtest.NewServer(t)
 	d, ep := fake.Add("/p")
-	if _, _, err := en.st.SavePushSubscription("ua", ep, d.P256dh(), d.Auth(), "t"); err != nil {
+	if _, _, err := en.st.SavePushSubscription(t.Context(), "ua", ep, d.P256dh(), d.Auth(), "t"); err != nil {
 		t.Fatal(err)
 	}
-	if err := en.e.Start(); err != nil {
+	if err := en.e.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	defer en.e.Shutdown(5 * time.Second)
 	script := &action.Script{Run: "true", Retries: 1, Interval: action.Duration(10 * time.Millisecond), Timeout: action.Duration(5 * time.Second)}
 	b, _ := yaml.Marshal(action.Action{ID: "pushed", Title: "t", Parts: []action.Part{{ID: "a", Title: "a", Purpose: "p", Category: action.Safe,
 		Executor: "local", Language: "bash", Code: "# --- a ---\necho hi", Test: script, Timeout: action.Duration(5 * time.Second)}}})
-	if _, _, err := en.e.SubmitAction(engine.Requester{Actor: "client:bot"}, b); err != nil {
+	if _, _, err := en.e.SubmitAction(t.Context(), engine.Requester{Actor: "client:bot"}, b); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)

@@ -60,7 +60,7 @@ Global flag:
 `
 
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	os.Exit(run(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 type app struct {
@@ -73,13 +73,13 @@ type app struct {
 
 // audit records a command line change. A failing audit write is logged and
 // does not fail the command: the change has already been made.
-func (a *app) audit(st *store.Store, event, details string) {
-	if err := st.Audit("cli", event, "", "", details); err != nil {
+func (a *app) audit(ctx context.Context, st *store.Store, event, details string) {
+	if err := st.Audit(ctx, "cli", event, "", "", details); err != nil {
 		a.log.Error("audit write failed", "event", event, "error", err)
 	}
 }
 
-func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("approk", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	def := os.Getenv("APPROK_CONFIG")
@@ -101,18 +101,18 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var err error
 	switch rest[0] {
 	case "serve":
-		err = a.serve(rest[1:])
+		err = a.serve(ctx, rest[1:])
 	case "validate":
-		err = a.validate()
+		err = a.validate(ctx)
 	case "user":
-		err = a.user(rest[1:])
+		err = a.user(ctx, rest[1:])
 	case "client":
-		err = a.client(rest[1:])
+		err = a.client(ctx, rest[1:])
 	case "backup":
 		if len(rest) != 2 {
 			err = errUsage
 		} else {
-			err = a.withStore(func(_ *config.Config, st *store.Store) error { return st.Backup(rest[1]) })
+			err = a.withStore(ctx, func(_ *config.Config, st *store.Store) error { return st.Backup(ctx, rest[1]) })
 		}
 	case "doctor":
 		err = a.doctor(rest[1:])
@@ -142,19 +142,19 @@ func (a *app) config() (*config.Config, error) {
 	return config.Load(a.cfgPath)
 }
 
-func openStore(cfg *config.Config) (*store.Store, error) {
+func openStore(ctx context.Context, cfg *config.Config) (*store.Store, error) {
 	if err := os.MkdirAll(cfg.Paths.Data, 0o700); err != nil {
 		return nil, err
 	}
-	return store.Open(filepath.Join(cfg.Paths.Data, "approk.db"))
+	return store.Open(ctx, filepath.Join(cfg.Paths.Data, "approk.db"))
 }
 
-func (a *app) withStore(f func(*config.Config, *store.Store) error) error {
+func (a *app) withStore(ctx context.Context, f func(*config.Config, *store.Store) error) error {
 	cfg, err := a.config()
 	if err != nil {
 		return err
 	}
-	st, err := openStore(cfg)
+	st, err := openStore(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -215,8 +215,8 @@ func buildEngine(cfg *config.Config, st *store.Store, log *slog.Logger) (*engine
 
 // bootstrap creates the first admin from environment variables when the
 // database has no users yet.
-func bootstrap(st *store.Store, log *slog.Logger) error {
-	n, err := st.CountUsers()
+func bootstrap(ctx context.Context, st *store.Store, log *slog.Logger) error {
+	n, err := st.CountUsers(ctx)
 	if err != nil || n > 0 {
 		return err
 	}
@@ -232,7 +232,7 @@ func bootstrap(st *store.Store, log *slog.Logger) error {
 		log.Warn("no users yet: create one with 'approk user add <name> admin' or set APPROK_BOOTSTRAP_USER and APPROK_BOOTSTRAP_PASSWORD")
 		return nil
 	}
-	if _, err := admin.CreateUser(st, "system", user, pw, auth.RoleAdmin); err != nil {
+	if _, err := admin.CreateUser(ctx, st, "system", user, pw, auth.RoleAdmin); err != nil {
 		return fmt.Errorf("bootstrap user: %w", err)
 	}
 	log.Info("bootstrap admin created", "user", user)
@@ -252,11 +252,17 @@ func (a *app) testModeFlag(name string, args []string) (bool, error) {
 	return merge()
 }
 
-func (a *app) serve(args []string) error {
+func (a *app) serve(ctx context.Context, args []string) error {
 	testMode, err := a.testModeFlag("serve", args)
 	if err != nil {
 		return err
 	}
+	// life is the lifetime of the background services: engine jobs,
+	// callback and push delivery, document pruning. It ends when serve
+	// returns; the explicit Shutdown and Stop calls keep the shutdown order.
+	// Runs that already started are not bound to it (see engine.execute).
+	life, endLife := context.WithCancel(ctx)
+	defer endLife()
 	cfg, err := a.config()
 	if err != nil {
 		return err
@@ -273,7 +279,7 @@ func (a *app) serve(args []string) error {
 			return err
 		}
 	}
-	st, err := openStore(cfg)
+	st, err := openStore(ctx, cfg)
 	if err != nil {
 		return err
 	}
@@ -294,7 +300,7 @@ func (a *app) serve(args []string) error {
 	for _, w := range plaintextWarnings(cfg) {
 		a.log.Warn("plaintext: " + w)
 	}
-	if err := bootstrap(st, a.log); err != nil {
+	if err := bootstrap(ctx, st, a.log); err != nil {
 		return err
 	}
 	e, err := buildEngine(cfg, st, a.log)
@@ -303,16 +309,16 @@ func (a *app) serve(args []string) error {
 	}
 	cb := callback.New(st, cfg, e.Box(), a.log, version)
 	e.OnEvent(cb.Notify)
-	cb.Start()
+	cb.Start(life)
 	defer cb.Stop(10 * time.Second)
-	pushSvc, err := startPush(cfg, st, e, a.log)
+	pushSvc, err := startPush(life, cfg, st, e, a.log)
 	if err != nil {
 		return err
 	}
 	if pushSvc != nil {
 		defer pushSvc.Stop(10 * time.Second)
 	}
-	if err := e.Start(); err != nil {
+	if err := e.Start(life); err != nil {
 		return err
 	}
 	h, err := server.New(e, version, a.log)
@@ -323,12 +329,12 @@ func (a *app) serve(args []string) error {
 		h.SetPusher(pushSvc)
 	}
 	if testMode {
-		if err := h.EnableTestMode(); err != nil {
+		if err := h.EnableTestMode(ctx); err != nil {
 			return err
 		}
 		a.log.Warn(strings.ToUpper(testmode.Warning))
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(life, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go pruneDocuments(ctx, h, a.log)
 	srv := &http.Server{Addr: cfg.Server.Listen, Handler: h, ReadHeaderTimeout: 10 * time.Second,
@@ -356,7 +362,7 @@ func (a *app) serve(args []string) error {
 
 // documentPruner removes expired shared documents.
 type documentPruner interface {
-	PruneDocuments() (int, error)
+	PruneDocuments(ctx context.Context) (int, error)
 }
 
 // pruneDocuments removes expired shared documents once an hour until ctx is
@@ -365,7 +371,7 @@ func pruneDocuments(ctx context.Context, h documentPruner, log *slog.Logger) {
 	t := time.NewTicker(time.Hour)
 	defer t.Stop()
 	for {
-		if n, err := h.PruneDocuments(); err != nil {
+		if n, err := h.PruneDocuments(ctx); err != nil {
 			log.Error("prune documents", "err", err)
 		} else if n > 0 {
 			log.Info("expired documents removed", "count", n)
@@ -378,7 +384,7 @@ func pruneDocuments(ctx context.Context, h documentPruner, log *slog.Logger) {
 	}
 }
 
-func (a *app) validate() error {
+func (a *app) validate(ctx context.Context) error {
 	cfg, err := a.config()
 	if err != nil {
 		return err
@@ -389,7 +395,7 @@ func (a *app) validate() error {
 	}
 	defer os.RemoveAll(dir)
 	// Validate against an empty scratch database so saved actions never interfere.
-	st, err := store.Open(filepath.Join(dir, "v.db"))
+	st, err := store.Open(ctx, filepath.Join(dir, "v.db"))
 	if err != nil {
 		return err
 	}
@@ -398,7 +404,7 @@ func (a *app) validate() error {
 	if err != nil {
 		return err
 	}
-	c, err := e.Reload()
+	c, err := e.Reload(ctx)
 	if err != nil {
 		return err
 	}
@@ -432,18 +438,18 @@ func (a *app) readPassword() (string, error) {
 	return strings.TrimRight(line, "\r\n"), nil
 }
 
-func (a *app) user(args []string) error {
+func (a *app) user(ctx context.Context, args []string) error {
 	if len(args) < 2 {
 		return errUsage
 	}
-	return a.withStore(func(_ *config.Config, st *store.Store) error {
+	return a.withStore(ctx, func(_ *config.Config, st *store.Store) error {
 		switch {
 		case args[0] == "add" && len(args) == 3:
 			pw, err := a.readPassword()
 			if err != nil {
 				return err
 			}
-			if _, err := admin.CreateUser(st, "cli", args[1], pw, args[2]); err != nil {
+			if _, err := admin.CreateUser(ctx, st, "cli", args[1], pw, args[2]); err != nil {
 				return err
 			}
 			fmt.Fprintln(a.out, "user created:", args[1])
@@ -452,28 +458,28 @@ func (a *app) user(args []string) error {
 			if err != nil {
 				return err
 			}
-			if err := admin.ResetPassword(st, "cli", args[1], pw); err != nil {
+			if err := admin.ResetPassword(ctx, st, "cli", args[1], pw); err != nil {
 				return err
 			}
 			fmt.Fprintln(a.out, "password changed:", args[1])
 		case (args[0] == "disable" || args[0] == "enable") && len(args) == 2:
-			u, err := st.UserByName(args[1])
+			u, err := st.UserByName(ctx, args[1])
 			if err != nil {
 				return err
 			}
-			if err := admin.SetUserDisabled(st, "cli", u.ID, args[0] == "disable"); err != nil {
+			if err := admin.SetUserDisabled(ctx, st, "cli", u.ID, args[0] == "disable"); err != nil {
 				return err
 			}
 			fmt.Fprintf(a.out, "user %sd: %s\n", args[0], args[1])
 		case args[0] == "disable-totp" && len(args) == 2:
-			u, err := st.UserByName(args[1])
+			u, err := st.UserByName(ctx, args[1])
 			if err != nil {
 				return err
 			}
-			if err := st.DisableTOTP(u.ID); err != nil {
+			if err := st.DisableTOTP(ctx, u.ID); err != nil {
 				return err
 			}
-			a.audit(st, "totp_disabled", "user="+u.Username)
+			a.audit(ctx, st, "totp_disabled", "user="+u.Username)
 			fmt.Fprintln(a.out, "TOTP removed:", u.Username)
 		default:
 			return errUsage
@@ -495,11 +501,11 @@ func rights(p store.Permissions) string {
 	return strings.Join(out, " ")
 }
 
-func (a *app) client(args []string) error {
+func (a *app) client(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errUsage
 	}
-	return a.withStore(func(_ *config.Config, st *store.Store) error {
+	return a.withStore(ctx, func(_ *config.Config, st *store.Store) error {
 		switch args[0] {
 		case "add":
 			fs := flag.NewFlagSet("client add", flag.ContinueOnError)
@@ -523,14 +529,14 @@ func (a *app) client(args []string) error {
 					p.Actions = append(p.Actions, s)
 				}
 			}
-			_, tok, err := admin.CreateClient(st, "cli", args[1], p)
+			_, tok, err := admin.CreateClient(ctx, st, "cli", args[1], p)
 			if err != nil {
 				return err
 			}
 			fmt.Fprintln(a.out, tok)
 			fmt.Fprintln(a.errOut, "The token is shown only once.")
 		case "list":
-			cs, err := st.Clients()
+			cs, err := st.Clients(ctx)
 			if err != nil {
 				return err
 			}
@@ -545,15 +551,15 @@ func (a *app) client(args []string) error {
 			if len(args) != 3 {
 				return errUsage
 			}
-			c, err := admin.FindClient(st, args[1])
+			c, err := admin.FindClient(ctx, st, args[1])
 			if err != nil {
 				return fmt.Errorf("client %s: %w", args[1], err)
 			}
 			if args[2] == "-" {
-				if err := st.SetClientCallback(c.ID, "", ""); err != nil {
+				if err := st.SetClientCallback(ctx, c.ID, "", ""); err != nil {
 					return err
 				}
-				a.audit(st, "callback_removed", "client="+c.Name)
+				a.audit(ctx, st, "callback_removed", "client="+c.Name)
 				fmt.Fprintln(a.out, "callback removed:", c.Name)
 				return nil
 			}
@@ -568,28 +574,28 @@ func (a *app) client(args []string) error {
 			if sealed, err = secretbox.New(key).Seal([]byte(secret)); err != nil {
 				return fmt.Errorf("callbacks need APPROK_SECRET_KEY: %w", err)
 			}
-			if err := st.SetClientCallback(c.ID, args[2], sealed); err != nil {
+			if err := st.SetClientCallback(ctx, c.ID, args[2], sealed); err != nil {
 				return err
 			}
-			a.audit(st, "callback_set", "client="+c.Name)
+			a.audit(ctx, st, "callback_set", "client="+c.Name)
 			fmt.Fprintln(a.out, secret)
 			fmt.Fprintln(a.errOut, "The signing secret is shown only once.")
 		case "rotate", "revoke":
 			if len(args) != 2 {
 				return errUsage
 			}
-			c, err := admin.FindClient(st, args[1])
+			c, err := admin.FindClient(ctx, st, args[1])
 			if err != nil {
 				return fmt.Errorf("client %s: %w", args[1], err)
 			}
 			if args[0] == "revoke" {
-				if err := admin.RevokeClient(st, "cli", c.ID); err != nil {
+				if err := admin.RevokeClient(ctx, st, "cli", c.ID); err != nil {
 					return err
 				}
 				fmt.Fprintln(a.out, "revoked:", c.Name)
 				return nil
 			}
-			tok, err := admin.RotateClient(st, "cli", c.ID)
+			tok, err := admin.RotateClient(ctx, st, "cli", c.ID)
 			if err != nil {
 				return err
 			}

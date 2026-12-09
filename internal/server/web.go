@@ -163,7 +163,7 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, p *principal, st
 	v := view{Title: title, Data: data, Flash: r.URL.Query().Get("msg"), TestMode: s.test != nil}
 	if p != nil && p.user != nil {
 		v.User, v.CSRF, v.Admin, v.Approve = p.user, p.session.CSRF, p.isAdmin(), p.canApprove()
-		if items, err := s.inbox(); err == nil {
+		if items, err := s.inbox(r.Context()); err == nil {
 			v.Inbox = len(items)
 		}
 	}
@@ -245,7 +245,7 @@ func (s *Server) routesWeb() {
 	})
 	m.HandleFunc("POST /login", s.webLogin)
 	m.HandleFunc("POST /logout", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		s.logout(w, p)
+		s.logout(r.Context(), w, p)
 		redirect(w, r, "/login", "")
 		return nil
 	}))
@@ -254,7 +254,7 @@ func (s *Server) routesWeb() {
 	m.HandleFunc("GET /approvals/{id}", s.web(userOnly, s.webApproval))
 	m.HandleFunc("POST /approvals/{id}/approve", s.web(approverReq, s.webApprove))
 	m.HandleFunc("POST /approvals/{id}/deny", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.Deny(r.PathValue("id"), p.user, r.PostFormValue("reason")); err != nil {
+		if err := s.e.Deny(r.Context(), r.PathValue("id"), p.user, r.PostFormValue("reason")); err != nil {
 			return err
 		}
 		redirect(w, r, "/", "Denied.")
@@ -262,14 +262,14 @@ func (s *Server) routesWeb() {
 	}))
 	m.HandleFunc("GET /submissions/{id}", s.web(userOnly, s.webSubmission))
 	m.HandleFunc("POST /submissions/{id}/approve", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.ApproveSubmission(r.PathValue("id"), p.user); err != nil {
+		if err := s.e.ApproveSubmission(r.Context(), r.PathValue("id"), p.user); err != nil {
 			return err
 		}
 		redirect(w, r, "/", "Action saved.")
 		return nil
 	}))
 	m.HandleFunc("POST /submissions/{id}/deny", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.DenySubmission(r.PathValue("id"), p.user, r.PostFormValue("reason")); err != nil {
+		if err := s.e.DenySubmission(r.Context(), r.PathValue("id"), p.user, r.PostFormValue("reason")); err != nil {
 			return err
 		}
 		redirect(w, r, "/", "Submission denied.")
@@ -288,7 +288,7 @@ func (s *Server) routesWeb() {
 		default:
 			return &action.ValidationError{Problems: []string{"unknown state"}}
 		}
-		if err := s.e.SetSavedState(r.PathValue("id"), state, p.user); err != nil {
+		if err := s.e.SetSavedState(r.Context(), r.PathValue("id"), state, p.user); err != nil {
 			return err
 		}
 		if state == store.SavedDeleted {
@@ -302,17 +302,17 @@ func (s *Server) routesWeb() {
 	m.HandleFunc("GET /runs", s.web(userOnly, s.webRuns))
 	m.HandleFunc("GET /runs/{id}", s.web(userOnly, s.webRun))
 	m.HandleFunc("POST /runs/{id}/cancel", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.Cancel(r.PathValue("id"), p.actor()); err != nil {
+		if err := s.e.Cancel(r.Context(), r.PathValue("id"), p.actor()); err != nil {
 			return err
 		}
 		redirect(w, r, "/runs/"+r.PathValue("id"), "Cancel requested.")
 		return nil
 	}))
 	m.HandleFunc("POST /runs/{id}/dry-run", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.StartDryRun(r.PathValue("id"), p.user); err != nil {
+		if err := s.e.StartDryRun(r.Context(), r.PathValue("id"), p.user); err != nil {
 			return err
 		}
-		ap, err := s.st.ApprovalByRun(r.PathValue("id"))
+		ap, err := s.st.ApprovalByRun(r.Context(), r.PathValue("id"))
 		if err != nil {
 			return err
 		}
@@ -322,7 +322,7 @@ func (s *Server) routesWeb() {
 	m.HandleFunc("POST /runs/{id}/request-again", s.web(approverReq, s.webRequestAgain))
 	m.HandleFunc("POST /runs/{id}/revert", s.web(approverReq, s.webRevert))
 	m.HandleFunc("POST /runs/{id}/release-locks", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.ReleaseLocks(r.PathValue("id"), p.user); err != nil {
+		if err := s.e.ReleaseLocks(r.Context(), r.PathValue("id"), p.user); err != nil {
 			return err
 		}
 		redirect(w, r, "/runs/"+r.PathValue("id"), "Locks released.")
@@ -330,7 +330,7 @@ func (s *Server) routesWeb() {
 	}))
 
 	m.HandleFunc("GET /audit", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		es, err := s.st.SearchAudit(auditFilter(r))
+		es, err := s.st.SearchAudit(r.Context(), auditFilter(r))
 		if err != nil {
 			return err
 		}
@@ -342,7 +342,7 @@ func (s *Server) routesWeb() {
 		return s.renderAdmin(w, r, p, "")
 	}))
 	m.HandleFunc("POST /admin/users", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if _, err := admin.CreateUser(s.st, p.actor(), r.PostFormValue("username"), r.PostFormValue("password"), r.PostFormValue("role")); err != nil {
+		if _, err := admin.CreateUser(r.Context(), s.st, p.actor(), r.PostFormValue("username"), r.PostFormValue("password"), r.PostFormValue("role")); err != nil {
 			return err
 		}
 		redirect(w, r, "/admin", "User created.")
@@ -353,7 +353,7 @@ func (s *Server) routesWeb() {
 		if disable && r.PathValue("id") == p.user.ID {
 			return &action.ValidationError{Problems: []string{"you cannot disable yourself"}}
 		}
-		if err := admin.SetUserDisabled(s.st, p.actor(), r.PathValue("id"), disable); err != nil {
+		if err := admin.SetUserDisabled(r.Context(), s.st, p.actor(), r.PathValue("id"), disable); err != nil {
 			return err
 		}
 		redirect(w, r, "/admin", "User updated.")
@@ -366,31 +366,31 @@ func (s *Server) routesWeb() {
 			Cancel: r.PostFormValue("cancel") != "", ShareDocument: r.PostFormValue("share_document") != "",
 		}
 		perms.Actions = append(perms.Actions, strings.FieldsFunc(r.PostFormValue("actions"), func(c rune) bool { return c == ',' || c == ' ' || c == '\n' })...)
-		c, tok, err := admin.CreateClient(s.st, p.actor(), r.PostFormValue("name"), perms)
+		c, tok, err := admin.CreateClient(r.Context(), s.st, p.actor(), r.PostFormValue("name"), perms)
 		if err != nil {
 			return err
 		}
 		return s.renderAdmin(w, r, p, "Token for "+c.Name+" (shown once): "+tok)
 	}))
 	m.HandleFunc("POST /admin/clients/{id}/rotate", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		tok, err := admin.RotateClient(s.st, p.actor(), r.PathValue("id"))
+		tok, err := admin.RotateClient(r.Context(), s.st, p.actor(), r.PathValue("id"))
 		if err != nil {
 			return err
 		}
 		return s.renderAdmin(w, r, p, "New token (shown once): "+tok)
 	}))
 	m.HandleFunc("POST /admin/clients/{id}/revoke", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := admin.RevokeClient(s.st, p.actor(), r.PathValue("id")); err != nil {
+		if err := admin.RevokeClient(r.Context(), s.st, p.actor(), r.PathValue("id")); err != nil {
 			return err
 		}
 		redirect(w, r, "/admin", "Client revoked.")
 		return nil
 	}))
 	m.HandleFunc("POST /admin/reload", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if _, err := s.e.Reload(); err != nil {
+		if _, err := s.e.Reload(r.Context()); err != nil {
 			return err
 		}
-		s.audit(p.actor(), "config_reloaded", "", "", "")
+		s.audit(r.Context(), p.actor(), "config_reloaded", "", "", "")
 		redirect(w, r, "/admin", "Actions reloaded.")
 		return nil
 	}))
@@ -438,11 +438,11 @@ func (s *Server) webLogin(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) webInbox(w http.ResponseWriter, r *http.Request, p *principal) error {
-	items, err := s.inbox()
+	items, err := s.inbox(r.Context())
 	if err != nil {
 		return err
 	}
-	active, err := s.st.ListRuns(store.RunFilter{States: []string{store.StateQueued, store.StateRunning, store.StateReverting}, Limit: 50})
+	active, err := s.st.ListRuns(r.Context(), store.RunFilter{States: []string{store.StateQueued, store.StateRunning, store.StateReverting}, Limit: 50})
 	if err != nil {
 		return err
 	}
@@ -478,10 +478,10 @@ func partViews(a *action.Action, r *store.Run) []partView {
 // the approval is approved, run_parts holds them (the store writes them in
 // the approval transaction). Before the decision, and after a denial or
 // expiry, the archived categories stay.
-func (s *Server) runPartViews(a *action.Action, r *store.Run) []partView {
+func (s *Server) runPartViews(ctx context.Context, a *action.Action, r *store.Run) []partView {
 	out := partViews(a, r)
 	approved := false
-	if ap, err := s.st.ApprovalByRun(r.ID); err == nil && ap.State == "approved" {
+	if ap, err := s.st.ApprovalByRun(ctx, r.ID); err == nil && ap.State == "approved" {
 		approved = true
 	}
 	for i := range out {
@@ -531,14 +531,14 @@ func hasBackup(a *action.Action) bool {
 }
 
 func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principal) error {
-	d, err := s.approvalDetail(r.PathValue("id"))
+	d, err := s.approvalDetail(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return err
 	}
 	dryLog, _, _ := readLog(d.Run, d.Action, "", 300, true)
-	parts := s.runPartViews(d.Action, d.Run)
+	parts := s.runPartViews(r.Context(), d.Action, d.Run)
 	s.render(w, r, p, 200, "approval", "Approval", map[string]any{
-		"D": d, "Parts": parts, "Risk": overallRisk(parts, string(d.Action.Category())), "Requester": s.requesterName(d.Run.ClientID, d.Run.UserID),
+		"D": d, "Parts": parts, "Risk": overallRisk(parts, string(d.Action.Category())), "Requester": s.requesterName(r.Context(), d.Run.ClientID, d.Run.UserID),
 		"HasBackup": hasBackup(d.Action), "DryRunLog": dryLog, "CodeHash": d.Run.CodeHash,
 		"Pending": d.Approval.State == "pending", "Blocked": d.Blocked,
 	})
@@ -557,10 +557,10 @@ func approvalInput(r *http.Request, a *action.Action) engine.ApprovalInput {
 
 // webApprove approves; irreversible runs need a second confirmation step.
 func (s *Server) webApprove(w http.ResponseWriter, r *http.Request, p *principal) error {
-	if err := s.e.CheckApproval(r.PathValue("id")); err != nil {
+	if err := s.e.CheckApproval(r.Context(), r.PathValue("id")); err != nil {
 		return err
 	}
-	d, err := s.approvalDetail(r.PathValue("id"))
+	d, err := s.approvalDetail(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return err
 	}
@@ -588,7 +588,7 @@ func (s *Server) webApprove(w http.ResponseWriter, r *http.Request, p *principal
 		return nil
 	}
 	in.DoubleConfirm = irreversible
-	if err := s.e.Approve(d.Approval.ID, p.user, in); err != nil {
+	if err := s.e.Approve(r.Context(), d.Approval.ID, p.user, in); err != nil {
 		return err
 	}
 	redirect(w, r, "/runs/"+d.Run.ID, "Approved.")
@@ -596,7 +596,7 @@ func (s *Server) webApprove(w http.ResponseWriter, r *http.Request, p *principal
 }
 
 func (s *Server) webSubmission(w http.ResponseWriter, r *http.Request, p *principal) error {
-	v, err := s.st.SavedVersionByID(r.PathValue("id"))
+	v, err := s.st.SavedVersionByID(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return err
 	}
@@ -609,7 +609,7 @@ func (s *Server) webSubmission(w http.ResponseWriter, r *http.Request, p *princi
 		active = cur
 	}
 	s.render(w, r, p, 200, "submission", "Storage review", map[string]any{
-		"V": v, "A": a, "Active": active, "Requester": s.requesterName(v.ClientID, ""),
+		"V": v, "A": a, "Active": active, "Requester": s.requesterName(r.Context(), v.ClientID, ""),
 		"Pending": v.State == store.VersionPending, "NoApproval": a.Approval == action.ApprovalNone,
 		"Irreversible": hasIrreversible(a),
 	})
@@ -655,14 +655,14 @@ func (s *Server) webAction(w http.ResponseWriter, r *http.Request, p *principal)
 		data["DryRunnable"] = anyDryRun(a)
 		data["Probes"] = s.probeViews(a)
 	} else {
-		sa, err := s.st.SavedActionByID(id)
+		sa, err := s.st.SavedActionByID(r.Context(), id)
 		if err != nil || sa.State == store.SavedDeleted {
 			return engine.ErrNotFound
 		}
 		data["Saved"] = sa
 	}
 	if info := c.Saved[id]; info != nil || data["Saved"] != nil {
-		versions, _ := s.st.SavedVersionsOf(id)
+		versions, _ := s.st.SavedVersionsOf(r.Context(), id)
 		data["Versions"] = versions
 	}
 	s.render(w, r, p, 200, "action", "Action", data)
@@ -705,11 +705,11 @@ func (s *Server) webRunAction(w http.ResponseWriter, r *http.Request, p *princip
 			raw[d.Name] = v
 		}
 	}
-	c, err := s.e.RequestFixed(p.requester(), a.ID, raw, r.PostFormValue("reason"), r.PostFormValue("ticket"), r.PostFormValue("dry_run") == "on")
+	c, err := s.e.RequestFixed(r.Context(), p.requester(), a.ID, raw, r.PostFormValue("reason"), r.PostFormValue("ticket"), r.PostFormValue("dry_run") == "on")
 	if err != nil {
 		return err
 	}
-	if ap, err := s.st.ApprovalByRun(c.Run.ID); err == nil {
+	if ap, err := s.st.ApprovalByRun(r.Context(), c.Run.ID); err == nil {
 		redirect(w, r, "/approvals/"+ap.ID, "Run requested.")
 	} else {
 		redirect(w, r, "/runs/"+c.Run.ID, "Run started.")
@@ -722,7 +722,7 @@ func (s *Server) webRuns(w http.ResponseWriter, r *http.Request, p *principal) e
 	if st := r.URL.Query().Get("state"); st != "" {
 		f.States = []string{st}
 	}
-	runs, err := s.st.ListRuns(f)
+	runs, err := s.st.ListRuns(r.Context(), f)
 	if err != nil {
 		return err
 	}
@@ -734,16 +734,16 @@ func (s *Server) webRuns(w http.ResponseWriter, r *http.Request, p *principal) e
 }
 
 func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) error {
-	run, err := s.st.GetRun(r.PathValue("id"))
+	run, err := s.st.GetRun(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return err
 	}
 	a, aerr := engine.LoadArchivedAction(run)
-	data := map[string]any{"R": run, "Risk": run.Category, "Requester": s.requesterName(run.ClientID, run.UserID)}
+	data := map[string]any{"R": run, "Risk": run.Category, "Requester": s.requesterName(r.Context(), run.ClientID, run.UserID)}
 	if aerr != nil {
 		data["ArchiveError"] = aerr.Error()
 	} else {
-		parts := s.runPartViews(a, run)
+		parts := s.runPartViews(r.Context(), a, run)
 		data["Parts"] = parts
 		data["Risk"] = overallRisk(parts, run.Category)
 		part := r.URL.Query().Get("part")
@@ -752,10 +752,10 @@ func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) er
 			data["Log"], data["Truncated"], data["Part"] = log, truncated, part
 		}
 	}
-	if ap, err := s.st.ApprovalByRun(run.ID); err == nil {
+	if ap, err := s.st.ApprovalByRun(r.Context(), run.ID); err == nil {
 		data["Approval"] = ap
 	}
-	if locks, err := s.st.LocksOf(run.ID); err == nil {
+	if locks, err := s.st.LocksOf(r.Context(), run.ID); err == nil {
 		data["Locks"] = locks
 	}
 	if run.State == store.StateHalted {
@@ -775,11 +775,11 @@ func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) er
 }
 
 func (s *Server) renderAdmin(w http.ResponseWriter, r *http.Request, p *principal, token string) error {
-	us, err := s.st.Users()
+	us, err := s.st.Users(r.Context())
 	if err != nil {
 		return err
 	}
-	cs, err := s.st.Clients()
+	cs, err := s.st.Clients(r.Context())
 	if err != nil {
 		return err
 	}

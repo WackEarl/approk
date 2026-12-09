@@ -462,7 +462,7 @@ func TestTOTPFlow(t *testing.T) {
 	if st, _ := en.login("alice", password, conf.Codes[0]); st != 401 {
 		t.Fatal("recovery code reused")
 	}
-	if es, _ := en.st.SearchAudit(store.AuditFilter{Event: "recovery_code_used"}); len(es) != 1 || !strings.Contains(es[0].Details, "9 left") {
+	if es, _ := en.st.SearchAudit(t.Context(), store.AuditFilter{Event: "recovery_code_used"}); len(es) != 1 || !strings.Contains(es[0].Details, "9 left") {
 		t.Fatal(es)
 	}
 
@@ -596,10 +596,10 @@ func TestDocuments(t *testing.T) {
 		t.Fatal("too large accepted", st, e)
 	}
 	// No run, no approval, one audit entry per document.
-	if runs, _ := en.st.ListRuns(store.RunFilter{}); len(runs) != 0 {
+	if runs, _ := en.st.ListRuns(t.Context(), store.RunFilter{}); len(runs) != 0 {
 		t.Fatal("document created a run")
 	}
-	if es, _ := en.st.SearchAudit(store.AuditFilter{Event: "document_shared"}); len(es) != 3 || !strings.Contains(es[2].Details, "format=markdown") {
+	if es, _ := en.st.SearchAudit(t.Context(), store.AuditFilter{Event: "document_shared"}); len(es) != 3 || !strings.Contains(es[2].Details, "format=markdown") {
 		t.Fatal(es)
 	}
 }
@@ -611,10 +611,10 @@ func TestPruneDocuments(t *testing.T) {
 	bot.do("POST", "/api/v1/documents", map[string]string{"title": "Old", "format": "text", "content": "x"}, &d)
 	s, _ := New(en.e, "test", slog.New(slog.DiscardHandler))
 	en.cfg.Documents.Retention = config.Duration(-time.Hour)
-	if n, err := s.PruneDocuments(); err != nil || n != 1 {
+	if n, err := s.PruneDocuments(t.Context()); err != nil || n != 1 {
 		t.Fatal(n, err)
 	}
-	if _, err := en.st.DocumentByID(d["document_id"]); err == nil {
+	if _, err := en.st.DocumentByID(t.Context(), d["document_id"]); err == nil {
 		t.Fatal("document not removed")
 	}
 }
@@ -624,7 +624,7 @@ func TestPruneDocuments(t *testing.T) {
 func TestCallbackAdmin(t *testing.T) {
 	en := newEnv(t)
 	en.client("bot", store.Permissions{})
-	cs, _ := en.st.Clients()
+	cs, _ := en.st.Clients(t.Context())
 	adm := en.session("admin")
 	var e map[string]any
 	if st := adm.do("PUT", "/api/v1/admin/clients/"+cs[0].ID+"/callback", map[string]string{"url": "ftp://x"}, &e); st != 400 {
@@ -634,7 +634,7 @@ func TestCallbackAdmin(t *testing.T) {
 	if st := adm.do("PUT", "/api/v1/admin/clients/"+cs[0].ID+"/callback", map[string]string{"url": "https://hooks.example/a"}, &out); st != 200 || !strings.HasPrefix(out["secret"], "whsec_") {
 		t.Fatal(st, out)
 	}
-	if c, _ := en.st.ClientByID(cs[0].ID); c.CallbackURL != "https://hooks.example/a" {
+	if c, _ := en.st.ClientByID(t.Context(), cs[0].ID); c.CallbackURL != "https://hooks.example/a" {
 		t.Fatal(c)
 	}
 	if st := en.session("alice").do("PUT", "/api/v1/admin/clients/"+cs[0].ID+"/callback", map[string]string{"url": "https://x.example"}, &e); st != 403 {
@@ -651,7 +651,7 @@ func TestCallbackAdmin(t *testing.T) {
 	if st := adm.do("DELETE", "/api/v1/admin/clients/"+cs[0].ID+"/callback", nil, &e); st != 200 {
 		t.Fatal(st)
 	}
-	if c, _ := en.st.ClientByID(cs[0].ID); c.CallbackURL != "" {
+	if c, _ := en.st.ClientByID(t.Context(), cs[0].ID); c.CallbackURL != "" {
 		t.Fatal("callback not removed")
 	}
 }
@@ -678,13 +678,13 @@ func TestCallbacksEndToEnd(t *testing.T) {
 		cfg.Callbacks.AllowLoopback = true
 		d = callback.New(st, cfg, e.Box(), slog.New(slog.DiscardHandler), "test")
 		e.OnEvent(d.Notify)
-		d.Start()
+		d.Start(t.Context())
 	}
 	defer func() { beforeStart = nil }()
 	en := newEnv(t, hello())
 	defer d.Stop(time.Second)
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"hello"}}))
-	cs, _ := en.st.Clients()
+	cs, _ := en.st.Clients(t.Context())
 	var out map[string]string
 	en.session("admin").do("PUT", "/api/v1/admin/clients/"+cs[0].ID+"/callback", map[string]string{"url": hook.URL + "/cb"}, &out)
 	mu.Lock()
@@ -737,7 +737,7 @@ func newJarClient() *http.Client {
 func TestMCPAuditTimeRange(t *testing.T) {
 	en := newEnv(t)
 	cs := en.mcp(en.client("bot", store.Permissions{ReadAudit: true}))
-	en.st.Audit("x", "probe", "", "", "")
+	en.st.Audit(t.Context(), "x", "probe", "", "", "")
 	now := time.Now().Add(time.Minute).UTC().Format(time.RFC3339)
 	// Same value for from and to must keep both bounds (regression).
 	out, isErr, text := call(t, cs, "approk_search_audit", map[string]any{"event": "probe", "from": "2000-01-01T00:00:00Z", "to": "2000-01-01T00:00:00Z"})

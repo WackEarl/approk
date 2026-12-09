@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -35,17 +36,17 @@ func (en *env) addHaltingAction() {
 }
 
 func (en *env) startRevert(runID, plan string) error {
-	return en.e.StartRemainingRevert(runID, approver, plan, true)
+	return en.e.StartRemainingRevert(context.Background(), runID, approver, plan, true)
 }
 
 func (en *env) waitFinal(runID string) *store.Run {
 	en.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		r, _ := en.st.GetRun(runID)
+		r, _ := en.st.GetRun(context.Background(), runID)
 		if store.Final(r.State) {
 			en.e.Wait()
-			r, _ = en.st.GetRun(runID)
+			r, _ = en.st.GetRun(context.Background(), runID)
 			return r
 		}
 		if time.Now().After(deadline) {
@@ -94,13 +95,13 @@ func TestRemainingRevertAfterIrreversibleStop(t *testing.T) {
 			t.Errorf("audit lacks %s: %v", want, events)
 		}
 	}
-	es, _ := en.st.SearchAudit(store.AuditFilter{RunID: r.ID, Limit: 100})
+	es, _ := en.st.SearchAudit(t.Context(), store.AuditFilter{RunID: r.ID, Limit: 100})
 	for _, e := range es {
 		if e.Event == "revert_started" && (e.Actor != "user:alice" || !strings.Contains(e.Details, "b, a") || !strings.Contains(e.Details, "stay: c")) {
 			t.Errorf("revert_started audit entry: %+v", e)
 		}
 	}
-	if l, _ := en.st.LocksOf(r.ID); len(l) != 0 {
+	if l, _ := en.st.LocksOf(t.Context(), r.ID); len(l) != 0 {
 		t.Errorf("locks left behind: %v", l)
 	}
 	// A second press after the end finds nothing to do.
@@ -202,19 +203,19 @@ func TestRemainingRevertNeedsApproverConfirmationAndCurrentPlan(t *testing.T) {
 		"old plan":      {approver, "0000000000000000", true, ErrConflict},
 		"no plan":       {approver, "", true, ErrConflict},
 	} {
-		err := en.e.StartRemainingRevert(r.ID, tc.user, tc.plan, tc.confirmed)
+		err := en.e.StartRemainingRevert(t.Context(), r.ID, tc.user, tc.plan, tc.confirmed)
 		if err == nil || (tc.want != nil && !errors.Is(err, tc.want)) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
 	var ve *action.ValidationError
-	if err := en.e.StartRemainingRevert(r.ID, approver, plan.Plan, false); !errors.As(err, &ve) {
+	if err := en.e.StartRemainingRevert(t.Context(), r.ID, approver, plan.Plan, false); !errors.As(err, &ve) {
 		t.Errorf("without confirmation: %v", err)
 	}
-	if err := en.e.StartRemainingRevert("no-such-run", approver, plan.Plan, true); !errors.Is(err, ErrNotFound) {
+	if err := en.e.StartRemainingRevert(t.Context(), "no-such-run", approver, plan.Plan, true); !errors.Is(err, ErrNotFound) {
 		t.Errorf("unknown run: %v", err)
 	}
-	if cur, _ := en.st.GetRun(r.ID); cur.State != store.StateHalted || len(en.fake.Calls()) != before {
+	if cur, _ := en.st.GetRun(t.Context(), r.ID); cur.State != store.StateHalted || len(en.fake.Calls()) != before {
 		t.Fatalf("a refused request changed the run: %s, calls %v", cur.State, en.fake.Calls()[before:])
 	}
 }
@@ -274,7 +275,7 @@ func TestRemainingRevertNeverRunsTwice(t *testing.T) {
 		t.Fatalf("%d started, %d refused: %v", ok, conflicts, errs)
 	}
 	// While it runs, the state is reverting and there is no plan to start.
-	if cur, _ := en.st.GetRun(r.ID); cur.State != store.StateReverting || len(en.e.RemainingRevert(cur).Parts) != 0 {
+	if cur, _ := en.st.GetRun(t.Context(), r.ID); cur.State != store.StateReverting || len(en.e.RemainingRevert(cur).Parts) != 0 {
 		t.Errorf("while reverting: %s", cur.State)
 	}
 	en.waitFinal(r.ID)
@@ -348,7 +349,7 @@ func TestRemainingRevertIsStaleAfterConfigChange(t *testing.T) {
 	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "configuration changed") {
 		t.Fatalf("start: %v", err)
 	}
-	if cur, _ := en.st.GetRun(r.ID); cur.State != store.StateHalted || len(en.fake.Calls()) != before {
+	if cur, _ := en.st.GetRun(t.Context(), r.ID); cur.State != store.StateHalted || len(en.fake.Calls()) != before {
 		t.Fatalf("a stale revert changed the run: %s %v", cur.State, en.fake.Calls()[before:])
 	}
 	if !slices.Contains(en.auditEvents(r.ID), "revert_refused") {
@@ -369,12 +370,12 @@ func TestRemainingRevertVerifiesBindingBeforeRunning(t *testing.T) {
 	en.addHaltingAction()
 	r := en.finishedRun("halts")
 	before := len(en.fake.Calls())
-	if ok, _ := en.st.SetRunState(r.ID, []string{store.StateHalted}, store.StateReverting, "x"); !ok {
+	if ok, _ := en.st.SetRunState(t.Context(), r.ID, []string{store.StateHalted}, store.StateReverting, "x"); !ok {
 		t.Fatal("setup")
 	}
 	iso.set("profile none")
 	en.e.remainingRevert(r.ID, "earlier")
-	cur, _ := en.st.GetRun(r.ID)
+	cur, _ := en.st.GetRun(t.Context(), r.ID)
 	if cur.State != store.StateHalted || !strings.Contains(cur.Message, "refused, the configuration changed") || !strings.Contains(cur.Message, "earlier") || len(en.fake.Calls()) != before {
 		t.Fatalf("state %s: %s (calls %v)", cur.State, cur.Message, en.fake.Calls()[before:])
 	}
@@ -388,10 +389,10 @@ func TestRemainingRevertNeedsTheWorkDirectory(t *testing.T) {
 	if r.WorkdirCleanupAt.IsZero() {
 		t.Fatal("a halted run keeps its work directory")
 	}
-	if err := en.st.SetWorkdirCleanup(r.ID, time.Time{}); err != nil { // what the janitor does
+	if err := en.st.SetWorkdirCleanup(t.Context(), r.ID, time.Time{}); err != nil { // what the janitor does
 		t.Fatal(err)
 	}
-	cur, _ := en.st.GetRun(r.ID)
+	cur, _ := en.st.GetRun(t.Context(), r.ID)
 	if p := en.e.RemainingRevert(cur); p.Available() || !strings.Contains(p.Blocked, "work directory") {
 		t.Fatalf("plan: %+v", p)
 	}
@@ -410,10 +411,10 @@ func TestRemainingRevertKeepsWorkdirUntilDone(t *testing.T) {
 		t.Fatal(err)
 	}
 	// The janitor must not clean the directory while the revert needs it.
-	if due, _ := en.st.RunsWithWorkdirDue(time.Now().Add(time.Hour)); len(due) != 0 {
+	if due, _ := en.st.RunsWithWorkdirDue(t.Context(), time.Now().Add(time.Hour)); len(due) != 0 {
 		t.Errorf("the work directory is due while the revert runs: %d", len(due))
 	}
-	if cur, _ := en.st.GetRun(r.ID); cur.WorkdirCleanupAt.IsZero() {
+	if cur, _ := en.st.GetRun(t.Context(), r.ID); cur.WorkdirCleanupAt.IsZero() {
 		t.Error("no cleanup is scheduled while the revert runs")
 	}
 	r = en.waitFinal(r.ID)
