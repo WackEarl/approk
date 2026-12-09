@@ -105,7 +105,7 @@ flowchart LR
 **🔌 MCP and REST**
 - MCP server over Streamable HTTP with client-token authentication
 - One typed tool per fixed or saved action (`action_<id>`)
-- REST API under `/api/v1`
+- REST API under `/api/v1`, described as OpenAPI 3.1 in [`api/openapi.yaml`](api/openapi.yaml) (also served at `/api/v1/openapi.yaml`)
 - Clients (tokens) and MCP can never approve; approving needs a signed-in user with the role `approver` or `admin`
 
 </td>
@@ -360,7 +360,7 @@ What does not change: approvals work exactly as without test mode. They are boun
 | [http executor](docs/http-executor.md) | Configured requests, placeholders, response checks, secrets and network limits |
 | [mcp executor](docs/mcp-executor.md) | Configured tool calls on an MCP server, schema checks, result checks, secrets and network limits |
 | [Push notifications](docs/push.md) | Web Push for approvers: setup, the VAPID key, iOS requirements, what is sent, delivery and privacy |
-| [REST API](docs/api.md) | Endpoints, authentication, live log, documents |
+| [REST API](docs/api.md) | Endpoints, authentication, live log, documents, the OpenAPI description |
 | [MCP server](docs/mcp.md) | Tools, permissions, `wait_seconds` |
 | [Callbacks](docs/callbacks.md) | Events, signature format, verification, delivery rules |
 | [Example action](examples/actions/set-log-level.yaml) | Fixed action with parameters, tests and revert |

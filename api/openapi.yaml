@@ -1,0 +1,3088 @@
+openapi: 3.1.0
+info:
+  title: approk API
+  version: 1.0.0
+  summary: HTTP API of approk, the approval service for actions and scripts.
+  description: |
+    approk lets bots and scripts request actions that a human approves before
+    anything runs. This document describes the JSON API under `/api/v1`, the
+    probe endpoints, the status endpoints and the MCP endpoint. The web
+    interface (HTML pages and forms) is not part of it.
+
+    **Authentication.** API clients send their token as
+    `Authorization: Bearer <token>`. Users sign in with `POST /api/v1/auth/login`,
+    which sets the session cookie `approk_session` and returns a CSRF token;
+    every state-changing request that uses the cookie must send that token as
+    `X-CSRF-Token`. Approving, denying and everything else that needs a human
+    needs a user session: an API token is refused with `403` and the code
+    `user_session_required`. The extension `x-approk-access` on each operation
+    names who may call it: `any` (client token or user session), `client`
+    (an API client token only), `user` (a session of any role), `approver`
+    (a session of an approver or admin) or `admin`. Operations that a client may call can need one more client
+    permission; it is named in `x-approk-client-permission`.
+
+    **Errors.** Errors of `/api/v1` are JSON: `{"error": "...", "code": "...",
+    "details": ...}`. Any endpoint can also answer `500` with the code
+    `internal`.
+
+    The server serves this document at `GET /api/v1/openapi.yaml`, for any
+    caller that is allowed to use the API. A test keeps it in step with the
+    routes of the server.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: /
+    description: The server that serves this document.
+tags:
+  - name: Meta
+    description: Probes, version and this document. No sign-in needed, except for this document.
+  - name: Auth
+    description: Sign-in, session and TOTP of the signed-in user.
+  - name: Actions
+    description: Fixed actions and the review of submitted action definitions.
+  - name: Runs
+    description: Requesting, watching and controlling runs.
+  - name: Approvals
+    description: Open approvals. Deciding needs a user session.
+  - name: Audit
+    description: The audit log.
+  - name: Admin
+    description: Users, clients, callbacks and configuration. Admin sessions only.
+  - name: Documents
+    description: Read-only documents that clients share with humans.
+  - name: Push
+    description: Web Push devices and choices of the signed-in user.
+  - name: Status
+    description: Live status probes of executors. Session cookie only.
+  - name: MCP
+    description: The MCP server.
+
+security:
+  - bearerAuth: []
+  - cookieAuth: []
+
+paths:
+  /livez:
+    get:
+      tags: [Meta]
+      operationId: getLivez
+      summary: Liveness probe
+      description: Always `200` while the process runs. It has no dependencies.
+      security: []
+      responses:
+        "200":
+          description: The process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProbeStatus"
+  /healthz:
+    get:
+      tags: [Meta]
+      operationId: getHealthz
+      summary: Liveness probe (deprecated alias of /livez)
+      deprecated: true
+      security: []
+      responses:
+        "200":
+          description: The process is alive.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProbeStatus"
+  /readyz:
+    get:
+      tags: [Meta]
+      operationId: getReadyz
+      summary: Readiness probe
+      description: "`200` when startup has finished and the database answers a ping in time, otherwise `503` without details."
+      security: []
+      responses:
+        "200":
+          description: Ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProbeStatus"
+        "503":
+          description: Not ready.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProbeStatus"
+  /version:
+    get:
+      tags: [Meta]
+      operationId: getVersion
+      summary: Version of the server
+      security: []
+      responses:
+        "200":
+          description: The version.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [version]
+                properties:
+                  version:
+                    type: string
+                  test_mode:
+                    type: boolean
+                    description: Only present, and true, in test mode.
+                  warning:
+                    type: string
+                    description: Only present in test mode.
+  /api/v1/openapi.yaml:
+    get:
+      tags: [Meta]
+      operationId: getOpenAPI
+      summary: This document
+      x-approk-access: any
+      responses:
+        "200":
+          description: The OpenAPI document of this server version.
+          content:
+            application/yaml:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /mcp:
+    post:
+      tags: [MCP]
+      operationId: postMCP
+      summary: MCP endpoint (Streamable HTTP)
+      description: |
+        The MCP server, stateless, with JSON responses. The path is the
+        default; `server.mcp_path` changes it. It needs an API client token;
+        a user session is refused. The tools are described in `docs/mcp.md`.
+      x-approk-access: client
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: A JSON-RPC 2.0 message of the MCP protocol.
+      responses:
+        "200":
+          description: The JSON-RPC answer.
+          content:
+            application/json:
+              schema:
+                type: object
+        "401":
+          description: 'No client token. The answer has a `WWW-Authenticate: Bearer realm="approk"` header.'
+          headers:
+            WWW-Authenticate:
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+
+  /api/v1/auth/login:
+    post:
+      tags: [Auth]
+      operationId: login
+      summary: Sign in
+      description: |
+        Checks the password and, when TOTP is on, the authenticator or
+        recovery code. Failed attempts are throttled per user name and per
+        client address.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+                totp:
+                  type: string
+                  description: Authenticator code or recovery code. Needed only when the user has TOTP on; otherwise the answer is `401` with the code `totp_required`.
+      responses:
+        "200":
+          description: Signed in. The session cookie is set.
+          headers:
+            Set-Cookie:
+              description: The session cookie `approk_session` (HttpOnly, SameSite=Strict).
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user, csrf_token]
+                properties:
+                  user:
+                    $ref: "#/components/schemas/User"
+                  csrf_token:
+                    type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: "Wrong credentials (`bad_login`), a code is needed (`totp_required`) or the code is wrong (`bad_totp`)."
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: Sign out
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          description: The session is ended and the cookie cleared.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/me:
+    get:
+      tags: [Auth]
+      operationId: getMe
+      summary: The caller
+      description: The signed-in user with the CSRF token of the session, or the API client.
+      x-approk-access: any
+      responses:
+        "200":
+          description: The caller.
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    required: [user, csrf_token]
+                    properties:
+                      user:
+                        $ref: "#/components/schemas/User"
+                      csrf_token:
+                        type: string
+                  - type: object
+                    required: [client]
+                    properties:
+                      client:
+                        $ref: "#/components/schemas/Client"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/me/totp:
+    post:
+      tags: [Auth]
+      operationId: startTOTP
+      summary: Start the TOTP setup
+      description: Returns a new secret. TOTP is on only after `POST /api/v1/me/totp/confirm`.
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          description: The secret and the QR code.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [secret, otpauth_uri, qr_png]
+                properties:
+                  secret:
+                    type: string
+                  otpauth_uri:
+                    type: string
+                  qr_png:
+                    type: string
+                    description: The QR code as a PNG image, Base64 encoded.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: TOTP is already on (`conflict`), or the server has no `APPROK_SECRET_KEY` (`no_secret_key`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+    delete:
+      tags: [Auth]
+      operationId: disableTOTP
+      summary: Turn TOTP off
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password, code]
+              properties:
+                password:
+                  type: string
+                code:
+                  type: string
+                  description: A current authenticator code or an unused recovery code.
+      responses:
+        "200":
+          description: TOTP is off.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          description: Not signed in as a user with a CSRF token, or the password (`bad_login`) or the code (`bad_totp`) is wrong.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/me/totp/confirm:
+    post:
+      tags: [Auth]
+      operationId: confirmTOTP
+      summary: Confirm the TOTP setup
+      description: Turns TOTP on and returns the recovery codes. They are shown once.
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [code]
+              properties:
+                code:
+                  type: string
+                  description: A current code of the authenticator.
+      responses:
+        "200":
+          description: TOTP is on.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, recovery_codes]
+                properties:
+                  status:
+                    type: string
+                    const: enabled
+                  recovery_codes:
+                    type: array
+                    items:
+                      type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+
+  /api/v1/actions:
+    get:
+      tags: [Actions]
+      operationId: listActions
+      summary: List fixed actions
+      description: Clients see only the actions that their permissions allow.
+      x-approk-access: any
+      responses:
+        "200":
+          description: The actions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [actions]
+                properties:
+                  actions:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ActionSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+  /api/v1/actions/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Actions]
+      operationId: getAction
+      summary: Read a fixed action
+      x-approk-access: any
+      responses:
+        "200":
+          description: The action with its definition and code hash.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [summary, definition, code_hash]
+                properties:
+                  summary:
+                    $ref: "#/components/schemas/ActionSummary"
+                  definition:
+                    $ref: "#/components/schemas/Action"
+                  code_hash:
+                    type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      tags: [Actions]
+      operationId: deleteAction
+      summary: Delete a saved action
+      description: Marks a saved action as deleted. Actions that come from YAML files are not saved actions; for them the answer is `404`.
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          $ref: "#/components/responses/SavedState"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/actions/{id}/runs:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Runs]
+      operationId: requestRun
+      summary: Request a run of a fixed action
+      description: |
+        Creates a run that waits for approval, unless the action needs none.
+        An identical request that is already open answers `200` with
+        `deduped: true`. Viewers cannot start actions. Rate limits and
+        cooldowns answer `429`.
+      x-approk-access: any
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                params:
+                  type: object
+                  additionalProperties: true
+                  description: Values of the action parameters, by name.
+                reason:
+                  type: string
+                ticket:
+                  type: string
+                dry_run:
+                  type: boolean
+      responses:
+        "200":
+          description: An identical request is already open.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunResponse"
+        "201":
+          description: The run was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/actions/{id}/disable:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Actions]
+      operationId: disableAction
+      summary: Disable a saved action
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          $ref: "#/components/responses/SavedState"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/actions/{id}/enable:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Actions]
+      operationId: enableAction
+      summary: Enable a saved action
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          $ref: "#/components/responses/SavedState"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/action-submissions:
+    post:
+      tags: [Actions]
+      operationId: submitAction
+      summary: Submit an action definition for review
+      description: |
+        Stores a definition for a human to review; nothing runs. The body is
+        an action definition in the format of the action files, as YAML or
+        JSON. An identical submission that is already open answers `200` with
+        `deduped: true`.
+      x-approk-access: client
+      x-approk-client-permission: submit_action
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/yaml:
+            schema:
+              $ref: "#/components/schemas/Action"
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Action"
+      responses:
+        "200":
+          description: An identical submission is already open.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubmissionResponse"
+        "201":
+          description: The submission was stored.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubmissionResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/action-submissions/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Actions]
+      operationId: getActionSubmission
+      summary: State of a submission
+      description: Clients see their own submissions. The definition is included for users.
+      x-approk-access: any
+      responses:
+        "200":
+          description: The submission.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [submission]
+                properties:
+                  submission:
+                    $ref: "#/components/schemas/SavedVersion"
+                  definition:
+                    $ref: "#/components/schemas/Action"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/action-submissions/{id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Actions]
+      operationId: approveActionSubmission
+      summary: Approve a submission
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          $ref: "#/components/responses/SubmissionDecided"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/action-submissions/{id}/deny:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Actions]
+      operationId: denyActionSubmission
+      summary: Deny a submission
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DenyRequest"
+      responses:
+        "200":
+          $ref: "#/components/responses/SubmissionDecided"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/runs:
+    get:
+      tags: [Runs]
+      operationId: listRuns
+      summary: List runs
+      description: Clients see their own runs, or all runs with the permission `read_all_runs`. Newest first.
+      x-approk-access: any
+      parameters:
+        - name: action
+          in: query
+          description: Only runs of this action.
+          schema:
+            type: string
+        - name: state
+          in: query
+          description: Only runs in one of these states, separated by commas.
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: How many runs at most. Values above 1000 count as 1000.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 100
+      responses:
+        "200":
+          description: The runs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [runs]
+                properties:
+                  runs:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Run"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+    post:
+      tags: [Runs]
+      operationId: submitAdhocRun
+      summary: Submit an ad-hoc script
+      description: |
+        Requests a run of a script that is not a saved action. It always
+        needs approval. Clients need the permission `submit_adhoc`; viewers
+        cannot submit.
+      x-approk-access: any
+      x-approk-client-permission: submit_adhoc
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AdhocSubmission"
+      responses:
+        "200":
+          description: An identical request is already open.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunResponse"
+        "201":
+          description: The run was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/runs/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Runs]
+      operationId: getRun
+      summary: Read a run
+      x-approk-access: any
+      responses:
+        "200":
+          description: The run.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run]
+                properties:
+                  run:
+                    $ref: "#/components/schemas/Run"
+                  remaining_revert:
+                    $ref: "#/components/schemas/RevertPlan"
+                  approval:
+                    $ref: "#/components/schemas/Approval"
+                  approval_url:
+                    type: string
+                    description: The page of the approval. Present together with `approval`.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/runs/{id}/logs:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Runs]
+      operationId: getRunLogs
+      summary: Log of a run or of one part
+      description: Secrets are masked in the log before it is written.
+      x-approk-access: any
+      parameters:
+        - name: part
+          in: query
+          description: A part ID. Without it, the log of the whole run.
+          schema:
+            type: string
+        - name: max_lines
+          in: query
+          description: How many lines at most, counted from the end. Values above 1000 count as 1000.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 500
+        - name: dry_run
+          in: query
+          description: "`true` for the log of the dry run."
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: The log.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [run_id, part, log, truncated]
+                properties:
+                  run_id:
+                    type: string
+                  part:
+                    type: string
+                  log:
+                    type: string
+                  truncated:
+                    type: boolean
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/runs/{id}/stream:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Runs]
+      operationId: streamRunLog
+      summary: Live log of a run
+      description: |
+        The combined run log as Server-Sent Events:
+
+        - `event: state` with the run state whenever it changes,
+        - `event: log` with complete log lines; the event `id` is the byte
+          offset, so a reconnect with `Last-Event-ID` continues where it
+          stopped,
+        - `event: end` with the final state, after which the stream closes.
+      x-approk-access: any
+      parameters:
+        - name: Last-Event-ID
+          in: header
+          description: The byte offset of the last `log` event that the client received.
+          schema:
+            type: integer
+            minimum: 0
+      responses:
+        "200":
+          description: The event stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/runs/{id}/cancel:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Runs]
+      operationId: cancelRun
+      summary: Cancel a run
+      description: Clients need the permission `cancel` and can cancel only their own runs. Viewers cannot cancel.
+      x-approk-access: any
+      x-approk-client-permission: cancel
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "202":
+          description: The cancellation was requested.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/runs/{id}/dry-run:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Runs]
+      operationId: startDryRun
+      summary: Start a dry run of a pending run
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "202":
+          description: The dry run was started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/runs/{id}/request-again:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Runs]
+      operationId: requestRunAgain
+      summary: Request a stale run again
+      description: |
+        Creates a new run for the same action, parameters, ticket and reason,
+        checked under the current configuration. The new run needs its own
+        approval; this call never approves or starts anything. If the same
+        request is already open, it answers `200` with that run and
+        `deduped: true`.
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          description: The same request is already open.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunResponse"
+        "201":
+          description: The new run was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunResponse"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The run is not `stale`, the action no longer exists or needs no approval, or an ad-hoc script no longer validates.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/v1/runs/{id}/revert:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Runs]
+      operationId: startRemainingRevert
+      summary: Start the remaining revert of a halted run
+      description: |
+        Reverts, backwards, the parts that a halted run left changed.
+        `plan` must be the one that `GET /api/v1/runs/{id}` reports in
+        `remaining_revert`, so a confirmation never applies to a run that
+        changed in between. A second call while it runs, or after it ended,
+        answers `409`.
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [plan, confirm]
+              properties:
+                plan:
+                  type: string
+                confirm:
+                  type: boolean
+                  description: Must be `true`.
+      responses:
+        "202":
+          description: The revert was started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/runs/{id}/target-status:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Runs]
+      operationId: getRunTargetStatus
+      summary: Are processes of the run still alive
+      description: Asks every executor that the run used, and lists the locks that the run holds.
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The status per executor.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [executors, locks]
+                properties:
+                  executors:
+                    type: object
+                    additionalProperties:
+                      type: string
+                    description: What each executor reported, by executor alias.
+                  locks:
+                    type: array
+                    items:
+                      type: string
+                    description: The targets that the run has locked.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/runs/{id}/release-locks:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Runs]
+      operationId: releaseRunLocks
+      summary: Release the locks of an interrupted run
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          description: The locks were released.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/approvals:
+    get:
+      tags: [Approvals]
+      operationId: listApprovals
+      summary: Open approvals
+      description: Open run approvals and storage reviews of submitted actions, oldest first.
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The open approvals.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [approvals]
+                properties:
+                  approvals:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ApprovalItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/approvals/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Approvals]
+      operationId: getApproval
+      summary: Everything a human needs to decide
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The approval with its run and the archived action.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [approval, run, action]
+                properties:
+                  approval:
+                    $ref: "#/components/schemas/Approval"
+                  run:
+                    $ref: "#/components/schemas/Run"
+                  action:
+                    $ref: "#/components/schemas/Action"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/approvals/{id}/approve:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Approvals]
+      operationId: approveApproval
+      summary: Approve a run
+      description: |
+        Needs a user session of an approver or admin. API tokens can never
+        approve. The decision binds to the exact code and parameters that the
+        approval showed; an approval whose isolation changed in between ends
+        as `stale` and answers `409`.
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                categories:
+                  type: object
+                  additionalProperties:
+                    $ref: "#/components/schemas/Category"
+                  description: The category that the human confirms for each part, by part ID.
+                backup:
+                  type: boolean
+                  description: Run the backup steps of the parts.
+                double_confirm:
+                  type: boolean
+                  description: The second confirmation that irreversible runs need.
+      responses:
+        "200":
+          description: The decided approval.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/approvals/{id}/deny:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Approvals]
+      operationId: denyApproval
+      summary: Deny a run
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DenyRequest"
+      responses:
+        "200":
+          description: The decided approval.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApprovalResult"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
+  /api/v1/audit:
+    get:
+      tags: [Audit]
+      operationId: searchAudit
+      summary: Search the audit log
+      description: Clients need the permission `read_audit`. Newest first.
+      x-approk-access: any
+      x-approk-client-permission: read_audit
+      parameters:
+        - name: q
+          in: query
+          description: Free text that is searched in the entries.
+          schema:
+            type: string
+        - name: actor
+          in: query
+          description: "Only entries of this actor, for example `user:alice` or `client:bot`."
+          schema:
+            type: string
+        - name: event
+          in: query
+          description: Only entries of this event.
+          schema:
+            type: string
+        - name: action
+          in: query
+          description: Only entries about this action.
+          schema:
+            type: string
+        - name: run
+          in: query
+          description: Only entries about this run.
+          schema:
+            type: string
+        - name: from
+          in: query
+          description: "Only entries from this time on: RFC 3339, `YYYY-MM-DDTHH:MM` or `YYYY-MM-DD` (server time zone)."
+          schema:
+            type: string
+        - name: to
+          in: query
+          description: "Only entries up to this time. A plain date includes that whole day."
+          schema:
+            type: string
+        - name: limit
+          in: query
+          description: How many entries at most. Values above 1000 count as 1000.
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+            default: 200
+      responses:
+        "200":
+          description: The entries.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [entries]
+                properties:
+                  entries:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AuditEntry"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/admin/users:
+    get:
+      tags: [Admin]
+      operationId: listUsers
+      summary: List users
+      x-approk-access: admin
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The users.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [users]
+                properties:
+                  users:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/User"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Admin]
+      operationId: createUser
+      summary: Create a user
+      x-approk-access: admin
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password, role]
+              properties:
+                username:
+                  type: string
+                  pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
+                password:
+                  type: string
+                  format: password
+                role:
+                  $ref: "#/components/schemas/Role"
+      responses:
+        "201":
+          description: The user was created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [user]
+                properties:
+                  user:
+                    $ref: "#/components/schemas/User"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/users/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      tags: [Admin]
+      operationId: disableUser
+      summary: Disable a user
+      description: Users are never removed; deleting disables the user and ends their sessions. You cannot disable yourself.
+      x-approk-access: admin
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          description: The user is disabled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/clients:
+    get:
+      tags: [Admin]
+      operationId: listClients
+      summary: List API clients
+      x-approk-access: admin
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The clients.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [clients]
+                properties:
+                  clients:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Client"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Admin]
+      operationId: createClient
+      summary: Create an API client
+      description: The token is in the answer and is never shown again.
+      x-approk-access: admin
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
+                permissions:
+                  $ref: "#/components/schemas/Permissions"
+      responses:
+        "201":
+          description: The client was created.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client, token]
+                properties:
+                  client:
+                    $ref: "#/components/schemas/Client"
+                  token:
+                    type: string
+                    description: The API token. It is shown only here.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/clients/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      tags: [Admin]
+      operationId: revokeClient
+      summary: Revoke an API client
+      x-approk-access: admin
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          description: The client is revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/clients/{id}/rotate:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Admin]
+      operationId: rotateClientToken
+      summary: Replace the token of a client
+      description: The old token stops working. The new token is shown only here.
+      x-approk-access: admin
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          description: The new token.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token]
+                properties:
+                  token:
+                    type: string
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/clients/{id}/callback:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      tags: [Admin]
+      operationId: setClientCallback
+      summary: Set the callback URL of a client
+      description: |
+        approk sends signed callbacks to this URL (see `docs/callbacks.md`).
+        Every call creates a new signing secret; it is shown only here.
+        Needs `APPROK_SECRET_KEY` on the server.
+      x-approk-access: admin
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [url]
+              properties:
+                url:
+                  type: string
+                  format: uri
+      responses:
+        "200":
+          description: The callback is set.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [url, secret, note]
+                properties:
+                  url:
+                    type: string
+                  secret:
+                    type: string
+                    description: The signing secret. It is shown only here.
+                  note:
+                    type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+    delete:
+      tags: [Admin]
+      operationId: removeClientCallback
+      summary: Remove the callback URL of a client
+      x-approk-access: admin
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          description: The callback is removed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/reload:
+    post:
+      tags: [Admin]
+      operationId: reloadConfig
+      summary: Reload the action files
+      x-approk-access: admin
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          description: The validation result of every file.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationReport"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/validation:
+    get:
+      tags: [Admin]
+      operationId: getValidation
+      summary: Validation result of the loaded action files
+      x-approk-access: admin
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The validation result of every file.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValidationReport"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+
+  /api/v1/documents:
+    get:
+      tags: [Documents]
+      operationId: listDocuments
+      summary: List shared documents
+      description: The newest 200 documents.
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The documents.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [documents]
+                properties:
+                  documents:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Document"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Documents]
+      operationId: shareDocument
+      summary: Share a read-only document
+      description: |
+        Only signed-in users can view documents; nothing in a document is
+        executed and no run or approval is created. Markdown is sanitized:
+        no scripts, event handlers, `javascript:` or `data:` links, and
+        external images are dropped. Images of a Markdown document come as
+        `attachments`.
+      x-approk-access: client
+      x-approk-client-permission: share_document
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DocumentInput"
+      responses:
+        "201":
+          description: The document was stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [document_id, view_url]
+                properties:
+                  document_id:
+                    type: string
+                  view_url:
+                    type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "413":
+          $ref: "#/components/responses/PayloadTooLarge"
+  /api/v1/documents/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Documents]
+      operationId: getDocument
+      summary: Read a shared document
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The document. Images have no `content`; their bytes are on the page `view_url`.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [document, view_url]
+                properties:
+                  document:
+                    $ref: "#/components/schemas/Document"
+                  view_url:
+                    type: string
+                  content:
+                    type: string
+                    description: The Markdown or text of the document.
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+
+  /api/v1/me/push:
+    get:
+      tags: [Push]
+      operationId: getPushState
+      summary: Web Push state of the signed-in user
+      description: |
+        Always answers `200`. When the caller cannot use notifications,
+        `enabled` is false and `reason` says why.
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PushState"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/me/push/status:
+    post:
+      tags: [Push]
+      operationId: getPushRegistration
+      summary: Is a browser subscription registered
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PushEndpoint"
+      responses:
+        "200":
+          description: Whether the endpoint is registered, and its device ID if so.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [registered]
+                properties:
+                  registered:
+                    type: boolean
+                  id:
+                    type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/PushDisabled"
+  /api/v1/me/push/subscriptions:
+    post:
+      tags: [Push]
+      operationId: addPushSubscription
+      summary: Register a device
+      description: Takes the `PushSubscription` of the browser as it is (its `toJSON()`). Registering the same device again answers `200`.
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PushSubscription"
+      responses:
+        "200":
+          description: The device was already registered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PushDeviceRef"
+        "201":
+          description: The device was registered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PushDeviceRef"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: The account already has the maximum number of devices (`too_many_devices`), or notifications are not available in test mode (`push_unavailable`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+        "503":
+          $ref: "#/components/responses/PushDisabled"
+  /api/v1/me/push/subscriptions/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      tags: [Push]
+      operationId: removePushDevice
+      summary: Remove a device
+      description: Works for every role and also when Web Push is off, so an account can always clean up.
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          description: The device is removed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/me/push/resubscribe:
+    post:
+      tags: [Push]
+      operationId: resubscribePushDevice
+      summary: Give a device its new subscription
+      description: |
+        What the service worker calls when the browser replaced a
+        subscription by itself. The device keeps its ID, label and age. A
+        device that is not registered is not brought back.
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/PushSubscription"
+                - type: object
+                  required: [old_endpoint]
+                  properties:
+                    old_endpoint:
+                      type: string
+                      description: The endpoint of the subscription that the new one replaces.
+      responses:
+        "200":
+          description: The device has the new subscription.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PushDeviceRef"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/PushDisabled"
+  /api/v1/me/push/unsubscribe:
+    post:
+      tags: [Push]
+      operationId: unsubscribePush
+      summary: Remove a device by its endpoint
+      description: What the browser calls after it dropped its own subscription. An unknown endpoint is fine (already gone).
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PushEndpoint"
+      responses:
+        "200":
+          description: The device is gone.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Status"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/me/push/test:
+    post:
+      tags: [Push]
+      operationId: sendPushTest
+      summary: Send a test notification
+      description: To the device with the given endpoint, or to all devices of the user when the body is empty.
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PushEndpoint"
+      responses:
+        "202":
+          description: The notification was queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [queued]
+                properties:
+                  queued:
+                    type: integer
+                    description: How many devices it was queued for.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+        "503":
+          description: Web Push is off (`push_disabled`), or the send queue is busy (`busy`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/v1/me/push/prefs:
+    put:
+      tags: [Push]
+      operationId: setPushPrefs
+      summary: Choose what notifications are sent for
+      description: Notifications for waiting approvals are always on for devices. These choices add runs that halt or fail.
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PushPrefs"
+      responses:
+        "200":
+          description: The choices as they are now.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PushPrefs"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
+        "503":
+          $ref: "#/components/responses/PushDisabled"
+
+  /probes/{alias}:
+    parameters:
+      - $ref: "#/components/parameters/ProbeAlias"
+      - $ref: "#/components/parameters/ProbeRefresh"
+    get:
+      tags: [Status]
+      operationId: getProbes
+      summary: Live status of the probes of one executor
+      description: |
+        All probes of the executor alias that actions show, in one answer,
+        sorted by key. A probe that cannot be run is an `unknown` entry.
+        Needs a user session; without one the answer is a redirect to the
+        sign-in page, and errors are HTML pages, not JSON.
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The probes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [alias, probes]
+                properties:
+                  alias:
+                    type: string
+                  probes:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ProbeResult"
+        "303":
+          $ref: "#/components/responses/LoginRedirect"
+        "404":
+          $ref: "#/components/responses/HTMLError"
+  /probes/{alias}/{name}:
+    parameters:
+      - $ref: "#/components/parameters/ProbeAlias"
+      - name: name
+        in: path
+        required: true
+        description: Name of the probe.
+        schema:
+          type: string
+      - $ref: "#/components/parameters/ProbeRefresh"
+    get:
+      tags: [Status]
+      operationId: getProbe
+      summary: Live status of one probe
+      description: |
+        Serves only probes that an action shows. It takes no parameters, so
+        the caller cannot influence what is probed. Needs a user session;
+        without one the answer is a redirect to the sign-in page, and errors
+        are HTML pages, not JSON.
+      x-approk-access: user
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The probe result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ProbeResult"
+        "303":
+          $ref: "#/components/responses/LoginRedirect"
+        "404":
+          $ref: "#/components/responses/HTMLError"
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: The token of an API client, from the admin page or `POST /api/v1/admin/clients`.
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: approk_session
+      description: |
+        The session cookie that `POST /api/v1/auth/login` sets. Requests that
+        change state (every method except GET, HEAD and OPTIONS) must also
+        send the CSRF token; the operations list it as `csrfToken`.
+    csrfToken:
+      type: apiKey
+      in: header
+      name: X-CSRF-Token
+      description: The `csrf_token` of the login answer or of `GET /api/v1/me`. Only needed together with the session cookie.
+
+  parameters:
+    Id:
+      name: id
+      in: path
+      required: true
+      description: ID of the resource.
+      schema:
+        type: string
+    ProbeAlias:
+      name: alias
+      in: path
+      required: true
+      description: Alias of the executor in the configuration.
+      schema:
+        type: string
+    ProbeRefresh:
+      name: refresh
+      in: query
+      description: "`1` asks for a newer result. It never reruns a probe within 5 s of its last run."
+      schema:
+        type: string
+        enum: ["1"]
+
+  responses:
+    BadRequest:
+      description: |
+        The request is not valid: the body is not the expected JSON
+        (`bad_request`, `details` holds the parser message) or a value is
+        refused (`validation_failed`, `details` is a list of problems).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Unauthorized:
+      description: No valid token or session (`unauthorized`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Forbidden:
+      description: |
+        The caller may not do this: the CSRF token is missing (`csrf`), an
+        API token was used where a user session is needed
+        (`user_session_required`), the role or the client permission is too
+        low (`forbidden`), or another rule of the endpoint refuses it.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    NotFound:
+      description: "No such resource, or the caller may not see it (`not_found`)."
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    Conflict:
+      description: The state does not allow this (`conflict`), or a precondition such as `APPROK_SECRET_KEY` is missing.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    PayloadTooLarge:
+      description: The body is larger than the limit (`too_large`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    TooManyRequests:
+      description: A rate limit, a cooldown or the login throttle applies (`rate_limited` or `throttled`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    PushDisabled:
+      description: Web Push is not available on this server (`push_disabled`).
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
+    SavedState:
+      description: The new state of the saved action.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [id, state]
+            properties:
+              id:
+                type: string
+              state:
+                type: string
+                enum: [active, disabled, deleted]
+    SubmissionDecided:
+      description: The decided submission.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [submission]
+            properties:
+              submission:
+                $ref: "#/components/schemas/SavedVersion"
+    LoginRedirect:
+      description: Not signed in. A redirect to `/login`.
+      headers:
+        Location:
+          schema:
+            type: string
+    HTMLError:
+      description: An error page (HTML).
+      content:
+        text/html:
+          schema:
+            type: string
+
+  schemas:
+    Error:
+      type: object
+      required: [error, code]
+      properties:
+        error:
+          type: string
+          description: A message for humans.
+        code:
+          type: string
+          description: A short code that programs can test, for example `unauthorized`, `forbidden`, `not_found`, `conflict`, `validation_failed` or `internal`.
+        details:
+          description: More about the problem. A list of strings for `validation_failed`, a message for `bad_request`.
+    Status:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+    ProbeStatus:
+      type: object
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [ok, not ready]
+        test_mode:
+          type: boolean
+          description: Only present, and true, in test mode.
+        warning:
+          type: string
+          description: Only present in test mode.
+    Role:
+      type: string
+      enum: [admin, approver, viewer]
+    Category:
+      type: string
+      enum: [safe, reversible, irreversible]
+      description: What a part changes. The strictest category of the parts is the category of the action.
+    User:
+      type: object
+      required: [id, username, role, disabled, totp_enabled, created_at]
+      properties:
+        id:
+          type: string
+        username:
+          type: string
+        role:
+          $ref: "#/components/schemas/Role"
+        disabled:
+          type: boolean
+        totp_enabled:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+    Permissions:
+      type: object
+      properties:
+        actions:
+          type: [array, "null"]
+          items:
+            type: string
+          description: Action IDs, groups or patterns that the client may use; `*` allows all. `null` when none are allowed.
+        submit_adhoc:
+          type: boolean
+        submit_action:
+          type: boolean
+        share_document:
+          type: boolean
+        read_all_runs:
+          type: boolean
+        read_audit:
+          type: boolean
+        cancel:
+          type: boolean
+    Client:
+      type: object
+      required: [id, name, token_prefix, permissions, created_at, last_used_at, revoked_at]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        token_prefix:
+          type: string
+        permissions:
+          $ref: "#/components/schemas/Permissions"
+        created_at:
+          type: string
+          format: date-time
+        last_used_at:
+          type: string
+          format: date-time
+          description: The zero time (`0001-01-01T00:00:00Z`) when the token was never used.
+        revoked_at:
+          type: string
+          format: date-time
+          description: The zero time (`0001-01-01T00:00:00Z`) while the client is active.
+        callback_url:
+          type: string
+    Duration:
+      type: string
+      description: A Go duration such as `30s` or `5m`.
+      examples: [30s]
+    Script:
+      type: object
+      required: [run]
+      properties:
+        run:
+          type: string
+        retries:
+          type: integer
+        interval:
+          $ref: "#/components/schemas/Duration"
+        timeout:
+          $ref: "#/components/schemas/Duration"
+    Step:
+      type: object
+      required: [run]
+      properties:
+        run:
+          type: string
+        timeout:
+          $ref: "#/components/schemas/Duration"
+        test:
+          $ref: "#/components/schemas/Script"
+    ActionPart:
+      type: object
+      required: [id, title, purpose, category, executor, language, code]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        purpose:
+          type: string
+        category:
+          $ref: "#/components/schemas/Category"
+        executor:
+          type: string
+          description: Alias of an executor in the configuration.
+        language:
+          type: string
+        targets:
+          type: array
+          items:
+            type: string
+        inputs:
+          type: array
+          items:
+            type: string
+        outputs:
+          type: array
+          items:
+            type: string
+        timeout:
+          $ref: "#/components/schemas/Duration"
+        code:
+          type: string
+        precheck:
+          type: string
+        test:
+          $ref: "#/components/schemas/Script"
+        revert:
+          $ref: "#/components/schemas/Step"
+        backup:
+          $ref: "#/components/schemas/Step"
+        dry_run:
+          type: boolean
+          description: Whether the part runs in dry-run mode. The default is true.
+    Param:
+      type: object
+      required: [name, type]
+      properties:
+        name:
+          type: string
+        type:
+          type: string
+        description:
+          type: string
+        required:
+          type: boolean
+        default: {}
+        secret:
+          type: boolean
+        pattern:
+          type: string
+        min_len:
+          type: integer
+        max_len:
+          type: integer
+        min:
+          type: number
+        max:
+          type: number
+        values:
+          type: array
+          items:
+            type: string
+    ActionFile:
+      type: object
+      required: [name]
+      properties:
+        name:
+          type: string
+        content:
+          type: string
+          description: UTF-8 text.
+        content_base64:
+          type: string
+          description: Binary content, Base64 encoded.
+    Action:
+      type: object
+      description: |
+        The definition of an action, in the format of the action files.
+        Fields marked read-only are set by the server.
+      required: [id, title, kind, parts]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        group:
+          type: string
+        kind:
+          type: string
+          enum: [fixed, adhoc]
+          readOnly: true
+        approval:
+          type: string
+          enum: [required, none, disabled]
+        params:
+          type: array
+          items:
+            $ref: "#/components/schemas/Param"
+        parts:
+          type: array
+          items:
+            $ref: "#/components/schemas/ActionPart"
+        rate_limit:
+          type: object
+          required: [max, per]
+          properties:
+            max:
+              type: integer
+            per:
+              $ref: "#/components/schemas/Duration"
+        cooldown:
+          $ref: "#/components/schemas/Duration"
+        mcp:
+          type: object
+          properties:
+            expose:
+              type: boolean
+        env:
+          type: object
+          additionalProperties:
+            type: string
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/ActionFile"
+        status:
+          type: array
+          items:
+            type: string
+          description: Live status probes, as `alias/probe`. Only YAML actions have them.
+        version:
+          type: string
+          readOnly: true
+          description: A hash over the canonical definition.
+        source:
+          type: string
+          enum: [yaml, saved]
+          readOnly: true
+        version_no:
+          type: integer
+          readOnly: true
+          description: The version number of a saved action.
+    ActionSummary:
+      type: object
+      required: [id, title, source, version, approval, categories, state, no_approval, irreversible_without_confirmation]
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        group:
+          type: string
+        source:
+          type: string
+          enum: [yaml, saved]
+        version_no:
+          type: integer
+        version:
+          type: string
+        approval:
+          type: string
+          enum: [required, none, disabled]
+        categories:
+          type: array
+          items:
+            $ref: "#/components/schemas/Category"
+          description: The categories of the parts, each once, sorted.
+        params:
+          type: array
+          items:
+            $ref: "#/components/schemas/Param"
+          description: The parameters. Defaults of secret parameters are left out.
+        state:
+          type: string
+          enum: [active, disabled, deleted]
+        no_approval:
+          type: boolean
+        irreversible_without_confirmation:
+          type: boolean
+          description: True when the action runs without approval and has an irreversible part.
+        pending_submission_id:
+          type: string
+          description: The submission of a new version that waits for review.
+    AdhocSubmission:
+      type: object
+      required: [title, parts]
+      properties:
+        title:
+          type: string
+        reason:
+          type: string
+        ticket:
+          type: string
+        params:
+          type: object
+          additionalProperties:
+            type: string
+          description: Untyped string parameters, by name; targets can refer to them.
+        parts:
+          type: array
+          items:
+            $ref: "#/components/schemas/ActionPart"
+        files:
+          type: array
+          items:
+            $ref: "#/components/schemas/ActionFile"
+        dry_run:
+          type: boolean
+    RunResponse:
+      type: object
+      required: [run_id, state, warnings]
+      properties:
+        run_id:
+          type: string
+        state:
+          $ref: "#/components/schemas/RunState"
+        approval_url:
+          type: string
+          description: The page where a human decides. Empty when the run needs no approval.
+        warnings:
+          type: array
+          items:
+            type: string
+        deduped:
+          type: boolean
+          description: True when an identical request was already open and no new run was created.
+    SubmissionResponse:
+      type: object
+      required: [submission_id, action_id, state, version_no, warnings, deduped, approval_url]
+      properties:
+        submission_id:
+          type: string
+        action_id:
+          type: string
+        state:
+          $ref: "#/components/schemas/SavedVersionState"
+        version_no:
+          type: integer
+        warnings:
+          type: array
+          items:
+            type: string
+        deduped:
+          type: boolean
+        approval_url:
+          type: string
+    SavedVersionState:
+      type: string
+      enum: [pending, active, superseded, denied, expired]
+    SavedVersion:
+      type: object
+      description: A submitted version of a saved action.
+      required: [submission_id, action_id, version_no, state, code_hash, version, warnings, client_id, submitted_at, expires_at, decided_at]
+      properties:
+        submission_id:
+          type: string
+        action_id:
+          type: string
+        version_no:
+          type: integer
+        state:
+          $ref: "#/components/schemas/SavedVersionState"
+        code_hash:
+          type: string
+        version:
+          type: string
+        warnings:
+          type: array
+          items:
+            type: string
+        client_id:
+          type: string
+        submitted_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        decided_by:
+          type: string
+        decided_at:
+          type: string
+          format: date-time
+          description: The zero time (`0001-01-01T00:00:00Z`) while undecided.
+        deny_reason:
+          type: string
+    DenyRequest:
+      type: object
+      properties:
+        reason:
+          type: string
+    RunState:
+      type: string
+      enum:
+        - pending_approval
+        - dry_run
+        - queued
+        - running
+        - reverting
+        - succeeded
+        - reverted
+        - halted
+        - halted_reverted
+        - denied
+        - expired
+        - stale
+        - queued_timeout
+        - interrupted
+        - cancelled
+    RunPart:
+      type: object
+      required: [idx, id, category, executor, state, exit_code, test_passed, test_attempts, reverted, started_at, finished_at]
+      properties:
+        idx:
+          type: integer
+        id:
+          type: string
+        category:
+          $ref: "#/components/schemas/Category"
+        executor:
+          type: string
+        state:
+          type: string
+          enum: [pending, skipped, backup, running, testing, ok, failed, timeout, reverting, reverted, revert_failed, not_reverted]
+        exit_code:
+          type: [integer, "null"]
+        test_passed:
+          type: [boolean, "null"]
+        test_attempts:
+          type: integer
+        reverted:
+          type: boolean
+        message:
+          type: string
+        isolation:
+          type: string
+        sandbox:
+          type: string
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+    Run:
+      type: object
+      description: |
+        One execution of an action. The times are the zero time
+        (`0001-01-01T00:00:00Z`) until the event happened.
+      required: [id, action_id, kind, action_version, title, category, params, state, code_hash, backup_enabled, warnings, created_at, started_at, finished_at, parts]
+      properties:
+        id:
+          type: string
+        action_id:
+          type: string
+        kind:
+          type: string
+          enum: [fixed, adhoc]
+        action_version:
+          type: string
+        title:
+          type: string
+        category:
+          $ref: "#/components/schemas/Category"
+        client_id:
+          type: string
+          description: The client that requested the run, if it was a client.
+        user_id:
+          type: string
+          description: The user that requested the run, if it was a user.
+        params:
+          type: object
+          additionalProperties:
+            type: string
+          description: The parameters; secret values are masked.
+        reason:
+          type: string
+        ticket:
+          type: string
+        state:
+          $ref: "#/components/schemas/RunState"
+        message:
+          type: string
+        dry_run_state:
+          type: string
+        dry_run_result:
+          type: string
+        code_hash:
+          type: string
+        binding_hash:
+          type: string
+          description: Binds the approval to the exact code and parameters. Present once approved.
+        backup_enabled:
+          type: boolean
+        warnings:
+          type: array
+          items:
+            type: string
+        created_at:
+          type: string
+          format: date-time
+        started_at:
+          type: string
+          format: date-time
+        finished_at:
+          type: string
+          format: date-time
+        parts:
+          type: [array, "null"]
+          items:
+            $ref: "#/components/schemas/RunPart"
+          description: The parts of the run. `null` in the list of runs; `GET /api/v1/runs/{id}` has them.
+    RevertPlan:
+      type: object
+      description: What the remaining revert of a halted run would do. Only present when there are parts to revert.
+      required: [parts]
+      properties:
+        parts:
+          type: array
+          items:
+            type: string
+          description: IDs of the parts that are reverted, in the order of the revert (the last part first).
+        irreversible:
+          type: array
+          items:
+            type: string
+          description: Irreversible parts that changed something. They stay as they are.
+        blocked:
+          type: string
+          description: Why the revert cannot start. Empty when it can.
+        plan:
+          type: string
+          description: Identifies this exact plan. The confirmation carries it.
+    Approval:
+      type: object
+      required: [id, run_id, state, backup_enabled, double_confirmed_at, decided_at, expires_at, created_at]
+      properties:
+        id:
+          type: string
+        run_id:
+          type: string
+        state:
+          type: string
+          enum: [pending, approved, denied, expired, stale]
+        binding_hash:
+          type: string
+        confirmed_categories:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/Category"
+        backup_enabled:
+          type: boolean
+        double_confirmed_at:
+          type: string
+          format: date-time
+        decided_by:
+          type: string
+        decided_at:
+          type: string
+          format: date-time
+        deny_reason:
+          type: string
+        expires_at:
+          type: string
+          format: date-time
+        created_at:
+          type: string
+          format: date-time
+    ApprovalResult:
+      type: object
+      required: [approval]
+      properties:
+        approval:
+          $ref: "#/components/schemas/Approval"
+    ApprovalItem:
+      type: object
+      description: One entry of the approval inbox.
+      required: [type, id, action_id, title, categories, requester, created_at, expires_at]
+      properties:
+        type:
+          type: string
+          enum: [run, action_submission]
+        id:
+          type: string
+          description: The ID of the approval or of the submission.
+        run_id:
+          type: string
+        action_id:
+          type: string
+        title:
+          type: string
+        kind:
+          type: string
+        version_no:
+          type: integer
+        categories:
+          type: array
+          items:
+            $ref: "#/components/schemas/Category"
+        requester:
+          type: string
+          description: "`client:<name>` or `user:<name>`."
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        dry_run_state:
+          type: string
+    AuditEntry:
+      type: object
+      required: [id, at, actor, event]
+      properties:
+        id:
+          type: integer
+          format: int64
+        at:
+          type: string
+          format: date-time
+        actor:
+          type: string
+          description: "`user:<name>` or `client:<name>`."
+        event:
+          type: string
+        run_id:
+          type: string
+        action_id:
+          type: string
+        details:
+          type: string
+    ValidationReport:
+      type: object
+      required: [loaded_at, files]
+      properties:
+        loaded_at:
+          type: string
+          format: date-time
+        files:
+          type: array
+          items:
+            type: object
+            required: [path, ok]
+            properties:
+              path:
+                type: string
+              action_id:
+                type: string
+              ok:
+                type: boolean
+              error:
+                type: string
+              warnings:
+                type: array
+                items:
+                  type: string
+    DocumentInput:
+      type: object
+      required: [title, format, content]
+      properties:
+        title:
+          type: string
+        format:
+          type: string
+          enum: [markdown, text, image]
+        content:
+          type: string
+          description: The Markdown or the text, or the Base64 encoded image for `image`.
+        mime:
+          type: string
+          description: The image type. For `image` only.
+        attachments:
+          type: array
+          description: Images that the Markdown refers to as `![alt](name)`.
+          items:
+            type: object
+            required: [name, mime, data]
+            properties:
+              name:
+                type: string
+              mime:
+                type: string
+                enum: [image/png, image/jpeg, image/gif, image/webp]
+              data:
+                type: string
+                description: Base64 encoded.
+    Document:
+      type: object
+      required: [id, client_id, title, format, size, files, created_at]
+      properties:
+        id:
+          type: string
+        client_id:
+          type: string
+        title:
+          type: string
+        format:
+          type: string
+          enum: [markdown, text, image]
+        mime:
+          type: string
+        size:
+          type: integer
+        files:
+          type: array
+          items:
+            type: object
+            required: [name, mime, size]
+            properties:
+              name:
+                type: string
+              mime:
+                type: string
+              size:
+                type: integer
+        created_at:
+          type: string
+          format: date-time
+    PushEndpoint:
+      type: object
+      properties:
+        endpoint:
+          type: string
+          description: The endpoint of the browser subscription.
+    PushSubscription:
+      type: object
+      description: The `PushSubscription` of the browser, as its `toJSON()` gives it.
+      required: [endpoint, keys]
+      properties:
+        endpoint:
+          type: string
+        keys:
+          type: object
+          required: [p256dh, auth]
+          properties:
+            p256dh:
+              type: string
+            auth:
+              type: string
+        expirationTime:
+          type: [number, "null"]
+          description: Accepted and not used.
+    PushDeviceRef:
+      type: object
+      required: [id, label]
+      properties:
+        id:
+          type: string
+        label:
+          type: string
+    PushPrefs:
+      type: object
+      required: [on_halted, on_failed]
+      properties:
+        on_halted:
+          type: boolean
+        on_failed:
+          type: boolean
+    PushState:
+      type: object
+      required: [enabled, devices, prefs]
+      properties:
+        enabled:
+          type: boolean
+        reason:
+          type: string
+          description: Why notifications are not available. Only present when `enabled` is false.
+        public_key:
+          type: string
+          description: The VAPID public key for `pushManager.subscribe`. Only present when enabled.
+        devices:
+          type: array
+          items:
+            type: object
+            required: [id, label, created_at]
+            properties:
+              id:
+                type: string
+              label:
+                type: string
+              created_at:
+                type: string
+                format: date-time
+              last_success_at:
+                type: string
+                format: date-time
+        prefs:
+          $ref: "#/components/schemas/PushPrefs"
+    ProbeResult:
+      type: object
+      required: [key, title, state, detail, checked_at, cached]
+      properties:
+        key:
+          type: string
+          description: "`alias/name`."
+        title:
+          type: string
+        state:
+          type: string
+          enum: [ok, failed, unknown]
+        detail:
+          type: string
+        checked_at:
+          type: string
+          format: date-time
+        cached:
+          type: boolean
+          description: True when the result came from an earlier run.

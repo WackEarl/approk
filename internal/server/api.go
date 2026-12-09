@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/WackEarl/approk/api"
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/admin"
 	"github.com/WackEarl/approk/internal/engine"
@@ -61,6 +62,12 @@ func (s *Server) routesAPI() {
 	m.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, 200, s.probeBody(map[string]any{"version": s.version}))
 	})
+	m.HandleFunc("GET /api/v1/openapi.yaml", s.api(anyCaller, func(w http.ResponseWriter, _ *http.Request, _ *principal) error {
+		w.Header().Set("Content-Type", "application/yaml")
+		w.Header().Set("Cache-Control", "no-cache")
+		_, _ = w.Write(api.Spec) // the client may have gone away; nothing to do about it
+		return nil
+	}))
 
 	m.HandleFunc("POST /api/v1/auth/login", s.apiLogin)
 	m.HandleFunc("POST /api/v1/auth/logout", s.api(userOnly, func(w http.ResponseWriter, _ *http.Request, p *principal) error {

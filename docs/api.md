@@ -15,6 +15,33 @@ Authentication:
 Approving and denying always needs a user session; API tokens can never
 approve.
 
+## OpenAPI description
+
+[`api/openapi.yaml`](../api/openapi.yaml) describes the API as OpenAPI 3.1:
+every endpoint with its parameters, bodies, answers, error format and the
+authentication it needs (`x-approk-access` names who may call it: `any`,
+`client`, `user`, `approver` or `admin`). It covers the JSON API under
+`/api/v1`, the probe endpoints (`/livez`, `/readyz`, `/healthz`, `/version`),
+the live status endpoints (`/probes/...`) and the MCP endpoint. The HTML pages
+and forms of the web interface are not part of it.
+
+The server serves the document of its own version at
+`GET /api/v1/openapi.yaml`, for every caller that may use the API (a client
+token or a session). Use it to generate a client or to browse the API in a
+viewer:
+
+```sh
+curl -s -H "Authorization: Bearer $APPROK_TOKEN" https://approk.example/api/v1/openapi.yaml
+```
+
+The description is kept by hand and checked by tests (`internal/server/openapi_test.go`):
+every route of the server must be in it and every operation in it must be a
+route, the document must be valid OpenAPI 3.1, the access level of every
+operation must behave as described (who is refused, with which answer, and
+where the CSRF token is needed), and the answers of a run through the API must
+match the schemas. A change to the API that does not change the description
+fails the tests.
+
 | Endpoint | Who | Purpose |
 |---|---|---|
 | `POST /auth/login`, `POST /auth/logout` | user | sign in and out |
@@ -51,6 +78,7 @@ approve.
 | `GET /readyz` | anyone | readiness: 200 `{"status":"ok"}` when startup finished and the database answers a ping, otherwise 503 `{"status":"not ready"}` |
 | `GET /healthz` | anyone | deprecated alias of `/livez` |
 | `GET /version` | anyone | version |
+| `GET /api/v1/openapi.yaml` | any | the OpenAPI description of this server version |
 
 A run request answers `{run_id, state, approval_url, warnings}` (HTTP 201,
 or 200 with `deduped: true` when an identical request is already pending).
