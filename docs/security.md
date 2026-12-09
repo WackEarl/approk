@@ -1,0 +1,51 @@
+# Security model
+
+This is the short version. The full design is in [SPEC.md, section 16](../SPEC.md#16-security) and, for scripts, [section 10.4](../SPEC.md#104-sandbox-of-the-script-executor). To report a problem, see [SECURITY.md](../SECURITY.md).
+
+## What approk is for
+
+approk lets automated clients (bots, agents, scripts) ask for actions and lets a person decide. It does not make a dangerous action safe. It makes sure that a person has seen exactly what will run, and that nothing else runs.
+
+## What approk protects against
+
+| Threat | How approk deals with it |
+| --- | --- |
+| A bot runs something nobody reviewed | A run waits for a human decision. The approver sees the complete code, the parameters, the categories and the risk; the preview is never shortened. |
+| Code changes after the approval | The approval is bound to a hash over code, parameters, decisions and the isolation (`binding_hash`). approk runs only the archived copy and checks the hash before every part. Any change makes the approval stale. |
+| A bot approves its own request | Only signed-in users with the role `approver` or `admin` can approve, in the web UI. Clients cannot approve or change the category. Irreversible parts need a second confirmation. |
+| A request is mislabelled as harmless | The client only proposes the category per part. The approver confirms or changes it, and the approval view marks conspicuous patterns in parts labelled `safe`. approk does not check that a `safe` part really changes nothing. |
+| Shell injection through parameters | Parameters are typed, validated and passed as environment variables, never spliced into code. |
+| Stolen database or archive | Tokens are stored as hashes, passwords with argon2id, TOTP and callback secrets encrypted. Secrets are masked in logs. |
+| Browser attacks on the approval UI | `HttpOnly`, `Secure`, `SameSite=Strict` cookies, CSRF tokens, a strict Content Security Policy, login rate limit, sanitized document view. |
+| A script reads approk's own data | See the sandbox below. |
+| Flooding | Rate limits, a limit of open approvals per client, size limits for code, parts and logs. |
+| Silent changes | Every request, decision and state change is written to an audit log. |
+
+## What the sandbox of local scripts does
+
+The `script` executor starts every script as a child of a small helper. Two layers keep a script away from approk's database, secret key, archive and SSH keys:
+
+1. **A separate unprivileged user** (`sandbox.run_as`). It works on every kernel when approk runs as root, as in the container image.
+2. **Landlock**, where the kernel offers it: the script can read the system directories and its own work directory and write only its `out/` and `tmp/`, plus the paths the operator allows. Optionally it cannot open TCP connections.
+
+What confines a script therefore depends on the kernel and the settings. `approk doctor` prints what is enforced and warns about gaps, and the run page shows what was enforced for each part. Read the [deployment guide](deployment.md#hardening) before you run approk on a host whose kernel has no Landlock.
+
+## What approk does not protect against
+
+- **An approved malicious script.** Approval is the main control. If an approver confirms code that does harm, approk runs it with the rights of its executor. Read the code, especially for `irreversible` parts.
+- **A compromised approver account.** Whoever can sign in as an approver can approve. Use strong passwords and TOTP, and give the role only to people who review.
+- **Targets that trust the executor too much.** For `ssh`, the target should confine what a script can do (the forced-command wrapper in `contrib/` helps). The `docker` executor needs a socket proxy with minimal permissions; never give approk the raw Docker socket.
+- **Exposing approk without TLS.** approk speaks plain HTTP and expects a reverse proxy with HTTPS in front of it.
+- **Resource exhaustion by an approved script.** Memory, total disk usage and CPU time are not limited by approk; use container limits. The part timeout bounds the run time.
+- **Concurrent runs of the `script` executor** share the script user. Landlock separates their work directories, the user alone does not.
+- **Protected paths.** approk can warn about patterns (`ui.warn_paths`) but does not block them; a script with the executor's rights could read them. The control is the approval.
+
+## Test mode
+
+Test mode turns off sign-in for throw-away test instances. Never enable it on an instance with real data (see the README).
+
+## Supply chain
+
+- Release binaries, checksums and the container image are signed and come with an SBOM and a build provenance attestation ([releasing.md](releasing.md)).
+- Dependabot keeps Go modules and GitHub Actions up to date; Actions are pinned to commit SHAs.
+- CodeQL scans Go, the web UI's JavaScript and the workflows; CI also runs `govulncheck`.
