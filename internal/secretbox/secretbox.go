@@ -3,16 +3,14 @@
 //
 // The key comes from an operator-supplied string that may be a human
 // passphrase, so it is stretched with Argon2id. Sealed values carry a version
-// prefix ("v2:"); values written by earlier releases have none and are still
-// opened with the key they were sealed with (a plain SHA-256 of the string).
-// They are never written that way again.
+// prefix ("v2:"). Values without that prefix, including values written by
+// earlier releases, are rejected.
 package secretbox
 
 import (
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
-	"crypto/sha256"
 	"encoding/base64"
 	"errors"
 	"strings"
@@ -22,7 +20,7 @@ import (
 )
 
 // Box seals and opens data. A nil Box has no key.
-type Box struct{ aead, legacy cipher.AEAD }
+type Box struct{ aead cipher.AEAD }
 
 // Argon2id parameters (RFC 9106 second recommendation scaled down to a
 // server that derives the key once at start): 1 pass, 64 MiB, 4 lanes. The
@@ -68,13 +66,15 @@ func New(keyMaterial string) *Box {
 	if keyMaterial == "" {
 		return nil
 	}
-	// Only used to open values sealed before v2; see the package comment.
-	old := sha256.Sum256([]byte("approk-secretbox-v1:" + keyMaterial))
-	return &Box{aead: deriveV2(keyMaterial), legacy: newGCM(old[:])}
+	return &Box{aead: deriveV2(keyMaterial)}
 }
 
 // ErrNoKey is returned when no key is configured.
 var ErrNoKey = errors.New("APPROK_SECRET_KEY is not set")
+
+// ErrUnsupportedFormat is returned for sealed values without the "v2:"
+// prefix, which includes values written by earlier releases.
+var ErrUnsupportedFormat = errors.New("unsupported secret format: re-create secrets")
 
 // Seal encrypts plaintext and returns versioned base64 text.
 func (b *Box) Seal(plain []byte) (string, error) {
@@ -88,19 +88,19 @@ func (b *Box) Seal(plain []byte) (string, error) {
 	return v2Prefix + base64.StdEncoding.EncodeToString(b.aead.Seal(nonce, nonce, plain, nil)), nil
 }
 
-// Open decrypts text produced by Seal, in the current or the legacy format.
+// Open decrypts text produced by Seal.
 func (b *Box) Open(sealed string) ([]byte, error) {
 	if b == nil {
 		return nil, ErrNoKey
 	}
-	aead := b.legacy
-	if rest, ok := strings.CutPrefix(sealed, v2Prefix); ok {
-		aead, sealed = b.aead, rest
+	sealed, ok := strings.CutPrefix(sealed, v2Prefix)
+	if !ok {
+		return nil, ErrUnsupportedFormat
 	}
 	raw, err := base64.StdEncoding.DecodeString(sealed)
-	n := aead.NonceSize()
+	n := b.aead.NonceSize()
 	if err != nil || len(raw) < n {
 		return nil, errors.New("invalid sealed value")
 	}
-	return aead.Open(nil, raw[:n], raw[n:], nil)
+	return b.aead.Open(nil, raw[:n], raw[n:], nil)
 }

@@ -52,6 +52,8 @@ func legacySeal(t *testing.T, keyMaterial string, plain []byte) string {
 
 // New values must not be recoverable with a key that is just a fast hash of
 // the passphrase: that is what makes a short passphrase guessable offline.
+// The payload of a v2 value, relabelled as if it had been sealed the old way,
+// is rejected; if the legacy read path came back, it would try the SHA-256 key.
 func TestSealIsNotKeyedWithAPlainHash(t *testing.T) {
 	sealed, err := New("correct horse").Seal([]byte("hello"))
 	if err != nil {
@@ -60,29 +62,37 @@ func TestSealIsNotKeyedWithAPlainHash(t *testing.T) {
 	if !strings.HasPrefix(sealed, "v2:") {
 		t.Fatalf("new values are not versioned: %q", sealed[:min(len(sealed), 8)])
 	}
-	// What a guesser would try: the legacy derivation applied to the sealed bytes.
-	legacy := New("correct horse")
-	if _, err := legacy.Open(strings.TrimPrefix(sealed, "v2:")); err == nil {
-		t.Fatal("a new value opens with the legacy (SHA-256) key")
+	if _, err := New("correct horse").Open(strings.TrimPrefix(sealed, "v2:")); !errors.Is(err, ErrUnsupportedFormat) {
+		t.Fatalf("value without the v2: prefix: got %v, want %v", err, ErrUnsupportedFormat)
 	}
 }
 
-// Values sealed by earlier releases still open, and are re-sealed in the new
-// format by the next Seal.
-func TestOpenReadsValuesSealedBeforeKeyStretching(t *testing.T) {
+// Values sealed by earlier releases (no v2: prefix, key is a plain SHA-256 of
+// the passphrase) are no longer read. This is a breaking change; existing
+// installs re-create their secrets.
+func TestOpenRejectsValuesSealedBeforeKeyStretching(t *testing.T) {
 	old := legacySeal(t, "k1", []byte("from an rc"))
 	got, err := New("k1").Open(old)
-	if err != nil || string(got) != "from an rc" {
-		t.Fatalf("%q %v", got, err)
+	if !errors.Is(err, ErrUnsupportedFormat) {
+		t.Fatalf("legacy value: got (%q, %v), want %v", got, err, ErrUnsupportedFormat)
 	}
-	if _, err := New("k2").Open(old); err == nil {
-		t.Fatal("legacy value opened with the wrong key")
+	if err.Error() != "unsupported secret format: re-create secrets" {
+		t.Fatalf("unexpected message %q", err.Error())
+	}
+}
+
+func TestOpenRejectsEveryValueWithoutV2Prefix(t *testing.T) {
+	b := New("k1")
+	for _, s := range []string{"", "nonsense", "v3:AAAA", "V2:AAAA"} {
+		if _, err := b.Open(s); !errors.Is(err, ErrUnsupportedFormat) {
+			t.Errorf("Open(%q): got %v, want %v", s, err, ErrUnsupportedFormat)
+		}
 	}
 }
 
 func TestOpenRejectsGarbage(t *testing.T) {
 	b := New("k1")
-	for _, s := range []string{"", "v2:", "v2:!!!", "v2:AAAA", "nonsense", "v3:AAAA"} {
+	for _, s := range []string{"v2:", "v2:!!!", "v2:AAAA"} {
 		if _, err := b.Open(s); err == nil {
 			t.Errorf("Open(%q) succeeded", s)
 		}
