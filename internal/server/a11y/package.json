@@ -1,0 +1,10 @@
+{
+  "name": "approk-a11y",
+  "private": true,
+  "description": "Automated accessibility check of the web UI (axe-core in a real browser). Run by TestAccessibilityAxe.",
+  "type": "module",
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "playwright": "1.65.2"
+  }
+}

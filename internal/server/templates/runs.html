@@ -1,7 +1,7 @@
 {{define "content"}}
 <h1>Runs</h1>
 <form method="get" class="row filters">
-  <select name="state"><option value="">all states</option>{{$cur := .Data.Q.Get "state"}}{{range .Data.States}}<option{{if eq . $cur}} selected{{end}}>{{.}}</option>{{end}}</select>
+  <select name="state" aria-label="State"><option value="">all states</option>{{$cur := .Data.Q.Get "state"}}{{range .Data.States}}<option{{if eq . $cur}} selected{{end}}>{{.}}</option>{{end}}</select>
   <input name="action" placeholder="action id" value="{{.Data.Q.Get "action"}}">
   <button>Filter</button>
 </form>

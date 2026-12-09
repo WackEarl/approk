@@ -1,0 +1,58 @@
+package server
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+// TestAccessibilityAxe runs axe-core in a real browser against the main pages,
+// in the light and the dark theme, and checks the skip link and the focus
+// outline (internal/server/a11y/axe.mjs). It needs the npm packages of
+// internal/server/a11y (npm ci) and a browser, so it is skipped without them;
+// APPROK_REQUIRE_AXE=1 (CI) makes that a failure.
+func TestAccessibilityAxe(t *testing.T) {
+	dir, err := filepath.Abs("a11y")
+	if err != nil {
+		t.Fatal(err)
+	}
+	skip := func(why string) {
+		t.Helper()
+		if os.Getenv("APPROK_REQUIRE_AXE") == "1" {
+			t.Fatal(why)
+		}
+		t.Skip(why + " (APPROK_REQUIRE_AXE=1 makes this mandatory)")
+	}
+	node, err := exec.LookPath("node")
+	if err != nil {
+		skip("node not found")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "node_modules", "@axe-core")); err != nil {
+		skip("run `npm ci` in internal/server/a11y first")
+	}
+
+	en, _ := testModeEnv(t, true)
+	runID, apID := requestMixed(t, en)
+	pages := []string{"/", "/actions", "/actions/mixed", "/approvals/" + apID, "/runs", "/runs/" + runID, "/audit", "/documents", "/account", "/admin"}
+
+	run := func(base string, paths ...string) {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, node, append([]string{"axe.mjs", base}, paths...)...)
+		cmd.Dir = dir
+		out, err := cmd.CombinedOutput()
+		t.Logf("%s", out)
+		if err != nil {
+			t.Fatalf("accessibility check failed: %v", err)
+		}
+	}
+	run(en.srv.URL, pages...)
+
+	// The sign-in page is for visitors without a session.
+	plain := newEnv(t, hello())
+	run(plain.srv.URL, "/login")
+}

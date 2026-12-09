@@ -2,7 +2,7 @@
 <h1>Admin</h1>
 {{with .Data.Token}}<p class="flash token">{{.}}</p>{{end}}
 <h2>Users</h2>
-<table><tr><th>User</th><th>Role</th><th>State</th><th>TOTP</th><th></th></tr>
+<table><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col">State</th><th scope="col">TOTP</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
 {{range .Data.Users}}<tr><td>{{.Username}}</td><td>{{.Role}}</td><td>{{if .Disabled}}disabled{{else}}active{{end}}</td><td>{{if .TOTPEnabled}}on{{else}}off{{end}}</td>
 <td><form method="post" action="/admin/users/{{.ID}}/disabled" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">
 {{if .Disabled}}<input type="hidden" name="disabled" value="false"><button>Enable</button>{{else}}<input type="hidden" name="disabled" value="true"><button class="danger">Disable</button>{{end}}</form></td></tr>{{end}}
@@ -16,7 +16,7 @@
   <button class="primary">Create user</button>
 </form>
 <h2>Clients</h2>
-<table><tr><th>Client</th><th>Token</th><th>Rights</th><th>Callback</th><th>Last used</th><th></th></tr>
+<table><tr><th scope="col">Client</th><th scope="col">Token</th><th scope="col">Rights</th><th scope="col">Callback</th><th scope="col">Last used</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
 {{range .Data.Clients}}<tr><td>{{.Name}}</td><td><code>apk_{{.TokenPrefix}}_…</code></td>
 <td>{{join .Permissions.Actions ", "}}{{if .Permissions.SubmitAdhoc}} · submit_adhoc{{end}}{{if .Permissions.SubmitAction}} · submit_action{{end}}{{if .Permissions.ReadAllRuns}} · read_all_runs{{end}}{{if .Permissions.ReadAudit}} · read_audit{{end}}{{if .Permissions.Cancel}} · cancel{{end}}{{if .Permissions.ShareDocument}} · share_document{{end}}</td>
 <td>{{if .RevokedAt.IsZero}}<form method="post" action="/admin/clients/{{.ID}}/callback" class="inline callback"><input type="hidden" name="csrf" value="{{$.CSRF}}">
@@ -41,7 +41,7 @@
 <h2 id="validation">Action validation</h2>
 <form method="post" action="/admin/reload" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button>Reload actions</button></form>
 <p class="muted">Loaded {{when (index .Data.Validation "loaded_at")}}</p>
-<table><tr><th>File</th><th>Action</th><th>Result</th></tr>
+<table><tr><th scope="col">File</th><th scope="col">Action</th><th scope="col">Result</th></tr>
 {{range (index .Data.Validation "files")}}<tr><td>{{.Path}}</td><td>{{.ActionID}}</td><td>{{if .OK}}ok{{else}}<span class="error-text">{{.Error}}</span>{{end}}{{range .Warnings}}<br><small class="muted">{{.}}</small>{{end}}</td></tr>{{end}}
 </table>
 {{end}}

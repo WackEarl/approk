@@ -70,7 +70,7 @@
 {{end}}
 {{with .Data.Versions}}
 <h2>Versions</h2>
-<table><tr><th>Version</th><th>State</th><th>Submitted</th><th>Decided by</th></tr>
+<table><tr><th scope="col">Version</th><th scope="col">State</th><th scope="col">Submitted</th><th scope="col">Decided by</th></tr>
 {{range .}}<tr><td><a href="/submissions/{{.ID}}">v{{.VersionNo}}</a></td><td>{{.State}}</td><td>{{when .SubmittedAt}}</td><td>{{.DecidedBy}}</td></tr>{{end}}
 </table>
 {{end}}

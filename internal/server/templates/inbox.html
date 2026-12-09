@@ -1,5 +1,5 @@
 {{define "content"}}
-<h1>Approvals {{with .Data.Items}}<span class="count">{{len .}}</span>{{end}}</h1>
+<h1>Approvals {{with .Data.Items}}<span class="count">{{len .}}<span class="sr-only"> waiting for approval</span></span>{{end}}</h1>
 {{range .Data.Items}}
 <a class="card item" href="{{if eq .Type "run"}}/approvals/{{.ID}}{{else}}/submissions/{{.ID}}{{end}}">
   <div class="row"><strong>{{.Title}}</strong>{{if eq .Type "action_submission"}}<span class="chip review">storage review v{{.VersionNo}}</span>{{else if eq .Kind "adhoc"}}<span class="chip adhoc">ad-hoc</span>{{end}}</div>
