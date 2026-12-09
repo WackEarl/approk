@@ -33,7 +33,7 @@ func staleMixedRun(t *testing.T, en *env) (runID, apID string) {
 	if st, _, _ := alice.form("/runs/"+rr.RunID+"/dry-run", nil); st != 409 {
 		t.Fatalf("setup: %d", st)
 	}
-	if r, _ := en.st.GetRun(rr.RunID); r.State != store.StateStale {
+	if r, _ := en.st.GetRun(t.Context(), rr.RunID); r.State != store.StateStale {
 		t.Fatalf("setup: run is %s", r.State)
 	}
 	return rr.RunID, apID
@@ -82,7 +82,7 @@ func TestRequestAgainWeb(t *testing.T) {
 	if st, _, _ := webLogin(t, en, "victor").form(path, nil); st != 403 {
 		t.Errorf("viewer: %d", st)
 	}
-	if runs, _ := en.st.ListRuns(store.RunFilter{}); len(runs) != 1 {
+	if runs, _ := en.st.ListRuns(t.Context(), store.RunFilter{}); len(runs) != 1 {
 		t.Fatalf("a refused request created a run: %d runs", len(runs))
 	}
 
@@ -91,11 +91,11 @@ func TestRequestAgainWeb(t *testing.T) {
 		t.Fatalf("request again: %d %q", st, loc)
 	}
 	newAP := strings.TrimPrefix(strings.SplitN(loc, "?", 2)[0], "/approvals/")
-	ap, err := en.st.GetApproval(newAP)
+	ap, err := en.st.GetApproval(t.Context(), newAP)
 	if err != nil || ap.RunID == runID || ap.State != "pending" {
 		t.Fatalf("approval %+v %v", ap, err)
 	}
-	r, _ := en.st.GetRun(ap.RunID)
+	r, _ := en.st.GetRun(t.Context(), ap.RunID)
 	if r.State != store.StatePendingApproval || r.ActionID != "mixed" || r.Ticket != "T-9" || !strings.Contains(r.Reason, "rotate keys") {
 		t.Fatalf("new run %+v", r)
 	}
@@ -116,7 +116,7 @@ func TestRequestAgainWeb(t *testing.T) {
 	if st != 303 || !strings.Contains(loc, "/approvals/"+newAP) || !strings.Contains(loc, "already+exists") {
 		t.Errorf("second press: %d %q", st, loc)
 	}
-	if runs, _ := en.st.ListRuns(store.RunFilter{}); len(runs) != 2 {
+	if runs, _ := en.st.ListRuns(t.Context(), store.RunFilter{}); len(runs) != 2 {
 		t.Errorf("%d runs", len(runs))
 	}
 	// A run that is not stale is refused.
@@ -159,7 +159,7 @@ func TestRequestAgainAPI(t *testing.T) {
 		t.Errorf("pending run: %d", st)
 	}
 	en.e.Wait()
-	if r, _ := en.st.GetRun(rr.RunID); r.State != store.StatePendingApproval {
+	if r, _ := en.st.GetRun(t.Context(), rr.RunID); r.State != store.StatePendingApproval {
 		t.Errorf("new run is %s, it must wait for an approval", r.State)
 	}
 }

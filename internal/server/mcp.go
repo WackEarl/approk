@@ -187,7 +187,7 @@ func (s *Server) created(ctx context.Context, c *engine.Created, wait int) (any,
 		t := time.NewTicker(MCPWaitPoll)
 		defer t.Stop()
 		for time.Now().Before(deadline) {
-			if r, err := s.st.GetRun(c.Run.ID); err == nil && store.Final(r.State) {
+			if r, err := s.st.GetRun(ctx, c.Run.ID); err == nil && store.Final(r.State) {
 				break
 			}
 			select {
@@ -199,13 +199,13 @@ func (s *Server) created(ctx context.Context, c *engine.Created, wait int) (any,
 	}
 	resp := runResponse{RunID: c.Run.ID, State: c.Run.State, Warnings: nonNil(c.Warnings), Deduped: c.Deduped}
 	out := obj{}
-	if r, err := s.st.GetRun(c.Run.ID); err == nil {
+	if r, err := s.st.GetRun(ctx, c.Run.ID); err == nil {
 		resp.State = r.State
 		if store.Final(r.State) {
 			out["run"] = r
 		}
 	}
-	if ap, err := s.st.ApprovalByRun(c.Run.ID); err == nil {
+	if ap, err := s.st.ApprovalByRun(ctx, c.Run.ID); err == nil {
 		resp.ApprovalURL = strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/approvals/" + ap.ID
 	}
 	out["run_id"], out["state"], out["warnings"] = resp.RunID, resp.State, resp.Warnings
@@ -242,7 +242,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 		if _, _, err := s.lookupAction(p, in.Action); err != nil {
 			return nil, err
 		}
-		c, err := s.e.RequestFixed(p.requester(), in.Action, in.Params, in.Reason, in.Ticket, in.DryRun)
+		c, err := s.e.RequestFixed(ctx, p.requester(), in.Action, in.Params, in.Reason, in.Ticket, in.DryRun)
 		if err != nil {
 			return nil, err
 		}
@@ -311,7 +311,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 				if err := dec.Decode(&sub); err != nil {
 					return nil, errf(http.StatusBadRequest, "bad_request", "invalid submission: "+err.Error())
 				}
-				c, err := s.e.SubmitAdhoc(p.requester(), &sub)
+				c, err := s.e.SubmitAdhoc(ctx, p.requester(), &sub)
 				if err != nil {
 					return nil, err
 				}
@@ -324,7 +324,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			Description: "Submit an action definition to be saved as a fixed action after human review. " +
 				"definition is the action in the same format as YAML actions (as a JSON object or a YAML string).",
 			InputSchema: schema(obj{"definition": obj{"type": []string{"object", "string"}, "description": "action definition"}}, "definition")},
-			func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
+			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 				var in struct {
 					Definition json.RawMessage `json:"definition"`
 				}
@@ -336,7 +336,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 				if json.Unmarshal(in.Definition, &asString) == nil {
 					body = []byte(asString)
 				}
-				v, dedup, err := s.e.SubmitAction(p.requester(), body)
+				v, dedup, err := s.e.SubmitAction(ctx, p.requester(), body)
 				if err != nil {
 					return nil, err
 				}
@@ -346,14 +346,14 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			})
 		s.add(srv, &mcp.Tool{Name: "approk_get_action_submission", Description: "State of a submitted action version (pending, active, superseded, denied, expired).",
 			InputSchema: schema(obj{"submission_id": str("submission ID")}, "submission_id"), Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
-			func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
+			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 				var in struct {
 					ID string `json:"submission_id"`
 				}
 				if err := args(req, &in); err != nil {
 					return nil, err
 				}
-				v, err := s.st.SavedVersionByID(in.ID)
+				v, err := s.st.SavedVersionByID(ctx, in.ID)
 				if err != nil {
 					return nil, err
 				}
@@ -367,19 +367,19 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 	ro := &mcp.ToolAnnotations{ReadOnlyHint: true}
 	s.add(srv, &mcp.Tool{Name: "approk_get_run", Description: "State of a run: parts, exit codes, test results, revert, run_url.",
 		InputSchema: schema(obj{"run_id": str("run ID")}, "run_id"), Annotations: ro},
-		func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 			var in struct {
 				ID string `json:"run_id"`
 			}
 			if err := args(req, &in); err != nil {
 				return nil, err
 			}
-			run, err := s.visibleRun(p, in.ID)
+			run, err := s.visibleRun(ctx, p, in.ID)
 			if err != nil {
 				return nil, err
 			}
 			out := obj{"run": run, "run_url": strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/runs/" + run.ID}
-			if ap, err := s.st.ApprovalByRun(run.ID); err == nil {
+			if ap, err := s.st.ApprovalByRun(ctx, run.ID); err == nil {
 				out["approval_state"] = ap.State
 			}
 			return out, nil
@@ -388,7 +388,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 		InputSchema: schema(obj{"run_id": str("run ID"), "part": str("part ID (empty: whole run)"),
 			"max_lines": obj{"type": "integer", "minimum": 1, "maximum": 1000}, "dry_run": obj{"type": "boolean", "description": "log of the dry run"}}, "run_id"),
 		Annotations: ro},
-		func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 			var in struct {
 				ID       string `json:"run_id"`
 				Part     string `json:"part"`
@@ -398,7 +398,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			if err := args(req, &in); err != nil {
 				return nil, err
 			}
-			run, err := s.visibleRun(p, in.ID)
+			run, err := s.visibleRun(ctx, p, in.ID)
 			if err != nil {
 				return nil, err
 			}
@@ -412,7 +412,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 	s.add(srv, &mcp.Tool{Name: "approk_list_runs", Description: "List own runs (all runs with read_all_runs), newest first.",
 		InputSchema: schema(obj{"state": str("comma-separated states"), "action": str("action ID"),
 			"limit": obj{"type": "integer", "minimum": 1, "maximum": 1000}}), Annotations: ro},
-		func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 			var in struct {
 				State  string `json:"state"`
 				Action string `json:"action"`
@@ -428,23 +428,23 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			if !perms.ReadAllRuns {
 				f.ClientID = p.client.ID
 			}
-			runs, err := s.st.ListRuns(f)
+			runs, err := s.st.ListRuns(ctx, f)
 			return obj{"runs": nonNil(runs)}, err
 		})
 	s.add(srv, &mcp.Tool{Name: "approk_get_approval", Description: "State of the approval of a run (read only; approving is only possible in the web UI).",
 		InputSchema: schema(obj{"run_id": str("run ID")}, "run_id"), Annotations: ro},
-		func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
+		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 			var in struct {
 				ID string `json:"run_id"`
 			}
 			if err := args(req, &in); err != nil {
 				return nil, err
 			}
-			run, err := s.visibleRun(p, in.ID)
+			run, err := s.visibleRun(ctx, p, in.ID)
 			if err != nil {
 				return nil, err
 			}
-			ap, err := s.st.ApprovalByRun(run.ID)
+			ap, err := s.st.ApprovalByRun(ctx, run.ID)
 			if errors.Is(err, store.ErrNotFound) {
 				return obj{"run_id": run.ID, "approval": nil, "note": "this run needs no approval"}, nil
 			}
@@ -459,21 +459,21 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 	if perms.Cancel {
 		s.add(srv, &mcp.Tool{Name: "approk_cancel_run", Description: "Cancel an own run that has not finished.",
 			InputSchema: schema(obj{"run_id": str("run ID")}, "run_id"), Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}},
-			func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
+			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 				var in struct {
 					ID string `json:"run_id"`
 				}
 				if err := args(req, &in); err != nil {
 					return nil, err
 				}
-				run, err := s.visibleRun(p, in.ID)
+				run, err := s.visibleRun(ctx, p, in.ID)
 				if err != nil {
 					return nil, err
 				}
 				if run.ClientID != p.client.ID {
 					return nil, errf(http.StatusForbidden, "forbidden", "client may only cancel its own runs")
 				}
-				if err := s.e.Cancel(run.ID, p.actor()); err != nil {
+				if err := s.e.Cancel(ctx, run.ID, p.actor()); err != nil {
 					return nil, err
 				}
 				return obj{"status": "cancel requested", "run_id": run.ID}, nil
@@ -485,7 +485,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			InputSchema: schema(obj{"q": str("full-text query"), "actor": str("actor, e.g. client:<name>"), "event": str("event name"),
 				"run_id": str("run ID"), "action": str("action ID"), "from": str("RFC 3339 start time"), "to": str("RFC 3339 end time"),
 				"limit": obj{"type": "integer", "minimum": 1, "maximum": 1000}}), Annotations: ro},
-			func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
+			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 				var in struct {
 					Q, Actor, Event, Action, From, To string
 					RunID                             string `json:"run_id"`
@@ -508,7 +508,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 					}
 					*b.dst = t
 				}
-				es, err := s.st.SearchAudit(f)
+				es, err := s.st.SearchAudit(ctx, f)
 				return obj{"entries": nonNil(es)}, err
 			})
 	}
@@ -525,12 +525,12 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 				"attachments": obj{"type": "array", "description": "images referenced from markdown as ![alt](name)",
 					"items": schema(obj{"name": str("file name"), "mime": str("image type"), "data": str("base64 data")}, "name", "mime", "data")},
 			}, "title", "format", "content")},
-			func(_ context.Context, req *mcp.CallToolRequest) (any, error) {
+			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 				var in docs.Input
 				if err := args(req, &in); err != nil {
 					return nil, err
 				}
-				d, err := s.shareDocument(p.client, in)
+				d, err := s.shareDocument(ctx, p.client, in)
 				if err != nil {
 					return nil, err
 				}

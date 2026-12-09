@@ -71,7 +71,7 @@ type env struct {
 
 func newEnv(t *testing.T, allowLoopback bool) *env {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "c.db"))
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "c.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,12 +90,12 @@ func newEnv(t *testing.T, allowLoopback bool) *env {
 func (en *env) client(t *testing.T, url string) string {
 	t.Helper()
 	c := &store.Client{ID: "c1", Name: "bot", TokenPrefix: "00000000", TokenHash: "h"}
-	if err := en.st.CreateClient(c); err != nil {
+	if err := en.st.CreateClient(t.Context(), c); err != nil {
 		t.Fatal(err)
 	}
 	sec := NewSecret()
 	sealed, _ := en.box.Seal([]byte(sec))
-	if err := en.st.SetClientCallback("c1", url, sealed); err != nil {
+	if err := en.st.SetClientCallback(t.Context(), "c1", url, sealed); err != nil {
 		t.Fatal(err)
 	}
 	return sec
@@ -107,7 +107,7 @@ func (en *env) run(t *testing.T) string {
 	r := &store.Run{ID: "r1", ActionID: "hello", Kind: "fixed", Title: "Hello", Category: "safe", ClientID: "c1",
 		Params: map[string]string{"token": "***", "who": "secret-value"}, State: store.StatePendingApproval, CodeHash: "x", ArchivePath: t.TempDir(),
 		Parts: []*store.RunPart{{Idx: 0, PartID: "greet", Category: "safe", Executor: "local", State: "pending", ExitCode: &exit}}}
-	if err := en.st.CreateRun(r, &store.Approval{ID: "ap1", State: "pending", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+	if err := en.st.CreateRun(t.Context(), r, &store.Approval{ID: "ap1", State: "pending", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
 	return r.ID
@@ -117,7 +117,7 @@ func (en *env) waitAudit(t *testing.T, event string) store.AuditEntry {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		es, _ := en.st.SearchAudit(store.AuditFilter{Event: event, Limit: 10})
+		es, _ := en.st.SearchAudit(t.Context(), store.AuditFilter{Event: event, Limit: 10})
 		if len(es) > 0 {
 			return es[0]
 		}
@@ -150,7 +150,7 @@ func TestDeliveryWithRetries(t *testing.T) {
 	defer srv.Close()
 	secret := en.client(t, srv.URL+"/hook")
 	runID := en.run(t)
-	en.d.Start()
+	en.d.Start(t.Context())
 	en.d.Notify(engine.Event{Name: engine.EventApprovalRequested, RunID: runID})
 	a := en.waitAudit(t, "callback_delivered")
 	if !strings.Contains(a.Details, "attempts=3") || calls.Load() != 3 {
@@ -183,7 +183,7 @@ func TestBackoffAndFailure(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) }))
 	defer srv.Close()
 	en.client(t, srv.URL)
-	en.d.Start()
+	en.d.Start(t.Context())
 	en.d.Notify(engine.Event{Name: engine.EventRunFinished, RunID: en.run(t)})
 	a := en.waitAudit(t, "callback_failed")
 	if !strings.Contains(a.Details, "HTTP 500") {
@@ -210,7 +210,7 @@ func TestPermanentClientErrorsAreNotRetried(t *testing.T) {
 			}))
 			defer srv.Close()
 			en.client(t, srv.URL)
-			en.d.Start()
+			en.d.Start(t.Context())
 			en.d.Notify(engine.Event{Name: engine.EventRunFinished, RunID: en.run(t)})
 			a := en.waitAudit(t, "callback_failed")
 			if !strings.Contains(a.Details, "HTTP "+strconv.Itoa(tc.status)) || calls.Load() != tc.calls {
@@ -230,7 +230,7 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 	}))
 	defer srv.Close()
 	en.client(t, srv.URL)
-	en.d.Start()
+	en.d.Start(t.Context())
 	en.d.Notify(engine.Event{Name: engine.EventRunFinished, RunID: en.run(t)})
 	a := en.waitAudit(t, "callback_failed")
 	if hit.Load() || !strings.Contains(a.Details, "HTTP 307") {
@@ -244,7 +244,7 @@ func TestLoopbackBlockedByDefault(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, _ *http.Request) { hit.Store(true) }))
 	defer srv.Close()
 	en.client(t, srv.URL)
-	en.d.Start()
+	en.d.Start(t.Context())
 	en.d.Notify(engine.Event{Name: engine.EventRunFinished, RunID: en.run(t)})
 	a := en.waitAudit(t, "callback_failed")
 	if hit.Load() || !strings.Contains(a.Details, "loopback") {
@@ -263,8 +263,8 @@ func TestSubmissionEventAndNoCallbackURL(t *testing.T) {
 	defer srv.Close()
 	en.client(t, srv.URL)
 	v := &store.SavedVersion{ID: "s1", ActionID: "saved", Definition: "{}", CodeHash: "c", Version: "v", ClientID: "c1", ExpiresAt: time.Now().Add(time.Hour)}
-	en.st.CreateSavedVersion(v)
-	en.d.Start()
+	en.st.CreateSavedVersion(t.Context(), v)
+	en.d.Start(t.Context())
 	// Local-only event: it must not reach the client, and the next event must.
 	en.d.Notify(engine.Event{Name: engine.EventSubmissionRequested, SubmissionID: "s1"})
 	en.d.Notify(engine.Event{Name: engine.EventSubmissionDenied, SubmissionID: "s1"})
@@ -285,10 +285,10 @@ func TestSubmissionEventAndNoCallbackURL(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 	// Runs requested by users (no client) produce no callback.
-	en.st.SetClientCallback("c1", "", "")
+	en.st.SetClientCallback(t.Context(), "c1", "", "")
 	en.d.Notify(engine.Event{Name: engine.EventRunFinished, RunID: en.run(t)})
 	time.Sleep(100 * time.Millisecond)
-	if es, _ := en.st.SearchAudit(store.AuditFilter{Event: "callback_failed", Limit: 1}); len(es) != 0 {
+	if es, _ := en.st.SearchAudit(t.Context(), store.AuditFilter{Event: "callback_failed", Limit: 1}); len(es) != 0 {
 		t.Fatal("callback attempted without URL")
 	}
 }

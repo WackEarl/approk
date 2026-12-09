@@ -7,13 +7,14 @@ import (
 	"errors"
 	"io"
 	"log/slog"
-	_ "modernc.org/sqlite"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	_ "modernc.org/sqlite"
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/executor"
@@ -101,13 +102,13 @@ func TestWeakerSandboxAfterApprovalStopsRun(t *testing.T) {
 func TestDryRunPlanIsLabelledAsReported(t *testing.T) {
 	en, _ := newIsoEnv(t)
 	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "echo would do x")}})
-	c, err := en.e.RequestFixed(bot, "act", nil, "because", "", true)
+	c, err := en.e.RequestFixed(t.Context(), bot, "act", nil, "because", "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		r, _ := en.st.GetRun(c.Run.ID)
+		r, _ := en.st.GetRun(t.Context(), c.Run.ID)
 		if r.DryRunState == "done" || r.DryRunState == "failed" {
 			if !strings.Contains(r.DryRunResult, "reported by the script") {
 				t.Fatalf("plan not labelled: %q", r.DryRunResult)
@@ -136,14 +137,14 @@ func TestIsolationChangeBeforeApprovalInvalidatesIt(t *testing.T) {
 	if err == nil {
 		t.Error("approval accepted although the isolation changed since the request")
 	}
-	got, _ := en.st.GetRun(r.ID)
+	got, _ := en.st.GetRun(t.Context(), r.ID)
 	if got.State == store.StateQueued || got.State == store.StateRunning || got.State == store.StateSucceeded {
 		t.Fatalf("run went on with the new isolation: %s", got.State)
 	}
 	if got.State != store.StateStale {
 		t.Errorf("run state %s, want stale", got.State)
 	}
-	if ap, _ := en.st.ApprovalByRun(r.ID); ap.State != store.StateStale {
+	if ap, _ := en.st.ApprovalByRun(t.Context(), r.ID); ap.State != store.StateStale {
 		t.Errorf("approval state %s, want stale", ap.State)
 	}
 	en.e.Wait()
@@ -169,7 +170,7 @@ func TestRestartClosesApprovalsWithChangedIsolation(t *testing.T) {
 		if change {
 			want = store.StateStale
 		}
-		if got, _ := en.st.GetRun(r.ID); got.State != want {
+		if got, _ := en.st.GetRun(t.Context(), r.ID); got.State != want {
 			t.Errorf("changed=%v: run %s, want %s", change, got.State, want)
 		}
 	}
@@ -185,9 +186,9 @@ func TestIsolationChangeBlocksManualDryRun(t *testing.T) {
 		if change {
 			iso.set("profile workdir, write paths /srv/wp")
 		}
-		err := en.e.StartDryRun(r.ID, approver)
+		err := en.e.StartDryRun(t.Context(), r.ID, approver)
 		en.e.Wait()
-		got, _ := en.st.GetRun(r.ID)
+		got, _ := en.st.GetRun(t.Context(), r.ID)
 		if change {
 			if err == nil {
 				t.Error("manual dry run started although the isolation changed")
@@ -224,7 +225,7 @@ func TestStaleCheckFailsClosedOnStoreError(t *testing.T) {
 			if action == "approve" {
 				err = en.approve(r.ID, ApprovalInput{})
 			} else {
-				err = en.e.StartDryRun(r.ID, approver)
+				err = en.e.StartDryRun(t.Context(), r.ID, approver)
 			}
 			if err == nil {
 				t.Errorf("%s accepted although the isolation changed and the stale update failed", action)
@@ -233,7 +234,7 @@ func TestStaleCheckFailsClosedOnStoreError(t *testing.T) {
 			if calls := en.fake.Calls(); len(calls) != 0 {
 				t.Errorf("script ran: %v", calls)
 			}
-			if got, _ := en.st.GetRun(r.ID); got.State == store.StateQueued || got.State == store.StateRunning || got.State == store.StateSucceeded {
+			if got, _ := en.st.GetRun(t.Context(), r.ID); got.State == store.StateQueued || got.State == store.StateRunning || got.State == store.StateSucceeded {
 				t.Errorf("run went on: %s", got.State)
 			}
 		})
@@ -281,7 +282,7 @@ func TestUnreadableApprovalIsNotShownToUsers(t *testing.T) {
 	}
 	iso.set("profile none")
 
-	err = en.e.StartDryRun(r.ID, approver)
+	err = en.e.StartDryRun(t.Context(), r.ID, approver)
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("dry run: %v", err)
 	}

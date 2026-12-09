@@ -129,14 +129,14 @@ func (e *Engine) revertBlocked(r *store.Run, idx []int) string {
 // or admin can do it, and only with the confirmation of the exact plan
 // they were shown. The state change from halted to reverting is atomic, so
 // a second request (double click, second tab) never starts a second revert.
-func (e *Engine) StartRemainingRevert(runID string, u *store.User, plan string, confirmed bool) error {
+func (e *Engine) StartRemainingRevert(ctx context.Context, runID string, u *store.User, plan string, confirmed bool) error {
 	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
 		return ErrForbidden
 	}
 	if !confirmed {
 		return &action.ValidationError{Problems: []string{"the remaining revert needs the confirmation"}}
 	}
-	r, err := e.store.GetRun(runID)
+	r, err := e.store.GetRun(ctx, runID)
 	if errors.Is(err, store.ErrNotFound) {
 		return ErrNotFound
 	} else if err != nil {
@@ -151,13 +151,13 @@ func (e *Engine) StartRemainingRevert(runID string, u *store.User, plan string, 
 	case len(p.Parts) == 0:
 		return fmt.Errorf("%w: nothing is left to revert", ErrConflict)
 	case p.Blocked != "":
-		e.audit(actor, "revert_refused", r.ID, r.ActionID, p.Blocked)
+		e.audit(ctx, actor, "revert_refused", r.ID, r.ActionID, p.Blocked)
 		return fmt.Errorf("%w: remaining revert refused: %s", ErrConflict, p.Blocked)
 	case plan == "" || plan != p.Plan:
 		return fmt.Errorf("%w: the remaining parts changed since the confirmation was shown, reload the run", ErrConflict)
 	}
 	msg := "remaining revert of " + strings.Join(p.Parts, ", ") + " started by " + u.Username
-	if ok, err := e.store.SetRunState(r.ID, []string{store.StateHalted}, store.StateReverting, msg); err != nil {
+	if ok, err := e.store.SetRunState(ctx, r.ID, []string{store.StateHalted}, store.StateReverting, msg); err != nil {
 		return err
 	} else if !ok {
 		return fmt.Errorf("%w: another revert of this run was started first", ErrConflict)
@@ -165,16 +165,19 @@ func (e *Engine) StartRemainingRevert(runID string, u *store.User, plan string, 
 	// The work directory is needed until the revert is done: push its
 	// cleanup out, so the janitor leaves it alone (and still removes it
 	// later if the service dies before the revert ends).
-	e.logStoreErr("store work directory cleanup time", r.ID, e.store.SetWorkdirCleanup(r.ID, time.Now().Add(e.cfg.Retention.Workdir.D())))
-	e.audit(actor, "revert_started", r.ID, r.ActionID, "parts: "+strings.Join(p.Parts, ", ")+"; irreversible parts stay: "+list(p.Irreversible))
-	e.writeRunJSON(r.ID)
+	e.logStoreErr("store work directory cleanup time", r.ID, e.store.SetWorkdirCleanup(ctx, r.ID, time.Now().Add(e.cfg.Retention.Workdir.D())))
+	e.audit(ctx, actor, "revert_started", r.ID, r.ActionID, "parts: "+strings.Join(p.Parts, ", ")+"; irreversible parts stay: "+list(p.Irreversible))
+	e.writeRunJSON(ctx, r.ID)
 	e.wg.Go(func() { e.remainingRevert(r.ID, r.Message) })
 	return nil
 }
 
 // remainingRevert walks back over the parts that were not reverted.
 func (e *Engine) remainingRevert(runID, earlier string) {
-	ctx, cancel := context.WithCancel(context.Background())
+	// Like execute: ctx bounds the revert and is cancelled only by Cancel,
+	// bk records the outcome.
+	bk := e.detached()
+	ctx, cancel := context.WithCancel(bk)
 	defer cancel()
 	e.mu.Lock()
 	e.active[runID] = cancel
@@ -185,7 +188,7 @@ func (e *Engine) remainingRevert(runID, earlier string) {
 		e.mu.Unlock()
 	}()
 
-	r, err := e.store.GetRun(runID)
+	r, err := e.store.GetRun(bk, runID)
 	if err != nil || r.State != store.StateReverting {
 		return
 	}
@@ -193,12 +196,12 @@ func (e *Engine) remainingRevert(runID, earlier string) {
 		if earlier != "" {
 			msg += " (halted before: " + earlier + ")"
 		}
-		e.logStoreErr("store work directory cleanup time", runID, e.store.SetWorkdirCleanup(runID, time.Now().Add(e.cfg.Retention.Workdir.D())))
-		if ok, _ := e.store.SetRunState(runID, []string{store.StateReverting}, state, msg); ok {
-			e.audit("system", "run_finished", runID, r.ActionID, "remaining revert: "+state+": "+msg)
+		e.logStoreErr("store work directory cleanup time", runID, e.store.SetWorkdirCleanup(bk, runID, time.Now().Add(e.cfg.Retention.Workdir.D())))
+		if ok, _ := e.store.SetRunState(bk, runID, []string{store.StateReverting}, state, msg); ok {
+			e.audit(bk, "system", "run_finished", runID, r.ActionID, "remaining revert: "+state+": "+msg)
 			e.emit(Event{Name: EventRunFinished, RunID: runID})
 		}
-		e.writeRunJSON(runID)
+		e.writeRunJSON(bk, runID)
 	}
 
 	select {
@@ -210,14 +213,14 @@ func (e *Engine) remainingRevert(runID, earlier string) {
 	case <-e.ctx.Done():
 		return
 	}
-	rc, err := e.prepareRun(r, false)
+	rc, err := e.prepareRun(bk, r, false)
 	if err != nil {
 		finish(store.StateHalted, "remaining revert could not start: "+err.Error())
 		return
 	}
 	defer rc.runFile.Close()
 	if err := rc.verify(); err != nil {
-		e.audit("system", "revert_refused", runID, r.ActionID, err.Error())
+		e.audit(bk, "system", "revert_refused", runID, r.ActionID, err.Error())
 		finish(store.StateHalted, "remaining revert refused, the configuration changed since the run: "+err.Error())
 		return
 	}
@@ -230,7 +233,7 @@ func (e *Engine) remainingRevert(runID, earlier string) {
 
 	state, msg := rc.revertRemaining(ctx)
 	rc.closeSessions(false)
-	e.releaseRunLocks(runID, r.ActionID)
+	e.releaseRunLocks(bk, runID, r.ActionID)
 	finish(state, msg)
 }
 

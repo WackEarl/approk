@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -68,7 +69,7 @@ executors:
 		b, _ := yaml.Marshal(a)
 		os.WriteFile(filepath.Join(cfg.Paths.Actions, a.ID+".yaml"), b, 0o600)
 	}
-	st, err := store.Open(filepath.Join(cfg.Paths.Data, "approk.db"))
+	st, err := store.Open(t.Context(), filepath.Join(cfg.Paths.Data, "approk.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +87,7 @@ executors:
 	if beforeStart != nil {
 		beforeStart(e, cfg, st)
 	}
-	if err := e.Start(); err != nil {
+	if err := e.Start(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	s, err := New(e, "test", log)
@@ -103,7 +104,7 @@ executors:
 		st.Close()
 	})
 	for _, u := range [][2]string{{"admin", auth.RoleAdmin}, {"alice", auth.RoleApprover}, {"victor", auth.RoleViewer}} {
-		if _, err := admin.CreateUser(st, "test", u[0], password, u[1]); err != nil {
+		if _, err := admin.CreateUser(t.Context(), st, "test", u[0], password, u[1]); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -111,7 +112,7 @@ executors:
 }
 
 func (en *env) client(name string, perms store.Permissions) string {
-	_, tok, err := admin.CreateClient(en.st, "test", name, perms)
+	_, tok, err := admin.CreateClient(context.Background(), en.st, "test", name, perms)
 	if err != nil {
 		en.t.Fatal(err)
 	}
@@ -234,7 +235,7 @@ func (en *env) waitRun(id string) *store.Run {
 	en.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		r, err := en.st.GetRun(id)
+		r, err := en.st.GetRun(context.Background(), id)
 		if err == nil && store.Final(r.State) {
 			return r
 		}
@@ -620,7 +621,7 @@ func TestWebApprovalFlow(t *testing.T) {
 	if st != 200 || !strings.Contains(body, "Confirm irreversible changes") {
 		t.Fatalf("no confirm step: %d", st)
 	}
-	if r, _ := en.st.GetRun(rr.RunID); r.State != store.StatePendingApproval {
+	if r, _ := en.st.GetRun(t.Context(), rr.RunID); r.State != store.StatePendingApproval {
 		t.Fatal("ran before the second confirmation")
 	}
 	st, loc, _ := alice.form("/approvals/"+apID+"/approve", url.Values{"cat_wipe": {"irreversible"}, "confirm": {"irreversible"}})
@@ -644,7 +645,7 @@ func TestWebApprovalFlow(t *testing.T) {
 	if st, _, _ := alice.form("/approvals/"+apID+"/deny", url.Values{"reason": {"not now"}}); st != 303 {
 		t.Fatal(st)
 	}
-	if ap, _ := en.st.GetApproval(apID); ap.State != "denied" || ap.DenyReason != "not now" {
+	if ap, _ := en.st.GetApproval(t.Context(), apID); ap.State != "denied" || ap.DenyReason != "not now" {
 		t.Fatalf("%+v", ap)
 	}
 
@@ -733,7 +734,7 @@ func TestWebAdmin(t *testing.T) {
 	if tok == "" {
 		t.Fatal("token not shown")
 	}
-	c, _ := admin.FindClient(en.st, "web-bot")
+	c, _ := admin.FindClient(t.Context(), en.st, "web-bot")
 	if len(c.Permissions.Actions) != 2 || !c.Permissions.ReadAudit || c.Permissions.SubmitAdhoc {
 		t.Fatalf("%+v", c.Permissions)
 	}

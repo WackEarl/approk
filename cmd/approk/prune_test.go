@@ -11,7 +11,7 @@ import (
 
 type countingPruner struct{ calls atomic.Int32 }
 
-func (c *countingPruner) PruneDocuments() (int, error) {
+func (c *countingPruner) PruneDocuments(context.Context) (int, error) {
 	c.calls.Add(1)
 	return 0, nil
 }

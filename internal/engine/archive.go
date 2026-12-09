@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -135,8 +136,8 @@ func LoadArchivedAction(r *store.Run) (*action.Action, error) {
 }
 
 // writeRunJSON stores the run metadata (masked parameters) in the archive.
-func (e *Engine) writeRunJSON(runID string) {
-	r, err := e.store.GetRun(runID)
+func (e *Engine) writeRunJSON(ctx context.Context, runID string) {
+	r, err := e.store.GetRun(ctx, runID)
 	if err != nil {
 		return
 	}

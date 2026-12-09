@@ -2,6 +2,7 @@
 package server
 
 import (
+	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -149,18 +150,18 @@ func (s *Server) identify(r *http.Request) *principal {
 		if err != nil {
 			return nil
 		}
-		c, err := s.st.ClientByPrefix(prefix)
+		c, err := s.st.ClientByPrefix(r.Context(), prefix)
 		if err != nil || !c.RevokedAt.IsZero() || !auth.TokenMatches(tok, c.TokenHash) {
 			return nil
 		}
-		s.st.TouchClient(c.ID)
+		s.st.TouchClient(r.Context(), c.ID)
 		return &principal{client: c}
 	}
 	ck, err := r.Cookie(sessionCookie)
 	if err != nil || ck.Value == "" {
 		return s.anonymous()
 	}
-	se, u, err := s.st.SessionByHash(auth.SHA256(ck.Value))
+	se, u, err := s.st.SessionByHash(r.Context(), auth.SHA256(ck.Value))
 	if err != nil {
 		return s.anonymous()
 	}
@@ -269,57 +270,57 @@ func (s *Server) loginIP(r *http.Request) string {
 func (s *Server) login(w http.ResponseWriter, r *http.Request, username, password, code string) (*store.User, string, error) {
 	keyUser, keyIP := "user:"+strings.ToLower(username), "ip:"+s.loginIP(r)
 	if !s.limiter.Allowed(keyUser) || !s.ipLimit.Allowed(keyIP) {
-		s.audit("user:"+username, "login_throttled", "", "", "")
+		s.audit(r.Context(), "user:"+username, "login_throttled", "", "", "")
 		return nil, "", errThrottled
 	}
-	u, err := s.st.UserByName(username)
+	u, err := s.st.UserByName(r.Context(), username)
 	if err != nil || u.Disabled {
 		auth.DummyCheck(password)
 		s.limiter.Fail(keyUser)
 		s.ipLimit.Fail(keyIP)
-		s.audit("user:"+username, "login_failed", "", "", "")
+		s.audit(r.Context(), "user:"+username, "login_failed", "", "", "")
 		return nil, "", errBadLogin
 	}
 	if !auth.CheckPassword(u.PasswordHash, password) {
 		s.limiter.Fail(keyUser)
 		s.ipLimit.Fail(keyIP)
-		s.audit("user:"+username, "login_failed", "", "", "")
+		s.audit(r.Context(), "user:"+username, "login_failed", "", "", "")
 		return nil, "", errBadLogin
 	}
-	if err := s.secondFactor(u, code); err != nil {
+	if err := s.secondFactor(r.Context(), u, code); err != nil {
 		if errors.Is(err, errBadCode) {
 			s.limiter.Fail(keyUser)
 			s.ipLimit.Fail(keyIP)
-			s.audit("user:"+u.Username, "login_failed", "", "", "invalid second factor")
+			s.audit(r.Context(), "user:"+u.Username, "login_failed", "", "", "invalid second factor")
 		}
 		return nil, "", err
 	}
 	s.limiter.Reset(keyUser)
 	tok, csrf := auth.NewSessionToken()
 	exp := time.Now().Add(s.cfg.Auth.SessionTTL.D())
-	if err := s.st.CreateSession(&store.Session{TokenHash: auth.SHA256(tok), UserID: u.ID, CSRF: csrf, ExpiresAt: exp}); err != nil {
+	if err := s.st.CreateSession(r.Context(), &store.Session{TokenHash: auth.SHA256(tok), UserID: u.ID, CSRF: csrf, ExpiresAt: exp}); err != nil {
 		return nil, "", err
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", Expires: exp, //nolint:gosec // G124: Secure follows the configured base URL so plain-HTTP LAN setups keep working
 		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteStrictMode})
-	s.audit("user:"+u.Username, "login", "", "", "")
+	s.audit(r.Context(), "user:"+u.Username, "login", "", "", "")
 	return u, csrf, nil
 }
 
 // audit records an event. A failing audit write is logged and does not fail
 // the request: the action it describes has already happened.
-func (s *Server) audit(actor, event, runID, actionID, details string) {
-	if err := s.st.Audit(actor, event, runID, actionID, details); err != nil {
+func (s *Server) audit(ctx context.Context, actor, event, runID, actionID, details string) {
+	if err := s.st.Audit(ctx, actor, event, runID, actionID, details); err != nil {
 		s.log.Error("audit write failed", "event", event, "error", err)
 	}
 }
 
-func (s *Server) logout(w http.ResponseWriter, p *principal) {
+func (s *Server) logout(ctx context.Context, w http.ResponseWriter, p *principal) {
 	if p != nil && p.session != nil && !p.synthetic {
-		if err := s.st.DeleteSession(p.session.TokenHash); err != nil {
+		if err := s.st.DeleteSession(ctx, p.session.TokenHash); err != nil {
 			s.log.Warn("delete session", "error", err)
 		}
-		s.audit(p.actor(), "logout", "", "", "")
+		s.audit(ctx, p.actor(), "logout", "", "", "")
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, //nolint:gosec // G124: Secure follows the configured base URL so plain-HTTP LAN setups keep working
 		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteStrictMode})

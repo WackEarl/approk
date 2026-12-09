@@ -141,7 +141,7 @@ type Dispatcher struct {
 
 	queue chan engine.Event
 	sem   chan struct{}
-	ctx   context.Context
+	ctx   context.Context // lifetime of the delivery goroutines, owned by the dispatcher
 	stop  context.CancelFunc
 	wg    sync.WaitGroup
 
@@ -175,15 +175,21 @@ func (d *Dispatcher) Notify(ev engine.Event) {
 	}
 }
 
-// Start runs the delivery loop.
-func (d *Dispatcher) Start() {
+// Start runs the delivery loop. Cancelling ctx (the service lifetime)
+// ends it like Stop, without waiting for deliveries.
+func (d *Dispatcher) Start(ctx context.Context) {
+	context.AfterFunc(ctx, d.stop)
+	// Lookups and audit entries use a context that Stop does not cancel, so
+	// a delivery cut short by a shutdown still records its outcome. The
+	// network calls use d.ctx and stop at once.
+	bk := context.WithoutCancel(d.ctx)
 	d.wg.Go(func() {
 		for {
 			select {
 			case <-d.ctx.Done():
 				return
 			case ev := <-d.queue:
-				d.handle(ev)
+				d.handle(bk, ev)
 			}
 		}
 	})
@@ -202,8 +208,8 @@ func (d *Dispatcher) Stop(timeout time.Duration) {
 
 // audit records a delivery outcome; a failing audit write is logged, it must
 // not stop deliveries.
-func (d *Dispatcher) audit(event, runID, actionID, details string) {
-	if err := d.st.Audit("system", event, runID, actionID, details); err != nil {
+func (d *Dispatcher) audit(ctx context.Context, event, runID, actionID, details string) {
+	if err := d.st.Audit(ctx, "system", event, runID, actionID, details); err != nil {
 		d.log.Error("audit write failed", "error", err)
 	}
 }
@@ -211,10 +217,10 @@ func (d *Dispatcher) audit(event, runID, actionID, details string) {
 func (d *Dispatcher) base() string { return strings.TrimRight(d.cfg.Server.BaseURL, "/") }
 
 // build turns an event into the target client and payload.
-func (d *Dispatcher) build(ev engine.Event) (string, *Payload, error) {
+func (d *Dispatcher) build(ctx context.Context, ev engine.Event) (string, *Payload, error) {
 	p := &Payload{Source: "approk", Event: ev.Name, DeliveryID: ulid.New()}
 	if ev.SubmissionID != "" {
-		v, err := d.st.SavedVersionByID(ev.SubmissionID)
+		v, err := d.st.SavedVersionByID(ctx, ev.SubmissionID)
 		if err != nil {
 			return "", nil, err
 		}
@@ -222,7 +228,7 @@ func (d *Dispatcher) build(ev engine.Event) (string, *Payload, error) {
 		p.ApprovalURL = d.base() + "/submissions/" + v.ID
 		return v.ClientID, p, nil
 	}
-	r, err := d.st.GetRun(ev.RunID)
+	r, err := d.st.GetRun(ctx, ev.RunID)
 	if err != nil {
 		return "", nil, err
 	}
@@ -230,7 +236,7 @@ func (d *Dispatcher) build(ev engine.Event) (string, *Payload, error) {
 	p.Started, p.Finished = tp(r.StartedAt), tp(r.FinishedAt)
 	p.RunURL = d.base() + "/runs/" + r.ID
 	if ev.Name == engine.EventApprovalRequested {
-		if ap, err := d.st.ApprovalByRun(r.ID); err == nil {
+		if ap, err := d.st.ApprovalByRun(ctx, r.ID); err == nil {
 			p.ApprovalURL = d.base() + "/approvals/" + ap.ID
 		}
 	}
@@ -241,25 +247,25 @@ func (d *Dispatcher) build(ev engine.Event) (string, *Payload, error) {
 	return r.ClientID, p, nil
 }
 
-func (d *Dispatcher) handle(ev engine.Event) {
+func (d *Dispatcher) handle(ctx context.Context, ev engine.Event) {
 	if ev.Name == engine.EventSubmissionRequested {
 		return // for local listeners; the callback events are documented in docs/callbacks.md
 	}
-	clientID, p, err := d.build(ev)
+	clientID, p, err := d.build(ctx, ev)
 	if err != nil || clientID == "" {
 		return
 	}
-	c, err := d.st.ClientByID(clientID)
+	c, err := d.st.ClientByID(ctx, clientID)
 	if err != nil || c.CallbackURL == "" || !c.RevokedAt.IsZero() {
 		return
 	}
-	sealed, err := d.st.ClientCallbackSecret(clientID)
+	sealed, err := d.st.ClientCallbackSecret(ctx, clientID)
 	if err != nil {
 		return
 	}
 	secret, err := d.box.Open(sealed)
 	if err != nil {
-		d.audit("callback_failed", p.RunID, p.Action, "cannot open callback secret: "+err.Error())
+		d.audit(ctx, "callback_failed", p.RunID, p.Action, "cannot open callback secret: "+err.Error())
 		return
 	}
 	select {
@@ -269,12 +275,12 @@ func (d *Dispatcher) handle(ev engine.Event) {
 	}
 	d.wg.Go(func() {
 		defer func() { <-d.sem }()
-		d.deliver(c, string(secret), p)
+		d.deliver(ctx, c, string(secret), p)
 	})
 }
 
 // deliver posts the payload with retries and exponential backoff.
-func (d *Dispatcher) deliver(c *store.Client, secret string, p *Payload) {
+func (d *Dispatcher) deliver(ctx context.Context, c *store.Client, secret string, p *Payload) {
 	body, _ := json.Marshal(p)
 	u, err := url.Parse(c.CallbackURL)
 	if err != nil {
@@ -287,7 +293,7 @@ func (d *Dispatcher) deliver(c *store.Client, secret string, p *Payload) {
 	for attempt := 1; attempt <= d.cfg.Callbacks.Attempts; attempt++ {
 		status, err := d.post(client, c.CallbackURL, secret, p, body)
 		if err == nil && status >= 200 && status < 300 {
-			d.audit("callback_delivered", p.RunID, p.Action,
+			d.audit(ctx, "callback_delivered", p.RunID, p.Action,
 				fmt.Sprintf("client=%s event=%s delivery=%s attempts=%d status=%d", c.Name, p.Event, p.DeliveryID, attempt, status))
 			return
 		}
@@ -306,7 +312,7 @@ func (d *Dispatcher) deliver(c *store.Client, secret string, p *Payload) {
 			delay *= 2
 		}
 	}
-	d.audit("callback_failed", p.RunID, p.Action,
+	d.audit(ctx, "callback_failed", p.RunID, p.Action,
 		fmt.Sprintf("client=%s event=%s delivery=%s: %s", c.Name, p.Event, p.DeliveryID, last))
 }
 

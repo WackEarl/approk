@@ -22,7 +22,7 @@ func serveFor(t *testing.T, cfg, addr string, args ...string) func() string {
 	done := make(chan int, 1)
 	var errb bytes.Buffer
 	go func() {
-		done <- run(append([]string{"-config", cfg, "serve"}, args...), strings.NewReader(""), io.Discard, &errb)
+		done <- run(t.Context(), append([]string{"-config", cfg, "serve"}, args...), strings.NewReader(""), io.Discard, &errb)
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

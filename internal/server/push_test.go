@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +28,7 @@ type fakePusher struct {
 }
 
 func (f *fakePusher) PublicKey() string { return f.key }
-func (f *fakePusher) SendTest(userID, endpoint string) (int, error) {
+func (f *fakePusher) SendTest(_ context.Context, userID, endpoint string) (int, error) {
 	f.tests = append(f.tests, userID+"|"+endpoint)
 	if f.err != nil {
 		return 0, f.err
@@ -60,7 +61,7 @@ func subscription(t *testing.T, endpoint string) map[string]any {
 
 func userID(t *testing.T, en *env, name string) string {
 	t.Helper()
-	us, err := en.st.Users()
+	us, err := en.st.Users(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func userID(t *testing.T, en *env, name string) string {
 
 func auditOf(t *testing.T, en *env, event string) []store.AuditEntry {
 	t.Helper()
-	es, err := en.st.SearchAudit(store.AuditFilter{Event: event, Limit: 50})
+	es, err := en.st.SearchAudit(t.Context(), store.AuditFilter{Event: event, Limit: 50})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,11 +100,11 @@ func TestPushIsOffWithoutAPusher(t *testing.T) {
 		t.Fatalf("account page without push:\n%s", body)
 	}
 	// An old device can still be removed.
-	sub, _, _ := en.st.SavePushSubscription(userID(t, en, "alice"), "https://push.example/old", "k", "a", "Old")
+	sub, _, _ := en.st.SavePushSubscription(t.Context(), userID(t, en, "alice"), "https://push.example/old", "k", "a", "Old")
 	if code, _, _ := alice.form("/account/push/"+sub.ID+"/delete", nil); code != 303 {
 		t.Fatalf("delete: %d", code)
 	}
-	if list, _ := en.st.PushSubscriptions(userID(t, en, "alice")); len(list) != 0 {
+	if list, _ := en.st.PushSubscriptions(t.Context(), userID(t, en, "alice")); len(list) != 0 {
 		t.Fatal("device not removed")
 	}
 }
@@ -252,7 +253,7 @@ func TestPushSubscribeListAndUnsubscribe(t *testing.T) {
 	if code, _, _ := admin.form("/account/push/"+got.ID+"/delete", nil); code != 404 {
 		t.Fatalf("form delete other's: %d", code)
 	}
-	if list, _ := en.st.PushSubscriptions(aid); len(list) != 1 {
+	if list, _ := en.st.PushSubscriptions(t.Context(), aid); len(list) != 1 {
 		t.Fatal("device of another user was removed")
 	}
 	if len(auditOf(t, en, "push_unsubscribed")) != 0 {
@@ -284,7 +285,7 @@ func TestPushSubscribeListAndUnsubscribe(t *testing.T) {
 	if code != 303 || loc != "/account?msg=Device+removed" {
 		t.Fatalf("form delete: %d %s", code, loc)
 	}
-	if list, _ := en.st.PushSubscriptions(aid); len(list) != 0 {
+	if list, _ := en.st.PushSubscriptions(t.Context(), aid); len(list) != 0 {
 		t.Fatalf("devices left: %+v", list)
 	}
 	if n := len(auditOf(t, en, "push_unsubscribed")); n != 3 {
@@ -317,7 +318,7 @@ func TestPushSubscribeValidation(t *testing.T) {
 			t.Errorf("%s: %d %+v", name, code, e)
 		}
 	}
-	if list, _ := en.st.PushSubscriptions(userID(t, en, "alice")); len(list) != 0 {
+	if list, _ := en.st.PushSubscriptions(t.Context(), userID(t, en, "alice")); len(list) != 0 {
 		t.Fatalf("invalid subscriptions were stored: %+v", list)
 	}
 	if code := alice.do("POST", "/api/v1/me/push/subscriptions", good, nil); code != 201 {
@@ -346,7 +347,7 @@ func TestPushDeviceMovesToTheLatestUser(t *testing.T) {
 	if code := admin.do("POST", "/api/v1/me/push/subscriptions", sub, nil); code != 201 {
 		t.Fatalf("a second user on the same browser: %d", code)
 	}
-	if list, _ := en.st.PushSubscriptions(userID(t, en, "alice")); len(list) != 0 {
+	if list, _ := en.st.PushSubscriptions(t.Context(), userID(t, en, "alice")); len(list) != 0 {
 		t.Fatal("the previous user must not keep getting this browser's notifications")
 	}
 	if n := len(auditOf(t, en, "push_subscribed")); n != 2 {
@@ -393,7 +394,7 @@ func TestPushTestAndPrefs(t *testing.T) {
 	if code := alice.do("PUT", "/api/v1/me/push/prefs", pushPrefsJSON{OnHalted: true}, &pr); code != 200 || !pr.OnHalted || pr.OnFailed {
 		t.Fatalf("put: %d %+v", code, pr)
 	}
-	if p, _ := en.st.PushPrefsOf(aid); !p.OnHalted || p.OnFailed {
+	if p, _ := en.st.PushPrefsOf(t.Context(), aid); !p.OnHalted || p.OnFailed {
 		t.Fatalf("stored %+v", p)
 	}
 	_, page := alice.page("/account")
@@ -404,7 +405,7 @@ func TestPushTestAndPrefs(t *testing.T) {
 	if code != 303 || loc != "/account?msg=Notification+settings+saved" {
 		t.Fatalf("form: %d %s", code, loc)
 	}
-	if p, _ := en.st.PushPrefsOf(aid); p.OnHalted || !p.OnFailed {
+	if p, _ := en.st.PushPrefsOf(t.Context(), aid); p.OnHalted || !p.OnFailed {
 		t.Fatalf("an unchecked box turns the choice off: %+v", p)
 	}
 	if code := alice.do("PUT", "/api/v1/me/push/prefs", map[string]any{"on_halted": true, "extra": 1}, nil); code != 400 {
@@ -445,7 +446,7 @@ func TestPushEndToEndFromApprovalToPage(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.OnEvent(svc.Notify)
-		svc.Start()
+		svc.Start(t.Context())
 	}
 	t.Cleanup(func() { beforeStart = nil })
 	afterNew = func(s *Server) { s.SetPusher(svc) } // the service exists once newEnv ran beforeStart
@@ -499,7 +500,7 @@ func TestPushEndToEndFromApprovalToPage(t *testing.T) {
 	if code != 200 || !strings.Contains(body, "rotate keys") {
 		t.Fatalf("approval page: %d", code)
 	}
-	if run, _ := en.st.GetRun(rr.RunID); run.State != store.StatePendingApproval {
+	if run, _ := en.st.GetRun(t.Context(), rr.RunID); run.State != store.StatePendingApproval {
 		t.Fatalf("the notification must not approve anything: %s", run.State)
 	}
 }
@@ -551,7 +552,7 @@ func TestPushResubscribeKeepsTheDevice(t *testing.T) {
 	if code := alice.do("POST", "/api/v1/me/push/resubscribe", in, &out); code != 200 || out.ID != dev.ID || out.Label != "Chrome on Android" {
 		t.Fatalf("resubscribe: %d %+v", code, out)
 	}
-	list, _ := en.st.PushSubscriptions(aid)
+	list, _ := en.st.PushSubscriptions(t.Context(), aid)
 	if len(list) != 1 || list[0].ID != dev.ID || list[0].Endpoint != fresh {
 		t.Fatalf("the device must have the new endpoint: %+v", list)
 	}
@@ -580,7 +581,7 @@ func TestPushResubscribeKeepsTheDevice(t *testing.T) {
 	if code := admin.do("POST", "/api/v1/me/push/resubscribe", steal, &e); code != 404 {
 		t.Fatalf("other user's device: %d", code)
 	}
-	if list, _ := en.st.PushSubscriptions(aid); len(list) != 1 || list[0].Endpoint != fresh {
+	if list, _ := en.st.PushSubscriptions(t.Context(), aid); len(list) != 1 || list[0].Endpoint != fresh {
 		t.Fatalf("device was touched: %+v", list)
 	}
 	// Another user's endpoint is refused: nothing is deleted or taken over.
@@ -596,10 +597,10 @@ func TestPushResubscribeKeepsTheDevice(t *testing.T) {
 	if code := alice.do("POST", "/api/v1/me/push/resubscribe", takeover, &e); code != 409 || e.Code != "endpoint_in_use" {
 		t.Fatalf("another user's endpoint: %d %+v", code, e)
 	}
-	if list, _ := en.st.PushSubscriptions(userID(t, en, "admin")); len(list) != 1 || list[0].ID != bobSub.ID || list[0].Endpoint != bobEndpoint {
+	if list, _ := en.st.PushSubscriptions(t.Context(), userID(t, en, "admin")); len(list) != 1 || list[0].ID != bobSub.ID || list[0].Endpoint != bobEndpoint {
 		t.Fatalf("the other user's device was touched: %+v", list)
 	}
-	if list, _ := en.st.PushSubscriptions(aid); len(list) != 1 || list[0].Endpoint != fresh {
+	if list, _ := en.st.PushSubscriptions(t.Context(), aid); len(list) != 1 || list[0].Endpoint != fresh {
 		t.Fatalf("the caller's device must stay as it was: %+v", list)
 	}
 	// The new subscription is validated like a first one.

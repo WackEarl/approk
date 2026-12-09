@@ -12,7 +12,7 @@ import (
 
 // A failing audit write used to vanish silently. It must be logged.
 func TestAuditFailureIsLogged(t *testing.T) {
-	st, err := store.Open(filepath.Join(t.TempDir(), "a.db"))
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "a.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,7 +22,7 @@ func TestAuditFailureIsLogged(t *testing.T) {
 	var buf bytes.Buffer
 	s := &Server{st: st, log: slog.New(slog.NewTextHandler(&buf, nil))}
 
-	s.audit("user:alice", "login_failed", "", "", "")
+	s.audit(t.Context(), "user:alice", "login_failed", "", "", "")
 
 	if out := buf.String(); !strings.Contains(out, "audit write failed") || !strings.Contains(out, "login_failed") {
 		t.Fatalf("failed audit write was not logged: %q", out)

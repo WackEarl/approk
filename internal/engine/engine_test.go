@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"os"
@@ -58,7 +59,7 @@ executors:
 }
 
 func (en *env) open() {
-	st, err := store.Open(filepath.Join(en.dbDir, "approk.db"))
+	st, err := store.Open(context.Background(), filepath.Join(en.dbDir, "approk.db"))
 	if err != nil {
 		en.t.Fatal(err)
 	}
@@ -75,7 +76,7 @@ func (en *env) open() {
 	en.e.LockPoll = 20 * time.Millisecond
 	en.e.SweepInterval = time.Hour
 	en.e.ReloadPoll = time.Hour
-	if err := en.e.Start(); err != nil {
+	if err := en.e.Start(context.Background()); err != nil {
 		en.t.Fatal(err)
 	}
 	en.t.Cleanup(func() { en.close() })
@@ -112,7 +113,7 @@ func (en *env) addAction(a action.Action) {
 	if err := os.WriteFile(filepath.Join(en.cfg.Paths.Actions, a.ID+".yaml"), b, 0o600); err != nil {
 		en.t.Fatal(err)
 	}
-	c, err := en.e.Reload()
+	c, err := en.e.Reload(context.Background())
 	if err != nil {
 		en.t.Fatal(err)
 	}
@@ -127,13 +128,13 @@ func (en *env) wait(runID string) *store.Run {
 	en.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		r, err := en.st.GetRun(runID)
+		r, err := en.st.GetRun(context.Background(), runID)
 		if err != nil {
 			en.t.Fatal(err)
 		}
 		if store.Final(r.State) {
 			en.e.Wait()
-			r, _ = en.st.GetRun(runID)
+			r, _ = en.st.GetRun(context.Background(), runID)
 			return r
 		}
 		if time.Now().After(deadline) {
@@ -147,7 +148,7 @@ func (en *env) waitState(runID, state string) *store.Run {
 	en.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		r, _ := en.st.GetRun(runID)
+		r, _ := en.st.GetRun(context.Background(), runID)
 		if r.State == state && r.DryRunState != "running" {
 			return r
 		}
@@ -159,16 +160,16 @@ func (en *env) waitState(runID, state string) *store.Run {
 }
 
 func (en *env) approve(runID string, in ApprovalInput) error {
-	ap, err := en.st.ApprovalByRun(runID)
+	ap, err := en.st.ApprovalByRun(context.Background(), runID)
 	if err != nil {
 		en.t.Fatal(err)
 	}
-	return en.e.Approve(ap.ID, approver, in)
+	return en.e.Approve(context.Background(), ap.ID, approver, in)
 }
 
 func (en *env) request(id string, params map[string]any) *store.Run {
 	en.t.Helper()
-	c, err := en.e.RequestFixed(bot, id, params, "because", "", false)
+	c, err := en.e.RequestFixed(context.Background(), bot, id, params, "because", "", false)
 	if err != nil {
 		en.t.Fatal(err)
 	}
@@ -184,7 +185,7 @@ func partStates(r *store.Run) []string {
 }
 
 func (en *env) auditEvents(runID string) []string {
-	es, _ := en.st.SearchAudit(store.AuditFilter{RunID: runID, Limit: 1000})
+	es, _ := en.st.SearchAudit(context.Background(), store.AuditFilter{RunID: runID, Limit: 1000})
 	var out []string
 	for _, e := range slices.Backward(es) {
 		out = append(out, e.Event)
@@ -300,7 +301,7 @@ func TestLifecycle(t *testing.T) {
 			if c.msgSubstr != "" && !strings.Contains(r.Message, c.msgSubstr) {
 				t.Errorf("message %q lacks %q", r.Message, c.msgSubstr)
 			}
-			if l, _ := en.st.LocksOf(r.ID); len(l) != 0 {
+			if l, _ := en.st.LocksOf(t.Context(), r.ID); len(l) != 0 {
 				t.Errorf("locks left: %v", l)
 			}
 			if _, err := os.Stat(filepath.Join(r.ArchivePath, "run.json")); err != nil {
@@ -402,11 +403,11 @@ func TestApprovalRulesAndBinding(t *testing.T) {
 	en := newEnv(t, nil)
 	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Reversible, "exit 1"), part("b", action.Safe, "exit 0")}})
 	r := en.request("act", nil)
-	ap, _ := en.st.ApprovalByRun(r.ID)
-	if err := en.e.Approve(ap.ID, viewer, ApprovalInput{}); !errors.Is(err, ErrForbidden) {
+	ap, _ := en.st.ApprovalByRun(t.Context(), r.ID)
+	if err := en.e.Approve(t.Context(), ap.ID, viewer, ApprovalInput{}); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("viewer approved: %v", err)
 	}
-	if err := en.e.Approve(ap.ID, nil, ApprovalInput{}); !errors.Is(err, ErrForbidden) {
+	if err := en.e.Approve(t.Context(), ap.ID, nil, ApprovalInput{}); !errors.Is(err, ErrForbidden) {
 		t.Fatal("nil user approved")
 	}
 	if err := en.approve(r.ID, ApprovalInput{Categories: map[string]action.Category{"b": action.Reversible}}); err == nil {
@@ -499,7 +500,7 @@ func TestVerifyDetectsChangedDecisions(t *testing.T) {
 	r := en.request("act", nil)
 	en.approve(r.ID, ApprovalInput{})
 	r = en.wait(r.ID)
-	rc, err := en.e.prepareRun(r, false)
+	rc, err := en.e.prepareRun(t.Context(), r, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -522,33 +523,33 @@ func TestDenyExpireCancel(t *testing.T) {
 	en := newEnv(t, nil)
 	en.addAction(action.Action{ID: "act", Title: "t", Params: []action.Param{{Name: "n", Type: "string"}}, Parts: []action.Part{part("a", action.Safe, "sleep 10s")}})
 	r1 := en.request("act", map[string]any{"n": "1"})
-	ap, _ := en.st.ApprovalByRun(r1.ID)
-	if err := en.e.Deny(ap.ID, approver, "no"); err != nil {
+	ap, _ := en.st.ApprovalByRun(t.Context(), r1.ID)
+	if err := en.e.Deny(t.Context(), ap.ID, approver, "no"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := en.st.GetRun(r1.ID); got.State != store.StateDenied || got.Message != "no" {
+	if got, _ := en.st.GetRun(t.Context(), r1.ID); got.State != store.StateDenied || got.Message != "no" {
 		t.Fatalf("%+v", got)
 	}
 
 	r2 := en.request("act", map[string]any{"n": "2"})
-	en.st.Audit("x", "x", "", "", "")
-	ap2, _ := en.st.ApprovalByRun(r2.ID)
+	en.st.Audit(t.Context(), "x", "x", "", "", "")
+	ap2, _ := en.st.ApprovalByRun(t.Context(), r2.ID)
 	_ = ap2
 	en.cfg.Approvals.TTL = action.Duration(time.Millisecond)
 	r3 := en.request("act", map[string]any{"n": "3"})
 	time.Sleep(5 * time.Millisecond)
-	en.e.ExpireApprovals()
-	if got, _ := en.st.GetRun(r3.ID); got.State != store.StateExpired {
+	en.e.ExpireApprovals(t.Context())
+	if got, _ := en.st.GetRun(t.Context(), r3.ID); got.State != store.StateExpired {
 		t.Fatalf("r3 %s", got.State)
 	}
 	if err := en.approve(r3.ID, ApprovalInput{}); err == nil {
 		t.Fatal("expired approval accepted")
 	}
 
-	if err := en.e.Cancel(r2.ID, "client:bot"); err != nil {
+	if err := en.e.Cancel(t.Context(), r2.ID, "client:bot"); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := en.st.GetRun(r2.ID); got.State != store.StateCancelled {
+	if got, _ := en.st.GetRun(t.Context(), r2.ID); got.State != store.StateCancelled {
 		t.Fatalf("r2 %s", got.State)
 	}
 
@@ -557,14 +558,14 @@ func TestDenyExpireCancel(t *testing.T) {
 	en.approve(r4.ID, ApprovalInput{})
 	en.waitState(r4.ID, store.StateRunning)
 	time.Sleep(50 * time.Millisecond)
-	if err := en.e.Cancel(r4.ID, "user:alice"); err != nil {
+	if err := en.e.Cancel(t.Context(), r4.ID, "user:alice"); err != nil {
 		t.Fatal(err)
 	}
 	got := en.wait(r4.ID)
 	if got.State != store.StateReverted || got.Parts[0].Message != "cancelled" {
 		t.Fatalf("r4 %s %v %q", got.State, partStates(got), got.Parts[0].Message)
 	}
-	if err := en.e.Cancel(r4.ID, "x"); !errors.Is(err, ErrConflict) {
+	if err := en.e.Cancel(t.Context(), r4.ID, "x"); !errors.Is(err, ErrConflict) {
 		t.Fatal("cancel of finished run")
 	}
 }
@@ -573,25 +574,25 @@ func TestDedupRateLimitCooldown(t *testing.T) {
 	en := newEnv(t, nil)
 	en.addAction(action.Action{ID: "act", Title: "t", Params: []action.Param{{Name: "n", Type: "string"}},
 		RateLimit: &action.RateLimit{Max: 2, Per: action.Duration(time.Hour)}, Parts: []action.Part{part("a", action.Safe, "exit 0")}})
-	c1, err := en.e.RequestFixed(bot, "act", map[string]any{"n": "x"}, "", "", false)
+	c1, err := en.e.RequestFixed(t.Context(), bot, "act", map[string]any{"n": "x"}, "", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	c2, err := en.e.RequestFixed(bot, "act", map[string]any{"n": "x"}, "", "", false)
+	c2, err := en.e.RequestFixed(t.Context(), bot, "act", map[string]any{"n": "x"}, "", "", false)
 	if err != nil || !c2.Deduped || c2.Run.ID != c1.Run.ID {
 		t.Fatalf("dedup: %v %+v", err, c2)
 	}
 	other := Requester{ClientID: "c2", Actor: "client:other"}
-	if c3, _ := en.e.RequestFixed(other, "act", map[string]any{"n": "x"}, "", "", false); c3.Deduped {
+	if c3, _ := en.e.RequestFixed(t.Context(), other, "act", map[string]any{"n": "x"}, "", "", false); c3.Deduped {
 		t.Fatal("dedup across clients")
 	}
-	if _, err := en.e.RequestFixed(bot, "act", map[string]any{"n": "y"}, "", "", false); !errors.Is(err, ErrRateLimited) {
+	if _, err := en.e.RequestFixed(t.Context(), bot, "act", map[string]any{"n": "y"}, "", "", false); !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("global rate limit: %v", err)
 	}
 
 	en.addAction(action.Action{ID: "cool", Title: "t", Params: []action.Param{{Name: "n", Type: "string"}}, Cooldown: action.Duration(time.Hour), Parts: []action.Part{part("a", action.Safe, "exit 0")}})
-	en.e.RequestFixed(bot, "cool", map[string]any{"n": "1"}, "", "", false)
-	if _, err := en.e.RequestFixed(bot, "cool", map[string]any{"n": "2"}, "", "", false); !errors.Is(err, ErrRateLimited) {
+	en.e.RequestFixed(t.Context(), bot, "cool", map[string]any{"n": "1"}, "", "", false)
+	if _, err := en.e.RequestFixed(t.Context(), bot, "cool", map[string]any{"n": "2"}, "", "", false); !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("cooldown: %v", err)
 	}
 	if ev := en.auditEvents(""); !slices.Contains(ev, "rate_limited") {
@@ -603,7 +604,7 @@ func TestMaxPendingPerClient(t *testing.T) {
 	en := newEnv(t, func(c *config.Config) { c.Limits.MaxPendingPerClient = 1 })
 	en.addAction(action.Action{ID: "act", Title: "t", Params: []action.Param{{Name: "n", Type: "string"}}, Parts: []action.Part{part("a", action.Safe, "exit 0")}})
 	en.request("act", map[string]any{"n": "1"})
-	if _, err := en.e.RequestFixed(bot, "act", map[string]any{"n": "2"}, "", "", false); !errors.Is(err, ErrRateLimited) {
+	if _, err := en.e.RequestFixed(t.Context(), bot, "act", map[string]any{"n": "2"}, "", "", false); !errors.Is(err, ErrRateLimited) {
 		t.Fatal(err)
 	}
 }
@@ -640,7 +641,7 @@ func TestApprovalNoneRunsWithoutHuman(t *testing.T) {
 	en.addAction(action.Action{ID: "auto", Title: "t", Approval: action.ApprovalNone,
 		Params: []action.Param{{Name: "level", Type: "choice", Values: []string{"a", "b"}}},
 		Parts:  []action.Part{part("a", action.Reversible, "exit 0"), irr}})
-	c, err := en.e.RequestFixed(bot, "auto", map[string]any{"level": "a"}, "", "", false)
+	c, err := en.e.RequestFixed(t.Context(), bot, "auto", map[string]any{"level": "a"}, "", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -648,7 +649,7 @@ func TestApprovalNoneRunsWithoutHuman(t *testing.T) {
 	if r.State != store.StateSucceeded {
 		t.Fatal(r.State, r.Message)
 	}
-	if _, err := en.st.ApprovalByRun(r.ID); err == nil {
+	if _, err := en.st.ApprovalByRun(t.Context(), r.ID); err == nil {
 		t.Fatal("approval created")
 	}
 	if !slices.Contains(en.fake.Calls(), "b.backup") {
@@ -666,7 +667,7 @@ func TestDryRun(t *testing.T) {
 		f := false
 		nodry.DryRun = &f
 		en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Reversible, "expectenv APPROK_DRY_RUN 1\necho plan-a"), nodry}})
-		c, err := en.e.RequestFixed(bot, "act", nil, "", "", true)
+		c, err := en.e.RequestFixed(t.Context(), bot, "act", nil, "", "", true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -681,7 +682,7 @@ func TestDryRun(t *testing.T) {
 	t.Run("never automatic for ad-hoc, only by button", func(t *testing.T) {
 		en := newEnv(t, nil)
 		sub := &action.Submission{Title: "x", Reason: "r", DryRun: true, Parts: []action.Part{part("a", action.Reversible, "echo hi")}}
-		c, err := en.e.SubmitAdhoc(bot, sub)
+		c, err := en.e.SubmitAdhoc(t.Context(), bot, sub)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -689,10 +690,10 @@ func TestDryRun(t *testing.T) {
 		if len(en.fake.Calls()) != 0 || c.Run.State != store.StatePendingApproval || c.Run.DryRunState != "" {
 			t.Fatalf("ad-hoc code ran before review: %v %+v", en.fake.Calls(), c.Run)
 		}
-		if err := en.e.StartDryRun(c.Run.ID, viewer); !errors.Is(err, ErrForbidden) {
+		if err := en.e.StartDryRun(t.Context(), c.Run.ID, viewer); !errors.Is(err, ErrForbidden) {
 			t.Fatal("viewer started dry run")
 		}
-		if err := en.e.StartDryRun(c.Run.ID, approver); err != nil {
+		if err := en.e.StartDryRun(t.Context(), c.Run.ID, approver); err != nil {
 			t.Fatal(err)
 		}
 		r := en.waitState(c.Run.ID, store.StatePendingApproval)
@@ -709,14 +710,14 @@ func TestDryRun(t *testing.T) {
 	t.Run("ad-hoc dedup and executor permission", func(t *testing.T) {
 		en := newEnv(t, nil)
 		sub := &action.Submission{Title: "x", Parts: []action.Part{part("a", action.Safe, "echo hi")}}
-		c1, _ := en.e.SubmitAdhoc(bot, sub)
-		c2, err := en.e.SubmitAdhoc(bot, sub)
+		c1, _ := en.e.SubmitAdhoc(t.Context(), bot, sub)
+		c2, err := en.e.SubmitAdhoc(t.Context(), bot, sub)
 		if err != nil || !c2.Deduped || c1.Run.ID != c2.Run.ID {
 			t.Fatalf("%v %+v", err, c2)
 		}
 		bad := &action.Submission{Title: "x", Parts: []action.Part{part("a", action.Safe, "echo hi")}}
 		bad.Parts[0].Executor = "noadhoc"
-		if _, err := en.e.SubmitAdhoc(bot, bad); err == nil {
+		if _, err := en.e.SubmitAdhoc(t.Context(), bot, bad); err == nil {
 			t.Fatal("ad-hoc on a non-ad-hoc executor accepted")
 		}
 	})
@@ -754,7 +755,7 @@ func TestSecretParams(t *testing.T) {
 
 	// Without a key, secret parameters are refused.
 	en.e.box = nil
-	if _, err := en.e.RequestFixed(bot, "act", map[string]any{"token": "x"}, "", "", false); err == nil {
+	if _, err := en.e.RequestFixed(t.Context(), bot, "act", map[string]any{"token": "x"}, "", "", false); err == nil {
 		t.Fatal("secret accepted without key")
 	}
 }
@@ -827,24 +828,24 @@ func TestRestartMarksInterruptedAndKeepsApprovals(t *testing.T) {
 	en.fake.running[running.ID] = true
 	en.open()
 
-	r, _ := en.st.GetRun(running.ID)
+	r, _ := en.st.GetRun(t.Context(), running.ID)
 	if r.State != store.StateInterrupted {
 		t.Fatalf("state %s", r.State)
 	}
-	if l, _ := en.st.LocksOf(running.ID); len(l) != 1 {
+	if l, _ := en.st.LocksOf(t.Context(), running.ID); len(l) != 1 {
 		t.Fatal("locks of interrupted run must be kept")
 	}
 	st, _ := en.e.TargetStatus(t.Context(), running.ID)
 	if !strings.HasPrefix(st["fake"], "running") {
 		t.Fatalf("status %v", st)
 	}
-	if err := en.e.ReleaseLocks(running.ID, approver); err != nil {
+	if err := en.e.ReleaseLocks(t.Context(), running.ID, approver); err != nil {
 		t.Fatal(err)
 	}
-	if l, _ := en.st.LocksOf(running.ID); len(l) != 0 {
+	if l, _ := en.st.LocksOf(t.Context(), running.ID); len(l) != 0 {
 		t.Fatal("locks not released")
 	}
-	if p2, _ := en.st.GetRun(pending.ID); p2.State != store.StatePendingApproval {
+	if p2, _ := en.st.GetRun(t.Context(), pending.ID); p2.State != store.StatePendingApproval {
 		t.Fatalf("pending approval lost: %s", p2.State)
 	}
 }

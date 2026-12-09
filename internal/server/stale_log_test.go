@@ -53,7 +53,7 @@ func TestStaleApprovalIsNotLoggedAsWarning(t *testing.T) {
 	if st := alice.do("GET", "/api/v1/approvals/"+apID, nil, nil); st != 200 {
 		t.Fatalf("approval detail: %d", st)
 	}
-	ap, err := en.st.GetApproval(apID)
+	ap, err := en.st.GetApproval(t.Context(), apID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestApprovalPageOffersNoButtonsWhenStaleCannotBeSaved(t *testing.T) {
 	}
 
 	_, page = alice.page("/approvals/" + apID)
-	if ap, _ := en.st.GetApproval(apID); ap.State != "pending" {
+	if ap, _ := en.st.GetApproval(t.Context(), apID); ap.State != "pending" {
 		t.Fatalf("setup: the trigger did not keep the approval pending (%s)", ap.State)
 	}
 	for _, bad := range []string{`form="approve"`, `/dry-run`} {
@@ -116,7 +116,7 @@ func TestApprovalPageOffersNoButtonsWhenStaleCannotBeSaved(t *testing.T) {
 	if st, _, _ := alice.form("/approvals/"+apID+"/approve", nil); st != 409 {
 		t.Errorf("approve: %d, want 409", st)
 	}
-	if r, _ := en.st.GetRun(rr.RunID); r.State != store.StatePendingApproval {
+	if r, _ := en.st.GetRun(t.Context(), rr.RunID); r.State != store.StatePendingApproval {
 		t.Errorf("run is %s", r.State)
 	}
 }

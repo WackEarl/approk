@@ -76,7 +76,7 @@ func fastExample(t *testing.T, en *env) {
 	if err := os.WriteFile(filepath.Join(en.cfg.Paths.Actions, "pause-backups.yaml"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c, err := en.e.Reload()
+	c, err := en.e.Reload(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -171,7 +171,7 @@ func TestMCPConfigChangeMakesApprovalStale(t *testing.T) {
 		t.Fatal("approval accepted after the mcp configuration changed")
 	}
 	en.e.Wait()
-	if got, _ := en.st.GetRun(r.ID); got.State != store.StateStale {
+	if got, _ := en.st.GetRun(t.Context(), r.ID); got.State != store.StateStale {
 		t.Fatalf("state %s, want stale", got.State)
 	}
 	if got := calledTools(s); len(got) != 0 {
@@ -184,12 +184,12 @@ func TestMCPConfigChangeMakesApprovalStale(t *testing.T) {
 func TestMCPRequestChecksTheToolSchema(t *testing.T) {
 	en, s := newMCPEnv(t)
 	addExampleAction(t, en, "pause-backups.yaml")
-	_, err := en.e.RequestFixed(bot, "pause-backups", map[string]any{"reason": "Upgrade", "hours": 30}, "because", "", false)
+	_, err := en.e.RequestFixed(t.Context(), bot, "pause-backups", map[string]any{"reason": "Upgrade", "hours": 30}, "because", "", false)
 	var ve *action.ValidationError
 	if !errors.As(err, &ve) || !strings.Contains(err.Error(), "part pause: executor backup-mcp: call pause-backups: the arguments do not match the input schema of tool pause_backups") {
 		t.Fatalf("err %v", err)
 	}
-	runs, _ := en.st.ListRuns(store.RunFilter{})
+	runs, _ := en.st.ListRuns(t.Context(), store.RunFilter{})
 	if len(runs) != 0 {
 		t.Fatalf("runs created: %d", len(runs))
 	}
@@ -204,7 +204,7 @@ func TestMCPRequestChecksTheToolSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	en.e.execs["backup-mcp"] = ex
-	if _, err := en.e.RequestFixed(bot, "pause-backups", map[string]any{"reason": "Upgrade"}, "because", "", false); err == nil || !strings.Contains(err.Error(), "the server does not offer tool resume_everything") {
+	if _, err := en.e.RequestFixed(t.Context(), bot, "pause-backups", map[string]any{"reason": "Upgrade"}, "because", "", false); err == nil || !strings.Contains(err.Error(), "the server does not offer tool resume_everything") {
 		t.Fatalf("missing tool: %v", err)
 	}
 }
@@ -220,7 +220,7 @@ func TestMCPRequestWarnsWhenTheServerIsUnreachable(t *testing.T) {
 	ln.Close()
 	en := newMCPEnvAt(t, "http://"+addr+"/mcp")
 	addExampleAction(t, en, "pause-backups.yaml")
-	c, err := en.e.RequestFixed(bot, "pause-backups", map[string]any{"reason": "Upgrade"}, "because", "", false)
+	c, err := en.e.RequestFixed(t.Context(), bot, "pause-backups", map[string]any{"reason": "Upgrade"}, "because", "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -231,7 +231,7 @@ func TestMCPRequestWarnsWhenTheServerIsUnreachable(t *testing.T) {
 	if !found || c.Run.State != store.StatePendingApproval {
 		t.Fatalf("warnings %q state %s", c.Warnings, c.Run.State)
 	}
-	if got, _ := en.st.GetRun(c.Run.ID); !slices.Equal(got.Warnings, c.Warnings) {
+	if got, _ := en.st.GetRun(t.Context(), c.Run.ID); !slices.Equal(got.Warnings, c.Warnings) {
 		t.Fatalf("stored warnings %q", got.Warnings)
 	}
 }
@@ -242,7 +242,7 @@ func TestMCPRequestCheckMasksSecretParameters(t *testing.T) {
 	secret := strings.Repeat("S3cr3t", 25) // longer than the tool allows
 	a := &action.Action{ID: "x", Params: []action.Param{{Name: "reason", Type: "string", Secret: true}, {Name: "hours", Type: "int"}},
 		Parts: []action.Part{{ID: "p", Executor: "backup-mcp", Language: "mcp", Code: "call pause-backups"}}}
-	_, err := en.e.checkCalls(a, map[string]string{"reason": secret, "hours": "2"})
+	_, err := en.e.checkCalls(t.Context(), a, map[string]string{"reason": secret, "hours": "2"})
 	if err == nil || strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), "S3cr3tS3cr3t") {
 		t.Fatalf("err %v", err)
 	}

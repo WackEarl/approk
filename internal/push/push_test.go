@@ -67,7 +67,7 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "p.db"))
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "p.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,13 +92,13 @@ func newEnv(t *testing.T) *env {
 		return nil
 	}
 	en.svc = svc
-	svc.Start()
+	svc.Start(t.Context())
 	t.Cleanup(func() { svc.Stop(5 * time.Second) })
 	for _, u := range []*store.User{
 		{ID: "ua", Username: "alice", PasswordHash: "h", Role: "approver"},
 		{ID: "ub", Username: "bob", PasswordHash: "h", Role: "viewer"},
 	} {
-		if err := st.CreateUser(u); err != nil {
+		if err := st.CreateUser(t.Context(), u); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -131,7 +131,7 @@ func (en *env) sleepList() []time.Duration {
 func (en *env) subscribe(t *testing.T, user, path string) (*pushtest.Device, *store.PushSubscription) {
 	t.Helper()
 	d, ep := en.fake.Add(path)
-	sub, _, err := en.st.SavePushSubscription(user, ep, d.P256dh(), d.Auth(), "test")
+	sub, _, err := en.st.SavePushSubscription(t.Context(), user, ep, d.P256dh(), d.Auth(), "test")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func (en *env) run(t *testing.T, id, actionID, state string, approval bool) {
 	if approval {
 		ap = &store.Approval{ID: "ap-" + id, State: "pending", ExpiresAt: time.Now().Add(time.Hour)}
 	}
-	if err := en.st.CreateRun(r, ap); err != nil {
+	if err := en.st.CreateRun(t.Context(), r, ap); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -156,7 +156,7 @@ func (en *env) waitDevice(t *testing.T, id string, gone bool) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		_, err := en.st.PushSubscriptionByID("ua", id)
+		_, err := en.st.PushSubscriptionByID(t.Context(), "ua", id)
 		if (err != nil) == gone {
 			return
 		}
@@ -218,7 +218,7 @@ func TestApprovalNotificationIsEncryptedMinimalAndSigned(t *testing.T) {
 	en.waitDevice(t, sub.ID, false)
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if s, _ := en.st.PushSubscriptionByID("ua", sub.ID); !s.LastSuccessAt.IsZero() {
+		if s, _ := en.st.PushSubscriptionByID(t.Context(), "ua", sub.ID); !s.LastSuccessAt.IsZero() {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -247,7 +247,7 @@ func TestSubmissionReviewNotification(t *testing.T) {
 	en := newEnv(t)
 	en.subscribe(t, "ua", "/push/p")
 	v := &store.SavedVersion{ID: "s1", ActionID: "new-action", Definition: "{}", CodeHash: "c", Version: "v", ExpiresAt: time.Now().Add(time.Hour)}
-	if err := en.st.CreateSavedVersion(v); err != nil {
+	if err := en.st.CreateSavedVersion(t.Context(), v); err != nil {
 		t.Fatal(err)
 	}
 	en.svc.Notify(engine.Event{Name: engine.EventSubmissionRequested, SubmissionID: "s1"})
@@ -271,7 +271,7 @@ func TestRunEventsFollowThePreferences(t *testing.T) {
 	}
 	en.fake.ExpectNone(t)
 
-	if err := en.st.SetPushPrefs("ua", store.PushPrefs{OnHalted: true}); err != nil {
+	if err := en.st.SetPushPrefs(t.Context(), "ua", store.PushPrefs{OnHalted: true}); err != nil {
 		t.Fatal(err)
 	}
 	fin("reverted")
@@ -282,7 +282,7 @@ func TestRunEventsFollowThePreferences(t *testing.T) {
 		t.Fatalf("%+v ttl %s", got.msg, got.header.Get("TTL"))
 	}
 
-	if err := en.st.SetPushPrefs("ua", store.PushPrefs{OnFailed: true}); err != nil {
+	if err := en.st.SetPushPrefs(t.Context(), "ua", store.PushPrefs{OnFailed: true}); err != nil {
 		t.Fatal(err)
 	}
 	fin("halted")
@@ -305,12 +305,12 @@ func TestHaltedRevertedRunNotifiesLikeAHaltedRun(t *testing.T) {
 	fin := func() { en.svc.Notify(engine.Event{Name: engine.EventRunFinished, RunID: "hr"}) }
 	fin()
 	en.fake.ExpectNone(t) // off by default
-	if err := en.st.SetPushPrefs("ua", store.PushPrefs{OnFailed: true}); err != nil {
+	if err := en.st.SetPushPrefs(t.Context(), "ua", store.PushPrefs{OnFailed: true}); err != nil {
 		t.Fatal(err)
 	}
 	fin()
 	en.fake.ExpectNone(t)
-	if err := en.st.SetPushPrefs("ua", store.PushPrefs{OnHalted: true}); err != nil {
+	if err := en.st.SetPushPrefs(t.Context(), "ua", store.PushPrefs{OnHalted: true}); err != nil {
 		t.Fatal(err)
 	}
 	fin()
@@ -323,7 +323,7 @@ func TestNoNotificationForAnApprovalThatIsAlreadyDecided(t *testing.T) {
 	en := newEnv(t)
 	en.subscribe(t, "ua", "/push/p")
 	en.run(t, "r1", "act", store.StatePendingApproval, true)
-	if err := en.st.CloseApproval("ap-r1", store.StateDenied, "user:alice", "no", store.StateDenied, "no"); err != nil {
+	if err := en.st.CloseApproval(t.Context(), "ap-r1", store.StateDenied, "user:alice", "no", store.StateDenied, "no"); err != nil {
 		t.Fatal(err)
 	}
 	en.svc.Notify(engine.Event{Name: engine.EventApprovalRequested, RunID: "r1"})
@@ -375,7 +375,7 @@ func TestBackoffGrowsAndGivesUpWithoutRemovingTheDevice(t *testing.T) {
 	if got := fmt.Sprint(en.sleepList()); got != "[1m0s 1m0s 1m0s]" {
 		t.Fatalf("waits %s", got)
 	}
-	if _, err := en.st.PushSubscriptionByID("ua", sub.ID); err != nil {
+	if _, err := en.st.PushSubscriptionByID(t.Context(), "ua", sub.ID); err != nil {
 		t.Fatal("a device that only had server errors must stay")
 	}
 	logs := en.logText()
@@ -409,7 +409,7 @@ func TestPermanentRefusalIsNotRetried(t *testing.T) {
 	if got := en.fake.Hits.Load(); got != 1 {
 		t.Fatalf("%d attempts for a 403", got)
 	}
-	if _, err := en.st.PushSubscriptionByID("ua", sub.ID); err != nil {
+	if _, err := en.st.PushSubscriptionByID(t.Context(), "ua", sub.ID); err != nil {
 		t.Fatal("a 403 must not remove the device (the keys may have changed; the user re-enables)")
 	}
 }
@@ -436,7 +436,7 @@ func TestDeadSubscriptionsAreRemoved(t *testing.T) {
 			if got := en.fake.Hits.Load(); got != 2 {
 				t.Fatalf("%d requests, a dead device must not be retried", got)
 			}
-			es, _ := en.st.SearchAudit(store.AuditFilter{Event: "push_device_removed", Limit: 5})
+			es, _ := en.st.SearchAudit(t.Context(), store.AuditFilter{Event: "push_device_removed", Limit: 5})
 			if len(es) != 1 || !strings.Contains(es[0].Details, "device="+dead.ID) || !strings.Contains(es[0].Details, fmt.Sprintf("HTTP %d", code)) ||
 				strings.Contains(es[0].Details, "/push/dead") {
 				t.Fatalf("audit: %+v", es)
@@ -451,7 +451,7 @@ func TestSendTest(t *testing.T) {
 	var clock atomic.Int64
 	clock.Store(time.Unix(1_800_000_000, 0).UnixNano())
 	en.svc.Now = func() time.Time { return time.Unix(0, clock.Load()) }
-	if _, err := en.svc.SendTest("ua", ""); !errors.Is(err, ErrNoDevice) {
+	if _, err := en.svc.SendTest(t.Context(), "ua", ""); !errors.Is(err, ErrNoDevice) {
 		t.Fatalf("no device: %v", err)
 	}
 	d1, sub1 := en.subscribe(t, "ua", "/push/one")
@@ -459,26 +459,26 @@ func TestSendTest(t *testing.T) {
 	en.subscribe(t, "ub", "/push/bobs")
 	_ = d1
 
-	if _, err := en.svc.SendTest("ua", sub1.Endpoint+"x"); !errors.Is(err, ErrNoDevice) {
+	if _, err := en.svc.SendTest(t.Context(), "ua", sub1.Endpoint+"x"); !errors.Is(err, ErrNoDevice) {
 		t.Fatalf("unknown endpoint: %v", err)
 	}
-	bob, _ := en.st.PushSubscriptions("ub")
-	if _, err := en.svc.SendTest("ua", bob[0].Endpoint); !errors.Is(err, ErrNoDevice) {
+	bob, _ := en.st.PushSubscriptions(t.Context(), "ub")
+	if _, err := en.svc.SendTest(t.Context(), "ua", bob[0].Endpoint); !errors.Is(err, ErrNoDevice) {
 		t.Fatalf("another user's endpoint: %v", err)
 	}
-	if n, err := en.svc.SendTest("ua", sub1.Endpoint); err != nil || n != 1 {
+	if n, err := en.svc.SendTest(t.Context(), "ua", sub1.Endpoint); err != nil || n != 1 {
 		t.Fatalf("one device: %d %v", n, err)
 	}
 	got := wait(t, en.fake)
 	if got.path != "/push/one" || got.msg.Title != "Test notification" || got.msg.URL != "/account" || got.msg.Kind != "test" || got.header.Get("TTL") != "60" {
 		t.Fatalf("%+v ttl %s", got.msg, got.header.Get("TTL"))
 	}
-	if _, err := en.svc.SendTest("ua", ""); !errors.Is(err, ErrRateLimited) {
+	if _, err := en.svc.SendTest(t.Context(), "ua", ""); !errors.Is(err, ErrRateLimited) {
 		t.Fatalf("second test within the interval: %v", err)
 	}
 	en.fake.ExpectNone(t)
 	clock.Add(int64(testInterval))
-	if n, err := en.svc.SendTest("ua", ""); err != nil || n != 2 {
+	if n, err := en.svc.SendTest(t.Context(), "ua", ""); err != nil || n != 2 {
 		t.Fatalf("all devices: %d %v", n, err)
 	}
 	paths := []string{wait(t, en.fake).path, wait(t, en.fake).path}
@@ -488,7 +488,7 @@ func TestSendTest(t *testing.T) {
 }
 
 func TestSendingNeverBlocksTheCaller(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.Open(t.Context(), ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -511,13 +511,13 @@ func TestSendingNeverBlocksTheCaller(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("Notify blocked on a full queue")
 	}
-	if err := st.CreateUser(&store.User{ID: "u", Username: "u", PasswordHash: "h", Role: "admin"}); err != nil {
+	if err := st.CreateUser(t.Context(), &store.User{ID: "u", Username: "u", PasswordHash: "h", Role: "admin"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := st.SavePushSubscription("u", "https://push.example/x", "k", "a", ""); err != nil {
+	if _, _, err := st.SavePushSubscription(t.Context(), "u", "https://push.example/x", "k", "a", ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SendTest("u", ""); !errors.Is(err, ErrBusy) {
+	if _, err := svc.SendTest(t.Context(), "u", ""); !errors.Is(err, ErrBusy) {
 		t.Fatalf("a full queue must be reported, not waited for: %v", err)
 	}
 }
@@ -570,7 +570,7 @@ func TestHangingPushServiceDoesNotDelayLaterEvents(t *testing.T) {
 	time.Sleep(100 * time.Millisecond) // the delivery loop has handed everything on
 
 	d, ep := other.Add("/push/fast")
-	if _, _, err := en.st.SavePushSubscription("ua", ep, d.P256dh(), d.Auth(), "fast"); err != nil {
+	if _, _, err := en.st.SavePushSubscription(t.Context(), "ua", ep, d.P256dh(), d.Auth(), "fast"); err != nil {
 		t.Fatal(err)
 	}
 	en.run(t, "r2", "act2", store.StatePendingApproval, true)
@@ -582,7 +582,7 @@ func TestHangingPushServiceDoesNotDelayLaterEvents(t *testing.T) {
 }
 
 func TestEndpointsOnPrivateAddressesAreNeverContacted(t *testing.T) {
-	st, err := store.Open(":memory:")
+	st, err := store.Open(t.Context(), ":memory:")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -600,14 +600,14 @@ func TestEndpointsOnPrivateAddressesAreNeverContacted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc.Start()
+	svc.Start(t.Context())
 	defer svc.Stop(5 * time.Second)
-	st.CreateUser(&store.User{ID: "u", Username: "u", PasswordHash: "h", Role: "admin"})
+	st.CreateUser(t.Context(), &store.User{ID: "u", Username: "u", PasswordHash: "h", Role: "admin"})
 	d := pushtest.NewDevice(t, "/x")
-	if _, _, err := st.SavePushSubscription("u", srv.URL+"/internal-secret", d.P256dh(), d.Auth(), ""); err != nil {
+	if _, _, err := st.SavePushSubscription(t.Context(), "u", srv.URL+"/internal-secret", d.P256dh(), d.Auth(), ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SendTest("u", ""); err != nil {
+	if _, err := svc.SendTest(t.Context(), "u", ""); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(5 * time.Second)
@@ -644,7 +644,7 @@ func TestKeysAreNeverLogged(t *testing.T) {
 }
 
 func TestNewValidatesOptions(t *testing.T) {
-	st, _ := store.Open(":memory:")
+	st, _ := store.Open(t.Context(), ":memory:")
 	defer st.Close()
 	k, _, _ := LoadOrCreateKey(filepath.Join(t.TempDir(), "k.pem"))
 	for name, o := range map[string]Options{
@@ -838,16 +838,16 @@ func TestGoneAnswerForAReplacedEndpointKeepsTheDevice(t *testing.T) {
 		t.Fatal("the delivery to the old endpoint did not start")
 	}
 	// The browser re-subscribes while the request is in flight.
-	if _, err := en.st.ReplacePushEndpoint("ua", dev.Endpoint, newEndpoint, newDev.P256dh(), newDev.Auth()); err != nil {
+	if _, err := en.st.ReplacePushEndpoint(t.Context(), "ua", dev.Endpoint, newEndpoint, newDev.P256dh(), newDev.Auth()); err != nil {
 		t.Fatal(err)
 	}
 	close(release)
 	time.Sleep(300 * time.Millisecond) // the delivery has seen the answer
-	got, err := en.st.PushSubscriptionByID("ua", dev.ID)
+	got, err := en.st.PushSubscriptionByID(t.Context(), "ua", dev.ID)
 	if err != nil || got.Endpoint != newEndpoint {
 		t.Fatalf("the device with the new endpoint was removed: %+v %v", got, err)
 	}
-	if es, _ := en.st.SearchAudit(store.AuditFilter{Event: "push_device_removed", Limit: 5}); len(es) != 0 {
+	if es, _ := en.st.SearchAudit(t.Context(), store.AuditFilter{Event: "push_device_removed", Limit: 5}); len(es) != 0 {
 		t.Fatalf("audit: %+v", es)
 	}
 }

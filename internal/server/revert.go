@@ -51,7 +51,7 @@ func (s *Server) revertView(run *store.Run, a *action.Action) revertView {
 // twice never starts a second revert.
 func (s *Server) webRevert(w http.ResponseWriter, r *http.Request, p *principal) error {
 	id := r.PathValue("id")
-	run, err := s.st.GetRun(id)
+	run, err := s.st.GetRun(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -68,9 +68,9 @@ func (s *Server) webRevert(w http.ResponseWriter, r *http.Request, p *principal)
 		s.render(w, r, p, http.StatusOK, "revertconfirm", "Confirm revert", map[string]any{"R": run, "V": v})
 		return nil
 	}
-	err = s.e.StartRemainingRevert(id, p.user, r.PostFormValue("plan"), true)
+	err = s.e.StartRemainingRevert(r.Context(), id, p.user, r.PostFormValue("plan"), true)
 	if errors.Is(err, engine.ErrConflict) {
-		if cur, gerr := s.st.GetRun(id); gerr == nil && cur.State == store.StateReverting {
+		if cur, gerr := s.st.GetRun(r.Context(), id); gerr == nil && cur.State == store.StateReverting {
 			redirect(w, r, "/runs/"+id, "The remaining revert is already running.")
 			return nil
 		}
@@ -92,7 +92,7 @@ func (s *Server) apiRevert(w http.ResponseWriter, r *http.Request, p *principal)
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	if err := s.e.StartRemainingRevert(r.PathValue("id"), p.user, in.Plan, in.Confirm); err != nil {
+	if err := s.e.StartRemainingRevert(r.Context(), r.PathValue("id"), p.user, in.Plan, in.Confirm); err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusAccepted, map[string]string{"status": "remaining revert started"})

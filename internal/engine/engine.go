@@ -61,14 +61,18 @@ type SavedInfo struct {
 
 // Engine is the core service.
 type Engine struct {
-	cfg     *config.Config
-	store   *store.Store
-	execs   map[string]executor.Executor
-	opts    action.Options
-	box     *secretbox.Box
-	log     *slog.Logger
-	cat     atomic.Pointer[Catalog]
-	sem     chan struct{}
+	cfg   *config.Config
+	store *store.Store
+	execs map[string]executor.Executor
+	opts  action.Options
+	box   *secretbox.Box
+	log   *slog.Logger
+	cat   atomic.Pointer[Catalog]
+	sem   chan struct{}
+	// ctx is the engine's lifetime, owned by the engine (cancelled by stop
+	// on Shutdown or when the context passed to Start ends). It is the one
+	// context kept in a struct: background jobs, dry runs and waiting runs
+	// derive from it, request contexts are never stored.
 	ctx     context.Context
 	stop    context.CancelFunc
 	wg      sync.WaitGroup // runs and dry runs
@@ -147,7 +151,7 @@ func (e *Engine) Catalog() *Catalog { return e.cat.Load() }
 
 // Reload loads and validates the action directory. Broken files are
 // reported but never block the others.
-func (e *Engine) Reload() (*Catalog, error) {
+func (e *Engine) Reload(ctx context.Context) (*Catalog, error) {
 	if err := os.MkdirAll(e.cfg.Paths.Actions, 0o755); err != nil { //nolint:gosec // G301: mode kept so existing installations are unchanged; the directory holds action definitions only
 		return nil, err
 	}
@@ -165,13 +169,13 @@ func (e *Engine) Reload() (*Catalog, error) {
 	e.yaml = loaded
 	e.dirSig = sig
 	e.catMu.Unlock()
-	return e.rebuildCatalog()
+	return e.rebuildCatalog(ctx)
 }
 
 // reloadIfChanged reloads the action directory when its signature differs
 // from the one of the last load. The stored signature is only read and
 // written under catMu.
-func (e *Engine) reloadIfChanged() (bool, error) {
+func (e *Engine) reloadIfChanged(ctx context.Context) (bool, error) {
 	sig := dirSignature(e.cfg.Paths.Actions)
 	e.catMu.Lock()
 	same := sig == e.dirSig
@@ -179,7 +183,7 @@ func (e *Engine) reloadIfChanged() (bool, error) {
 	if same {
 		return false, nil
 	}
-	_, err := e.Reload()
+	_, err := e.Reload(ctx)
 	return true, err
 }
 
@@ -197,21 +201,26 @@ func dirSignature(dir string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// Start recovers state after a restart and starts background jobs.
-func (e *Engine) Start() error {
-	if _, err := e.Reload(); err != nil {
+// Start recovers state after a restart and starts background jobs. ctx
+// bounds the recovery and is the parent of the engine's lifetime: when it is
+// cancelled, background jobs, dry runs and runs waiting for a slot or locks
+// stop as on Shutdown (call Shutdown anyway to wait for them). Started runs
+// are never cancelled by it, see execute.
+func (e *Engine) Start(ctx context.Context) error {
+	context.AfterFunc(ctx, e.stop)
+	if _, err := e.Reload(ctx); err != nil {
 		return err
 	}
-	ids, err := e.store.MarkInterrupted()
+	ids, err := e.store.MarkInterrupted(ctx)
 	if err != nil {
 		return err
 	}
 	for _, id := range ids {
-		e.audit("system", "interrupted", id, "", "approk restarted while the run was active; locks kept until released")
+		e.audit(ctx, "system", "interrupted", id, "", "approk restarted while the run was active; locks kept until released")
 		e.emit(Event{Name: EventRunFinished, RunID: id})
 	}
 	// Runs that were waiting for a dry run or for locks continue.
-	open, err := e.store.ListRuns(store.RunFilter{States: []string{store.StateDryRun, store.StateQueued}, Limit: 1000})
+	open, err := e.store.ListRuns(ctx, store.RunFilter{States: []string{store.StateDryRun, store.StateQueued}, Limit: 1000})
 	if err != nil {
 		return err
 	}
@@ -220,12 +229,12 @@ func (e *Engine) Start() error {
 			e.goExecute(r.ID)
 			continue
 		}
-		e.logStoreErr("store dry run result", r.ID, e.store.SetDryRun(r.ID, "failed", "dry run interrupted by a restart"))
-		e.afterDryRun(r.ID)
+		e.logStoreErr("store dry run result", r.ID, e.store.SetDryRun(ctx, r.ID, "failed", "dry run interrupted by a restart"))
+		e.afterDryRun(ctx, r.ID)
 	}
-	e.staleApprovals()
+	e.staleApprovals(ctx)
 	e.bg.Add(1)
-	go e.background()
+	go e.background(e.ctx)
 	e.started.Store(true)
 	return nil
 }
@@ -251,7 +260,10 @@ func (e *Engine) Shutdown(timeout time.Duration) {
 // Wait blocks until no run or dry run is active (used by tests and CLI).
 func (e *Engine) Wait() { e.wg.Wait() }
 
-func (e *Engine) background() {
+// background runs the periodic jobs until ctx, the engine's lifetime
+// context, is cancelled. The jobs use ctx too: a shutdown may abort them,
+// they are idempotent and the next start repeats them.
+func (e *Engine) background(ctx context.Context) {
 	defer e.bg.Done()
 	sweep := time.NewTicker(e.SweepInterval)
 	reload := time.NewTicker(e.ReloadPoll)
@@ -260,16 +272,16 @@ func (e *Engine) background() {
 	lastJanitor := time.Time{}
 	for {
 		select {
-		case <-e.ctx.Done():
+		case <-ctx.Done():
 			return
 		case <-sweep.C:
-			e.ExpireApprovals()
+			e.ExpireApprovals(ctx)
 			if time.Since(lastJanitor) > time.Hour {
-				e.Janitor()
+				e.Janitor(ctx)
 				lastJanitor = time.Now()
 			}
 		case <-reload.C:
-			switch changed, err := e.reloadIfChanged(); {
+			switch changed, err := e.reloadIfChanged(ctx); {
 			case err != nil:
 				e.log.Error("reload failed", "error", err)
 			case changed:
@@ -333,10 +345,10 @@ var unlockPauses = []time.Duration{100 * time.Millisecond, time.Second}
 // busy database) is retried; locks that stay held are logged and audited,
 // so an operator can release them by hand instead of later runs on the same
 // targets timing out without a visible cause.
-func (e *Engine) releaseRunLocks(runID, actionID string) {
+func (e *Engine) releaseRunLocks(ctx context.Context, runID, actionID string) {
 	var err error
 	for i := 0; ; i++ {
-		if err = e.store.Unlock(runID); err == nil {
+		if err = e.store.Unlock(ctx, runID); err == nil {
 			return
 		}
 		if i == len(unlockPauses) {
@@ -351,11 +363,11 @@ func (e *Engine) releaseRunLocks(runID, actionID string) {
 		}
 	}
 	e.log.Error("release locks failed, locks still held until released by hand", "run", runID, "error", err)
-	e.audit("system", "locks_release_failed", runID, actionID, err.Error())
+	e.audit(ctx, "system", "locks_release_failed", runID, actionID, err.Error())
 }
 
-func (e *Engine) audit(actor, event, runID, actionID, details string) {
-	if err := e.store.Audit(actor, event, runID, actionID, details); err != nil {
+func (e *Engine) audit(ctx context.Context, actor, event, runID, actionID, details string) {
+	if err := e.store.Audit(ctx, actor, event, runID, actionID, details); err != nil {
 		e.log.Error("audit write failed", "error", err)
 	}
 }
@@ -370,13 +382,13 @@ type Created struct {
 }
 
 // RequestFixed requests a run of a fixed action.
-func (e *Engine) RequestFixed(req Requester, actionID string, raw map[string]any, reason, ticket string, dryRun bool) (*Created, error) {
-	return e.requestFixed(req, actionID, raw, reason, ticket, dryRun, false)
+func (e *Engine) RequestFixed(ctx context.Context, req Requester, actionID string, raw map[string]any, reason, ticket string, dryRun bool) (*Created, error) {
+	return e.requestFixed(ctx, req, actionID, raw, reason, ticket, dryRun, false)
 }
 
 // requestFixed is RequestFixed; with mustWait the request is refused instead
 // of started when the action needs no approval (see create).
-func (e *Engine) requestFixed(req Requester, actionID string, raw map[string]any, reason, ticket string, dryRun, mustWait bool) (*Created, error) {
+func (e *Engine) requestFixed(ctx context.Context, req Requester, actionID string, raw map[string]any, reason, ticket string, dryRun, mustWait bool) (*Created, error) {
 	c := e.Catalog()
 	a, ok := c.Actions[actionID]
 	if !ok {
@@ -389,26 +401,26 @@ func (e *Engine) requestFixed(req Requester, actionID string, raw map[string]any
 		if info := c.Saved[a.ID]; info == nil || info.State != store.SavedActive {
 			return nil, fmt.Errorf("%w: action %s is disabled", ErrForbidden, a.ID)
 		}
-		if err := e.checkSavedPin(a.ID, a.VersionNo, action.CodeHash(a), a.Version, true); err != nil {
-			e.audit(req.Actor, "hash_mismatch", "", a.ID, err.Error())
+		if err := e.checkSavedPin(ctx, a.ID, a.VersionNo, action.CodeHash(a), a.Version, true); err != nil {
+			e.audit(ctx, req.Actor, "hash_mismatch", "", a.ID, err.Error())
 			return nil, fmt.Errorf("%w: %w", ErrConflict, err)
 		}
 	}
 	params, err := action.ResolveParams(a.Params, raw)
 	if err != nil {
-		e.audit(req.Actor, "validation_failed", "", a.ID, err.Error())
+		e.audit(ctx, req.Actor, "validation_failed", "", a.ID, err.Error())
 		return nil, err
 	}
-	return e.create(req, a, params, reason, ticket, nil, dryRun, mustWait)
+	return e.create(ctx, req, a, params, reason, ticket, nil, dryRun, mustWait)
 }
 
 // SubmitAdhoc validates and records an ad-hoc submission.
-func (e *Engine) SubmitAdhoc(req Requester, sub *action.Submission) (*Created, error) {
+func (e *Engine) SubmitAdhoc(ctx context.Context, req Requester, sub *action.Submission) (*Created, error) {
 	id := "adhoc-" + ulid.New()
 	a := sub.ToAction(id)
 	res, err := action.Validate(a, e.opts)
 	if err != nil {
-		e.audit(req.Actor, "validation_failed", "", "adhoc", err.Error())
+		e.audit(ctx, req.Actor, "validation_failed", "", "adhoc", err.Error())
 		return nil, err
 	}
 	raw := map[string]any{}
@@ -420,7 +432,7 @@ func (e *Engine) SubmitAdhoc(req Requester, sub *action.Submission) (*Created, e
 		return nil, err
 	}
 	// Ad-hoc code never runs before a human has seen it: no automatic dry run.
-	return e.create(req, a, params, sub.Reason, sub.Ticket, res, false, false)
+	return e.create(ctx, req, a, params, sub.Reason, sub.Ticket, res, false, false)
 }
 
 func paramsHash(p map[string]string) string {
@@ -450,11 +462,11 @@ func (e *Engine) resolveTargets(a *action.Action, params map[string]string) (map
 	return byPart, all, nil
 }
 
-func (e *Engine) checkRate(req Requester, a *action.Action) error {
+func (e *Engine) checkRate(ctx context.Context, req Requester, a *action.Action) error {
 	t := time.Now()
 	if a.RateLimit != nil {
 		for _, client := range []string{req.ClientID, ""} {
-			n, err := e.store.CountRunsSince(a.ID, client, t.Add(-a.RateLimit.Per.D()))
+			n, err := e.store.CountRunsSince(ctx, a.ID, client, t.Add(-a.RateLimit.Per.D()))
 			if err != nil {
 				return err
 			}
@@ -468,7 +480,7 @@ func (e *Engine) checkRate(req Requester, a *action.Action) error {
 	}
 	if a.Cooldown > 0 {
 		for _, client := range []string{req.ClientID, ""} {
-			n, err := e.store.CountRunsSince(a.ID, client, t.Add(-a.Cooldown.D()))
+			n, err := e.store.CountRunsSince(ctx, a.ID, client, t.Add(-a.Cooldown.D()))
 			if err != nil {
 				return err
 			}
@@ -487,7 +499,7 @@ func (e *Engine) checkRate(req Requester, a *action.Action) error {
 // approval, because the caller promised a human decides before anything
 // runs; the check uses the same action that is recorded, so a configuration
 // reload cannot slip in between.
-func (e *Engine) create(req Requester, a *action.Action, params map[string]string, reason, ticket string, res *action.Result, dryRun, mustWait bool) (*Created, error) {
+func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, params map[string]string, reason, ticket string, res *action.Result, dryRun, mustWait bool) (*Created, error) {
 	if mustWait && a.Approval == action.ApprovalNone {
 		return nil, fmt.Errorf("%w: action %s needs no approval any more; run it from the action page", ErrConflict, a.ID)
 	}
@@ -511,26 +523,26 @@ func (e *Engine) create(req Requester, a *action.Action, params map[string]strin
 	if a.Kind == action.KindAdhoc {
 		dedupKey = ""
 	}
-	if dup, err := e.store.FindPendingDuplicate(dedupKey, req.ClientID, req.UserID, ph, codeHash); err == nil {
-		full, _ := e.store.GetRun(dup.ID)
+	if dup, err := e.store.FindPendingDuplicate(ctx, dedupKey, req.ClientID, req.UserID, ph, codeHash); err == nil {
+		full, _ := e.store.GetRun(ctx, dup.ID)
 		return &Created{Run: full, Warnings: full.Warnings, Deduped: true}, nil
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, err
 	}
 	if a.Kind == action.KindFixed {
-		if err := e.checkRate(req, a); err != nil {
-			e.audit(req.Actor, "rate_limited", "", a.ID, err.Error())
+		if err := e.checkRate(ctx, req, a); err != nil {
+			e.audit(ctx, req.Actor, "rate_limited", "", a.ID, err.Error())
 			return nil, err
 		}
 	}
 	needsApproval := a.Approval != action.ApprovalNone
 	if needsApproval && req.ClientID != "" {
-		n, err := e.store.CountPending(req.ClientID)
+		n, err := e.store.CountPending(ctx, req.ClientID)
 		if err != nil {
 			return nil, err
 		}
 		if n >= e.cfg.Limits.MaxPendingPerClient {
-			e.audit(req.Actor, "rate_limited", "", a.ID, "too many open approvals")
+			e.audit(ctx, req.Actor, "rate_limited", "", a.ID, "too many open approvals")
 			return nil, fmt.Errorf("%w: too many open approvals (%d)", ErrRateLimited, n)
 		}
 	}
@@ -538,9 +550,9 @@ func (e *Engine) create(req Requester, a *action.Action, params map[string]strin
 	if err != nil {
 		return nil, err
 	}
-	callWarnings, err := e.checkCalls(a, params)
+	callWarnings, err := e.checkCalls(ctx, a, params)
 	if err != nil {
-		e.audit(req.Actor, "validation_failed", "", a.ID, err.Error())
+		e.audit(ctx, req.Actor, "validation_failed", "", a.ID, err.Error())
 		return nil, &action.ValidationError{Problems: []string{err.Error()}}
 	}
 	warnings := append(slices.Clone(res.Warnings), callWarnings...)
@@ -592,28 +604,28 @@ func (e *Engine) create(req Requester, a *action.Action, params map[string]strin
 		r.State = store.StateDryRun
 		r.DryRunState = "running"
 	}
-	if err := e.store.CreateRun(r, ap); err != nil {
+	if err := e.store.CreateRun(ctx, r, ap); err != nil {
 		os.RemoveAll(dir)
 		return nil, err
 	}
-	e.audit(req.Actor, "requested", runID, a.ID, fmt.Sprintf("kind=%s category=%s state=%s", a.Kind, r.Category, r.State))
+	e.audit(ctx, req.Actor, "requested", runID, a.ID, fmt.Sprintf("kind=%s category=%s state=%s", a.Kind, r.Category, r.State))
 	for _, p := range res.PathHits {
-		e.audit(req.Actor, "warn_path", runID, a.ID, "mentions protected path "+p)
+		e.audit(ctx, req.Actor, "warn_path", runID, a.ID, "mentions protected path "+p)
 	}
 	if ap != nil {
-		e.audit("system", "approval_requested", runID, a.ID, "expires "+ap.ExpiresAt.UTC().Format(time.RFC3339))
+		e.audit(ctx, "system", "approval_requested", runID, a.ID, "expires "+ap.ExpiresAt.UTC().Format(time.RFC3339))
 		e.emit(Event{Name: EventApprovalRequested, RunID: runID})
 	} else {
-		e.audit("system", "run_without_approval", runID, a.ID, "approval: none, category "+r.Category)
+		e.audit(ctx, "system", "run_without_approval", runID, a.ID, "approval: none, category "+r.Category)
 	}
-	e.writeRunJSON(runID)
+	e.writeRunJSON(ctx, runID)
 	switch r.State {
 	case store.StateDryRun:
 		e.goDryRun(runID, true)
 	case store.StateQueued:
 		e.goExecute(runID)
 	}
-	full, err := e.store.GetRun(runID)
+	full, err := e.store.GetRun(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -628,7 +640,7 @@ const callCheckTimeout = 10 * time.Second
 // schemas) with the request's parameters. A failed check refuses the
 // request; a check that could not run is returned as a warning. Secret
 // parameter values are masked in both.
-func (e *Engine) checkCalls(a *action.Action, params map[string]string) ([]string, error) {
+func (e *Engine) checkCalls(ctx context.Context, a *action.Action, params map[string]string) ([]string, error) {
 	env := map[string]string{}
 	var secrets []string
 	for k, v := range params {
@@ -646,7 +658,8 @@ func (e *Engine) checkCalls(a *action.Action, params map[string]string) ([]strin
 		}
 		return s
 	}
-	ctx, cancel := context.WithTimeout(e.ctx, callCheckTimeout)
+	// The check is part of the request: a client that goes away cancels it.
+	ctx, cancel := context.WithTimeout(ctx, callCheckTimeout)
 	defer cancel()
 	var warnings []string
 	for _, p := range a.Parts {
@@ -794,11 +807,11 @@ func catRank(c action.Category) int {
 
 // Approve records a human approval and queues the run. Only users with the
 // approver or admin role can approve; API clients never can.
-func (e *Engine) Approve(approvalID string, u *store.User, in ApprovalInput) error {
+func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, in ApprovalInput) error {
 	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
 		return ErrForbidden
 	}
-	ap, err := e.store.GetApproval(approvalID)
+	ap, err := e.store.GetApproval(ctx, approvalID)
 	if errors.Is(err, store.ErrNotFound) {
 		return ErrNotFound
 	} else if err != nil {
@@ -807,12 +820,12 @@ func (e *Engine) Approve(approvalID string, u *store.User, in ApprovalInput) err
 	if ap.State != "pending" {
 		return fmt.Errorf("%w: approval is %s", ErrConflict, ap.State)
 	}
-	r, err := e.store.GetRun(ap.RunID)
+	r, err := e.store.GetRun(ctx, ap.RunID)
 	if err != nil {
 		return err
 	}
 	if r.State == store.StatePendingApproval {
-		if stale, err := e.staleIfIsolationChanged(r); err != nil {
+		if stale, err := e.staleIfIsolationChanged(ctx, r); err != nil {
 			return fmt.Errorf("%w: %w", ErrConflict, err)
 		} else if stale {
 			return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
@@ -837,15 +850,15 @@ func (e *Engine) Approve(approvalID string, u *store.User, in ApprovalInput) err
 	if in.DoubleConfirm {
 		ap.DoubleConfirmedAt = time.Now()
 	}
-	if err := e.store.Approve(ap); err != nil {
+	if err := e.store.Approve(ctx, ap); err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
 	for _, n := range notes {
-		e.audit("user:"+u.Username, "category_changed", r.ID, r.ActionID, n)
+		e.audit(ctx, "user:"+u.Username, "category_changed", r.ID, r.ActionID, n)
 	}
-	e.audit("user:"+u.Username, "approved", r.ID, r.ActionID, fmt.Sprintf("binding=%s backup=%v", binding[:16], d.BackupEnabled))
+	e.audit(ctx, "user:"+u.Username, "approved", r.ID, r.ActionID, fmt.Sprintf("binding=%s backup=%v", binding[:16], d.BackupEnabled))
 	e.emit(Event{Name: EventApproved, RunID: r.ID})
-	e.writeRunJSON(r.ID)
+	e.writeRunJSON(ctx, r.ID)
 	e.goExecute(r.ID)
 	return nil
 }
@@ -853,20 +866,20 @@ func (e *Engine) Approve(approvalID string, u *store.User, in ApprovalInput) err
 // CheckApproval closes a pending approval whose configured isolation
 // changed since the request (state stale) and reports it. Callers use it
 // before they show or record a decision.
-func (e *Engine) CheckApproval(approvalID string) error {
-	ap, err := e.store.GetApproval(approvalID)
+func (e *Engine) CheckApproval(ctx context.Context, approvalID string) error {
+	ap, err := e.store.GetApproval(ctx, approvalID)
 	if err != nil {
 		return err
 	}
 	if ap.State != "pending" {
 		return nil
 	}
-	r, err := e.store.GetRun(ap.RunID)
+	r, err := e.store.GetRun(ctx, ap.RunID)
 	if err != nil {
 		return err
 	}
 	if r.State == store.StatePendingApproval {
-		if stale, err := e.staleIfIsolationChanged(r); err != nil {
+		if stale, err := e.staleIfIsolationChanged(ctx, r); err != nil {
 			return fmt.Errorf("%w: %w", ErrConflict, err)
 		} else if stale {
 			return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
@@ -876,11 +889,11 @@ func (e *Engine) CheckApproval(approvalID string) error {
 }
 
 // Deny rejects a pending approval.
-func (e *Engine) Deny(approvalID string, u *store.User, reason string) error {
+func (e *Engine) Deny(ctx context.Context, approvalID string, u *store.User, reason string) error {
 	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
 		return ErrForbidden
 	}
-	ap, err := e.store.GetApproval(approvalID)
+	ap, err := e.store.GetApproval(ctx, approvalID)
 	if errors.Is(err, store.ErrNotFound) {
 		return ErrNotFound
 	} else if err != nil {
@@ -889,33 +902,33 @@ func (e *Engine) Deny(approvalID string, u *store.User, reason string) error {
 	if len(reason) > 2000 {
 		reason = reason[:2000]
 	}
-	if err := e.store.CloseApproval(ap.ID, "denied", "user:"+u.Username, reason, store.StateDenied, reason); err != nil {
+	if err := e.store.CloseApproval(ctx, ap.ID, "denied", "user:"+u.Username, reason, store.StateDenied, reason); err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
-	r, _ := e.store.GetRun(ap.RunID)
-	e.audit("user:"+u.Username, "denied", ap.RunID, r.ActionID, reason)
+	r, _ := e.store.GetRun(ctx, ap.RunID)
+	e.audit(ctx, "user:"+u.Username, "denied", ap.RunID, r.ActionID, reason)
 	e.emit(Event{Name: EventDenied, RunID: ap.RunID})
-	e.writeRunJSON(ap.RunID)
+	e.writeRunJSON(ctx, ap.RunID)
 	return nil
 }
 
 // ExpireApprovals ends approvals whose deadline has passed.
-func (e *Engine) ExpireApprovals() {
-	e.expireSubmissions()
-	list, err := e.store.ExpiredApprovals(time.Now())
+func (e *Engine) ExpireApprovals(ctx context.Context) {
+	e.expireSubmissions(ctx)
+	list, err := e.store.ExpiredApprovals(ctx, time.Now())
 	if err != nil {
 		e.log.Error("expire approvals", "error", err)
 		return
 	}
 	for _, ap := range list {
-		if err := e.store.CloseApproval(ap.ID, "expired", "system", "", store.StateExpired, "approval deadline passed"); err != nil {
+		if err := e.store.CloseApproval(ctx, ap.ID, "expired", "system", "", store.StateExpired, "approval deadline passed"); err != nil {
 			continue
 		}
-		r, _ := e.store.GetRun(ap.RunID)
+		r, _ := e.store.GetRun(ctx, ap.RunID)
 		if r != nil {
-			e.audit("system", "expired", r.ID, r.ActionID, "")
+			e.audit(ctx, "system", "expired", r.ID, r.ActionID, "")
 			e.emit(Event{Name: EventExpired, RunID: r.ID})
-			e.writeRunJSON(r.ID)
+			e.writeRunJSON(ctx, r.ID)
 		}
 	}
 }
@@ -924,8 +937,8 @@ func (e *Engine) ExpireApprovals() {
 
 // Cancel stops a run: pending and queued runs end as cancelled, active
 // runs are terminated and reverted.
-func (e *Engine) Cancel(runID, actor string) error {
-	r, err := e.store.GetRun(runID)
+func (e *Engine) Cancel(ctx context.Context, runID, actor string) error {
+	r, err := e.store.GetRun(ctx, runID)
 	if errors.Is(err, store.ErrNotFound) {
 		return ErrNotFound
 	} else if err != nil {
@@ -933,11 +946,11 @@ func (e *Engine) Cancel(runID, actor string) error {
 	}
 	switch r.State {
 	case store.StatePendingApproval, store.StateDryRun:
-		ap, err := e.store.ApprovalByRun(runID)
+		ap, err := e.store.ApprovalByRun(ctx, runID)
 		if err == nil {
-			err = e.store.CloseApproval(ap.ID, "denied", actor, "cancelled by "+actor, store.StateCancelled, "cancelled by "+actor)
+			err = e.store.CloseApproval(ctx, ap.ID, "denied", actor, "cancelled by "+actor, store.StateCancelled, "cancelled by "+actor)
 		} else {
-			_, err = e.store.SetRunState(runID, []string{r.State}, store.StateCancelled, "cancelled by "+actor)
+			_, err = e.store.SetRunState(ctx, runID, []string{r.State}, store.StateCancelled, "cancelled by "+actor)
 		}
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrConflict, err)
@@ -948,14 +961,14 @@ func (e *Engine) Cancel(runID, actor string) error {
 		e.mu.Unlock()
 		if cancel != nil {
 			cancel()
-		} else if ok, _ := e.store.SetRunState(runID, []string{store.StateQueued}, store.StateCancelled, "cancelled by "+actor); !ok {
+		} else if ok, _ := e.store.SetRunState(ctx, runID, []string{store.StateQueued}, store.StateCancelled, "cancelled by "+actor); !ok {
 			return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
 		}
 	default:
 		return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
 	}
-	e.audit(actor, "cancel", runID, r.ActionID, "")
-	if cur, err := e.store.GetRun(runID); err == nil && store.Final(cur.State) {
+	e.audit(ctx, actor, "cancel", runID, r.ActionID, "")
+	if cur, err := e.store.GetRun(ctx, runID); err == nil && store.Final(cur.State) {
 		e.emit(Event{Name: EventRunFinished, RunID: runID})
 	}
 	return nil
@@ -964,18 +977,18 @@ func (e *Engine) Cancel(runID, actor string) error {
 // StartDryRun starts a dry run of a pending run after a human has seen
 // the code (the "Start dry run" button). It never runs automatically for
 // ad-hoc code.
-func (e *Engine) StartDryRun(runID string, u *store.User) error {
+func (e *Engine) StartDryRun(ctx context.Context, runID string, u *store.User) error {
 	if u == nil || !auth.CanApprove(u.Role) {
 		return ErrForbidden
 	}
-	r, err := e.store.GetRun(runID)
+	r, err := e.store.GetRun(ctx, runID)
 	if errors.Is(err, store.ErrNotFound) {
 		return ErrNotFound
 	} else if err != nil {
 		return err
 	}
 	if r.State == store.StatePendingApproval {
-		if stale, err := e.staleIfIsolationChanged(r); err != nil {
+		if stale, err := e.staleIfIsolationChanged(ctx, r); err != nil {
 			return fmt.Errorf("%w: %w", ErrConflict, err)
 		} else if stale {
 			return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
@@ -984,10 +997,10 @@ func (e *Engine) StartDryRun(runID string, u *store.User) error {
 	if r.State != store.StatePendingApproval || r.DryRunState == "running" {
 		return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
 	}
-	if err := e.store.SetDryRun(runID, "running", ""); err != nil {
+	if err := e.store.SetDryRun(ctx, runID, "running", ""); err != nil {
 		return err
 	}
-	e.audit("user:"+u.Username, "dry_run_started", runID, r.ActionID, "")
+	e.audit(ctx, "user:"+u.Username, "dry_run_started", runID, r.ActionID, "")
 	e.goDryRun(runID, false)
 	return nil
 }
@@ -995,7 +1008,7 @@ func (e *Engine) StartDryRun(runID string, u *store.User) error {
 // TargetStatus asks every executor used by a run whether processes are
 // still alive (based on the wrapper's PID files).
 func (e *Engine) TargetStatus(ctx context.Context, runID string) (map[string]string, error) {
-	r, err := e.store.GetRun(runID)
+	r, err := e.store.GetRun(ctx, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -1019,21 +1032,21 @@ func (e *Engine) TargetStatus(ctx context.Context, runID string) (map[string]str
 }
 
 // ReleaseLocks frees the locks of a finished (e.g. interrupted) run.
-func (e *Engine) ReleaseLocks(runID string, u *store.User) error {
+func (e *Engine) ReleaseLocks(ctx context.Context, runID string, u *store.User) error {
 	if u == nil || !auth.CanApprove(u.Role) {
 		return ErrForbidden
 	}
-	r, err := e.store.GetRun(runID)
+	r, err := e.store.GetRun(ctx, runID)
 	if err != nil {
 		return ErrNotFound
 	}
 	if !store.Final(r.State) {
 		return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
 	}
-	if err := e.store.Unlock(runID); err != nil {
+	if err := e.store.Unlock(ctx, runID); err != nil {
 		return err
 	}
-	e.audit("user:"+u.Username, "locks_released", runID, r.ActionID, "")
+	e.audit(ctx, "user:"+u.Username, "locks_released", runID, r.ActionID, "")
 	return nil
 }
 
@@ -1041,21 +1054,21 @@ func (e *Engine) ReleaseLocks(runID string, u *store.User) error {
 
 // Janitor applies retention: archive, audit, expired sessions and kept work
 // directories. Errors are logged; the next run retries.
-func (e *Engine) Janitor() {
-	e.purgeArchives(time.Now().Add(-e.cfg.Retention.Archive.D()))
-	if _, err := e.store.PurgeAudit(time.Now().Add(-e.cfg.Retention.Audit.D())); err != nil {
+func (e *Engine) Janitor(ctx context.Context) {
+	e.purgeArchives(ctx, time.Now().Add(-e.cfg.Retention.Archive.D()))
+	if _, err := e.store.PurgeAudit(ctx, time.Now().Add(-e.cfg.Retention.Audit.D())); err != nil {
 		e.log.Error("audit retention", "error", err)
 	}
-	if _, err := e.store.PurgeExpiredSessions(time.Now()); err != nil {
+	if _, err := e.store.PurgeExpiredSessions(ctx, time.Now()); err != nil {
 		e.log.Error("session retention", "error", err)
 	}
-	e.cleanupWorkdirs()
+	e.cleanupWorkdirs(ctx)
 }
 
 // purgeArchives removes the archive directories (<archive>/<year>/<run>) of
 // final runs that finished before cutoff. Directories that are not runs,
 // such as the documents store, are left alone. The run rows stay.
-func (e *Engine) purgeArchives(cutoff time.Time) {
+func (e *Engine) purgeArchives(ctx context.Context, cutoff time.Time) {
 	years, err := os.ReadDir(e.cfg.Paths.Archive)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) {
@@ -1074,7 +1087,7 @@ func (e *Engine) purgeArchives(cutoff time.Time) {
 			continue
 		}
 		for _, rd := range runs {
-			r, err := e.store.GetRun(rd.Name())
+			r, err := e.store.GetRun(ctx, rd.Name())
 			if errors.Is(err, store.ErrNotFound) {
 				continue // not a run
 			} else if err != nil {
@@ -1092,14 +1105,14 @@ func (e *Engine) purgeArchives(cutoff time.Time) {
 }
 
 // cleanupWorkdirs removes kept work directories whose cleanup time passed.
-func (e *Engine) cleanupWorkdirs() {
-	due, err := e.store.RunsWithWorkdirDue(time.Now())
+func (e *Engine) cleanupWorkdirs(ctx context.Context) {
+	due, err := e.store.RunsWithWorkdirDue(ctx, time.Now())
 	if err != nil {
 		e.log.Error("work directory cleanup: list runs", "error", err)
 		return
 	}
 	for _, d := range due {
-		r, err := e.store.GetRun(d.ID) // the list has no parts, so no executors
+		r, err := e.store.GetRun(ctx, d.ID) // the list has no parts, so no executors
 		if err != nil {
 			e.log.Error("work directory cleanup: load run", "run", d.ID, "error", err)
 			continue
@@ -1116,10 +1129,10 @@ func (e *Engine) cleanupWorkdirs() {
 				continue
 			}
 			for _, wid := range []string{r.ID, r.ID + dryRunWorkdirSuffix} {
-				ctx, cancel := context.WithTimeout(e.ctx, time.Minute)
-				s, err := ex.Prepare(ctx, wid)
+				cctx, cancel := context.WithTimeout(ctx, time.Minute)
+				s, err := ex.Prepare(cctx, wid)
 				if err == nil {
-					err = s.Close(ctx, true)
+					err = s.Close(cctx, true)
 				}
 				cancel()
 				if err != nil {
@@ -1129,7 +1142,7 @@ func (e *Engine) cleanupWorkdirs() {
 			}
 		}
 		if ok {
-			e.logStoreErr("clear work directory cleanup time", r.ID, e.store.SetWorkdirCleanup(r.ID, time.Time{}))
+			e.logStoreErr("clear work directory cleanup time", r.ID, e.store.SetWorkdirCleanup(ctx, r.ID, time.Time{}))
 		}
 	}
 }
@@ -1175,12 +1188,12 @@ const approvalUnreadableMsg = "sandbox configuration changed since the request, 
 // stale failed (fail closed), and true with an error if the approval could
 // not be loaded. Callers reject on true or on an error; that error is safe
 // to show to users, the cause is logged.
-func (e *Engine) staleIfIsolationChanged(r *store.Run) (bool, error) {
+func (e *Engine) staleIfIsolationChanged(ctx context.Context, r *store.Run) (bool, error) {
 	changes := e.isolationChanges(r)
 	if len(changes) == 0 {
 		return false, nil
 	}
-	ap, err := e.store.ApprovalByRun(r.ID)
+	ap, err := e.store.ApprovalByRun(ctx, r.ID)
 	if err != nil {
 		e.log.Error("isolation changed, approval not loaded", "run", r.ID, "error", err)
 		return true, errors.New(approvalUnreadableMsg)
@@ -1188,27 +1201,27 @@ func (e *Engine) staleIfIsolationChanged(r *store.Run) (bool, error) {
 	if ap.State != "pending" {
 		return true, nil // already closed (for example stale); never proceed
 	}
-	if err := e.store.CloseApproval(ap.ID, store.StateStale, "system", staleMsg, store.StateStale, staleMsg); err != nil {
+	if err := e.store.CloseApproval(ctx, ap.ID, store.StateStale, "system", staleMsg, store.StateStale, staleMsg); err != nil {
 		e.log.Error("close stale approval", "run", r.ID, "error", err)
 		return true, nil
 	}
-	e.audit("system", "approval_stale", r.ID, r.ActionID, strings.Join(changes, "; "))
+	e.audit(ctx, "system", "approval_stale", r.ID, r.ActionID, strings.Join(changes, "; "))
 	e.emit(Event{Name: EventRunFinished, RunID: r.ID})
-	e.writeRunJSON(r.ID)
+	e.writeRunJSON(ctx, r.ID)
 	return true, nil
 }
 
 // staleApprovals closes every open approval whose isolation changed, for
 // example by a configuration change before a restart.
-func (e *Engine) staleApprovals() {
-	list, err := e.store.PendingApprovals()
+func (e *Engine) staleApprovals(ctx context.Context) {
+	list, err := e.store.PendingApprovals(ctx)
 	if err != nil {
 		e.log.Error("check open approvals", "error", err)
 		return
 	}
 	for _, ap := range list {
-		if r, err := e.store.GetRun(ap.RunID); err == nil && r.State == store.StatePendingApproval {
-			_, _ = e.staleIfIsolationChanged(r)
+		if r, err := e.store.GetRun(ctx, ap.RunID); err == nil && r.State == store.StatePendingApproval {
+			_, _ = e.staleIfIsolationChanged(ctx, r)
 		}
 	}
 }

@@ -210,6 +210,8 @@ func (e *Engine) runProbe(en *probeEntry) (res ProbeResult) {
 	if timeout == 0 {
 		timeout = config.DefaultProbeTimeout
 	}
+	// Concurrent callers share one probe run, so it must not depend on the
+	// context of the caller that happened to start it; a shutdown stops it.
 	ctx, cancel := context.WithTimeout(e.ctx, timeout+time.Second)
 	defer cancel()
 	select {

@@ -41,7 +41,7 @@ func haltedRun(t *testing.T, en *env) string {
 
 func partState(t *testing.T, en *env, runID, part string) string {
 	t.Helper()
-	r, err := en.st.GetRun(runID)
+	r, err := en.st.GetRun(t.Context(), runID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +121,7 @@ func TestRemainingRevertWebNeedsConfirmationAndStartsOnce(t *testing.T) {
 	if st, _, _ := alice.form(path, url.Values{"confirm": {"revert"}}); st != 409 {
 		t.Errorf("no plan: %d", st)
 	}
-	if r, _ := en.st.GetRun(id); r.State != store.StateHalted {
+	if r, _ := en.st.GetRun(t.Context(), id); r.State != store.StateHalted {
 		t.Fatalf("a refused request changed the run: %s", r.State)
 	}
 
@@ -156,7 +156,7 @@ func TestRemainingRevertWebNeedsConfirmationAndStartsOnce(t *testing.T) {
 		t.Errorf("step 1 after the end: %d %s", st, body)
 	}
 	var events []string
-	es, _ := en.st.SearchAudit(store.AuditFilter{RunID: id, Limit: 100})
+	es, _ := en.st.SearchAudit(t.Context(), store.AuditFilter{RunID: id, Limit: 100})
 	for _, e := range es {
 		events = append(events, e.Event+":"+e.Actor)
 	}

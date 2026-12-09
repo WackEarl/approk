@@ -5,6 +5,7 @@ package docs
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -86,7 +87,7 @@ func decode(b64 string) ([]byte, error) {
 }
 
 // Create validates and stores a document for a client.
-func (s *Store) Create(clientID string, in Input) (*store.Document, error) {
+func (s *Store) Create(ctx context.Context, clientID string, in Input) (*store.Document, error) {
 	in.Title = strings.TrimSpace(in.Title)
 	if in.Title == "" || utf8.RuneCountInString(in.Title) > 200 || strings.ContainsAny(in.Title, "\r\n") {
 		return nil, invalid("title is required (one line, at most 200 characters)")
@@ -156,7 +157,7 @@ func (s *Store) Create(clientID string, in Input) (*store.Document, error) {
 		}
 	}
 	if err == nil {
-		err = s.st.CreateDocument(d)
+		err = s.st.CreateDocument(ctx, d)
 	}
 	if err != nil {
 		os.RemoveAll(d.Path)
@@ -182,11 +183,11 @@ func (s *Store) File(d *store.Document, name string) ([]byte, string, error) {
 }
 
 // Remove deletes a document and its files.
-func (s *Store) Remove(d *store.Document) error {
+func (s *Store) Remove(ctx context.Context, d *store.Document) error {
 	if err := os.RemoveAll(d.Path); err != nil {
 		return err
 	}
-	return s.st.RemoveDocument(d.ID)
+	return s.st.RemoveDocument(ctx, d.ID)
 }
 
 var (

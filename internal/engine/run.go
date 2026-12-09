@@ -32,6 +32,10 @@ const (
 	PartNotReverted  = "not_reverted"
 )
 
+// goExecute and goDryRun start work that outlives the call that caused it
+// (an approval, a request, the restart recovery). They deliberately take no
+// context from the caller: a client that disconnects right after approving
+// must not cancel the run. execute and dryRun derive their own contexts.
 func (e *Engine) goExecute(runID string) {
 	e.wg.Go(func() {
 		e.execute(runID)
@@ -42,22 +46,28 @@ func (e *Engine) goDryRun(runID string, automatic bool) {
 	e.wg.Go(func() {
 		e.dryRun(runID)
 		if automatic {
-			e.afterDryRun(runID)
+			e.afterDryRun(e.detached(), runID)
 		}
 	})
 }
 
+// detached is the context for the bookkeeping of runs, dry runs and
+// reverts: store writes, audit entries and the archive. It keeps the values
+// of the engine context but is never cancelled, so neither a shutdown nor a
+// cancelled or timed-out run can prevent its outcome from being recorded.
+func (e *Engine) detached() context.Context { return context.WithoutCancel(e.ctx) }
+
 // afterDryRun moves a run out of the dry_run state.
-func (e *Engine) afterDryRun(runID string) {
-	r, err := e.store.GetRun(runID)
+func (e *Engine) afterDryRun(ctx context.Context, runID string) {
+	r, err := e.store.GetRun(ctx, runID)
 	if err != nil || r.State != store.StateDryRun {
 		return
 	}
-	if _, err := e.store.ApprovalByRun(runID); err == nil {
-		_, _ = e.store.SetRunState(runID, []string{store.StateDryRun}, store.StatePendingApproval, "")
+	if _, err := e.store.ApprovalByRun(ctx, runID); err == nil {
+		_, _ = e.store.SetRunState(ctx, runID, []string{store.StateDryRun}, store.StatePendingApproval, "")
 		return
 	}
-	if ok, _ := e.store.SetRunState(runID, []string{store.StateDryRun}, store.StateQueued, ""); ok {
+	if ok, _ := e.store.SetRunState(ctx, runID, []string{store.StateDryRun}, store.StateQueued, ""); ok {
 		e.goExecute(runID)
 	}
 }
@@ -120,7 +130,9 @@ func (rc *runCtx) session(ctx context.Context, alias string) (executor.Session, 
 
 // closeSessions closes the sessions of the run and, with remove, removes
 // their work directories. It reports whether a work directory could not be
-// removed, so the caller can let the janitor remove it later.
+// removed, so the caller can let the janitor remove it later. It uses its
+// own bounded context: work directories must be cleaned up even after the
+// run was cancelled or timed out.
 func (rc *runCtx) closeSessions(remove bool) (left bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -256,14 +268,17 @@ func (rc *runCtx) verify() error {
 	return nil
 }
 
-func (rc *runCtx) setPart(rp *store.RunPart) {
-	if err := rc.e.store.UpdatePart(rc.run.ID, rp); err != nil {
+// setPart stores the state of a part. ctx is usually the execution context
+// of the run; the write is detached from its cancellation so that a
+// cancelled or timed-out run still records how far each part got.
+func (rc *runCtx) setPart(ctx context.Context, rp *store.RunPart) {
+	if err := rc.e.store.UpdatePart(context.WithoutCancel(ctx), rc.run.ID, rp); err != nil {
 		rc.e.log.Error("update part", "run", rc.run.ID, "error", err)
 	}
 }
 
 // prepareRun loads everything needed to execute or dry-run a run.
-func (e *Engine) prepareRun(r *store.Run, dry bool) (*runCtx, error) {
+func (e *Engine) prepareRun(ctx context.Context, r *store.Run, dry bool) (*runCtx, error) {
 	a, err := LoadArchivedAction(r)
 	if err != nil {
 		return nil, err
@@ -289,7 +304,7 @@ func (e *Engine) prepareRun(r *store.Run, dry bool) (*runCtx, error) {
 	for _, p := range r.Parts {
 		rc.cats[p.PartID] = action.Category(p.Category)
 	}
-	if ap, err := e.store.ApprovalByRun(r.ID); err == nil {
+	if ap, err := e.store.ApprovalByRun(ctx, r.ID); err == nil {
 		rc.approval = ap
 	}
 	name := "run.log"
@@ -308,16 +323,18 @@ func (e *Engine) prepareRun(r *store.Run, dry bool) (*runCtx, error) {
 // dryRun executes every part with dry_run enabled in dry-run mode. It
 // never runs backup, revert or test scripts.
 func (e *Engine) dryRun(runID string) {
-	r, err := e.store.GetRun(runID)
+	bk := e.detached()
+	r, err := e.store.GetRun(bk, runID)
 	if err != nil {
 		return
 	}
-	rc, err := e.prepareRun(r, true)
+	rc, err := e.prepareRun(bk, r, true)
 	if err != nil {
-		e.logStoreErr("store dry run result", runID, e.store.SetDryRun(runID, "failed", "dry run could not start: "+err.Error()))
+		e.logStoreErr("store dry run result", runID, e.store.SetDryRun(bk, runID, "failed", "dry run could not start: "+err.Error()))
 		return
 	}
 	defer rc.runFile.Close()
+	// Unlike a run, a dry run changes nothing, so a shutdown may stop it.
 	ctx, cancel := context.WithTimeout(e.ctx, e.cfg.Limits.RunTimeoutMax.D())
 	defer cancel()
 	var plan strings.Builder
@@ -354,10 +371,10 @@ func (e *Engine) dryRun(runID string) {
 	}
 	if rc.closeSessions(true) {
 		// The dry run work directory could not be removed: let the janitor retry.
-		e.logStoreErr("store work directory cleanup time", runID, e.store.SetWorkdirCleanup(runID, time.Now().Add(e.cfg.Retention.Workdir.D())))
+		e.logStoreErr("store work directory cleanup time", runID, e.store.SetWorkdirCleanup(bk, runID, time.Now().Add(e.cfg.Retention.Workdir.D())))
 	}
-	e.logStoreErr("store dry run result", runID, e.store.SetDryRun(runID, state, plan.String()))
-	e.audit("system", "dry_run", runID, r.ActionID, state)
+	e.logStoreErr("store dry run result", runID, e.store.SetDryRun(bk, runID, state, plan.String()))
+	e.audit(bk, "system", "dry_run", runID, r.ActionID, state)
 }
 
 // outputsUpTo lists the outputs of parts 0..i (for revert and backup).
@@ -381,8 +398,10 @@ func inputNames(in []string) []string {
 func (e *Engine) execute(runID string) {
 	// Runs are not tied to the engine context: a shutdown stops waiting
 	// runs (they stay queued) but never kills a running part. After a
-	// restart such runs are marked interrupted.
-	ctx, cancel := context.WithCancel(context.Background())
+	// restart such runs are marked interrupted. ctx is cancelled only by
+	// Cancel and bounds the execution; bk records the outcome.
+	bk := e.detached()
+	ctx, cancel := context.WithCancel(bk)
 	defer cancel()
 	e.mu.Lock()
 	e.active[runID] = cancel
@@ -393,18 +412,18 @@ func (e *Engine) execute(runID string) {
 		e.mu.Unlock()
 	}()
 
-	r, err := e.store.GetRun(runID)
+	r, err := e.store.GetRun(bk, runID)
 	if err != nil || r.State != store.StateQueued {
 		return
 	}
 	finish := func(state, msg string) {
-		if ok, _ := e.store.SetRunState(runID, []string{store.StateQueued, store.StateRunning, store.StateReverting}, state, msg); ok {
-			e.audit("system", "run_finished", runID, r.ActionID, state+": "+msg)
-			e.writeRunJSON(runID)
+		if ok, _ := e.store.SetRunState(bk, runID, []string{store.StateQueued, store.StateRunning, store.StateReverting}, state, msg); ok {
+			e.audit(bk, "system", "run_finished", runID, r.ActionID, state+": "+msg)
+			e.writeRunJSON(bk, runID)
 			e.emit(Event{Name: EventRunFinished, RunID: runID})
 			return
 		}
-		e.writeRunJSON(runID)
+		e.writeRunJSON(bk, runID)
 	}
 
 	// Wait for a slot.
@@ -417,15 +436,15 @@ func (e *Engine) execute(runID string) {
 	case <-e.ctx.Done():
 		return
 	}
-	rc, err := e.prepareRun(r, false)
+	rc, err := e.prepareRun(bk, r, false)
 	if err != nil {
 		finish(store.StateHalted, "could not start: "+err.Error())
 		return
 	}
 	defer rc.runFile.Close()
 	if rc.act.Source == action.SourceSaved {
-		if err := e.checkSavedPin(rc.act.ID, rc.act.VersionNo, r.CodeHash, r.ActionVersion, false); err != nil {
-			e.audit("system", "hash_mismatch", runID, r.ActionID, err.Error())
+		if err := e.checkSavedPin(bk, rc.act.ID, rc.act.VersionNo, r.CodeHash, r.ActionVersion, false); err != nil {
+			e.audit(bk, "system", "hash_mismatch", runID, r.ActionID, err.Error())
 			finish(store.StateHalted, "not started: "+err.Error())
 			return
 		}
@@ -438,12 +457,12 @@ func (e *Engine) execute(runID string) {
 		finish(state, msg)
 		return
 	}
-	if ok, err := e.store.SetRunState(runID, []string{store.StateQueued}, store.StateRunning, ""); !ok {
+	if ok, err := e.store.SetRunState(bk, runID, []string{store.StateQueued}, store.StateRunning, ""); !ok {
 		e.logStoreErr("start run", runID, err)
-		e.releaseRunLocks(runID, r.ActionID)
+		e.releaseRunLocks(bk, runID, r.ActionID)
 		return
 	}
-	e.audit("system", "run_started", runID, r.ActionID, "")
+	e.audit(bk, "system", "run_started", runID, r.ActionID, "")
 	runCtxT, cancelT := context.WithTimeout(ctx, e.cfg.Limits.RunTimeoutMax.D())
 	defer cancelT()
 
@@ -453,9 +472,9 @@ func (e *Engine) execute(runID string) {
 		keep = true // a work directory could not be removed: let the janitor retry
 	}
 	if keep {
-		e.logStoreErr("store work directory cleanup time", runID, e.store.SetWorkdirCleanup(runID, time.Now().Add(e.cfg.Retention.Workdir.D())))
+		e.logStoreErr("store work directory cleanup time", runID, e.store.SetWorkdirCleanup(bk, runID, time.Now().Add(e.cfg.Retention.Workdir.D())))
 	}
-	e.releaseRunLocks(runID, r.ActionID)
+	e.releaseRunLocks(bk, runID, r.ActionID)
 	finish(state, msg)
 }
 
@@ -466,7 +485,9 @@ func (e *Engine) execute(runID string) {
 func (e *Engine) lockAll(ctx context.Context, runID string, all []string) (state, msg string, quit bool) {
 	waitUntil := time.Now().Add(e.cfg.Locks.WaitTimeout.D())
 	for {
-		holder, err := e.store.TryLock(runID, all)
+		// ctx is the run's context; a cancel is reported by the select below,
+		// not as a lock error.
+		holder, err := e.store.TryLock(context.WithoutCancel(ctx), runID, all)
 		if err != nil {
 			return store.StateHalted, "lock error: " + err.Error(), false
 		}
@@ -519,8 +540,8 @@ func (rc *runCtx) runParts(ctx context.Context) (string, string) {
 	if failedAt < 0 {
 		return store.StateSucceeded, "all parts ok"
 	}
-	_, _ = rc.e.store.SetRunState(rc.run.ID, []string{store.StateRunning}, store.StateReverting, "")
-	state, msg := rc.revertPath(failedAt, results)
+	_, _ = rc.e.store.SetRunState(context.WithoutCancel(ctx), rc.run.ID, []string{store.StateRunning}, store.StateReverting, "")
+	state, msg := rc.revertPath(ctx, failedAt, results)
 	if forceHalt {
 		state = store.StateHalted
 		msg = haltNote + "; " + msg
@@ -534,11 +555,11 @@ func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partRe
 	cat := rc.cats[p.ID]
 	rp.StartedAt = time.Now()
 	rp.State = PartRunning
-	rc.setPart(rp)
+	rc.setPart(ctx, rp)
 	defer func() {
 		rp.FinishedAt = time.Now()
 		rp.Sandbox = rc.sandbox[p.ID]
-		rc.setPart(rp)
+		rc.setPart(ctx, rp)
 	}()
 	fail := func(state, msg string) (bool, bool, string) {
 		rp.State, rp.Message = state, msg
@@ -565,7 +586,7 @@ func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partRe
 		if r.OK() {
 			res.skipped = true
 			rp.State = PartSkipped
-			rc.setPart(rp)
+			rc.setPart(ctx, rp)
 			if p.Test == nil {
 				rp.Message = "precheck: target already reached"
 				return true, false, ""
@@ -589,7 +610,7 @@ func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partRe
 	// 2. backup (irreversible only, if enabled) before the first change.
 	if cat == action.Irreversible && rc.backup && p.Backup != nil {
 		rp.State = PartBackup
-		rc.setPart(rp)
+		rc.setPart(ctx, rp)
 		lw, err := rc.logFor(i, "backup")
 		if err != nil {
 			return fail(PartFailed, err.Error())
@@ -613,7 +634,7 @@ func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partRe
 
 	// 3. code
 	rp.State = PartRunning
-	rc.setPart(rp)
+	rc.setPart(ctx, rp)
 	lw, err := rc.logFor(i, "run")
 	if err != nil {
 		return fail(PartFailed, err.Error())
@@ -637,7 +658,7 @@ func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partRe
 	// 4. test (safe parts without a test: the exit code is the result)
 	if p.Test != nil {
 		rp.State = PartTesting
-		rc.setPart(rp)
+		rc.setPart(ctx, rp)
 		tl, err := rc.logFor(i, "test")
 		if err != nil {
 			return fail(PartFailed, err.Error())
@@ -660,7 +681,7 @@ func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partRe
 // revertPath walks back from the failed part. It reverts reversible parts
 // that changed something, skips safe and skipped parts, and stops at the
 // first irreversible part that changed something (halted).
-func (rc *runCtx) revertPath(failedAt int, results []*partResult) (string, string) {
+func (rc *runCtx) revertPath(ctx context.Context, failedAt int, results []*partResult) (string, string) {
 	var reverted, notReverted []string
 	halted, haltMsg := false, ""
 	for i := failedAt; i >= 0; i-- {
@@ -670,7 +691,7 @@ func (rc *runCtx) revertPath(failedAt int, results []*partResult) (string, strin
 		if halted {
 			if res.changed && cat == action.Reversible {
 				res.rp.State = PartNotReverted
-				rc.setPart(res.rp)
+				rc.setPart(ctx, res.rp)
 				notReverted = append(notReverted, p.ID)
 			}
 			continue
@@ -720,11 +741,11 @@ func (rc *runCtx) revertPart(i int, p action.Part, res *partResult) bool {
 	defer cancel()
 	rp := res.rp
 	rp.State = PartReverting
-	rc.setPart(rp)
+	rc.setPart(ctx, rp)
 	lw, err := rc.logFor(i, "revert")
 	if err != nil {
 		rp.State = PartRevertFailed
-		rc.setPart(rp)
+		rc.setPart(ctx, rp)
 		return false
 	}
 	defer lw.Close()
@@ -732,7 +753,7 @@ func (rc *runCtx) revertPart(i int, p action.Part, res *partResult) bool {
 	if err != nil {
 		lw.Note("executor: %v", err)
 		rp.State = PartRevertFailed
-		rc.setPart(rp)
+		rc.setPart(ctx, rp)
 		return false
 	}
 	// Revert gets the outputs of its own part and all earlier parts.
@@ -740,7 +761,7 @@ func (rc *runCtx) revertPart(i int, p action.Part, res *partResult) bool {
 	if err != nil {
 		lw.Note("inputs: %v", err)
 		rp.State = PartRevertFailed
-		rc.setPart(rp)
+		rc.setPart(ctx, rp)
 		return false
 	}
 	r := rc.exec(ctx, s, p, executor.ModeRevert, "revert", p.Revert.Run, env, p.Revert.Timeout.D(), lw)
@@ -753,6 +774,6 @@ func (rc *runCtx) revertPart(i int, p action.Part, res *partResult) bool {
 	} else {
 		rp.State = PartRevertFailed
 	}
-	rc.setPart(rp)
+	rc.setPart(ctx, rp)
 	return passed
 }

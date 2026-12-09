@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -140,8 +141,8 @@ func jsonText(v any) string {
 }
 
 // CreateRun inserts a run with its parts and, if a is not nil, its approval.
-func (s *Store) CreateRun(r *Run, a *Approval) error {
-	tx, err := s.db.Begin()
+func (s *Store) CreateRun(ctx context.Context, r *Run, a *Approval) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -150,7 +151,7 @@ func (s *Store) CreateRun(r *Run, a *Approval) error {
 	if r.Warnings == nil {
 		r.Warnings = []string{}
 	}
-	_, err = tx.Exec(`INSERT INTO runs (`+runCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err = tx.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.ID, r.ActionID, r.Kind, r.ActionVersion, r.Title, r.Category, r.ClientID, r.UserID, jsonText(r.Params),
 		r.ParamsSealed, r.ParamsHash, r.Reason, r.Ticket, r.State, r.Message, r.DryRunState, r.DryRunResult,
 		r.CodeHash, r.BindingHash, b2i(r.BackupEnabled), jsonText(r.Warnings), r.ArchivePath, ts(r.CreatedAt),
@@ -159,14 +160,14 @@ func (s *Store) CreateRun(r *Run, a *Approval) error {
 		return err
 	}
 	for _, p := range r.Parts {
-		if _, err := tx.Exec(`INSERT INTO run_parts (run_id, idx, part_id, category, executor, state, isolation) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO run_parts (run_id, idx, part_id, category, executor, state, isolation) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			r.ID, p.Idx, p.PartID, p.Category, p.Executor, p.State, p.Isolation); err != nil {
 			return err
 		}
 	}
 	if a != nil {
 		a.CreatedAt = now()
-		if _, err := tx.Exec(`INSERT INTO approvals (id, run_id, state, expires_at, created_at, backup_enabled) VALUES (?, ?, ?, ?, ?, ?)`,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO approvals (id, run_id, state, expires_at, created_at, backup_enabled) VALUES (?, ?, ?, ?, ?, ?)`,
 			a.ID, r.ID, a.State, ts(a.ExpiresAt), ts(a.CreatedAt), b2i(a.BackupEnabled)); err != nil {
 			return err
 		}
@@ -175,12 +176,12 @@ func (s *Store) CreateRun(r *Run, a *Approval) error {
 }
 
 // GetRun returns a run with its parts.
-func (s *Store) GetRun(id string) (*Run, error) {
-	r, err := scanRun(s.db.QueryRow(`SELECT `+runCols+` FROM runs WHERE id = ?`, id))
+func (s *Store) GetRun(ctx context.Context, id string) (*Run, error) {
+	r, err := scanRun(s.db.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE id = ?`, id))
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.Query(`SELECT idx, part_id, category, executor, state, exit_code, test_passed, test_attempts, reverted, message, isolation, sandbox, started_at, finished_at FROM run_parts WHERE run_id = ? ORDER BY idx`, id)
+	rows, err := s.db.QueryContext(ctx, `SELECT idx, part_id, category, executor, state, exit_code, test_passed, test_attempts, reverted, message, isolation, sandbox, started_at, finished_at FROM run_parts WHERE run_id = ? ORDER BY idx`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -218,9 +219,9 @@ type RunFilter struct {
 }
 
 // ListRuns returns runs (without parts), newest first.
-func (s *Store) ListRuns(f RunFilter) ([]*Run, error) {
+func (s *Store) ListRuns(ctx context.Context, f RunFilter) ([]*Run, error) {
 	q, args := runListQuery(f)
-	rows, err := s.db.Query(q, args...)
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -264,19 +265,19 @@ func runListQuery(f RunFilter) (string, []any) {
 // FindPendingDuplicate returns an open run (pending approval or dry run)
 // with the same requester, parameters and code, for dedup. An empty
 // actionID matches any ad-hoc run.
-func (s *Store) FindPendingDuplicate(actionID, clientID, userID, paramsHash, codeHash string) (*Run, error) {
+func (s *Store) FindPendingDuplicate(ctx context.Context, actionID, clientID, userID, paramsHash, codeHash string) (*Run, error) {
 	match, arg := `action_id = ?`, actionID
 	if actionID == "" {
 		match, arg = `kind = ?`, "adhoc"
 	}
-	return scanRun(s.db.QueryRow(`SELECT `+runCols+` FROM runs WHERE `+match+` AND client_id = ? AND user_id = ?
+	return scanRun(s.db.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE `+match+` AND client_id = ? AND user_id = ?
 		AND params_hash = ? AND code_hash = ? AND state IN (?, ?) ORDER BY created_at LIMIT 1`,
 		arg, clientID, userID, paramsHash, codeHash, StatePendingApproval, StateDryRun))
 }
 
 // CountRunsSince counts runs of an action created after since. An empty
 // clientID counts all clients.
-func (s *Store) CountRunsSince(actionID, clientID string, since time.Time) (int, error) {
+func (s *Store) CountRunsSince(ctx context.Context, actionID, clientID string, since time.Time) (int, error) {
 	q := `SELECT COUNT(*) FROM runs WHERE action_id = ? AND created_at > ?`
 	args := []any{actionID, ts(since)}
 	if clientID != "" {
@@ -284,20 +285,20 @@ func (s *Store) CountRunsSince(actionID, clientID string, since time.Time) (int,
 		args = append(args, clientID)
 	}
 	var n int
-	err := s.db.QueryRow(q, args...).Scan(&n)
+	err := s.db.QueryRowContext(ctx, q, args...).Scan(&n)
 	return n, err
 }
 
 // CountPending counts open approvals requested by a client.
-func (s *Store) CountPending(clientID string) (int, error) {
+func (s *Store) CountPending(ctx context.Context, clientID string) (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM runs WHERE client_id = ? AND state IN (?, ?)`, clientID, StatePendingApproval, StateDryRun).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE client_id = ? AND state IN (?, ?)`, clientID, StatePendingApproval, StateDryRun).Scan(&n)
 	return n, err
 }
 
 // SetRunState moves a run to state if it is currently in one of from.
 // It returns false when the run was not in an expected state.
-func (s *Store) SetRunState(id string, from []string, to, message string) (bool, error) {
+func (s *Store) SetRunState(ctx context.Context, id string, from []string, to, message string) (bool, error) {
 	q := `UPDATE runs SET state = ?, message = ?`
 	args := []any{to, message}
 	switch {
@@ -313,7 +314,7 @@ func (s *Store) SetRunState(id string, from []string, to, message string) (bool,
 	for _, f := range from {
 		args = append(args, f)
 	}
-	res, err := s.db.Exec(q, args...)
+	res, err := s.db.ExecContext(ctx, q, args...)
 	if err != nil {
 		return false, err
 	}
@@ -322,20 +323,20 @@ func (s *Store) SetRunState(id string, from []string, to, message string) (bool,
 }
 
 // SetDryRun stores the dry-run state and result of a run.
-func (s *Store) SetDryRun(id, state, result string) error {
-	_, err := s.db.Exec(`UPDATE runs SET dry_run_state = ?, dry_run_result = ? WHERE id = ?`, state, result, id)
+func (s *Store) SetDryRun(ctx context.Context, id, state, result string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE runs SET dry_run_state = ?, dry_run_result = ? WHERE id = ?`, state, result, id)
 	return err
 }
 
 // SetWorkdirCleanup records when a kept work directory may be removed.
-func (s *Store) SetWorkdirCleanup(id string, at time.Time) error {
-	_, err := s.db.Exec(`UPDATE runs SET workdir_cleanup_at = ? WHERE id = ?`, ts(at), id)
+func (s *Store) SetWorkdirCleanup(ctx context.Context, id string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE runs SET workdir_cleanup_at = ? WHERE id = ?`, ts(at), id)
 	return err
 }
 
 // RunsWithWorkdirDue returns runs whose kept work directory is due for removal.
-func (s *Store) RunsWithWorkdirDue(at time.Time) ([]*Run, error) {
-	rows, err := s.db.Query(`SELECT `+runCols+` FROM runs WHERE workdir_cleanup_at != '' AND workdir_cleanup_at <= ?`, ts(at))
+func (s *Store) RunsWithWorkdirDue(ctx context.Context, at time.Time) ([]*Run, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+runCols+` FROM runs WHERE workdir_cleanup_at != '' AND workdir_cleanup_at <= ?`, ts(at))
 	if err != nil {
 		return nil, err
 	}
@@ -352,7 +353,7 @@ func (s *Store) RunsWithWorkdirDue(at time.Time) ([]*Run, error) {
 }
 
 // UpdatePart writes the mutable fields of a run part.
-func (s *Store) UpdatePart(runID string, p *RunPart) error {
+func (s *Store) UpdatePart(ctx context.Context, runID string, p *RunPart) error {
 	var exit, passed any
 	if p.ExitCode != nil {
 		exit = *p.ExitCode
@@ -360,7 +361,7 @@ func (s *Store) UpdatePart(runID string, p *RunPart) error {
 	if p.TestPassed != nil {
 		passed = b2i(*p.TestPassed)
 	}
-	_, err := s.db.Exec(`UPDATE run_parts SET category = ?, state = ?, exit_code = ?, test_passed = ?, test_attempts = ?,
+	_, err := s.db.ExecContext(ctx, `UPDATE run_parts SET category = ?, state = ?, exit_code = ?, test_passed = ?, test_attempts = ?,
 		reverted = ?, message = ?, sandbox = ?, started_at = ?, finished_at = ? WHERE run_id = ? AND idx = ?`,
 		p.Category, p.State, exit, passed, p.TestAttempts, b2i(p.Reverted), p.Message, p.Sandbox, ts(p.StartedAt), ts(p.FinishedAt), runID, p.Idx)
 	return err
@@ -387,18 +388,18 @@ func scanApproval(r interface{ Scan(...any) error }) (*Approval, error) {
 }
 
 // GetApproval returns an approval by ID.
-func (s *Store) GetApproval(id string) (*Approval, error) {
-	return scanApproval(s.db.QueryRow(`SELECT `+approvalCols+` FROM approvals WHERE id = ?`, id))
+func (s *Store) GetApproval(ctx context.Context, id string) (*Approval, error) {
+	return scanApproval(s.db.QueryRowContext(ctx, `SELECT `+approvalCols+` FROM approvals WHERE id = ?`, id))
 }
 
 // ApprovalByRun returns the approval of a run.
-func (s *Store) ApprovalByRun(runID string) (*Approval, error) {
-	return scanApproval(s.db.QueryRow(`SELECT `+approvalCols+` FROM approvals WHERE run_id = ?`, runID))
+func (s *Store) ApprovalByRun(ctx context.Context, runID string) (*Approval, error) {
+	return scanApproval(s.db.QueryRowContext(ctx, `SELECT `+approvalCols+` FROM approvals WHERE run_id = ?`, runID))
 }
 
 // PendingApprovals lists open approvals, oldest first.
-func (s *Store) PendingApprovals() ([]*Approval, error) {
-	rows, err := s.db.Query(`SELECT ` + approvalCols + ` FROM approvals WHERE state = 'pending' ORDER BY created_at`)
+func (s *Store) PendingApprovals(ctx context.Context) ([]*Approval, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+approvalCols+` FROM approvals WHERE state = 'pending' ORDER BY created_at`)
 	if err != nil {
 		return nil, err
 	}
@@ -416,14 +417,14 @@ func (s *Store) PendingApprovals() ([]*Approval, error) {
 
 // Approve records an approval and queues the run atomically. It fails if
 // the approval is no longer pending or has expired.
-func (s *Store) Approve(a *Approval) error {
-	tx, err := s.db.Begin()
+func (s *Store) Approve(ctx context.Context, a *Approval) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	t := now()
-	res, err := tx.Exec(`UPDATE approvals SET state = 'approved', binding_hash = ?, confirmed_categories = ?, backup_enabled = ?,
+	res, err := tx.ExecContext(ctx, `UPDATE approvals SET state = 'approved', binding_hash = ?, confirmed_categories = ?, backup_enabled = ?,
 		double_confirmed_at = ?, decided_by = ?, decided_at = ? WHERE id = ? AND state = 'pending' AND expires_at > ?`,
 		a.BindingHash, jsonText(a.ConfirmedCategories), b2i(a.BackupEnabled), ts(a.DoubleConfirmedAt), a.DecidedBy, ts(t), a.ID, ts(t))
 	if err != nil {
@@ -432,7 +433,7 @@ func (s *Store) Approve(a *Approval) error {
 	if n, _ := res.RowsAffected(); n != 1 {
 		return errors.New("approval is no longer pending")
 	}
-	res, err = tx.Exec(`UPDATE runs SET state = ?, binding_hash = ?, backup_enabled = ? WHERE id = ? AND state = ?`,
+	res, err = tx.ExecContext(ctx, `UPDATE runs SET state = ?, binding_hash = ?, backup_enabled = ? WHERE id = ? AND state = ?`,
 		StateQueued, a.BindingHash, b2i(a.BackupEnabled), a.RunID, StatePendingApproval)
 	if err != nil {
 		return err
@@ -441,7 +442,7 @@ func (s *Store) Approve(a *Approval) error {
 		return errors.New("run is not waiting for approval")
 	}
 	for partID, cat := range a.ConfirmedCategories {
-		if _, err := tx.Exec(`UPDATE run_parts SET category = ? WHERE run_id = ? AND part_id = ?`, cat, a.RunID, partID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE run_parts SET category = ? WHERE run_id = ? AND part_id = ?`, cat, a.RunID, partID); err != nil {
 			return err
 		}
 	}
@@ -451,24 +452,24 @@ func (s *Store) Approve(a *Approval) error {
 
 // CloseApproval ends a pending approval (denied, expired or cancelled) and
 // moves the run to runState.
-func (s *Store) CloseApproval(id, state, by, reason, runState, message string) error {
-	tx, err := s.db.Begin()
+func (s *Store) CloseApproval(ctx context.Context, id, state, by, reason, runState, message string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	t := now()
 	var runID string
-	if err := tx.QueryRow(`SELECT run_id FROM approvals WHERE id = ? AND state = 'pending'`, id).Scan(&runID); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT run_id FROM approvals WHERE id = ? AND state = 'pending'`, id).Scan(&runID); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("approval is no longer pending")
 		}
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE approvals SET state = ?, decided_by = ?, decided_at = ?, deny_reason = ? WHERE id = ?`, state, by, ts(t), reason, id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE approvals SET state = ?, decided_by = ?, decided_at = ?, deny_reason = ? WHERE id = ?`, state, by, ts(t), reason, id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE runs SET state = ?, message = ?, finished_at = ? WHERE id = ? AND state IN (?, ?)`,
+	if _, err := tx.ExecContext(ctx, `UPDATE runs SET state = ?, message = ?, finished_at = ? WHERE id = ? AND state IN (?, ?)`,
 		runState, message, ts(t), runID, StatePendingApproval, StateDryRun); err != nil {
 		return err
 	}
@@ -476,8 +477,8 @@ func (s *Store) CloseApproval(id, state, by, reason, runState, message string) e
 }
 
 // ExpiredApprovals returns pending approvals whose deadline has passed.
-func (s *Store) ExpiredApprovals(at time.Time) ([]*Approval, error) {
-	rows, err := s.db.Query(`SELECT `+approvalCols+` FROM approvals WHERE state = 'pending' AND expires_at <= ?`, ts(at))
+func (s *Store) ExpiredApprovals(ctx context.Context, at time.Time) ([]*Approval, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+approvalCols+` FROM approvals WHERE state = 'pending' AND expires_at <= ?`, ts(at))
 	if err != nil {
 		return nil, err
 	}
@@ -497,17 +498,17 @@ func (s *Store) ExpiredApprovals(at time.Time) ([]*Approval, error) {
 
 // TryLock takes every target for runID in one transaction. If any target
 // is held by another run, nothing is taken and the holder is returned.
-func (s *Store) TryLock(runID string, targets []string) (holder string, err error) {
+func (s *Store) TryLock(ctx context.Context, runID string, targets []string) (holder string, err error) {
 	ts0 := append([]string(nil), targets...)
 	sort.Strings(ts0)
-	tx, err := s.db.Begin()
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return "", err
 	}
 	defer tx.Rollback()
 	for _, t := range ts0 {
 		var other string
-		err := tx.QueryRow(`SELECT run_id FROM locks WHERE target = ?`, t).Scan(&other)
+		err := tx.QueryRowContext(ctx, `SELECT run_id FROM locks WHERE target = ?`, t).Scan(&other)
 		if err == nil && other != runID {
 			return other + " (" + t + ")", nil
 		} else if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -515,7 +516,7 @@ func (s *Store) TryLock(runID string, targets []string) (holder string, err erro
 		}
 	}
 	for _, t := range ts0 {
-		if _, err := tx.Exec(`INSERT OR IGNORE INTO locks (target, run_id, acquired_at) VALUES (?, ?, ?)`, t, runID, ts(now())); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO locks (target, run_id, acquired_at) VALUES (?, ?, ?)`, t, runID, ts(now())); err != nil {
 			return "", err
 		}
 	}
@@ -523,14 +524,14 @@ func (s *Store) TryLock(runID string, targets []string) (holder string, err erro
 }
 
 // Unlock releases every lock of a run.
-func (s *Store) Unlock(runID string) error {
-	_, err := s.db.Exec(`DELETE FROM locks WHERE run_id = ?`, runID)
+func (s *Store) Unlock(ctx context.Context, runID string) error {
+	_, err := s.db.ExecContext(ctx, `DELETE FROM locks WHERE run_id = ?`, runID)
 	return err
 }
 
 // LocksOf lists the targets locked by a run.
-func (s *Store) LocksOf(runID string) ([]string, error) {
-	rows, err := s.db.Query(`SELECT target FROM locks WHERE run_id = ? ORDER BY target`, runID)
+func (s *Store) LocksOf(ctx context.Context, runID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT target FROM locks WHERE run_id = ? ORDER BY target`, runID)
 	if err != nil {
 		return nil, err
 	}
@@ -548,8 +549,8 @@ func (s *Store) LocksOf(runID string) ([]string, error) {
 
 // MarkInterrupted marks runs that were running or reverting when the
 // service stopped. Their locks are kept until a human releases them.
-func (s *Store) MarkInterrupted() ([]string, error) {
-	rows, err := s.db.Query(`SELECT id FROM runs WHERE state IN (?, ?)`, StateRunning, StateReverting)
+func (s *Store) MarkInterrupted(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM runs WHERE state IN (?, ?)`, StateRunning, StateReverting)
 	if err != nil {
 		return nil, err
 	}
@@ -564,10 +565,10 @@ func (s *Store) MarkInterrupted() ([]string, error) {
 	}
 	rows.Close()
 	for _, id := range ids {
-		if _, err := s.SetRunState(id, []string{StateRunning, StateReverting}, StateInterrupted, "approk restarted while the run was active"); err != nil {
+		if _, err := s.SetRunState(ctx, id, []string{StateRunning, StateReverting}, StateInterrupted, "approk restarted while the run was active"); err != nil {
 			return nil, err
 		}
-		_, _ = s.db.Exec(`UPDATE run_parts SET message = 'interrupted', finished_at = ? WHERE run_id = ? AND state IN ('backup','running','testing','reverting')`, ts(now()), id)
+		_, _ = s.db.ExecContext(ctx, `UPDATE run_parts SET message = 'interrupted', finished_at = ? WHERE run_id = ? AND state IN ('backup','running','testing','reverting')`, ts(now()), id)
 	}
 	return ids, nil
 }

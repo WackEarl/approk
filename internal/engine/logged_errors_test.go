@@ -115,7 +115,7 @@ func TestUnlockFailureIsRetried(t *testing.T) {
 	if r.State != store.StateSucceeded {
 		t.Fatalf("state %s (%s)", r.State, r.Message)
 	}
-	if l, _ := en.st.LocksOf(r.ID); len(l) != 0 {
+	if l, _ := en.st.LocksOf(t.Context(), r.ID); len(l) != 0 {
 		t.Fatalf("locks left after a transient unlock failure: %v", l)
 	}
 	if len(rec.find("release locks", r.ID, "injected")) == 0 {
@@ -135,7 +135,7 @@ func TestUnlockFailureIsReported(t *testing.T) {
 	}
 	r = en.wait(r.ID)
 	en.e.Wait()
-	if l, _ := en.st.LocksOf(r.ID); len(l) != 1 {
+	if l, _ := en.st.LocksOf(t.Context(), r.ID); len(l) != 1 {
 		t.Fatalf("locks %v, want the one that could not be released", l)
 	}
 	if len(rec.find("ERROR", "locks still held", r.ID)) == 0 {
@@ -151,7 +151,7 @@ func TestDryRunStoreErrorIsLogged(t *testing.T) {
 	en, rec := newLoggedEnv(t)
 	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Reversible, "echo plan")}})
 	injectFailure(t, en, "fail_dry", "BEFORE UPDATE OF dry_run_result ON runs WHEN NEW.dry_run_state = 'done'")
-	c, err := en.e.RequestFixed(bot, "act", nil, "", "", true)
+	c, err := en.e.RequestFixed(t.Context(), bot, "act", nil, "", "", true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,12 +191,12 @@ func TestUnlockRetryDoesNotDelayShutdown(t *testing.T) {
 	old := unlockPauses
 	unlockPauses = []time.Duration{5 * time.Second, 5 * time.Second}
 	t.Cleanup(func() { unlockPauses = old })
-	if holder, err := en.st.TryLock("run", []string{"file:/x"}); holder != "" || err != nil {
+	if holder, err := en.st.TryLock(t.Context(), "run", []string{"file:/x"}); holder != "" || err != nil {
 		t.Fatal(holder, err)
 	}
 	en.e.stop() // shutdown began
 	start := time.Now()
-	en.e.releaseRunLocks("run", "act")
+	en.e.releaseRunLocks(t.Context(), "run", "act")
 	if d := time.Since(start); d > 2*time.Second {
 		t.Fatalf("release locks took %s after shutdown began", d)
 	}

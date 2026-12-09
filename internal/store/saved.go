@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -65,8 +66,8 @@ func scanVersion(r interface{ Scan(...any) error }) (*SavedVersion, error) {
 	return &v, nil
 }
 
-func (s *Store) queryVersions(q string, args ...any) ([]*SavedVersion, error) {
-	rows, err := s.db.Query(q, args...)
+func (s *Store) queryVersions(ctx context.Context, q string, args ...any) ([]*SavedVersion, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -84,27 +85,27 @@ func (s *Store) queryVersions(q string, args ...any) ([]*SavedVersion, error) {
 
 // CreateSavedVersion inserts a pending version with the next version
 // number. It fails if another version of the same action is pending.
-func (s *Store) CreateSavedVersion(v *SavedVersion) error {
-	tx, err := s.db.Begin()
+func (s *Store) CreateSavedVersion(ctx context.Context, v *SavedVersion) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 	var pending int
-	if err := tx.QueryRow(`SELECT COUNT(*) FROM saved_action_versions WHERE action_id = ? AND state = ?`, v.ActionID, VersionPending).Scan(&pending); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM saved_action_versions WHERE action_id = ? AND state = ?`, v.ActionID, VersionPending).Scan(&pending); err != nil {
 		return err
 	}
 	if pending > 0 {
 		return errors.New("another version of this action is waiting for review")
 	}
-	if err := tx.QueryRow(`SELECT COALESCE(MAX(version_no), 0) + 1 FROM saved_action_versions WHERE action_id = ?`, v.ActionID).Scan(&v.VersionNo); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version_no), 0) + 1 FROM saved_action_versions WHERE action_id = ?`, v.ActionID).Scan(&v.VersionNo); err != nil {
 		return err
 	}
 	v.State, v.SubmittedAt = VersionPending, now()
 	if v.Warnings == nil {
 		v.Warnings = []string{}
 	}
-	_, err = tx.Exec(`INSERT INTO saved_action_versions (`+versionCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err = tx.ExecContext(ctx, `INSERT INTO saved_action_versions (`+versionCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		v.ID, v.ActionID, v.VersionNo, v.State, v.Definition, v.CodeHash, v.Version, jsonText(v.Warnings), v.ClientID,
 		ts(v.SubmittedAt), ts(v.ExpiresAt), "", "", "")
 	if err != nil {
@@ -114,42 +115,42 @@ func (s *Store) CreateSavedVersion(v *SavedVersion) error {
 }
 
 // SavedVersionByID returns a version by submission ID.
-func (s *Store) SavedVersionByID(id string) (*SavedVersion, error) {
-	return scanVersion(s.db.QueryRow(`SELECT `+versionCols+` FROM saved_action_versions WHERE id = ?`, id))
+func (s *Store) SavedVersionByID(ctx context.Context, id string) (*SavedVersion, error) {
+	return scanVersion(s.db.QueryRowContext(ctx, `SELECT `+versionCols+` FROM saved_action_versions WHERE id = ?`, id))
 }
 
 // PendingSavedVersion returns the pending version of an action, if any.
-func (s *Store) PendingSavedVersion(actionID string) (*SavedVersion, error) {
-	return scanVersion(s.db.QueryRow(`SELECT `+versionCols+` FROM saved_action_versions WHERE action_id = ? AND state = ?`, actionID, VersionPending))
+func (s *Store) PendingSavedVersion(ctx context.Context, actionID string) (*SavedVersion, error) {
+	return scanVersion(s.db.QueryRowContext(ctx, `SELECT `+versionCols+` FROM saved_action_versions WHERE action_id = ? AND state = ?`, actionID, VersionPending))
 }
 
 // ActiveSavedVersion returns the active version of an action.
-func (s *Store) ActiveSavedVersion(actionID string) (*SavedVersion, error) {
-	return scanVersion(s.db.QueryRow(`SELECT `+versionCols+` FROM saved_action_versions WHERE action_id = ? AND state = ?`, actionID, VersionActive))
+func (s *Store) ActiveSavedVersion(ctx context.Context, actionID string) (*SavedVersion, error) {
+	return scanVersion(s.db.QueryRowContext(ctx, `SELECT `+versionCols+` FROM saved_action_versions WHERE action_id = ? AND state = ?`, actionID, VersionActive))
 }
 
 // PendingSavedVersions lists all pending versions, oldest first.
-func (s *Store) PendingSavedVersions() ([]*SavedVersion, error) {
-	return s.queryVersions(`SELECT `+versionCols+` FROM saved_action_versions WHERE state = ? ORDER BY submitted_at`, VersionPending)
+func (s *Store) PendingSavedVersions(ctx context.Context) ([]*SavedVersion, error) {
+	return s.queryVersions(ctx, `SELECT `+versionCols+` FROM saved_action_versions WHERE state = ? ORDER BY submitted_at`, VersionPending)
 }
 
 // ExpiredSavedVersions lists pending versions past their deadline.
-func (s *Store) ExpiredSavedVersions(at time.Time) ([]*SavedVersion, error) {
-	return s.queryVersions(`SELECT `+versionCols+` FROM saved_action_versions WHERE state = ? AND expires_at <= ?`, VersionPending, ts(at))
+func (s *Store) ExpiredSavedVersions(ctx context.Context, at time.Time) ([]*SavedVersion, error) {
+	return s.queryVersions(ctx, `SELECT `+versionCols+` FROM saved_action_versions WHERE state = ? AND expires_at <= ?`, VersionPending, ts(at))
 }
 
 // CountPendingSaved counts pending versions submitted by a client.
-func (s *Store) CountPendingSaved(clientID string) (int, error) {
+func (s *Store) CountPendingSaved(ctx context.Context, clientID string) (int, error) {
 	var n int
-	err := s.db.QueryRow(`SELECT COUNT(*) FROM saved_action_versions WHERE client_id = ? AND state = ?`, clientID, VersionPending).Scan(&n)
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM saved_action_versions WHERE client_id = ? AND state = ?`, clientID, VersionPending).Scan(&n)
 	return n, err
 }
 
 // ActivateSavedVersion approves a pending version: it becomes active, the
 // previous active version is superseded. A disabled action stays
 // disabled; a deleted one becomes active again.
-func (s *Store) ActivateSavedVersion(id, by string) error {
-	tx, err := s.db.Begin()
+func (s *Store) ActivateSavedVersion(ctx context.Context, id, by string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
@@ -157,20 +158,20 @@ func (s *Store) ActivateSavedVersion(id, by string) error {
 	t := now()
 	var actionID string
 	var no int
-	if err := tx.QueryRow(`SELECT action_id, version_no FROM saved_action_versions WHERE id = ? AND state = ? AND expires_at > ?`,
+	if err := tx.QueryRowContext(ctx, `SELECT action_id, version_no FROM saved_action_versions WHERE id = ? AND state = ? AND expires_at > ?`,
 		id, VersionPending, ts(t)).Scan(&actionID, &no); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return errors.New("submission is no longer pending")
 		}
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE saved_action_versions SET state = ? WHERE action_id = ? AND state = ?`, VersionSuperseded, actionID, VersionActive); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE saved_action_versions SET state = ? WHERE action_id = ? AND state = ?`, VersionSuperseded, actionID, VersionActive); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE saved_action_versions SET state = ?, decided_by = ?, decided_at = ? WHERE id = ?`, VersionActive, by, ts(t), id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE saved_action_versions SET state = ?, decided_by = ?, decided_at = ? WHERE id = ?`, VersionActive, by, ts(t), id); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO saved_actions (id, state, active_version_no, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO saved_actions (id, state, active_version_no, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET active_version_no = excluded.active_version_no, updated_at = excluded.updated_at,
 		state = CASE WHEN saved_actions.state = 'deleted' THEN 'active' ELSE saved_actions.state END`,
 		actionID, SavedActive, no, ts(t), ts(t)); err != nil {
@@ -180,8 +181,8 @@ func (s *Store) ActivateSavedVersion(id, by string) error {
 }
 
 // CloseSavedVersion ends a pending version as denied or expired.
-func (s *Store) CloseSavedVersion(id, state, by, reason string) error {
-	res, err := s.db.Exec(`UPDATE saved_action_versions SET state = ?, decided_by = ?, decided_at = ?, deny_reason = ? WHERE id = ? AND state = ?`,
+func (s *Store) CloseSavedVersion(ctx context.Context, id, state, by, reason string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE saved_action_versions SET state = ?, decided_by = ?, decided_at = ?, deny_reason = ? WHERE id = ? AND state = ?`,
 		state, by, ts(now()), reason, id, VersionPending)
 	if err != nil {
 		return err
@@ -194,9 +195,9 @@ func (s *Store) CloseSavedVersion(id, state, by, reason string) error {
 
 // SavedActions lists saved actions (including disabled, excluding deleted)
 // with their active versions.
-func (s *Store) SavedActions() ([]*SavedAction, []*SavedVersion, error) {
+func (s *Store) SavedActions(ctx context.Context) ([]*SavedAction, []*SavedVersion, error) {
 	//nolint:gosec // G202: only constant column lists are concatenated; values are bound
-	rows, err := s.db.Query(`SELECT a.id, a.state, a.active_version_no, a.created_at, a.updated_at, ` + prefixed("v", versionCols) + `
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id, a.state, a.active_version_no, a.created_at, a.updated_at, `+prefixed("v", versionCols)+`
 		FROM saved_actions a JOIN saved_action_versions v ON v.action_id = a.id AND v.version_no = a.active_version_no
 		WHERE a.state != 'deleted' ORDER BY a.id`)
 	if err != nil {
@@ -247,10 +248,10 @@ func splitCols(cols string) []string {
 }
 
 // SavedActionByID returns the head record of a saved action.
-func (s *Store) SavedActionByID(id string) (*SavedAction, error) {
+func (s *Store) SavedActionByID(ctx context.Context, id string) (*SavedAction, error) {
 	var h SavedAction
 	var c, u string
-	err := s.db.QueryRow(`SELECT id, state, active_version_no, created_at, updated_at FROM saved_actions WHERE id = ?`, id).
+	err := s.db.QueryRowContext(ctx, `SELECT id, state, active_version_no, created_at, updated_at FROM saved_actions WHERE id = ?`, id).
 		Scan(&h.ID, &h.State, &h.ActiveVersionNo, &c, &u)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
@@ -262,8 +263,8 @@ func (s *Store) SavedActionByID(id string) (*SavedAction, error) {
 }
 
 // SetSavedState disables, enables or (soft) deletes a saved action.
-func (s *Store) SetSavedState(id, state string) error {
-	res, err := s.db.Exec(`UPDATE saved_actions SET state = ?, updated_at = ? WHERE id = ? AND state != 'deleted'`, state, ts(now()), id)
+func (s *Store) SetSavedState(ctx context.Context, id, state string) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE saved_actions SET state = ?, updated_at = ? WHERE id = ? AND state != 'deleted'`, state, ts(now()), id)
 	if err != nil {
 		return err
 	}
@@ -274,13 +275,13 @@ func (s *Store) SetSavedState(id, state string) error {
 }
 
 // SavedVersionsOf lists all versions of an action, newest first.
-func (s *Store) SavedVersionsOf(actionID string) ([]*SavedVersion, error) {
-	return s.queryVersions(`SELECT `+versionCols+` FROM saved_action_versions WHERE action_id = ? ORDER BY version_no DESC`, actionID)
+func (s *Store) SavedVersionsOf(ctx context.Context, actionID string) ([]*SavedVersion, error) {
+	return s.queryVersions(ctx, `SELECT `+versionCols+` FROM saved_action_versions WHERE action_id = ? ORDER BY version_no DESC`, actionID)
 }
 
 // TamperDefinitionForTest overwrites a stored definition. Tests use it to
 // prove that a modified version never runs.
-func (s *Store) TamperDefinitionForTest(id, definition string) error {
-	_, err := s.db.Exec(`UPDATE saved_action_versions SET definition = ? WHERE id = ?`, definition, id)
+func (s *Store) TamperDefinitionForTest(ctx context.Context, id, definition string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE saved_action_versions SET definition = ? WHERE id = ?`, definition, id)
 	return err
 }

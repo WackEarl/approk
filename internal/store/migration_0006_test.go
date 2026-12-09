@@ -35,7 +35,7 @@ func TestMigration0006KeepsDataAndAddsIndexes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := migrate(db, upTo(t, 5)); err != nil {
+	if err := migrate(t.Context(), db, upTo(t, 5)); err != nil {
 		t.Fatal(err)
 	}
 	var v int
@@ -52,7 +52,7 @@ func TestMigration0006KeepsDataAndAddsIndexes(t *testing.T) {
 	}
 	db.Close()
 
-	s, err := Open(path) // applies 0006
+	s, err := Open(t.Context(), path) // applies 0006
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,14 +60,14 @@ func TestMigration0006KeepsDataAndAddsIndexes(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT MAX(version) FROM schema_migrations`).Scan(&v); err != nil || v < 6 {
 		t.Fatalf("schema version after open %d, %v", v, err)
 	}
-	runs, err := s.ListRuns(RunFilter{})
+	runs, err := s.ListRuns(t.Context(), RunFilter{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(runs) != 2 || runs[0].ID != "r2" || runs[1].ID != "r1" || runs[0].State != "failed" {
 		t.Fatalf("runs after migration: %+v", runs)
 	}
-	audit, err := s.SearchAudit(AuditFilter{RunID: "r1"})
+	audit, err := s.SearchAudit(t.Context(), AuditFilter{RunID: "r1"})
 	if err != nil || len(audit) != 1 || audit[0].Event != "run_started" {
 		t.Fatalf("audit after migration: %+v, %v", audit, err)
 	}

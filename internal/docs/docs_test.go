@@ -72,7 +72,7 @@ func TestRenderMarkdownImages(t *testing.T) {
 
 func newStore(t *testing.T, maxBytes int) (*Store, *store.Store) {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "d.db"))
+	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "d.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,12 +84,12 @@ var png1 = base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nfake"))
 
 func TestCreateAndRead(t *testing.T) {
 	ds, st := newStore(t, 1024)
-	d, err := ds.Create("c1", Input{Title: "Report", Format: FormatMarkdown, Content: "# hi\n![a](a.png)",
+	d, err := ds.Create(t.Context(), "c1", Input{Title: "Report", Format: FormatMarkdown, Content: "# hi\n![a](a.png)",
 		Attachments: []Attachment{{Name: "a.png", Mime: "image/png", Data: png1}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := st.DocumentByID(d.ID)
+	got, err := st.DocumentByID(t.Context(), d.ID)
 	if err != nil || got.Title != "Report" || len(got.Files) != 1 || got.Size != len("# hi\n![a](a.png)")+12 {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -102,7 +102,7 @@ func TestCreateAndRead(t *testing.T) {
 	if _, _, err := ds.File(got, "../content"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal("path traversal not rejected")
 	}
-	if err := ds.Remove(got); err != nil {
+	if err := ds.Remove(t.Context(), got); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(got.Path); !os.IsNotExist(err) {
@@ -126,7 +126,7 @@ func TestCreateRejects(t *testing.T) {
 		"big with file": {Title: "t", Format: FormatMarkdown, Content: strings.Repeat("x", 60), Attachments: []Attachment{{Name: "a.png", Mime: "image/png", Data: png1}}},
 	}
 	for name, in := range cases {
-		_, err := ds.Create("c1", in)
+		_, err := ds.Create(t.Context(), "c1", in)
 		if !errors.Is(err, ErrInvalid) {
 			t.Errorf("%s: %v", name, err)
 		}

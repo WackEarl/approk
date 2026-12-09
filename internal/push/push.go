@@ -149,8 +149,10 @@ func New(st *store.Store, log *slog.Logger, o Options) (*Service, error) {
 // PublicKey is the applicationServerKey for pushManager.subscribe.
 func (s *Service) PublicKey() string { return s.o.Keys.PublicKey() }
 
-// Start runs the delivery loop.
-func (s *Service) Start() {
+// Start runs the delivery loop. Cancelling ctx (the service lifetime)
+// ends it like Stop, without waiting for deliveries.
+func (s *Service) Start(ctx context.Context) {
+	context.AfterFunc(ctx, s.stop)
 	s.wg.Go(func() {
 		for {
 			select {
@@ -174,6 +176,11 @@ func (s *Service) Stop(timeout time.Duration) {
 	}
 }
 
+// detached is the context for store reads and writes of deliveries. Stop
+// does not cancel it, so a delivery cut short by a shutdown still records
+// its outcome; the network calls use s.ctx and stop at once.
+func (s *Service) detached() context.Context { return context.WithoutCancel(s.ctx) }
+
 func (s *Service) enqueue(f func()) bool {
 	select {
 	case s.queue <- f:
@@ -191,7 +198,7 @@ func (s *Service) Notify(ev engine.Event) {
 	default:
 		return
 	}
-	if !s.enqueue(func() { s.handle(ev) }) {
+	if !s.enqueue(func() { s.handle(s.detached(), ev) }) {
 		s.log.Error("push queue full, event dropped", "event", ev.Name, "run", ev.RunID)
 	}
 }
@@ -205,29 +212,29 @@ func clip(s string) string {
 
 // message turns an event into a notification, or nil when nobody needs to
 // hear about it (already decided, or a run that ended well).
-func (s *Service) message(ev engine.Event) (*Message, time.Duration) {
+func (s *Service) message(ctx context.Context, ev engine.Event) (*Message, time.Duration) {
 	ts := s.Now().Unix()
 	switch ev.Name {
 	case engine.EventSubmissionRequested:
-		v, err := s.st.SavedVersionByID(ev.SubmissionID)
+		v, err := s.st.SavedVersionByID(ctx, ev.SubmissionID)
 		if err != nil || v.State != store.VersionPending {
 			return nil, 0
 		}
 		return &Message{Title: "Action review needed", Body: clip(v.ActionID), URL: "/submissions/" + v.ID,
 			Tag: KindReview + ":" + v.ID, Kind: KindReview, TS: ts}, s.o.ApprovalTTL
 	case engine.EventApprovalRequested:
-		r, err := s.st.GetRun(ev.RunID)
+		r, err := s.st.GetRun(ctx, ev.RunID)
 		if err != nil {
 			return nil, 0
 		}
-		ap, err := s.st.ApprovalByRun(r.ID)
+		ap, err := s.st.ApprovalByRun(ctx, r.ID)
 		if err != nil || ap.State != "pending" {
 			return nil, 0
 		}
 		return &Message{Title: "Approval needed", Body: clip(r.ActionID), URL: "/approvals/" + ap.ID,
 			Tag: KindApproval + ":" + ap.ID, Kind: KindApproval, TS: ts}, s.o.ApprovalTTL
 	case engine.EventRunFinished:
-		r, err := s.st.GetRun(ev.RunID)
+		r, err := s.st.GetRun(ctx, ev.RunID)
 		if err != nil {
 			return nil, 0
 		}
@@ -260,12 +267,12 @@ func wants(kind string, p store.PushPrefs) bool {
 	return true
 }
 
-func (s *Service) handle(ev engine.Event) {
-	msg, ttl := s.message(ev)
+func (s *Service) handle(ctx context.Context, ev engine.Event) {
+	msg, ttl := s.message(ctx, ev)
 	if msg == nil {
 		return
 	}
-	targets, err := s.st.PushTargets()
+	targets, err := s.st.PushTargets(ctx)
 	if err != nil {
 		s.log.Error("push: list devices", "error", err)
 		return
@@ -300,7 +307,7 @@ func (s *Service) dispatch(sub *store.PushSubscription, msg *Message, ttl time.D
 			s.pending--
 			s.mu.Unlock()
 		}()
-		s.deliver(sub, body, ttl, urgency)
+		s.deliver(s.detached(), sub, body, ttl, urgency)
 	})
 }
 
@@ -352,10 +359,10 @@ func (s *Service) acquire(host string) (func(), error) {
 // SendTest queues a test notification to one device of the user (endpoint
 // set) or to all of them. It returns how many devices will get it. It does
 // not wait for the delivery.
-func (s *Service) SendTest(userID, endpoint string) (int, error) {
+func (s *Service) SendTest(ctx context.Context, userID, endpoint string) (int, error) {
 	var subs []*store.PushSubscription
 	if endpoint != "" {
-		sub, err := s.st.PushSubscriptionByEndpoint(userID, endpoint)
+		sub, err := s.st.PushSubscriptionByEndpoint(ctx, userID, endpoint)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
 				return 0, ErrNoDevice
@@ -365,7 +372,7 @@ func (s *Service) SendTest(userID, endpoint string) (int, error) {
 		subs = append(subs, sub)
 	} else {
 		var err error
-		if subs, err = s.st.PushSubscriptions(userID); err != nil {
+		if subs, err = s.st.PushSubscriptions(ctx, userID); err != nil {
 			return 0, err
 		}
 	}
@@ -395,7 +402,7 @@ func (s *Service) SendTest(userID, endpoint string) (int, error) {
 // deliver sends one notification with retries on server errors, timeouts
 // and rate limiting, and removes the device when the push service says the
 // subscription is gone.
-func (s *Service) deliver(sub *store.PushSubscription, body []byte, ttl time.Duration, urgency webpush.Urgency) {
+func (s *Service) deliver(ctx context.Context, sub *store.PushSubscription, body []byte, ttl time.Duration, urgency webpush.Urgency) {
 	host := EndpointHost(sub.Endpoint)
 	delay := s.o.Backoff
 	var last string
@@ -405,15 +412,15 @@ func (s *Service) deliver(sub *store.PushSubscription, body []byte, ttl time.Dur
 		case err != nil:
 			last = err.Error()
 		case status >= 200 && status < 300:
-			if err := s.st.TouchPushSubscription(sub.ID); err != nil {
+			if err := s.st.TouchPushSubscription(ctx, sub.ID); err != nil {
 				s.log.Warn("push: record delivery", "error", err)
 			}
 			return
 		case status == http.StatusNotFound || status == http.StatusGone:
-			if ok, err := s.st.DeleteGonePushSubscription(sub.ID, sub.Endpoint); err != nil {
+			if ok, err := s.st.DeleteGonePushSubscription(ctx, sub.ID, sub.Endpoint); err != nil {
 				s.log.Error("push: remove dead device", "error", err)
 			} else if ok {
-				s.audit("push_device_removed", fmt.Sprintf("device=%s user=%s host=%s reason=HTTP %d", sub.ID, sub.UserID, host, status))
+				s.audit(ctx, "push_device_removed", fmt.Sprintf("device=%s user=%s host=%s reason=HTTP %d", sub.ID, sub.UserID, host, status))
 			}
 			return
 		default:
@@ -500,8 +507,8 @@ func parseRetryAfter(v string, now time.Time) time.Duration {
 	return 0
 }
 
-func (s *Service) audit(event, details string) {
-	if err := s.st.Audit("system", event, "", "", details); err != nil {
+func (s *Service) audit(ctx context.Context, event, details string) {
+	if err := s.st.Audit(ctx, "system", event, "", "", details); err != nil {
 		s.log.Error("audit write failed", "error", err)
 	}
 }

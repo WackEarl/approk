@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -26,14 +27,14 @@ type testState struct {
 //
 // Only authentication is affected. Approval rules, CSRF checks, roles and
 // the MCP endpoint (client tokens only) work exactly as without test mode.
-func (s *Server) EnableTestMode() error {
-	u, err := s.st.UserByName(testmode.Username)
+func (s *Server) EnableTestMode(ctx context.Context) error {
+	u, err := s.st.UserByName(ctx, testmode.Username)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
 		// Stored disabled with a hash that matches no password, so the
 		// account can never sign in. Only the in-memory copy below is active.
 		u = &store.User{ID: ulid.New(), Username: testmode.Username, PasswordHash: testmode.LockedHash, Role: auth.RoleAdmin, Disabled: true}
-		if err := s.st.CreateUser(u); err != nil {
+		if err := s.st.CreateUser(ctx, u); err != nil {
 			return fmt.Errorf("test mode: create user: %w", err)
 		}
 	case err != nil:
@@ -49,7 +50,7 @@ func (s *Server) EnableTestMode() error {
 		session:   &store.Session{UserID: active.ID, CSRF: csrf, ExpiresAt: time.Now().AddDate(100, 0, 0)},
 		synthetic: true,
 	}}
-	s.audit("system", "test_mode_enabled", "", "", "sign-in disabled")
+	s.audit(ctx, "system", "test_mode_enabled", "", "", "sign-in disabled")
 	return nil
 }
 

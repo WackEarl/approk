@@ -35,7 +35,7 @@ func writeConfig(t *testing.T, listen string) (string, string) {
 func cli(t *testing.T, stdin string, args ...string) (int, string, string) {
 	t.Helper()
 	var out, errb bytes.Buffer
-	code := run(args, strings.NewReader(stdin), &out, &errb)
+	code := run(t.Context(), args, strings.NewReader(stdin), &out, &errb)
 	return code, out.String(), errb.String()
 }
 
@@ -108,7 +108,9 @@ func TestServeBootstrapAndShutdown(t *testing.T) {
 	t.Setenv("APPROK_BOOTSTRAP_PASSWORD", "bootstrap password 1")
 	done := make(chan int, 1)
 	var errb bytes.Buffer
-	go func() { done <- run([]string{"-config", cfg, "serve"}, strings.NewReader(""), io.Discard, &errb) }()
+	go func() {
+		done <- run(t.Context(), []string{"-config", cfg, "serve"}, strings.NewReader(""), io.Discard, &errb)
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for {
@@ -162,14 +164,14 @@ func TestCLIStage1b(t *testing.T) {
 	if code != 0 || !strings.HasPrefix(out, "whsec_") {
 		t.Fatal(code, out)
 	}
-	st, err := store.Open(filepath.Join(dir, "data", "approk.db"))
+	st, err := store.Open(t.Context(), filepath.Join(dir, "data", "approk.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, _ := admin.FindClient(st, "bot")
-	u, _ := st.UserByName("root")
-	st.SetTOTPPending(u.ID, "sealed")
-	st.EnableTOTP(u.ID, 1, []string{"h"})
+	c, _ := admin.FindClient(t.Context(), st, "bot")
+	u, _ := st.UserByName(t.Context(), "root")
+	st.SetTOTPPending(t.Context(), u.ID, "sealed")
+	st.EnableTOTP(t.Context(), u.ID, 1, []string{"h"})
 	st.Close()
 	if c.CallbackURL != "https://hooks.example/a" {
 		t.Fatal(c.CallbackURL)
@@ -180,12 +182,12 @@ func TestCLIStage1b(t *testing.T) {
 	if code, out, _ := cli(t, "", "-config", cfg, "user", "disable-totp", "root"); code != 0 || !strings.Contains(out, "TOTP removed") {
 		t.Fatal(out)
 	}
-	st, _ = store.Open(filepath.Join(dir, "data", "approk.db"))
+	st, _ = store.Open(t.Context(), filepath.Join(dir, "data", "approk.db"))
 	defer st.Close()
-	if u, _ := st.UserByName("root"); u.TOTPEnabled {
+	if u, _ := st.UserByName(t.Context(), "root"); u.TOTPEnabled {
 		t.Fatal("TOTP still on")
 	}
-	if c, _ := st.ClientByID(c.ID); c.CallbackURL != "" {
+	if c, _ := st.ClientByID(t.Context(), c.ID); c.CallbackURL != "" {
 		t.Fatal("callback still set")
 	}
 }
@@ -236,7 +238,9 @@ func TestServeWarnsAboutRawDockerSocket(t *testing.T) {
 			}
 			done := make(chan int, 1)
 			var errb bytes.Buffer
-			go func() { done <- run([]string{"-config", cfg, "serve"}, strings.NewReader(""), io.Discard, &errb) }()
+			go func() {
+				done <- run(t.Context(), []string{"-config", cfg, "serve"}, strings.NewReader(""), io.Discard, &errb)
+			}()
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			for {
