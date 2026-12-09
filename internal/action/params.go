@@ -76,6 +76,11 @@ func checkParam(d Param, v any) (string, error) {
 		if len(s) > MaxParamValueLen {
 			return "", errors.New("value too long")
 		}
+		// The binding hash is a hash over JSON, and JSON turns invalid UTF-8
+		// into U+FFFD: two different values could then share one approval.
+		if !utf8.ValidString(s) {
+			return "", errors.New("must be valid UTF-8")
+		}
 		n := utf8.RuneCountInString(s)
 		if d.MinLen != nil && n < *d.MinLen {
 			return "", fmt.Errorf("shorter than %d characters", *d.MinLen)

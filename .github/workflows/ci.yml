@@ -55,6 +55,11 @@ jobs:
         run: sudo env "PATH=$PATH" "HOME=$HOME" "GOCACHE=$(go env GOCACHE)" "GOMODCACHE=$(go env GOMODCACHE)" APPROK_REQUIRE_LANDLOCK=1 go test -race -count=1 -v -run 'RunAs|Landlock|SandboxWithout|Detached|ResourceLimits|Symlink|InsideRoot|CannotKillSupervisor' ./internal/executor
       - name: shellcheck wrapper
         run: shellcheck contrib/approk-wrapper.sh
+      - name: Fuzz the parsers and hashes (short)
+        run: |
+          for target in FuzzParseYAML FuzzParseDefinition FuzzResolveParams FuzzResolveTargets FuzzBindingHash; do
+            go test -run '^$' -fuzz "^${target}\$" -fuzztime 15s ./internal/action
+          done
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
 
