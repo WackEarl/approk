@@ -183,6 +183,52 @@ func TestMaskableIconFillsTheSquareAndKeepsTheGlyphInTheSafeZone(t *testing.T) {
 	}
 }
 
+// The icons show the green "ok" of the logo, not the grey "a" they showed
+// before. The check looks at the colours of the glyph pixels: the brand green
+// #28af45 and the grey #565658 of the "appr" letters.
+func TestIconsShowTheGreenOK(t *testing.T) {
+	green := func(r, g, b uint32) bool { return g > r+(40<<8) && g > b+(40<<8) }
+	grey := func(r, g, b uint32) bool {
+		near := func(x, y uint32) bool { return x+(12<<8) >= y && y+(12<<8) >= x }
+		return near(r, g) && near(g, b) && r < 200<<8
+	}
+	check := func(name string, img image.Image) {
+		g, gr := 0, 0
+		b := img.Bounds()
+		for y := b.Min.Y; y < b.Max.Y; y++ {
+			for x := b.Min.X; x < b.Max.X; x++ {
+				r, gg, bb, a := img.At(x, y).RGBA()
+				// Only fully opaque pixels: the antialiased edge of the rounded
+				// corner is partly transparent white, which is premultiplied grey.
+				if a != 0xffff {
+					continue
+				}
+				switch {
+				case green(r, gg, bb):
+					g++
+				case grey(r, gg, bb):
+					gr++
+				}
+			}
+		}
+		if g < b.Dx()*b.Dy()/50 {
+			t.Errorf("%s: the green ok is missing (%d green pixels)", name, g)
+		}
+		if gr > 0 {
+			t.Errorf("%s: %d grey glyph pixels (the old grey a?)", name, gr)
+		}
+	}
+	for _, name := range []string{"static/icon-192.png", "static/icon-512.png", "static/icon-maskable-512.png", "static/apple-touch-icon.png"} {
+		check(name, decodePNG(t, name))
+	}
+	for _, name := range []string{"static/icon.svg", "static/icon-maskable.svg"} {
+		svg := readFile(t, name)
+		if !strings.Contains(svg, `fill="#28af45"`) || strings.Contains(svg, `fill="#565658"`) {
+			t.Errorf("%s: the glyph must be the brand green #28af45, not the grey #565658", name)
+		}
+	}
+}
+
 func TestPagesCarryTheIOSMetaTags(t *testing.T) {
 	en := newEnv(t)
 	st, page := en.bearer("").page("/login")
@@ -240,8 +286,8 @@ func TestServiceWorkerShellIsServed(t *testing.T) {
 // The cache version changes with the UI assets. It is the only place that
 // names it, so a change of the assets is one edit here and one in sw.js.
 func TestServiceWorkerCacheVersion(t *testing.T) {
-	if sw := readFile(t, "static/sw.js"); !strings.Contains(sw, `const CACHE = "approk-ui-v17";`) {
-		t.Error("sw.js: the cache version must be approk-ui-v17 after the accessibility changes (bump it with every change of the UI assets)")
+	if sw := readFile(t, "static/sw.js"); !strings.Contains(sw, `const CACHE = "approk-ui-v18";`) {
+		t.Error("sw.js: the cache version must be approk-ui-v18 after the ok favicon (bump it with every change of the UI assets)")
 	}
 }
 
