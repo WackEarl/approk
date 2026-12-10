@@ -676,7 +676,11 @@ func TestCallbacksEndToEnd(t *testing.T) {
 	var d *callback.Dispatcher
 	beforeStart = func(e *engine.Engine, cfg *config.Config, st *store.Store) {
 		cfg.Callbacks.AllowLoopback = true
-		d = callback.New(st, cfg, e.Box(), slog.New(slog.DiscardHandler), "test")
+		var err error
+		if d, err = callback.New(st, cfg, e.Box(), slog.New(slog.DiscardHandler), "test"); err != nil {
+			t.Error(err)
+			return
+		}
 		e.OnEvent(d.Notify)
 		d.Start(t.Context())
 	}

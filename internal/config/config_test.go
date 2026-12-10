@@ -444,3 +444,40 @@ func TestTrustedProxies(t *testing.T) {
 		}
 	}
 }
+
+func TestCallbackClientBearer(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	c, err := Parse([]byte(`
+callbacks:
+  clients:
+    from-env: { bearer_token_env: HOOK_TOKEN }
+    from-file: { bearer_token_file: secrets/hook-token }
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Callbacks.Clients["from-env"].BearerTokenEnv; got != "HOOK_TOKEN" {
+		t.Errorf("from-env bearer_token_env = %q, want HOOK_TOKEN", got)
+	}
+	if got, want := c.Callbacks.Clients["from-file"].BearerTokenFile, filepath.Join(dir, "secrets", "hook-token"); got != want {
+		t.Errorf("from-file bearer_token_file = %q, want %q (absolute)", got, want)
+	}
+}
+
+func TestCallbackClientBearerErrors(t *testing.T) {
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"neither":         {"callbacks: { clients: { bot: {} } }", "set bearer_token_env or bearer_token_file"},
+		"both":            {"callbacks: { clients: { bot: { bearer_token_env: A, bearer_token_file: /f } } }", "only one of"},
+		"token as env":    {"callbacks: { clients: { bot: { bearer_token_env: 'abc def-123' } } }", "name of an environment variable, not the token"},
+		"bad client name": {"callbacks: { clients: { 'a b': { bearer_token_env: A } } }", "is not a client name"},
+		"token in config": {"callbacks: { clients: { bot: { bearer_token: plain } } }", "field bearer_token not found"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Parse([]byte(tc.yaml))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Parse(%q) error = %v, want it to contain %q", tc.yaml, err, tc.want)
+			}
+		})
+	}
+}

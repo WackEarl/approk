@@ -38,6 +38,13 @@ callbacks:
   attempts: 5          # attempts per event
   backoff: 5s          # first retry delay, doubled after each attempt
   allow_loopback: false
+  # A fixed "Authorization: Bearer <token>" header per API client, sent in addition
+  # to the signature (docs/callbacks.md). The token comes from an environment
+  # variable or a file, never from this file.
+  # clients:
+  #   my-bot:
+  #     bearer_token_env: MY_BOT_CALLBACK_TOKEN
+  #     # bearer_token_file: /run/secrets/my-bot-callback-token
 push:                  # Web Push to the PWA (docs/push.md)
   disabled: false
   # subject: "mailto:ops@example.org"   # default: server.base_url when it is https://

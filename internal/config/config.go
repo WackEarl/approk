@@ -4,6 +4,7 @@ package config
 import (
 	"bytes"
 	"fmt"
+	"maps"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -80,6 +81,8 @@ type Config struct {
 		// AllowLoopback permits callback targets on loopback addresses
 		// (off by default, useful for tests and single-host setups).
 		AllowLoopback bool `yaml:"allow_loopback"`
+		// Clients holds per-client delivery settings, keyed by client name.
+		Clients map[string]CallbackClient `yaml:"clients"`
 	} `yaml:"callbacks"`
 	// Push configures Web Push notifications to the PWA (docs/push.md).
 	Push struct {
@@ -219,6 +222,17 @@ type Probe struct {
 	// Cache is how long a result is reused before the target is probed
 	// again (default 15s, 2s to 1h).
 	Cache Duration `yaml:"cache"`
+}
+
+// CallbackClient configures how approk delivers the callbacks of one API
+// client. Besides the signature, approk can send a fixed
+// "Authorization: Bearer <token>" header. The token is never part of the
+// configuration file or the database: exactly one of BearerTokenEnv (the name
+// of an environment variable) and BearerTokenFile (a file whose content is
+// the token) names where approk reads it.
+type CallbackClient struct {
+	BearerTokenEnv  string `yaml:"bearer_token_env"`
+	BearerTokenFile string `yaml:"bearer_token_file"`
 }
 
 // HTTPHeader is a header value of the http executor: either a plain Value
@@ -367,6 +381,10 @@ func (c *Config) absPaths() error {
 	abs(&c.Paths.Actions)
 	abs(&c.Paths.Archive)
 	abs(&c.Push.VAPIDKeyFile)
+	for name, cc := range c.Callbacks.Clients {
+		abs(&cc.BearerTokenFile)
+		c.Callbacks.Clients[name] = cc
+	}
 	for name, e := range c.Executors {
 		abs(&e.WorkDir)
 		abs(&e.KeyFile)
@@ -567,6 +585,9 @@ func (c *Config) check() error {
 	if c.Callbacks.Attempts < 1 || c.Callbacks.Attempts > 20 {
 		problems = append(problems, "callbacks.attempts must be between 1 and 20")
 	}
+	for _, name := range slices.Sorted(maps.Keys(c.Callbacks.Clients)) {
+		problems = append(problems, checkCallbackClient(name, c.Callbacks.Clients[name])...)
+	}
 	if c.Push.Attempts < 1 || c.Push.Attempts > 10 {
 		problems = append(problems, "push.attempts must be between 1 and 10")
 	}
@@ -577,6 +598,28 @@ func (c *Config) check() error {
 		return fmt.Errorf("config: %s", strings.Join(problems, "; "))
 	}
 	return nil
+}
+
+var (
+	clientNameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`) // as admin.CreateClient
+	envNameRE    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+)
+
+func checkCallbackClient(name string, cc CallbackClient) []string {
+	label := "callbacks.clients." + name
+	var out []string
+	if !clientNameRE.MatchString(name) {
+		out = append(out, fmt.Sprintf("callbacks.clients: %q is not a client name", name))
+	}
+	switch {
+	case cc.BearerTokenEnv == "" && cc.BearerTokenFile == "":
+		out = append(out, label+": set bearer_token_env or bearer_token_file")
+	case cc.BearerTokenEnv != "" && cc.BearerTokenFile != "":
+		out = append(out, label+": set only one of bearer_token_env and bearer_token_file")
+	case cc.BearerTokenEnv != "" && !envNameRE.MatchString(cc.BearerTokenEnv):
+		out = append(out, label+".bearer_token_env: must be the name of an environment variable, not the token itself")
+	}
+	return out
 }
 
 var probeNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)

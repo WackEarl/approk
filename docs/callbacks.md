@@ -16,6 +16,9 @@ new signing secret is generated and shown once.
 Headers:
 
 - `X-Approk-Signature: t=<unix>,v1=<hex HMAC-SHA256(secret, t + "." + body)>`
+- `Authorization: Bearer <token>`: only for clients with a bearer token in
+  the configuration (see [Bearer token](#bearer-token)); sent in addition to
+  the signature
 - `X-Approk-Delivery`: delivery ID, the same for every retry of one event
 - `X-Approk-Event`: event name
 
@@ -46,6 +49,36 @@ code, parameter values or secrets.
 To verify a request, recompute the HMAC over `t + "." + raw body` with the
 secret, compare it in constant time and reject old timestamps (for example
 older than five minutes). Use the delivery ID to drop duplicates.
+
+## Bearer token
+
+A receiver behind a proxy or a gateway that only lets requests with
+`Authorization: Bearer <token>` through can get that header from approk. The
+signature stays: the receiver can check one or both.
+
+The setting is per API client (by name) in the configuration file, because
+the token must come from the operator and not from the admin page:
+
+```yaml
+callbacks:
+  clients:
+    my-bot:                                   # the name of the API client
+      bearer_token_env: MY_BOT_CALLBACK_TOKEN # or: bearer_token_file: /run/secrets/my-bot-callback-token
+```
+
+- Set exactly one of `bearer_token_env` (the name of an environment variable
+  of approk) and `bearer_token_file` (a file that holds the token; a trailing
+  line break is ignored). The token itself is never written to the
+  configuration file or the database.
+- The token must be visible ASCII without spaces (at most 4096 bytes). A
+  missing or empty variable or file, or an invalid value, stops approk at the
+  start with an error that names the source (never the value). A name under
+  `callbacks.clients` that matches no API client is logged as a warning.
+- A file is read again for every delivery attempt, so a rotated token is used
+  without a restart. If the source cannot be read at that time, nothing is
+  sent and the failure (naming the source) is written to the audit log.
+- The token is not logged, not written to the audit log, and not shown by the
+  admin page or the API; error messages mask it.
 
 ## Delivery
 
