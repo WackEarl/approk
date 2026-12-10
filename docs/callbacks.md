@@ -42,6 +42,9 @@ Body (example):
 }
 ```
 
+`kind` is `fixed`, `adhoc` or `revert` (a run that reverts an earlier run, see
+[Request the revert of a finished run](api.md#request-the-revert-of-a-finished-run)).
+
 Storage review events carry `submission_id`, `action`, `version_no`,
 `state` and `approval_url` instead of run fields. Callbacks never contain
 code, parameter values or secrets.

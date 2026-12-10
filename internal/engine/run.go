@@ -416,6 +416,9 @@ func (e *Engine) execute(runID string) {
 	finish := func(state, msg string) {
 		if ok, _ := e.store.SetRunState(bk, runID, []string{store.StateQueued, store.StateRunning, store.StateReverting}, state, msg); ok {
 			e.audit(bk, "system", "run_finished", runID, r.ActionID, state+": "+msg)
+			if r.RevertOf != "" { // the original run's history shows how its revert ended
+				e.audit(bk, "system", "revert_finished", r.RevertOf, r.ActionID, "revert run "+runID+": "+state)
+			}
 			e.writeRunJSON(bk, runID)
 			e.emit(Event{Name: EventRunFinished, RunID: runID})
 			return

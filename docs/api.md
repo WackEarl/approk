@@ -61,6 +61,7 @@ fails the tests.
 | `POST /runs/{id}/cancel` | client with `cancel` (own runs), approver | cancel |
 | `POST /runs/{id}/dry-run` | approver | start a dry run of a pending run |
 | `POST /runs/{id}/request-again` | approver | request a `stale` run again; creates a new run that needs its own approval (see below) |
+| `POST /runs/{id}/request-revert` | client with `request_revert`, approver | request the revert of a `succeeded` run; creates a revert run that needs its own approval (see below) |
 | `POST /runs/{id}/revert` | approver | start the remaining revert of a halted run `{plan, confirm: true}` (see below) |
 | `GET /runs/{id}/target-status` | user | are processes of the run still alive |
 | `POST /runs/{id}/release-locks` | approver | release the locks of a finished (for example interrupted) run; answers `{"status": "locks released", "released": [targets]}`, or `{"status": "no locks to release", "released": []}` with status 200 when the run held none (nothing is recorded in the audit log then) |
@@ -85,6 +86,16 @@ or 200 with `deduped: true` when an identical request is already pending).
 Rate limits and cooldowns answer HTTP 429.
 
 ## Live log
+
+### Request the revert of a finished run
+
+A run that ended as `succeeded` can be reverted later, for example when the change turns out to be wrong. `POST /runs/{id}/request-revert` (optional body `{"reason": "...", "ticket": "..."}`) creates a **new run** of `kind: revert` with `revert_of` set to the ID of the original run. Like `request-again`, it only creates the request: the answer is `201` with `run_id`, `state: pending_approval` and `approval_url`, and nothing runs before a human approves it.
+
+- **What it runs.** The stored revert steps (with their revert tests) of the reversible parts that changed something, last part first, taken from the archive of the original run, not from the current action definition. Parameters, including secret ones, are those of the original run. Irreversible parts stay as they are. Because the revert parts are irreversible, the approval asks for the double confirmation, and a failing revert halts the run.
+- **`GET /runs/{id}`** of a `succeeded` run has `revert_plan` (`parts`, `irreversible`, `warnings`, `blocked`, `open_revert`) and, once there are revert runs, `revert_runs` (`run_id`, `state`, `created_at`). The revert run has `revert_of`. The run page of each shows a link to the other, and the audit log has `revert_requested` on both runs and `revert_finished` on the original.
+- **Who may.** A user with the role approver or admin. A client needs the permission **`request_revert`** (`approk client add --request-revert`, or the checkbox on the admin page), can ask only for runs it may see (its own, or all with `read_all_runs`) and only for an action in its `actions` list (for an ad-hoc run: `submit_adhoc`). Clients can request a revert but never approve it.
+- **Once.** While a revert request is open, the same call answers `200` with that run and `deduped: true`. After a revert run succeeded, the run cannot be reverted again (`409`). A failed, denied, expired or cancelled revert run can be requested again. A run that is not `succeeded` (a `halted` run has its own remaining revert, below), a revert run itself, and a run without reversible parts answer `409`.
+- **Locks, limits, ttl.** The revert run takes the locks of its targets when it starts, like any run, and waits in the queue if they are taken. The approval expires after `approvals.ttl`. Revert runs do not count against the rate limit or the cooldown of the action: a revert must not be blocked by the deploys it undoes.
 
 ### Start the remaining revert
 
