@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc5] - 2026-12-10
+
+Fifth release candidate: the fixes for the rc4 test round (shutdown inside Docker's 10 s, private data directory, login throttle behind a proxy, log cap, run category, release-locks) and a calmer approval UI.
+
 > **Upgrading from rc4** (no database migration):
 >
 > - **Script work root `/work`.** The image has a new `/work` volume (`0711`). To get the stricter setup, mount a volume or directory at `/work` and set `work_dir: /work` on your `script` executor (the container example, the quick start and the Compose snippets do it now). Without it approk keeps working as before, but it has to keep the data directory searchable (`0711`) and logs a warning at start: `a script work directory is inside the data directory`. Work directories of earlier runs stay where they are and are cleaned up as usual.
@@ -211,6 +215,7 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
+[1.0.0-rc5]: https://github.com/WackEarl/approk/compare/v1.0.0-rc4...v1.0.0-rc5
 [1.0.0-rc4]: https://github.com/WackEarl/approk/compare/v1.0.0-rc3...v1.0.0-rc4
 [1.0.0-rc3]: https://github.com/WackEarl/approk/compare/v1.0.0-rc2...v1.0.0-rc3
 [1.0.0-rc2]: https://github.com/WackEarl/approk/compare/v1.0.0-rc1...v1.0.0-rc2
