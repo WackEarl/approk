@@ -61,6 +61,38 @@ approk client callback my-bot https://hooks.example.com/approk   # prints the si
 A client token is printed once. Clients send it as
 `Authorization: Bearer <token>`.
 
+### API clients: `approk client add`
+
+```
+approk client add <name> [--actions a,b,group:x] [--submit-adhoc] [--submit-action]
+                         [--read-all-runs] [--read-audit] [--cancel] [--request-revert]
+                         [--share-document]
+```
+
+| Flag | Lets the client |
+|---|---|
+| `--actions a,b,group:x` | request these fixed actions: IDs, ID patterns such as `restart-*`, or whole groups. Without it the client can request no fixed action. |
+| `--submit-adhoc` | submit ad-hoc runs with its own code. |
+| `--submit-action` | submit new versions of actions for storage review. |
+| `--read-all-runs` | read the runs of all clients, not only its own. |
+| `--read-audit` | read the audit log. |
+| `--cancel` | cancel its own open requests and queued runs. |
+| `--request-revert` | ask for the revert of a `succeeded` run it may see. The revert needs its own approval; a client can never approve it. |
+| `--share-document` | share documents. |
+
+Without flags the client can only read its own runs. Every client still
+needs an approval by a person for runs that are not `safe`.
+
+**Where to run it.** In a container, run the command inside it, for example
+`docker exec -it <container> approk client add my-bot --submit-adhoc`. The
+token is printed to that terminal once and is not written to the container
+log. The admin page (`/admin`, **Clients**, **New client**) has the same
+settings as checkboxes, but it shows the new token in the browser. If the
+token must not appear in a browser, use the command line and pass the token
+on without copying it through a web page. A lost token cannot be shown again;
+`approk client rotate <name>` or **Rotate** on the admin page prints a new one
+and stops the old one.
+
 Users turn on TOTP on their account page. If a user loses both the device
 and the recovery codes, remove the second factor with
 `approk user disable-totp <name>`. Passwords are reset only on the command

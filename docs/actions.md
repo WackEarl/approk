@@ -94,6 +94,14 @@ With `approval: none` every parameter must restrict its values: `choice` and `bo
 
 On load, `approk validate` and on submission approk checks, among other things: part count and the character limit, known categories and executors, `test` and `revert` where the category requires them, parameter definitions, that `inputs` refer to `outputs` of earlier parts, and the syntax of the scripts (`bash -n`, `sh -n`, `python -m py_compile`). `shellcheck` findings are warnings and never block.
 
+**Block headings are optional.** Comments such as `# --- Restart the web
+container ---` in the code of a part help the approver read longer scripts,
+and the examples use them, but they are never required. If the `code` of a
+script part has no line starting with `# ---`, validation only adds the
+warning `code has no block heading (# --- heading ---)`; the action is still
+loaded and can still be submitted. Declarative parts (`docker`, `http`,
+`mcp`) get no such warning. Only syntax errors block.
+
 An action that fails validation is not loaded, and `/admin` lists it with the reason. The other actions keep working.
 
 ## Approval, bindings and changes
