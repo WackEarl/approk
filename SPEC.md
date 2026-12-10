@@ -735,7 +735,7 @@ JSON, bearer token or session cookie. Errors as JSON `{error, code, details}`.
 | `POST /runs/{id}/cancel` | cancel |
 | `POST /runs/{id}/dry-run` | start a dry run afterwards (9.2) |
 | `POST /runs/{id}/request-again` | request a `stale` run again as a new request under the current configuration; it needs a new approval (user session of an approver or admin, 12.2) |
-| `POST /runs/{id}/request-revert` | request the revert of a `succeeded` run as a new run of kind `revert` that needs its own approval (approver or admin, or a client with `request_revert`; 7.3) |
+| `POST /runs/{id}/request-revert` | request the revert of a `succeeded` run as a new run of kind `revert` that needs its own approval (approver or admin, or a client with `request_revert`; 7.4) |
 | `POST /runs/{id}/revert` | start the remaining revert of a `halted` run `{plan, confirm: true}` (user session of an approver or admin, 7.2) |
 | `GET /approvals` | approvals of runs and storage reviews, marked by type (users only) |
 | `GET /approvals/{id}` | approval of a run (users only) |
