@@ -40,14 +40,17 @@ func (b bearerSource) read() (string, error) {
 			return "", fmt.Errorf("environment variable %s is empty or not set", b.env)
 		}
 	} else {
+		// The cause (for example "permission denied") is kept with %w. It
+		// comes from the operating system and names the path, never the
+		// content of the file.
 		f, err := os.Open(b.file)
 		if err != nil {
-			return "", fmt.Errorf("cannot read file %s", b.file)
+			return "", fmt.Errorf("cannot read the token file: %w", err)
 		}
 		defer f.Close()
 		raw, err := io.ReadAll(io.LimitReader(f, maxBearerLen+1024))
 		if err != nil {
-			return "", fmt.Errorf("cannot read file %s", b.file)
+			return "", fmt.Errorf("cannot read the token file: %w", err)
 		}
 		v = strings.TrimRight(string(raw), "\r\n")
 		if v == "" {
