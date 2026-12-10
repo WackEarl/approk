@@ -47,6 +47,7 @@ submitted, so nothing can be swapped in afterwards.
 - **Fixed actions** you define in YAML, **saved actions** that clients submit for a one-time storage review, and one-time **ad-hoc scripts**.
 - **Built-in accounts** with optional TOTP, and per-client API tokens with their own permissions. No dependency on an external authentication proxy.
 - **Sandboxed local scripts:** scripts of the `script` executor can run as a separate unprivileged user and under Landlock, which limits what they can read and write, for example approk's database, keys or archive.
+- **Works with [MCPortal](https://github.com/WackEarl/MCPortal)**, an MCP hub that can use approk to approve unlocks of locked MCP servers. approk works just as well on its own.
 
 ## 🔁 How it works
 
