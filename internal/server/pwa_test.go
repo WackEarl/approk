@@ -344,7 +344,7 @@ func TestServiceWorkerShellIsServed(t *testing.T) {
 // names it, so a change of the assets is one edit here and one in sw.js.
 func TestServiceWorkerCacheVersion(t *testing.T) {
 	if sw := readFile(t, "static/sw.js"); !strings.Contains(sw, `const CACHE = "approk-ui-v22";`) {
-		t.Error("sw.js: the cache version must be approk-ui-v22 after the soft grape restyle (fonts, tokens, badges) (bump it with every change of the UI assets)")
+		t.Error("sw.js: the cache version must be approk-ui-v22 after the soft green restyle (fonts, tokens, badges) (bump it with every change of the UI assets)")
 	}
 }
 
