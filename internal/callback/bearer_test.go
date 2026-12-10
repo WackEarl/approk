@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -207,6 +208,7 @@ func TestUnknownClients(t *testing.T) {
 		cfg.Callbacks.Clients = map[string]config.CallbackClient{
 			"bot":  {BearerTokenEnv: "APPROK_TEST_BEARER"},
 			"typo": {BearerTokenEnv: "APPROK_TEST_BEARER"},
+			"logs": {LogLines: 5}, // settings without a token count as well
 		}
 	})
 	en.client(t, "https://hooks.example/cb")
@@ -214,8 +216,8 @@ func TestUnknownClients(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got) != 1 || got[0] != "typo" {
-		t.Errorf("UnknownClients() = %v, want [typo]", got)
+	if want := []string{"logs", "typo"}; !slices.Equal(got, want) {
+		t.Errorf("UnknownClients() = %v, want %v", got, want)
 	}
 }
 

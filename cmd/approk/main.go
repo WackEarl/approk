@@ -665,7 +665,7 @@ func (a *app) client(ctx context.Context, args []string) error {
 // match no API client, in the singular or the plural.
 func unknownClientsWarning(n int) string {
 	if n == 1 {
-		return "callbacks.clients names a client that is no API client; its bearer token is not used"
+		return "callbacks.clients names a client that is no API client; its settings are not used"
 	}
-	return "callbacks.clients names clients that are no API clients; their bearer tokens are not used"
+	return "callbacks.clients names clients that are no API clients; their settings are not used"
 }
