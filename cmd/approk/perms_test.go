@@ -43,7 +43,7 @@ func openDataDir(t *testing.T, data string) {
 		if _, err := os.Stat(p); err == nil {
 			continue // a real one made by the test
 		}
-		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil { //nolint:gosec // G306: the point of the test is a file that is too open
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -61,7 +61,7 @@ func TestServeRestrictsOpenDataDirectory(t *testing.T) {
 		t.Fatal(code, e)
 	}
 	openDataDir(t, data)
-	if err := os.Chmod(filepath.Join(data, "approk.db"), 0o644); err != nil { //nolint:gosec // G302: too open on purpose
+	if err := os.Chmod(filepath.Join(data, "approk.db"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("APPROK_BOOTSTRAP_USER", "boot")
@@ -163,7 +163,7 @@ func TestProtectDataDoesNotFollowLinks(t *testing.T) {
 	data := filepath.Join(dir, "data")
 	openDataDir(t, data)
 	outside := filepath.Join(dir, "outside.txt")
-	if err := os.WriteFile(outside, []byte("x"), 0o644); err != nil { //nolint:gosec // G306: a file that must stay as it is
+	if err := os.WriteFile(outside, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Symlink(outside, filepath.Join(data, "link")); err != nil {

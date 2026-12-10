@@ -14,6 +14,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The favicon, the PWA icons (192, 512 and maskable) and the `apple-touch-icon` show the green "ok" of the logo instead of the grey "a"; the UI cache is now `approk-ui-v18`.
 - No white tile for the icons anymore, like the logo on GitHub: the browser favicon (`icon.svg`) is the green "ok" on a transparent background, and the app icons (PNG 192 and 512, maskable, `apple-touch-icon`) have an opaque near-black background (`#1f1f1f`); the UI cache is now `approk-ui-v19`.
 
+### Fixed
+
+- **Shutdown stays inside Docker's 10 s.** `SIGTERM` used to wait for open live-log streams (the HTTP shutdown ran into its 15 s timeout) and for running parts (up to 30 s), so Docker sent `SIGKILL` and the container exited with 137. Now the live log and `wait_seconds` MCP calls end first, other requests get 2 s, and executing runs are stopped (their scripts get the termination signal): the run ends as `interrupted` without a revert and **keeps its locks** until a person releases them (**Release locks**); runs that only wait for a slot or locks stay `queued` and continue after the next start. The whole shutdown takes at most 7 s (2 s HTTP, 3 s engine, 1 s each for callbacks and push) and exits with 0; the log line `service stopped` shows how long it took. A script that ignores the termination signal is cut off after that time; its run is marked `interrupted` on the next start, as before.
+- A run without secrets no longer makes the revert path panic when it writes a status line to the run log.
+- **The per-address login throttle now triggers.** Attempts that were refused only because the account was locked did not count against the client address, so a client that went on with one account after the other never reached the limit of 50 (130+ failed attempts were possible from one address). They count now, and a locked address is not extended further. **Behind a reverse proxy set `server.trusted_proxies`**: without it every client shares the proxy's address (documented in `docs/deployment.md`).
+- The audit entries `login`, `login_failed` and `login_throttled` carry `client=<address>`: the address from `X-Forwarded-For` behind a trusted proxy, otherwise the TCP peer. A header from an untrusted peer is never used.
+- approk's own status lines (for example `run exited with 0`) are always appended to the part log, the run log and the live tail, after the `log truncated` marker once the 1 MiB cap is reached. They were dropped before.
+- `run.category` follows the categories the approver confirmed (the strictest of the parts) instead of staying at the proposed value.
+- `POST /api/v1/runs/{id}/release-locks` and the **Release locks** button say `no locks to release` when the run holds none (still 200, `released` is empty, no audit entry); with locks the answer lists the released targets (`released`) and the audit entry names them.
+- The page of an interrupted run explains what interrupted means and what to do next.
+
+### Security
+
+- **The data directory belongs to approk alone.** It is created `0700`, files in it `0600`, subdirectories `0700` (umask `077` while the database is opened), and `approk backup` creates a missing directory `0700`. At every start approk restricts what is too open (data directory, database with `-wal` and `-shm`, `vapid.pem`, backups, the archive directory) and logs `permissions: restricted a path that was too open` per path; symbolic links are never followed. The script user could reach the data directory before.
+- **Script work root outside the data directory.** The image creates `/work` (`0711`: searchable, not listable) and the container example, the quick start and the Compose snippets set `work_dir: /work`, so nothing in `/data` is reachable for the script user. With the default work root inside the data directory (existing configurations) the data directory has to stay `0711`: approk keeps working, restricts everything else in it and logs a warning that tells you to set `work_dir`. **Upgrading:** add `work_dir: /work` to the `local` executor and mount a volume at `/work` to get the stricter setup; kept work directories of earlier runs stay where they are.
+
 ## [1.0.0-rc4] - 2026-12-09
 
 Fourth release candidate: new executors (http, mcp), Web Push, live status, the remaining revert and "Request again", and the fixes of the review rounds before 1.0.
