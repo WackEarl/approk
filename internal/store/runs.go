@@ -446,6 +446,12 @@ func (s *Store) Approve(ctx context.Context, a *Approval) error {
 			return err
 		}
 	}
+	// The category of the run is the strictest one of its parts as the
+	// approver confirmed them, which may differ from the proposed one.
+	if _, err := tx.ExecContext(ctx, `UPDATE runs SET category = COALESCE((SELECT CASE MAX(CASE category WHEN 'irreversible' THEN 2 WHEN 'reversible' THEN 1 ELSE 0 END)
+		WHEN 2 THEN 'irreversible' WHEN 1 THEN 'reversible' ELSE 'safe' END FROM run_parts WHERE run_id = ?), category) WHERE id = ?`, a.RunID, a.RunID); err != nil {
+		return err
+	}
 	a.State, a.DecidedAt = "approved", t
 	return tx.Commit()
 }
