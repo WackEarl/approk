@@ -253,7 +253,7 @@ func (e *Engine) Started() bool { return e.started.Load() }
 // approk shuts down. Such a run is not cancelled and not reverted: it ends
 // as interrupted and keeps its locks, like a run that was active when
 // approk died, so that a person decides what happens next.
-var ErrShutdown = errors.New("approk is shutting down")
+var ErrShutdown = executor.ErrShutdown
 
 // Shutdown stops background jobs, dry runs and runs that wait for a slot
 // or locks, and stops the runs that are executing: their scripts get the

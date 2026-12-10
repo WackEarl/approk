@@ -330,11 +330,11 @@ loop:
 				continue
 			}
 			res.TimedOut = true
-			err = ss.kill(pid, done)
+			err = ss.kill(ctx, pid, done)
 			break loop
 		case <-ctx.Done():
 			res.Canceled = true
-			err = ss.kill(pid, done)
+			err = ss.kill(ctx, pid, done)
 			break loop
 		}
 	}
@@ -456,10 +456,22 @@ func readRegular(root *os.Root, name string, limit int) ([]byte, error) {
 // kill terminates the process group: SIGTERM, then SIGKILL. The helper
 // at the head of the group stops every descendant itself, including those
 // that left the group, within the grace period; the extra margin gives it
-// time to do so before the group gets SIGKILL.
+// time to do so before the group gets SIGKILL. When ctx was cancelled because
+// approk shuts down, killNow applies instead.
 const killMargin = 2 * time.Second
 
-func (ss *scriptSession) kill(pid int, done <-chan error) error {
+// Stopping because of a shutdown: approk exits soon after (the engine waits
+// 3 s), so scripts get a second to react to SIGTERM and then everything
+// that is left is killed, including processes outside the process group.
+const (
+	shutdownTermWait  = time.Second
+	shutdownHurryWait = 500 * time.Millisecond
+)
+
+func (ss *scriptSession) kill(ctx context.Context, pid int, done <-chan error) error {
+	if errors.Is(context.Cause(ctx), ErrShutdown) {
+		return killNow(pid, done)
+	}
 	_ = syscall.Kill(-pid, syscall.SIGTERM)
 	select {
 	case err := <-done:
@@ -469,6 +481,30 @@ func (ss *scriptSession) kill(pid int, done <-chan error) error {
 		_ = syscall.Kill(-pid, syscall.SIGKILL)
 		return <-done
 	}
+}
+
+// killNow stops the script within shutdownTermWait + shutdownHurryWait
+// whatever kill_grace is: SIGTERM to the group, then SIGUSR1 to the helper,
+// which kills every descendant without further grace (also those that left
+// the group), and finally SIGKILL to the group.
+func killNow(pid int, done <-chan error) error {
+	_ = syscall.Kill(-pid, syscall.SIGTERM)
+	for _, step := range []struct {
+		wait time.Duration
+		then func()
+	}{
+		{shutdownTermWait, func() { _ = syscall.Kill(pid, syscall.SIGUSR1) }},
+		{shutdownHurryWait, func() { _ = syscall.Kill(-pid, syscall.SIGKILL) }},
+	} {
+		select {
+		case err := <-done:
+			_ = syscall.Kill(-pid, syscall.SIGKILL) // stray children
+			return err
+		case <-time.After(step.wait):
+			step.then()
+		}
+	}
+	return <-done
 }
 
 func (ss *scriptSession) Put(_ context.Context, name string, data []byte) error {

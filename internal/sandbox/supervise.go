@@ -69,6 +69,10 @@ func supervise(args []string, report func(Status)) int {
 	}
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
+	// SIGUSR1 means "no more grace": approk is shutting down and sends it
+	// when the script did not stop after SIGTERM.
+	hurry := make(chan os.Signal, 1)
+	signal.Notify(hurry, syscall.SIGUSR1)
 
 	files := []*os.File{os.Stdin, os.Stdout, os.Stderr}
 	status := os.NewFile(StatusFD, "status")
@@ -117,9 +121,12 @@ func supervise(args []string, report func(Status)) int {
 	case ws = <-exited:
 		// The script is done: leftovers get no grace.
 		reportExit(ws)
-		terminate(0)
+		terminate(0, nil)
 	case <-sigs:
-		terminate(spec.Grace)
+		terminate(spec.Grace, hurry)
+		ws = <-exited
+	case <-hurry:
+		terminate(0, nil)
 		ws = <-exited
 	}
 	close(stop)
@@ -159,8 +166,8 @@ func reap(main int, exited chan<- syscall.WaitStatus, stop <-chan struct{}) {
 }
 
 // terminate stops every descendant of this process: SIGTERM, then
-// SIGKILL once grace has passed, until none is left.
-func terminate(grace time.Duration) {
+// SIGKILL once grace has passed or hurry fires, until none is left.
+func terminate(grace time.Duration, hurry <-chan os.Signal) {
 	self := os.Getpid()
 	d := Descendants(self)
 	if len(d) == 0 {
@@ -170,8 +177,13 @@ func terminate(grace time.Duration) {
 		_ = syscall.Kill(pid, syscall.SIGTERM)
 	}
 	deadline := time.Now().Add(grace)
+wait:
 	for time.Now().Before(deadline) {
-		time.Sleep(20 * time.Millisecond)
+		select {
+		case <-hurry:
+			break wait
+		case <-time.After(20 * time.Millisecond):
+		}
 		if len(Descendants(self)) == 0 {
 			return
 		}

@@ -10,6 +10,7 @@ import (
 	"net/http/cookiejar"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -24,7 +25,11 @@ import (
 // well below that.
 const shutdownBudget = 8 * time.Second
 
-const slowAction = `id: slow
+func slowActionWith(script string) string {
+	return strings.Replace(slowActionTemplate, "      sleep 100\n", script, 1)
+}
+
+const slowActionTemplate = `id: slow
 title: Slow action
 description: Sleeps so that a run is active during a shutdown.
 approval: none
@@ -52,9 +57,29 @@ parts:
 // the run must be left as interrupted with its locks kept so that a person
 // can release them.
 func TestServeShutdownWithActiveRunAndLiveLog(t *testing.T) {
+	serveShutdownWithActiveRun(t, slowActionWith("      sleep 100\n"))
+}
+
+// A script that ignores SIGTERM (kill_grace is 10 s by default) must not hold
+// the shutdown back or outlive approk: the run is interrupted inside the
+// budget and the script process is gone.
+func TestServeShutdownKillsScriptThatIgnoresTerm(t *testing.T) {
+	pid := serveShutdownWithActiveRun(t, slowActionWith("      echo $$ > \"$APPROK_OUT/pid\"\n      trap '' TERM\n      sleep 100\n"))
+	if pid > 1 {
+		if err := syscall.Kill(pid, 0); err == nil {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Errorf("script process %d is still alive after the shutdown", pid)
+		}
+	}
+}
+
+// serveShutdownWithActiveRun runs the shutdown scenario with the given action
+// and returns the pid the script wrote to its out directory (0 if none).
+func serveShutdownWithActiveRun(t *testing.T, actionYAML string) int {
+	t.Helper()
 	addr := freePort(t)
 	cfg, dir := writeConfig(t, addr)
-	if err := os.WriteFile(filepath.Join(dir, "actions", "slow.yaml"), []byte(slowAction), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "actions", "slow.yaml"), []byte(actionYAML), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("APPROK_BOOTSTRAP_USER", "boot")
@@ -91,6 +116,7 @@ func TestServeShutdownWithActiveRunAndLiveLog(t *testing.T) {
 		t.Fatal("no run id")
 	}
 	waitRunState(t, c, base, created.ID, "running")
+	time.Sleep(500 * time.Millisecond) // the script has started and installed its trap
 
 	// Open the live log and keep it open: a stream like this must not hold
 	// the shutdown back.
@@ -146,6 +172,21 @@ func TestServeShutdownWithActiveRunAndLiveLog(t *testing.T) {
 	if len(locks) != 1 {
 		t.Errorf("locks after shutdown = %v, want the one target kept", locks)
 	}
+	return scriptPID(t, dir)
+}
+
+// scriptPID returns the pid a script wrote to "pid" in its out directory.
+func scriptPID(t *testing.T, dir string) (pid int) {
+	t.Helper()
+	_ = filepath.WalkDir(filepath.Join(dir, "work"), func(p string, d os.DirEntry, err error) error {
+		if err == nil && !d.IsDir() && d.Name() == "pid" {
+			if b, err := os.ReadFile(p); err == nil {
+				pid, _ = strconv.Atoi(strings.TrimSpace(string(b)))
+			}
+		}
+		return nil
+	})
+	return pid
 }
 
 func waitReady(t *testing.T, base string, log *bytes.Buffer) {
