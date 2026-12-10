@@ -85,7 +85,7 @@ input:not([type=checkbox]), select { display: block; width: 100%; padding: .55re
 input[type=checkbox] { width: 1.3rem; height: 1.3rem; }
 button, .button { display: inline-block; padding: .55rem 1rem; border-radius: .6rem; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }
 button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
-button.danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
+button.danger, .button.danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
 button.big { width: 100%; padding: .9rem; font-size: 1.1rem; margin: .5rem 0; }
 button.link { background: none; border: none; color: var(--accent); padding: 0; }
 form.inline { display: inline; }

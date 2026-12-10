@@ -2,6 +2,7 @@ package server
 
 import (
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -109,5 +110,71 @@ func TestDeleteUserWebRefusals(t *testing.T) {
 	}
 	if _, body := getBody(t, en.session("carol"), "/admin"); !strings.Contains(body, `href="/admin/users/`+aliceID+`/delete"`) {
 		t.Error("alice is missing from /admin after refused deletes")
+	}
+}
+
+// userRow returns the users-table row of the user name on /admin.
+func userRow(t *testing.T, body, name string) string {
+	t.Helper()
+	table := regexp.MustCompile(`(?s)<table class="users">.*?</table>`).FindString(body)
+	for row := range strings.SplitSeq(table, "<tr>") {
+		if strings.Contains(row, `<td class="user-name">`+name+`</td>`) {
+			return row
+		}
+	}
+	t.Fatalf("/admin has no users-table row for %q", name)
+	return ""
+}
+
+// TestUserActionButtonStyles: in the users table the harmless Disable and
+// Enable buttons are neutral (the default button style, no danger class) and
+// Delete is red (danger). On the delete confirmation page "Delete user" is
+// the red primary action and Cancel is neutral.
+func TestUserActionButtonStyles(t *testing.T) {
+	en := newEnv(t)
+	adm := en.session("admin")
+	if err := en.st.SetUserDisabled(t.Context(), uidOf(t, en, "victor"), true); err != nil {
+		t.Fatal(err)
+	}
+	st, body := adm.page("/admin")
+	if st != 200 {
+		t.Fatalf("GET /admin = %d", st)
+	}
+	button := func(row, label string) string {
+		re := regexp.MustCompile(`<(?:button|a)\b[^>]*>` + regexp.QuoteMeta(label))
+		return re.FindString(row)
+	}
+	alice := userRow(t, body, "alice")
+	for _, c := range []struct{ label, tag string }{{"Disable", button(alice, "Disable")}, {"Delete", button(alice, "Delete")}} {
+		if c.tag == "" {
+			t.Fatalf("alice's row has no %s action: %s", c.label, alice)
+		}
+	}
+	if tag := button(alice, "Disable"); strings.Contains(tag, "danger") || strings.Contains(tag, "primary") {
+		t.Errorf("Disable button is not neutral: %s", tag)
+	}
+	if tag := button(alice, "Delete"); !regexp.MustCompile(`class="[^"]*\bdanger\b`).MatchString(tag) {
+		t.Errorf("Delete action is not red (class danger): %s", tag)
+	}
+	victor := userRow(t, body, "victor")
+	if tag := button(victor, "Enable"); tag == "" || strings.Contains(tag, "danger") || strings.Contains(tag, "primary") {
+		t.Errorf("Enable button is not neutral: %q", tag)
+	}
+
+	st, confirm := adm.page("/admin/users/" + uidOf(t, en, "alice") + "/delete")
+	if st != 200 {
+		t.Fatalf("GET delete confirmation = %d", st)
+	}
+	if tag := button(confirm, "Delete user"); !regexp.MustCompile(`<button[^>]*class="[^"]*\bdanger\b`).MatchString(tag) {
+		t.Errorf("confirmation 'Delete user' is not red (class danger): %q", tag)
+	}
+	if tag := button(confirm, "Cancel"); tag == "" || strings.Contains(tag, "danger") || strings.Contains(tag, "primary") {
+		t.Errorf("confirmation Cancel is not neutral: %q", tag)
+	}
+
+	// The danger style also applies to links styled as buttons (a.button.danger).
+	css := readFile(t, "static/style.css")
+	if !regexp.MustCompile(`(?m)^button\.danger, \.button\.danger \{`).MatchString(css) {
+		t.Error("style.css: the danger style does not cover a.button.danger")
 	}
 }
