@@ -53,7 +53,8 @@ renamed in between.
 | Operation | Docker API requests | docker-socket-proxy variables |
 |---|---|---|
 | every operation | `GET /_ping` (skipped when `api_version` is set), `GET /containers/{name}/json` | `PING` (on by default), `CONTAINERS` |
-| `status`, `running`, `healthy` | only the lookup | `CONTAINERS` |
+| `status`, `running`, `healthy`, `inspect` | only the lookup | `CONTAINERS` |
+| `logs` | `GET /containers/{id}/logs?stdout=1&stderr=1&timestamps=1&tail=N` | `CONTAINERS`, `LOGS` |
 | `start` | `POST /containers/{id}/start` | `POST`, `CONTAINERS` (or `ALLOW_START`) |
 | `stop` | `POST /containers/{id}/stop?t=…` | `POST`, `CONTAINERS` (or `ALLOW_STOP`) |
 | `restart` | `POST /containers/{id}/restart?t=…` | `POST`, `CONTAINERS` (or `ALLOW_RESTARTS`) |
@@ -117,7 +118,7 @@ executors:
 | `api_version` | Docker API version. Empty asks the daemon (`/_ping`) and uses the highest version both sides know. |
 | `tls` | CA for the server certificate and an optional client certificate and key (both or neither). |
 | `stop_timeout` | Seconds Docker waits after the stop signal before it kills the container (default 10s). |
-| `containers` | Containers the alias may touch. Operations: `start`, `stop`, `restart`, `status` (also allows the checks `running` and `healthy`). |
+| `containers` | Containers the alias may touch. Operations: `start`, `stop`, `restart`, `status` (also allows the checks `running` and `healthy`), `logs` and `inspect` (each must be named, they are not part of `status`). |
 | `commands` | Named commands for `exec`, each with its container, argv, and optional user and working directory. A command's container does not need an entry in `containers`. |
 
 There is no `env` for commands on purpose: put fixed values into the argv,
@@ -138,6 +139,8 @@ lines and lines starting with `#` are ignored.
 | `status <container>` | prints state, image and health | 0 |
 | `running <container>` | checks that it runs | 0 or 1 |
 | `healthy <container>` | checks that it runs and its healthcheck reports `healthy` | 0 or 1 |
+| `logs <container> [lines]` | prints the last `lines` log lines (default 100, at most 1000, together at most 256 KiB, with timestamps; stdout and stderr) to the run log | 0 |
+| `inspect <container>` | prints a safe subset of the container details as JSON: state, health, restart count and policy, image, ports, networks and mounts | 0 |
 | `exec <command>` | runs the configured command and copies its output to the run log | the command's |
 
 The operations run in order and stop at the first one that does not exit
@@ -189,6 +192,25 @@ parts:
 A complete action is in
 [`examples/actions/restart-web.yaml`](../examples/actions/restart-web.yaml).
 
+### Logs and details
+
+`logs` and `inspect` only read, but they can show more than a status, so a
+container has to list them in `containers` before an action may use them
+(`status` does not allow them). They are meant for a read-only part that
+gathers context for an approval, for example `logs web 50`, or for a
+diagnosis after a failed restart.
+
+- Log text goes to the run log, so it is masked and archived like any other
+  output. Programs can print secrets that approk cannot recognize; allow
+  `logs` only for containers whose logs you would show to everyone who can
+  read run logs.
+- `inspect` never prints the environment, the command line, the labels or the
+  full container ID, because those commonly hold secrets. The health check
+  output is cut to 200 characters.
+- A probe (live status) does not accept `logs` or `inspect`, because a probe
+  is shown to everyone who sees the action.
+- The docker-socket-proxy needs `LOGS=1` for `logs`.
+
 ## Approval view
 
 Every script of a docker part shows, above the code, what it will do with
@@ -205,7 +227,8 @@ alias configuration.
 In a dry run, `start`, `stop`, `restart` and `exec` only look the container
 up and print what they would do and the current state; an `exec` on a
 container that does not run fails, as it would in the real run. The checks
-(`status`, `running`, `healthy`) run as usual; they change nothing.
+(`status`, `running`, `healthy`) and the reading operations (`logs`,
+`inspect`) run as usual; they change nothing.
 
 ## Timeouts and cancellation
 
@@ -247,5 +270,5 @@ without an approval. See [Live status](live-status.md).
   root on the host. A safe allowlist for that is larger than the rest of the
   executor, so it is left out; use an `exec` in a long-running container or a
   `start` of a prepared, stopped container instead.
-- Pulling images, reading container logs, `kill`, `pause`, removing
-  containers.
+- Pulling images, following logs (`logs` returns the last lines once), `kill`,
+  `pause`, removing containers.
