@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -229,21 +228,6 @@ func plaintextDockerEndpoint(e config.Executor) bool {
 		return !e.TLS.Enabled()
 	}
 	return false
-}
-
-// protectData tightens the permissions of approk's own files when scripts
-// run as a separate user. The script executor makes the data directory
-// searchable (not listable) for the work directories below it.
-func protectData(cfg *config.Config, log *slog.Logger) {
-	set := func(p string, m os.FileMode) {
-		if err := os.Chmod(p, m); err != nil && !os.IsNotExist(err) {
-			log.Warn("sandbox: cannot set permissions", "path", p, "error", err)
-		}
-	}
-	set(cfg.Paths.Archive, 0o700)
-	for _, f := range []string{"approk.db", "approk.db-wal", "approk.db-shm"} {
-		set(filepath.Join(cfg.Paths.Data, f), 0o600)
-	}
 }
 
 // doctor reports what the sandbox enforces on this host. It exits with 1

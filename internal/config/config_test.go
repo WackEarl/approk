@@ -121,6 +121,11 @@ func TestContainerExampleNeedsNoKeys(t *testing.T) {
 	if c.Paths.Data != "/data" || c.Paths.Actions != "/actions" || c.Paths.Archive != "/archive" {
 		t.Fatalf("paths %+v must be the container volumes", c.Paths)
 	}
+	// The script user may only reach the work root, which therefore lives
+	// outside the private data directory.
+	if got := c.Executors["local"].WorkDir; got != "/work" {
+		t.Errorf("work_dir of the container example = %q, want /work (outside the data directory)", got)
+	}
 }
 
 func TestSandboxConfig(t *testing.T) {

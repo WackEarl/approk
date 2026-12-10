@@ -322,10 +322,15 @@ func (s *Server) routesWeb() {
 	m.HandleFunc("POST /runs/{id}/request-again", s.web(approverReq, s.webRequestAgain))
 	m.HandleFunc("POST /runs/{id}/revert", s.web(approverReq, s.webRevert))
 	m.HandleFunc("POST /runs/{id}/release-locks", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.ReleaseLocks(r.Context(), r.PathValue("id"), p.user); err != nil {
+		released, err := s.e.ReleaseLocks(r.Context(), r.PathValue("id"), p.user)
+		if err != nil {
 			return err
 		}
-		redirect(w, r, "/runs/"+r.PathValue("id"), "Locks released.")
+		msg := "Locks released."
+		if len(released) == 0 {
+			msg = "No locks to release."
+		}
+		redirect(w, r, "/runs/"+r.PathValue("id"), msg)
 		return nil
 	}))
 

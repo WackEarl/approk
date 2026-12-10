@@ -120,7 +120,7 @@ func (e *Engine) cancelActive() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, cancel := range e.active {
-		cancel()
+		cancel(nil)
 	}
 }
 
@@ -883,8 +883,8 @@ func TestRestartMarksInterruptedAndKeepsApprovals(t *testing.T) {
 	if !strings.HasPrefix(st["fake"], "running") {
 		t.Fatalf("status %v", st)
 	}
-	if err := en.e.ReleaseLocks(t.Context(), running.ID, approver); err != nil {
-		t.Fatal(err)
+	if released, err := en.e.ReleaseLocks(t.Context(), running.ID, approver); err != nil || len(released) != 1 {
+		t.Fatalf("released %v, err %v, want the one lock", released, err)
 	}
 	if l, _ := en.st.LocksOf(t.Context(), running.ID); len(l) != 0 {
 		t.Fatal("locks not released")

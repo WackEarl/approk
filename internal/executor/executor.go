@@ -159,6 +159,12 @@ type ParamUser interface {
 // Factory creates an executor for an alias.
 type Factory func(alias string, cfg config.Executor, opts Options) (Executor, error)
 
+// ErrShutdown is the cancellation cause (context.WithCancelCause) of work that
+// is stopped because approk shuts down. Executors then stop what they started
+// within a few seconds instead of the kill grace period: the process must
+// not leave anything behind that outlives it.
+var ErrShutdown = errors.New("approk is shutting down")
+
 // Options are shared settings for all executors.
 type Options struct {
 	DataDir   string

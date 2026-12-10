@@ -446,6 +446,12 @@ func (s *Store) Approve(ctx context.Context, a *Approval) error {
 			return err
 		}
 	}
+	// The category of the run is the strictest one of its parts as the
+	// approver confirmed them, which may differ from the proposed one.
+	if _, err := tx.ExecContext(ctx, `UPDATE runs SET category = COALESCE((SELECT CASE MAX(CASE category WHEN 'irreversible' THEN 2 WHEN 'reversible' THEN 1 ELSE 0 END)
+		WHEN 2 THEN 'irreversible' WHEN 1 THEN 'reversible' ELSE 'safe' END FROM run_parts WHERE run_id = ?), category) WHERE id = ?`, a.RunID, a.RunID); err != nil {
+		return err
+	}
 	a.State, a.DecidedAt = "approved", t
 	return tx.Commit()
 }
@@ -527,6 +533,29 @@ func (s *Store) TryLock(ctx context.Context, runID string, targets []string) (ho
 func (s *Store) Unlock(ctx context.Context, runID string) error {
 	_, err := s.db.ExecContext(ctx, `DELETE FROM locks WHERE run_id = ?`, runID)
 	return err
+}
+
+// UnlockTargets releases every lock of a run like Unlock and returns the
+// targets that were locked, sorted. The list is empty when the run held none.
+func (s *Store) UnlockTargets(ctx context.Context, runID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `DELETE FROM locks WHERE run_id = ? RETURNING target`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sort.Strings(out)
+	return out, nil
 }
 
 // LocksOf lists the targets locked by a run.

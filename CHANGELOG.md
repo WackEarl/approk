@@ -7,12 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+> **Upgrading from rc4** (no database migration):
+>
+> - **Script work root `/work`.** The image has a new `/work` volume (`0711`). To get the stricter setup, mount a volume or directory at `/work` and set `work_dir: /work` on your `script` executor (the container example, the quick start and the Compose snippets do it now). Without it approk keeps working as before, but it has to keep the data directory searchable (`0711`) and logs a warning at start: `a script work directory is inside the data directory`. Work directories of earlier runs stay where they are and are cleaned up as usual.
+> - **The data directory is private now** (`0700`, files `0600`). approk tightens what is too open at every start and logs it (`permissions: restricted a path that was too open`). Anything else that reads `/data` as another user (a host backup job, a file browser) needs another way in, for example `approk backup`.
+> - **Behind a reverse proxy set `server.trusted_proxies`** to the proxy, otherwise all clients share the proxy's address for the login throttle and the audit log.
+> - **Stopping the container** now takes at most 7 s: Docker's default stop timeout of 10 s is enough and the exit code is 0. Runs that were executing become `interrupted` and keep their locks; use **Release locks** after you checked the targets.
+
 ### Changed
 
 - Calmer approval list and decision bar: every label is the same chip (same height, radius and font size, a subtle tinted fill without an outline). On an approval card the kind ("ad-hoc", "storage review") is a neutral chip and sits in one row with the risk chips (safe, reversible, irreversible: subtle semantic colours) and the dry run chip, directly below the title. The action ID is smaller, monospace, muted and cut with an ellipsis (the full ID is in its tooltip and on the detail page); the line with requester and time is smaller and muted and no longer starts with a separator dot. In the decision bar **Approve** uses the brand green of the logo (with dark text for contrast) and **Deny** is a quiet neutral outline; the UI cache is now `approk-ui-v20`.
 
 - The favicon, the PWA icons (192, 512 and maskable) and the `apple-touch-icon` show the green "ok" of the logo instead of the grey "a"; the UI cache is now `approk-ui-v18`.
 - No white tile for the icons anymore, like the logo on GitHub: the browser favicon (`icon.svg`) is the green "ok" on a transparent background, and the app icons (PNG 192 and 512, maskable, `apple-touch-icon`) have an opaque near-black background (`#1f1f1f`); the UI cache is now `approk-ui-v19`.
+- Toolchain and CI pins are current: golangci-lint v2.16.0, goreleaser v2.20.6, govulncheck v1.11.0, CodeQL action v4.39.6, `golang.org/x/crypto` v0.61.0.
+
+### Fixed
+
+- **Shutdown stays inside Docker's 10 s.** `SIGTERM` used to wait for open live-log streams (the HTTP shutdown ran into its 15 s timeout) and for running parts (up to 30 s), so Docker sent `SIGKILL` and the container exited with 137. Now the live log and `wait_seconds` MCP calls end first, other requests get 2 s, and executing runs are stopped (their scripts get the termination signal): the run ends as `interrupted` without a revert and **keeps its locks** until a person releases them (**Release locks**); runs that only wait for a slot or locks stay `queued` and continue after the next start. The whole shutdown takes at most 7 s (2 s HTTP, 3 s engine, 1 s each for callbacks and push) and exits with 0; the log line `service stopped` shows how long it took. A script that ignores the termination signal is killed too, together with everything it started (also processes that left its process group): after 1 s the sandbox supervisor stops all of them, after 1.5 s the process group gets `SIGKILL`, whatever `limits.kill_grace` says (that setting still applies when a run is cancelled or times out). Nothing of a `script` run outlives approk. Runs on remote targets (`ssh`, `docker`, `http`, `mcp`) are told to stop, but approk does not wait for them longer than the 3 s: if the run has not ended by then it stays `running` until the next start marks it `interrupted`, with its locks kept.
+- A run without secrets no longer makes the revert path panic when it writes a status line to the run log.
+- **The per-address login throttle now triggers.** Attempts that were refused only because the account was locked did not count against the client address, so a client that went on with one account after the other never reached the limit of 50 (130+ failed attempts were possible from one address). They count now, and a locked address is not extended further. **Behind a reverse proxy set `server.trusted_proxies`**: without it every client shares the proxy's address (documented in `docs/deployment.md`).
+- The audit entries `login`, `login_failed` and `login_throttled` carry `client=<address>`: the address from `X-Forwarded-For` behind a trusted proxy, otherwise the TCP peer. A header from an untrusted peer is never used.
+- approk's own status lines (for example `run exited with 0`) are always appended to the part log, the run log and the live tail, after the `log truncated` marker once the 1 MiB cap is reached. They were dropped before.
+- `run.category` follows the categories the approver confirmed (the strictest of the parts) instead of staying at the proposed value.
+- `POST /api/v1/runs/{id}/release-locks` and the **Release locks** button say `no locks to release` when the run holds none (still 200, `released` is empty, no audit entry); with locks the answer lists the released targets (`released`) and the audit entry names them.
+
+### Security
+
+- **The data directory belongs to approk alone.** It is created `0700`, files in it `0600`, subdirectories `0700` (umask `077` while the database is opened), and `approk backup` creates a missing directory `0700`. At every start approk restricts what is too open (data directory, database with `-wal` and `-shm`, `vapid.pem`, backups, the archive directory) and logs `permissions: restricted a path that was too open` per path; symbolic links are never followed. The script user could reach the data directory before.
+- **Script work root outside the data directory.** The image creates `/work` (`0711`: searchable, not listable) and the container example, the quick start and the Compose snippets set `work_dir: /work`, so nothing in `/data` is reachable for the script user. With the default work root inside the data directory (existing configurations) the data directory has to stay `0711`: approk keeps working, restricts everything else in it and logs a warning that tells you to set `work_dir`. **Upgrading:** add `work_dir: /work` to the `local` executor and mount a volume at `/work` to get the stricter setup; kept work directories of earlier runs stay where they are.
 
 ## [1.0.0-rc4] - 2026-12-09
 

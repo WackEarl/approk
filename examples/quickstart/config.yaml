@@ -9,4 +9,5 @@ paths:
 executors:
   local:
     type: script
+    work_dir: /work   # outside /data, which stays private to approk (see docs/deployment.md)
     allow_adhoc: false   # bots may only call the fixed actions; set true to let them submit scripts for approval

@@ -257,3 +257,49 @@ func TestRequiredRefusesUnscopedSignals(t *testing.T) {
 		t.Fatal("the script ran although the sandbox refused")
 	}
 }
+
+// Regression: approk's shutdown budget for stopping runs is 3 s, shorter than
+// kill_grace (10 s by default). A script that ignores SIGTERM, and a process it
+// moved out of its process group, must be gone within that budget: nothing
+// may outlive approk.
+func TestShutdownCancelKillsDetachedProcessesQuickly(t *testing.T) {
+	daemon := `setsid sh -c 'echo $$ > "$APPROK_OUT/daemon"; trap "" TERM; exec sleep 300' </dev/null >/dev/null 2>&1 &
+trap "" TERM
+sleep 300
+`
+	cases := map[string]SandboxOptions{"approk's own user": {}}
+	if os.Geteuid() == 0 { // CI runs this with sudo: the supervisor then runs as the script user
+		cases["separate user"] = SandboxOptions{RunAs: sandbox.RunAs{UID: sandbox.DefaultUID, GID: sandbox.DefaultGID, Set: true}, Helper: copyHelper(t)}
+	}
+	for name, so := range cases {
+		t.Run(name, func(t *testing.T) {
+			b := newSboxGrace(t, config.Executor{Sandbox: "workdir"}, so, 10*time.Second)
+			ctx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+			go func() {
+				for range 200 { // the stop comes once the detached process runs
+					if _, err := b.s.Get(context.Background(), "out/daemon", 32); err == nil {
+						break
+					}
+					time.Sleep(25 * time.Millisecond)
+				}
+				cancel(ErrShutdown)
+			}()
+			var out syncBuf
+			start := time.Now()
+			res, err := b.s.Exec(ctx, ExecRequest{Mode: ModeRun, Part: "p", Language: "bash", Code: daemon, Timeout: time.Minute}, &out)
+			took := time.Since(start)
+			if err != nil || !res.Canceled {
+				t.Fatalf("Exec after shutdown: canceled=%v err=%v (%q)", res.Canceled, err, out.String())
+			}
+			pid := detachedPID(t, b.s)
+			if running(pid) {
+				syscall.Kill(pid, syscall.SIGKILL)
+				t.Errorf("detached process %d survived the shutdown", pid)
+			}
+			if took > 2500*time.Millisecond {
+				t.Errorf("Exec took %s after shutdown, want well under the 3 s engine budget", took)
+			}
+		})
+	}
+}

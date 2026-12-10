@@ -277,8 +277,9 @@ func TestQuickstartExampleValidates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"/data", "/actions", "/archive"} {
+	for _, p := range []string{"/data", "/actions", "/archive", "/work"} {
 		conf = bytes.ReplaceAll(conf, []byte(": "+p+"\n"), []byte(": "+filepath.Join(dir, p)+"\n"))
+		conf = bytes.ReplaceAll(conf, []byte(": "+p+" "), []byte(": "+filepath.Join(dir, p)+" "))
 	}
 	cfg := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(cfg, conf, 0o600); err != nil {

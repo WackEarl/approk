@@ -396,21 +396,18 @@ func inputNames(in []string) []string {
 
 // execute runs an approved (or approval-free) queued run to its end.
 func (e *Engine) execute(runID string) {
-	// Runs are not tied to the engine context: a shutdown stops waiting
-	// runs (they stay queued) but never kills a running part. After a
-	// restart such runs are marked interrupted. ctx is cancelled only by
-	// Cancel and bounds the execution; bk records the outcome.
+	// Runs are not tied to the engine context: stopping it only stops
+	// waiting runs (they stay queued). Shutdown stops a running run with
+	// the cause ErrShutdown, which makes it interrupted, not cancelled.
+	// ctx is cancelled by Cancel or Shutdown and bounds the execution; bk
+	// records the outcome.
 	bk := e.detached()
-	ctx, cancel := context.WithCancel(bk)
-	defer cancel()
-	e.mu.Lock()
-	e.active[runID] = cancel
-	e.mu.Unlock()
-	defer func() {
-		e.mu.Lock()
-		delete(e.active, runID)
-		e.mu.Unlock()
-	}()
+	ctx, cancel := context.WithCancelCause(bk)
+	defer cancel(nil)
+	if !e.register(runID, cancel) {
+		return // shutting down: the run stays queued
+	}
+	defer e.unregister(runID)
 
 	r, err := e.store.GetRun(bk, runID)
 	if err != nil || r.State != store.StateQueued {
@@ -431,7 +428,9 @@ func (e *Engine) execute(runID string) {
 	case e.sem <- struct{}{}:
 		defer func() { <-e.sem }()
 	case <-ctx.Done():
-		finish(store.StateCancelled, "cancelled while queued")
+		if !shuttingDown(ctx) {
+			finish(store.StateCancelled, "cancelled while queued")
+		}
 		return
 	case <-e.ctx.Done():
 		return
@@ -474,7 +473,11 @@ func (e *Engine) execute(runID string) {
 	if keep {
 		e.logStoreErr("store work directory cleanup time", runID, e.store.SetWorkdirCleanup(bk, runID, time.Now().Add(e.cfg.Retention.Workdir.D())))
 	}
-	e.releaseRunLocks(bk, runID, r.ActionID)
+	if state != store.StateInterrupted {
+		// An interrupted run keeps its locks: it is unclear whether its
+		// processes on the target are gone, a person releases them.
+		e.releaseRunLocks(bk, runID, r.ActionID)
+	}
 	finish(state, msg)
 }
 
@@ -499,6 +502,9 @@ func (e *Engine) lockAll(ctx context.Context, runID string, all []string) (state
 		}
 		select {
 		case <-ctx.Done():
+			if shuttingDown(ctx) {
+				return "", "", true
+			}
 			return store.StateCancelled, "cancelled while waiting for locks", false
 		case <-e.ctx.Done():
 			return "", "", true
@@ -539,6 +545,12 @@ func (rc *runCtx) runParts(ctx context.Context) (string, string) {
 	}
 	if failedAt < 0 {
 		return store.StateSucceeded, "all parts ok"
+	}
+	if shuttingDown(ctx) {
+		// No revert while the service stops: the state of the target is
+		// unknown, the run keeps its locks and a person decides.
+		rc.note("approk shut down while the run was active; the run is interrupted and its locks are kept until a person releases them")
+		return store.StateInterrupted, "approk shut down while the run was active; locks kept until released"
 	}
 	_, _ = rc.e.store.SetRunState(context.WithoutCancel(ctx), rc.run.ID, []string{store.StateRunning}, store.StateReverting, "")
 	state, msg := rc.revertPath(ctx, failedAt, results)

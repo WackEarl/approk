@@ -112,7 +112,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		if len(rest) != 2 {
 			err = errUsage
 		} else {
-			err = a.withStore(ctx, func(_ *config.Config, st *store.Store) error { return st.Backup(ctx, rest[1]) })
+			err = a.withStore(ctx, func(_ *config.Config, st *store.Store) error { return backupTo(ctx, st, rest[1]) })
 		}
 	case "doctor":
 		err = a.doctor(rest[1:])
@@ -279,14 +279,14 @@ func (a *app) serve(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	restoreUmask := privateUmask() // the database files are created private
 	st, err := openStore(ctx, cfg)
+	restoreUmask()
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	if so.RunAs.Set {
-		protectData(cfg, a.log)
-	}
+	protectData(cfg, so, a.log)
 	if hasScriptExecutor(cfg) {
 		abi := sandbox.ABI()
 		a.log.Info("script sandbox", "landlock_abi", abi, "run_as", so.RunAs.String(), "required", so.Required, "allow_unconfined", so.AllowUnconfined)
@@ -310,13 +310,13 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	cb := callback.New(st, cfg, e.Box(), a.log, version)
 	e.OnEvent(cb.Notify)
 	cb.Start(life)
-	defer cb.Stop(10 * time.Second)
+	defer cb.Stop(deliveryStopGrace)
 	pushSvc, err := startPush(life, cfg, st, e, a.log)
 	if err != nil {
 		return err
 	}
 	if pushSvc != nil {
-		defer pushSvc.Stop(10 * time.Second)
+		defer pushSvc.Stop(deliveryStopGrace)
 	}
 	if err := e.Start(life); err != nil {
 		return err
@@ -346,18 +346,42 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	}()
 	select {
 	case err := <-errc:
-		e.Shutdown(30 * time.Second)
+		e.Shutdown(engineStopGrace)
 		return err
 	case <-ctx.Done():
 	}
 	a.log.Info("shutting down")
-	sctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	began := time.Now()
+	stopServing(context.WithoutCancel(ctx), a.log, h, srv, e)
+	a.log.Info("service stopped", "took", time.Since(began).Round(time.Millisecond))
+	return nil
+}
+
+// The pieces of the shutdown budget. Docker sends SIGKILL ten seconds after
+// SIGTERM (the container then exits with 137), so everything below adds up to
+// less than that in the worst case: 2 s + 3 s + 2 * 1 s = 7 s.
+const (
+	httpStopGrace     = 2 * time.Second // open requests finish
+	engineStopGrace   = 3 * time.Second // runs are stopped and recorded
+	deliveryStopGrace = time.Second     // callbacks and push, each
+)
+
+// stopServing stops the HTTP side and then the engine. Long-lived responses
+// (live log, MCP calls that wait for a run) are ended first, because
+// http.Server.Shutdown would wait for them until its timeout. Requests that
+// do not finish within httpStopGrace are cut. Runs that are executing are
+// stopped and recorded as interrupted with their locks kept.
+func stopServing(ctx context.Context, log *slog.Logger, h *server.Server, srv *http.Server, e *engine.Engine) {
+	h.BeginShutdown()
+	sctx, cancel := context.WithTimeout(ctx, httpStopGrace)
 	defer cancel()
 	if err := srv.Shutdown(sctx); err != nil {
-		a.log.Warn("http shutdown", "err", err)
+		log.Warn("http shutdown: closing connections that are still open", "err", err)
+		if err := srv.Close(); err != nil {
+			log.Warn("http close", "err", err)
+		}
 	}
-	e.Shutdown(30 * time.Second)
-	return nil
+	e.Shutdown(engineStopGrace)
 }
 
 // documentPruner removes expired shared documents.

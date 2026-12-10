@@ -28,6 +28,7 @@ type fakeExec struct {
 	envs    map[string]map[string]string
 	running map[string]bool
 	removed []string // work directories closed with remove
+	causes  []error  // context.Cause of every cancelled sleep
 
 	closeRemoveErr error // returned by Close(remove=true), and by Prepare while set
 }
@@ -40,6 +41,13 @@ func (f *fakeExec) Calls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.calls...)
+}
+
+// Causes returns the cancellation cause of every part that was cancelled.
+func (f *fakeExec) Causes() []error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]error(nil), f.causes...)
 }
 
 func (f *fakeExec) Env(key string) map[string]string {
@@ -127,6 +135,9 @@ func (s *fakeSession) Exec(ctx context.Context, req executor.ExecRequest, log io
 			case <-timeout:
 				return executor.ExecResult{ExitCode: -1, TimedOut: true}, nil
 			case <-ctx.Done():
+				f.mu.Lock()
+				f.causes = append(f.causes, context.Cause(ctx))
+				f.mu.Unlock()
 				return executor.ExecResult{ExitCode: -1, Canceled: true}, nil
 			}
 		}
