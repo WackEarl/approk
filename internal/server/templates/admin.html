@@ -19,7 +19,7 @@
 <h2>Clients</h2>
 <table><tr><th scope="col">Client</th><th scope="col">Token</th><th scope="col">Rights</th><th scope="col">Callback</th><th scope="col">Last used</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
 {{range .Data.Clients}}<tr><td>{{.Name}}</td><td><code>apk_{{.TokenPrefix}}_…</code></td>
-<td>{{join .Permissions.Actions ", "}}{{if .Permissions.SubmitAdhoc}} · submit_adhoc{{end}}{{if .Permissions.SubmitAction}} · submit_action{{end}}{{if .Permissions.ReadAllRuns}} · read_all_runs{{end}}{{if .Permissions.ReadAudit}} · read_audit{{end}}{{if .Permissions.Cancel}} · cancel{{end}}{{if .Permissions.ShareDocument}} · share_document{{end}}</td>
+<td>{{join .Permissions.Actions ", "}}{{if .Permissions.SubmitAdhoc}} · submit_adhoc{{end}}{{if .Permissions.SubmitAction}} · submit_action{{end}}{{if .Permissions.ReadAllRuns}} · read_all_runs{{end}}{{if .Permissions.ReadAudit}} · read_audit{{end}}{{if .Permissions.Cancel}} · cancel{{end}}{{if .Permissions.RequestRevert}} · request_revert{{end}}{{if .Permissions.ShareDocument}} · share_document{{end}}</td>
 <td>{{if .RevokedAt.IsZero}}<form method="post" action="/admin/clients/{{.ID}}/callback" class="inline callback"><input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input name="url" type="url" value="{{.CallbackURL}}" placeholder="https://…" aria-label="Callback URL"><button data-confirm="Save the callback URL? A new signing secret is issued.">Save</button></form>{{else}}{{.CallbackURL}}{{end}}</td>
 <td>{{when .LastUsedAt}}</td>
@@ -36,6 +36,7 @@
   <label class="check"><input type="checkbox" name="read_all_runs"> read_all_runs</label>
   <label class="check"><input type="checkbox" name="read_audit"> read_audit</label>
   <label class="check"><input type="checkbox" name="cancel"> cancel</label>
+  <label class="check"><input type="checkbox" name="request_revert"> request_revert</label>
   <label class="check"><input type="checkbox" name="share_document"> share_document</label>
   <button class="primary">Create client</button>
 </form>

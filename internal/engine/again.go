@@ -29,6 +29,9 @@ func (e *Engine) RequestAgain(ctx context.Context, runID string, u *store.User) 
 	} else if err != nil {
 		return nil, err
 	}
+	if r.RevertOf != "" {
+		return nil, fmt.Errorf("%w: a revert request cannot be requested again; request the revert from the original run %s", ErrConflict, r.RevertOf)
+	}
 	if r.State != store.StateStale {
 		return nil, fmt.Errorf("%w: run is %s, only a stale run can be requested again", ErrConflict, r.State)
 	}

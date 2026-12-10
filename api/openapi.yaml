@@ -814,6 +814,22 @@ paths:
                     $ref: "#/components/schemas/Run"
                   remaining_revert:
                     $ref: "#/components/schemas/RevertPlan"
+                  revert_plan:
+                    $ref: "#/components/schemas/RevertRunPlan"
+                  revert_runs:
+                    type: array
+                    description: The revert runs of this run, newest first. Only the ones the caller may see.
+                    items:
+                      type: object
+                      required: [run_id, state, created_at]
+                      properties:
+                        run_id:
+                          type: string
+                        state:
+                          $ref: "#/components/schemas/RunState"
+                        created_at:
+                          type: string
+                          format: date-time
                   approval:
                     $ref: "#/components/schemas/Approval"
                   approval_url:
@@ -1050,6 +1066,74 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/runs/{id}/request-revert:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Runs]
+      operationId: requestRunRevert
+      summary: Request the revert of a run that finished cleanly
+      description: |
+        Creates a new run of kind `revert` (its `revert_of` is this run) from
+        the stored revert steps and revert tests of the reversible parts that
+        changed something, last part first, with the parameters of this run.
+        The new run needs its own approval (with the double confirmation, like
+        any irreversible part) and never starts by itself; it takes the locks
+        of its targets when it runs. Only a run in state `succeeded` can be
+        reverted, once: while a revert request is open, the same request
+        answers `200` with that run and `deduped: true`; after a revert run
+        succeeded, `409`. A halted run has its own `revert` call.
+
+        Users need the role approver or admin. Clients need the permission
+        `request_revert`, can request it only for runs they may see (their
+        own, or any with `read_all_runs`) and only for an action in their list
+        (for an ad-hoc run: `submit_adhoc`).
+      x-approk-access: any
+      x-approk-client-permission: request_revert
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+                  description: Shown to the approver. The text "revert of run <id>" is added.
+                ticket:
+                  type: string
+                  description: Defaults to the ticket of the reverted run.
+      responses:
+        "200":
+          description: A revert request for this run is already open.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunResponse"
+        "201":
+          description: The revert run was created and waits for its approval.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RunResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The run is not `succeeded`, is a revert run, has nothing to revert, was already reverted, or its archive is gone.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/v1/runs/{id}/target-status:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -2328,6 +2412,9 @@ components:
           type: boolean
         cancel:
           type: boolean
+        request_revert:
+          type: boolean
+          description: May request the revert of a finished run (`POST /api/v1/runs/{id}/request-revert`).
     Client:
       type: object
       required: [id, name, token_prefix, permissions, created_at, last_used_at, revoked_at]
@@ -2751,13 +2838,17 @@ components:
           type: string
         kind:
           type: string
-          enum: [fixed, adhoc]
+          enum: [fixed, adhoc, revert]
+          description: "`revert` is a run that reverts another run (see `revert_of`)."
         action_version:
           type: string
         title:
           type: string
         category:
           $ref: "#/components/schemas/Category"
+        revert_of:
+          type: string
+          description: The ID of the finished run that this run reverts. Only on runs of kind `revert`.
         client_id:
           type: string
           description: The client that requested the run, if it was a client.
@@ -2827,6 +2918,34 @@ components:
         plan:
           type: string
           description: Identifies this exact plan. The confirmation carries it.
+    RevertRunPlan:
+      type: object
+      description: |
+        What a revert request for a succeeded run would do. Only present for a
+        run in state `succeeded` that is not itself a revert run.
+      required: [parts]
+      properties:
+        parts:
+          type: array
+          items:
+            type: string
+          description: IDs of the parts that a revert run undoes, in that order (the last part first). Empty when there is nothing to revert.
+        irreversible:
+          type: array
+          items:
+            type: string
+          description: Irreversible parts that changed something. They stay as they are.
+        warnings:
+          type: array
+          items:
+            type: string
+          description: For example that the outputs of the original run are not available to the revert scripts.
+        blocked:
+          type: string
+          description: Why a revert cannot be requested. Empty when it can.
+        open_revert:
+          type: string
+          description: The ID of the revert run that is already open for this run, if there is one.
     Approval:
       type: object
       required: [id, run_id, state, backup_enabled, double_confirmed_at, decided_at, expires_at, created_at]

@@ -389,6 +389,10 @@ Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted
 - **Lock per target:** Before a run starts, the service takes all `targets` of all parts exclusively in sorted order (prevents deadlocks). If they are taken, the run waits in `queued` up to `locks.wait_timeout`, then `queued_timeout` with a note about who holds the lock. Locks live in SQLite. After a restart, locks of runs marked `interrupted` are **not** released immediately while it is unclear from the PID file whether the process on the target is still running. The UI then shows a warning, and the human releases the lock (**Decided (2026-12-08)**).
 - Global upper limit of parallel runs (server configuration).
 
+### 7.4 Revert of a run that finished cleanly
+
+A `succeeded` run can be reverted afterwards. "Request revert" (run page, or `POST /runs/{id}/request-revert`) creates a new run of kind `revert` with `revert_of` = the original run. Its parts are the stored revert steps and revert tests of the original's reversible parts that changed something, last part first, from the archive of the original run; parameters are those of the original run. It needs its own approval, with the double confirmation (the revert parts count as irreversible, so a failing revert halts the run), and it never starts by itself. It takes the locks of its targets, respects `approvals.ttl` and the permissions of the requester (approver or admin; clients need `request_revert` and can see the run). Only one revert request can be open per run; after a revert run succeeded the run cannot be reverted again. Revert runs are not counted by rate limits and cooldowns. Both runs link to each other in the API and the UI; the audit log has `revert_requested` (both runs) and `revert_finished` (original).
+
 ## 8. Categories
 
 The bot **proposes** the category per part; the human **confirms** it in the approval and may change it. If the change leaves required fields missing (e.g. `reversible` without `revert`), the human cannot approve. **Decided (2026-12-08):** A change downwards (e.g. `reversible` to `safe`) removes the revert from the flow. The approval view shows a note about it, and the change is recorded in the audit log.
@@ -461,6 +465,7 @@ Permissions per client:
 | `read_runs` | read own runs (default), `read_all_runs` all runs |
 | `read_audit` | search the audit log |
 | `cancel` | cancel own runs |
+| `request_revert` | request the revert of a finished run it may see (7.4); never approves it |
 
 Rate limit and cooldown per action (`rate_limit: {max, per}`, `cooldown`) apply per client and additionally globally (Proposal). When exceeded, the request is refused (HTTP 429, MCP error) and recorded in the audit log. In addition there is a limit of open approvals per client (Proposal) against approval floods; open storage reviews count towards it.
 
@@ -730,6 +735,7 @@ JSON, bearer token or session cookie. Errors as JSON `{error, code, details}`.
 | `POST /runs/{id}/cancel` | cancel |
 | `POST /runs/{id}/dry-run` | start a dry run afterwards (9.2) |
 | `POST /runs/{id}/request-again` | request a `stale` run again as a new request under the current configuration; it needs a new approval (user session of an approver or admin, 12.2) |
+| `POST /runs/{id}/request-revert` | request the revert of a `succeeded` run as a new run of kind `revert` that needs its own approval (approver or admin, or a client with `request_revert`; 7.4) |
 | `POST /runs/{id}/revert` | start the remaining revert of a `halted` run `{plan, confirm: true}` (user session of an approver or admin, 7.2) |
 | `GET /approvals` | approvals of runs and storage reviews, marked by type (users only) |
 | `GET /approvals/{id}` | approval of a run (users only) |

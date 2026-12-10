@@ -51,6 +51,7 @@ var webUIRoutes = []string{
 	"POST /runs/{id}/dry-run",
 	"POST /runs/{id}/request-again",
 	"POST /runs/{id}/revert",
+	"POST /runs/{id}/request-revert",
 	"POST /runs/{id}/release-locks",
 	"GET /audit",
 	"GET /admin",

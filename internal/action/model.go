@@ -40,6 +40,10 @@ func Strictest(cs ...Category) Category {
 const (
 	KindFixed = "fixed"
 	KindAdhoc = "adhoc"
+	// KindRevert is a run that undoes a finished run: its parts are the
+	// stored revert steps of that run, with their tests. It is created by the
+	// engine, never submitted or loaded.
+	KindRevert = "revert"
 )
 
 // Approval modes.

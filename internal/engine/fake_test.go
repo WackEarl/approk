@@ -24,7 +24,8 @@ type fakeExec struct {
 	mu      sync.Mutex
 	calls   []string
 	counts  map[string]int
-	files   map[string][]byte // workdir/name -> data
+	codes   map[string][]string // the code of every call by key
+	files   map[string][]byte   // workdir/name -> data
 	envs    map[string]map[string]string
 	running map[string]bool
 	removed []string // work directories closed with remove
@@ -34,13 +35,20 @@ type fakeExec struct {
 }
 
 func newFake() *fakeExec {
-	return &fakeExec{counts: map[string]int{}, files: map[string][]byte{}, envs: map[string]map[string]string{}, running: map[string]bool{}}
+	return &fakeExec{counts: map[string]int{}, codes: map[string][]string{}, files: map[string][]byte{}, envs: map[string]map[string]string{}, running: map[string]bool{}}
 }
 
 func (f *fakeExec) Calls() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.calls...)
+}
+
+// Codes returns the code that was run for each call of a key.
+func (f *fakeExec) Codes(key string) []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.codes[key]...)
 }
 
 // Causes returns the cancellation cause of every part that was cancelled.
@@ -82,6 +90,7 @@ func (s *fakeSession) Exec(ctx context.Context, req executor.ExecRequest, log io
 	f.mu.Lock()
 	f.calls = append(f.calls, key)
 	f.counts[key]++
+	f.codes[key] = append(f.codes[key], req.Code)
 	n := f.counts[key]
 	env := map[string]string{}
 	maps.Copy(env, req.Env)

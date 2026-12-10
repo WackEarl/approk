@@ -151,6 +151,13 @@ func (v *validator) action(a *Action) {
 			v.bad("invalid ad-hoc id %q", a.ID)
 		}
 		a.Approval = ApprovalRequired
+	case KindRevert:
+		// It carries the ID of the action it undoes (fixed or ad-hoc) and
+		// always needs its own approval.
+		if !actionIDRE.MatchString(a.ID) && !adhocIDRE.MatchString(a.ID) {
+			v.bad("invalid id %q", a.ID)
+		}
+		a.Approval = ApprovalRequired
 	default:
 		v.bad("unknown kind %q", a.Kind)
 	}

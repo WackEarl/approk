@@ -3,7 +3,7 @@
 {{range .Data.Items}}
 <a class="card item" href="{{if eq .Type "run"}}/approvals/{{.ID}}{{else}}/submissions/{{.ID}}{{end}}">
   <strong class="item-title">{{.Title}}</strong>
-  <div class="chips">{{if eq .Type "action_submission"}}<span class="chip">storage review v{{.VersionNo}}</span>{{else if eq .Kind "adhoc"}}<span class="chip">ad-hoc</span>{{end}}{{range .Categories}}{{template "chip" .}}{{end}}{{if .DryRun}}<span class="chip">dry run: {{.DryRun}}</span>{{end}}</div>
+  <div class="chips">{{if eq .Type "action_submission"}}<span class="chip">storage review v{{.VersionNo}}</span>{{else if eq .Kind "adhoc"}}<span class="chip">ad-hoc</span>{{else if eq .Kind "revert"}}<span class="chip">revert</span>{{end}}{{range .Categories}}{{template "chip" .}}{{end}}{{if .DryRun}}<span class="chip">dry run: {{.DryRun}}</span>{{end}}</div>
   <div class="item-id muted" title="{{.ActionID}}">{{.ActionID}}</div>
   <div class="item-meta muted"><span>{{.Requester}}</span><span>{{when .CreatedAt}}</span></div>
 </a>

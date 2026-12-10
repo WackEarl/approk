@@ -269,6 +269,9 @@ type Permissions struct {
 	ReadAllRuns   bool     `json:"read_all_runs"`
 	ReadAudit     bool     `json:"read_audit"`
 	Cancel        bool     `json:"cancel"`
+	// RequestRevert lets the client ask for the revert of a finished run of
+	// an action it may use. The revert still needs its own approval.
+	RequestRevert bool `json:"request_revert"`
 }
 
 // Client is a bot, script or service with an API token.

@@ -72,7 +72,10 @@ type Run struct {
 	StartedAt        time.Time         `json:"started_at"`
 	FinishedAt       time.Time         `json:"finished_at"`
 	WorkdirCleanupAt time.Time         `json:"-"`
-	Parts            []*RunPart        `json:"parts"`
+	// RevertOf is the ID of the finished run that this run reverts. It is set
+	// only on revert runs (kind "revert").
+	RevertOf string     `json:"revert_of,omitempty"`
+	Parts    []*RunPart `json:"parts"`
 }
 
 // RunPart is the state of one part of a run.
@@ -113,7 +116,7 @@ type Approval struct {
 
 const runCols = `id, action_id, kind, action_version, title, category, client_id, user_id, params, params_sealed, params_hash,
 reason, ticket, state, message, dry_run_state, dry_run_result, code_hash, binding_hash, backup_enabled, warnings,
-archive_path, created_at, started_at, finished_at, workdir_cleanup_at`
+archive_path, created_at, started_at, finished_at, workdir_cleanup_at, revert_of`
 
 func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 	var x Run
@@ -122,7 +125,7 @@ func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 	err := r.Scan(&x.ID, &x.ActionID, &x.Kind, &x.ActionVersion, &x.Title, &x.Category, &x.ClientID, &x.UserID,
 		&params, &x.ParamsSealed, &x.ParamsHash, &x.Reason, &x.Ticket, &x.State, &x.Message, &x.DryRunState,
 		&x.DryRunResult, &x.CodeHash, &x.BindingHash, &backup, &warnings, &x.ArchivePath, &created, &started,
-		&finished, &cleanup)
+		&finished, &cleanup, &x.RevertOf)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
@@ -151,11 +154,23 @@ func (s *Store) CreateRun(ctx context.Context, r *Run, a *Approval) error {
 	if r.Warnings == nil {
 		r.Warnings = []string{}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	if r.RevertOf != "" {
+		// Inside the (immediate) transaction, so two requests never both
+		// pass; the unique index is the second line of defence.
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE revert_of = ? AND state IN (?, ?, ?, ?, ?)`,
+			r.RevertOf, StatePendingApproval, StateDryRun, StateQueued, StateRunning, StateReverting).Scan(&n); err != nil {
+			return err
+		}
+		if n > 0 {
+			return ErrRevertOpen
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.ID, r.ActionID, r.Kind, r.ActionVersion, r.Title, r.Category, r.ClientID, r.UserID, jsonText(r.Params),
 		r.ParamsSealed, r.ParamsHash, r.Reason, r.Ticket, r.State, r.Message, r.DryRunState, r.DryRunResult,
 		r.CodeHash, r.BindingHash, b2i(r.BackupEnabled), jsonText(r.Warnings), r.ArchivePath, ts(r.CreatedAt),
-		ts(r.StartedAt), ts(r.FinishedAt), ts(r.WorkdirCleanupAt))
+		ts(r.StartedAt), ts(r.FinishedAt), ts(r.WorkdirCleanupAt), r.RevertOf)
 	if err != nil {
 		return err
 	}
@@ -276,9 +291,10 @@ func (s *Store) FindPendingDuplicate(ctx context.Context, actionID, clientID, us
 }
 
 // CountRunsSince counts runs of an action created after since. An empty
-// clientID counts all clients.
+// clientID counts all clients. Revert runs are not counted: they undo a run
+// and must not use up the rate limit or start the cooldown of the action.
 func (s *Store) CountRunsSince(ctx context.Context, actionID, clientID string, since time.Time) (int, error) {
-	q := `SELECT COUNT(*) FROM runs WHERE action_id = ? AND created_at > ?`
+	q := `SELECT COUNT(*) FROM runs WHERE action_id = ? AND created_at > ? AND revert_of = ''`
 	args := []any{actionID, ts(since)}
 	if clientID != "" {
 		q += ` AND client_id = ?`
@@ -287,6 +303,35 @@ func (s *Store) CountRunsSince(ctx context.Context, actionID, clientID string, s
 	var n int
 	err := s.db.QueryRowContext(ctx, q, args...).Scan(&n)
 	return n, err
+}
+
+// ErrRevertOpen is returned by CreateRun when the run it reverts already has
+// an open revert run.
+var ErrRevertOpen = errors.New("the run already has an open revert request")
+
+// OpenRevertOf returns the open revert run of a run (waiting for approval,
+// queued, running or reverting), or ErrNotFound.
+func (s *Store) OpenRevertOf(ctx context.Context, runID string) (*Run, error) {
+	return scanRun(s.db.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE revert_of = ? AND state IN (?, ?, ?, ?, ?) LIMIT 1`,
+		runID, StatePendingApproval, StateDryRun, StateQueued, StateRunning, StateReverting))
+}
+
+// RevertsOf returns the revert runs of a run (without parts), newest first.
+func (s *Store) RevertsOf(ctx context.Context, runID string) ([]*Run, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+runCols+` FROM runs WHERE revert_of = ? ORDER BY created_at DESC, id DESC`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Run
+	for rows.Next() {
+		r, err := scanRun(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
 }
 
 // CountPending counts open approvals requested by a client.

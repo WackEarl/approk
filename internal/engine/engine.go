@@ -543,11 +543,14 @@ func (e *Engine) checkRate(ctx context.Context, req Requester, a *action.Action)
 	return nil
 }
 
+// createOption changes the run that create is about to record.
+type createOption func(*store.Run)
+
 // create records a new run. With mustWait it refuses an action that needs no
 // approval, because the caller promised a human decides before anything
 // runs; the check uses the same action that is recorded, so a configuration
 // reload cannot slip in between.
-func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, params map[string]string, reason, ticket string, res *action.Result, dryRun, mustWait bool) (*Created, error) {
+func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, params map[string]string, reason, ticket string, res *action.Result, dryRun, mustWait bool, opts ...createOption) (*Created, error) {
 	if mustWait && a.Approval == action.ApprovalNone {
 		return nil, fmt.Errorf("%w: action %s needs no approval any more; run it from the action page", ErrConflict, a.ID)
 	}
@@ -571,11 +574,16 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	if a.Kind == action.KindAdhoc {
 		dedupKey = ""
 	}
-	if dup, err := e.store.FindPendingDuplicate(ctx, dedupKey, req.ClientID, req.UserID, ph, codeHash); err == nil {
-		full, _ := e.store.GetRun(ctx, dup.ID)
-		return &Created{Run: full, Warnings: full.Warnings, Deduped: true}, nil
-	} else if !errors.Is(err, store.ErrNotFound) {
-		return nil, err
+	// A revert run is never deduplicated by what it contains (two runs of
+	// one action have the same revert code): the store allows one open revert
+	// per reverted run instead.
+	if a.Kind != action.KindRevert {
+		if dup, err := e.store.FindPendingDuplicate(ctx, dedupKey, req.ClientID, req.UserID, ph, codeHash); err == nil {
+			full, _ := e.store.GetRun(ctx, dup.ID)
+			return &Created{Run: full, Warnings: full.Warnings, Deduped: true}, nil
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return nil, err
+		}
 	}
 	if a.Kind == action.KindFixed {
 		if err := e.checkRate(ctx, req, a); err != nil {
@@ -636,6 +644,9 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 		r.Parts = append(r.Parts, &store.RunPart{Idx: i, PartID: p.ID, Category: string(p.Category), Executor: p.Executor, State: "pending",
 			Isolation: e.isolationOf(p.Executor)})
 		hasBackup = hasBackup || (p.Category == action.Irreversible && p.Backup != nil)
+	}
+	for _, o := range opts {
+		o(r)
 	}
 	autoDryRun := dryRun && a.Kind == action.KindFixed && anyDryRun(a)
 	var ap *store.Approval

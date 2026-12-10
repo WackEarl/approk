@@ -323,6 +323,7 @@ func (s *Server) routesWeb() {
 	}))
 	m.HandleFunc("POST /runs/{id}/request-again", s.web(approverReq, s.webRequestAgain))
 	m.HandleFunc("POST /runs/{id}/revert", s.web(approverReq, s.webRevert))
+	m.HandleFunc("POST /runs/{id}/request-revert", s.web(approverReq, s.webRequestRevert))
 	m.HandleFunc("POST /runs/{id}/release-locks", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		released, err := s.e.ReleaseLocks(r.Context(), r.PathValue("id"), p.user)
 		if err != nil {
@@ -390,6 +391,7 @@ func (s *Server) routesWeb() {
 			SubmitAdhoc: r.PostFormValue("submit_adhoc") != "", SubmitAction: r.PostFormValue("submit_action") != "",
 			ReadAllRuns: r.PostFormValue("read_all_runs") != "", ReadAudit: r.PostFormValue("read_audit") != "",
 			Cancel: r.PostFormValue("cancel") != "", ShareDocument: r.PostFormValue("share_document") != "",
+			RequestRevert: r.PostFormValue("request_revert") != "",
 		}
 		perms.Actions = append(perms.Actions, strings.FieldsFunc(r.PostFormValue("actions"), func(c rune) bool { return c == ',' || c == ' ' || c == '\n' })...)
 		c, tok, err := admin.CreateClient(r.Context(), s.st, p.actor(), r.PostFormValue("name"), perms)
@@ -786,6 +788,9 @@ func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) er
 	}
 	if run.State == store.StateHalted {
 		data["Revert"] = s.revertView(run, a)
+	}
+	if v := s.revertRunView(r.Context(), run, a); v.Offered() {
+		data["RevertRun"] = v
 	}
 	if r.URL.Query().Get("status") == "1" {
 		ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
