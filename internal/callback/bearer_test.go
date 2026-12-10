@@ -1,7 +1,9 @@
 package callback
 
 import (
+	"errors"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -214,5 +216,50 @@ func TestUnknownClients(t *testing.T) {
 	}
 	if len(got) != 1 || got[0] != "typo" {
 		t.Errorf("UnknownClients() = %v, want [typo]", got)
+	}
+}
+
+// The cause of a read error is kept for errors.Is and errors.As, and the
+// message never carries the token.
+func TestBearerFileErrorKeepsTheCause(t *testing.T) {
+	dir := t.TempDir()
+	locked := filepath.Join(dir, "locked")
+	if err := os.WriteFile(locked, []byte(testBearer), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o600) })
+	if f, err := os.Open(locked); err == nil {
+		f.Close()
+		t.Skip("file permissions are not enforced here (running as root?)")
+	}
+
+	tests := []struct {
+		name string
+		path string
+		is   error
+	}{
+		{"permission denied", locked, fs.ErrPermission},
+		{"missing", filepath.Join(dir, "missing"), fs.ErrNotExist},
+		{"a directory", dir, nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := bearerSource{file: tc.path}.read()
+			if err == nil {
+				t.Fatal("read() = nil error, want an error")
+			}
+			if tc.is != nil && !errors.Is(err, tc.is) {
+				t.Errorf("errors.Is(%q, %v) = false, want the cause to be kept with %%w", err, tc.is)
+			}
+			if _, ok := errors.AsType[*fs.PathError](err); !ok {
+				t.Errorf("errors.AsType[*fs.PathError](%q) = false, want the cause to be kept with %%w", err)
+			}
+			if strings.Contains(err.Error(), testBearer) {
+				t.Errorf("error %q contains the token", err)
+			}
+		})
 	}
 }

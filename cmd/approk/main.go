@@ -314,7 +314,7 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	if names, err := cb.UnknownClients(ctx); err != nil {
 		a.log.Warn("callbacks.clients: cannot check the client names", "error", err)
 	} else if len(names) > 0 {
-		a.log.Warn("callbacks.clients names no API client; its bearer token is not used", "clients", names)
+		a.log.Warn(unknownClientsWarning(len(names)), "clients", names)
 	}
 	e.OnEvent(cb.Notify)
 	cb.Start(life)
@@ -638,4 +638,13 @@ func (a *app) client(ctx context.Context, args []string) error {
 		}
 		return nil
 	})
+}
+
+// unknownClientsWarning is the log message for callbacks.clients entries that
+// match no API client, in the singular or the plural.
+func unknownClientsWarning(n int) string {
+	if n == 1 {
+		return "callbacks.clients names a client that is no API client; its bearer token is not used"
+	}
+	return "callbacks.clients names clients that are no API clients; their bearer tokens are not used"
 }

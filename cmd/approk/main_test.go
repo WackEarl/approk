@@ -299,3 +299,19 @@ func TestQuickstartExampleValidates(t *testing.T) {
 		t.Fatal(code, out, e)
 	}
 }
+
+func TestUnknownClientsWarningMatchesTheCount(t *testing.T) {
+	tests := []struct {
+		n    int
+		want string
+	}{
+		{1, "callbacks.clients names a client that is no API client; its bearer token is not used"},
+		{2, "callbacks.clients names clients that are no API clients; their bearer tokens are not used"},
+		{5, "callbacks.clients names clients that are no API clients; their bearer tokens are not used"},
+	}
+	for _, tc := range tests {
+		if got := unknownClientsWarning(tc.n); got != tc.want {
+			t.Errorf("unknownClientsWarning(%d) = %q, want %q", tc.n, got, tc.want)
+		}
+	}
+}
