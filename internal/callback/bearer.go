@@ -90,6 +90,9 @@ func redact(s, token string) string {
 func loadBearers(cfg *config.Config) (map[string]bearerSource, error) {
 	out := make(map[string]bearerSource, len(cfg.Callbacks.Clients))
 	for name, c := range cfg.Callbacks.Clients {
+		if c.BearerTokenEnv == "" && c.BearerTokenFile == "" {
+			continue
+		}
 		src := newBearerSource(c)
 		if _, err := src.read(); err != nil {
 			return nil, fmt.Errorf("callbacks.clients.%s: %w", name, err)
@@ -100,7 +103,7 @@ func loadBearers(cfg *config.Config) (map[string]bearerSource, error) {
 }
 
 // UnknownClients returns the names in callbacks.clients that match no API
-// client, for example a typo. The configured token is then never sent.
+// client, for example a typo. Their settings are then never used.
 func (d *Dispatcher) UnknownClients(ctx context.Context) ([]string, error) {
 	cs, err := d.st.Clients(ctx)
 	if err != nil {
@@ -111,7 +114,7 @@ func (d *Dispatcher) UnknownClients(ctx context.Context) ([]string, error) {
 		known[c.Name] = true
 	}
 	var out []string
-	for name := range d.bearer {
+	for name := range d.cfg.Callbacks.Clients {
 		if !known[name] {
 			out = append(out, name)
 		}

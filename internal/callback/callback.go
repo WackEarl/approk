@@ -114,13 +114,21 @@ type Payload struct {
 	SubmissionID string     `json:"submission_id,omitempty"`
 	Action       string     `json:"action"`
 	Kind         string     `json:"kind,omitempty"`
+	Title        string     `json:"title,omitempty"`
+	Ticket       string     `json:"ticket,omitempty"`
+	Reason       string     `json:"reason,omitempty"`
 	VersionNo    int        `json:"version_no,omitempty"`
 	State        string     `json:"state"`
 	Started      *time.Time `json:"started,omitempty"`
 	Finished     *time.Time `json:"finished,omitempty"`
 	Parts        []Part     `json:"parts,omitempty"`
-	RunURL       string     `json:"run_url,omitempty"`
-	ApprovalURL  string     `json:"approval_url,omitempty"`
+	// LogTail is the end of the run log (secrets are masked when the log is
+	// written), only for clients with callbacks.clients.<name>.log_lines.
+	// LogTruncated says that the log has more lines before them.
+	LogTail      []string `json:"log_tail,omitempty"`
+	LogTruncated bool     `json:"log_truncated,omitempty"`
+	RunURL       string   `json:"run_url,omitempty"`
+	ApprovalURL  string   `json:"approval_url,omitempty"`
 }
 
 func tp(t time.Time) *time.Time {
@@ -223,22 +231,23 @@ func (d *Dispatcher) audit(ctx context.Context, event, runID, actionID, details 
 func (d *Dispatcher) base() string { return strings.TrimRight(d.cfg.Server.BaseURL, "/") }
 
 // build turns an event into the target client and payload.
-func (d *Dispatcher) build(ctx context.Context, ev engine.Event) (string, *Payload, error) {
+func (d *Dispatcher) build(ctx context.Context, ev engine.Event) (string, *Payload, *store.Run, error) {
 	p := &Payload{Source: "approk", Event: ev.Name, DeliveryID: ulid.New()}
 	if ev.SubmissionID != "" {
 		v, err := d.st.SavedVersionByID(ctx, ev.SubmissionID)
 		if err != nil {
-			return "", nil, err
+			return "", nil, nil, err
 		}
 		p.SubmissionID, p.Action, p.VersionNo, p.State = v.ID, v.ActionID, v.VersionNo, v.State
 		p.ApprovalURL = d.base() + "/submissions/" + v.ID
-		return v.ClientID, p, nil
+		return v.ClientID, p, nil, nil
 	}
 	r, err := d.st.GetRun(ctx, ev.RunID)
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	p.RunID, p.Action, p.Kind, p.State = r.ID, r.ActionID, r.Kind, r.State
+	p.Title, p.Ticket, p.Reason = r.Title, r.Ticket, r.Reason
 	p.Started, p.Finished = tp(r.StartedAt), tp(r.FinishedAt)
 	p.RunURL = d.base() + "/runs/" + r.ID
 	if ev.Name == engine.EventApprovalRequested {
@@ -250,20 +259,23 @@ func (d *Dispatcher) build(ctx context.Context, ev engine.Event) (string, *Paylo
 		p.Parts = append(p.Parts, Part{ID: rp.PartID, Category: rp.Category, State: rp.State,
 			ExitCode: rp.ExitCode, TestPassed: rp.TestPassed, Reverted: rp.Reverted})
 	}
-	return r.ClientID, p, nil
+	return r.ClientID, p, r, nil
 }
 
 func (d *Dispatcher) handle(ctx context.Context, ev engine.Event) {
 	if ev.Name == engine.EventSubmissionRequested {
 		return // for local listeners; the callback events are documented in docs/callbacks.md
 	}
-	clientID, p, err := d.build(ctx, ev)
+	clientID, p, r, err := d.build(ctx, ev)
 	if err != nil || clientID == "" {
 		return
 	}
 	c, err := d.st.ClientByID(ctx, clientID)
 	if err != nil || c.CallbackURL == "" || !c.RevokedAt.IsZero() {
 		return
+	}
+	if n := d.cfg.Callbacks.Clients[c.Name].LogLines; n > 0 && r != nil {
+		p.LogTail, p.LogTruncated = logTail(r.ArchivePath, n)
 	}
 	sealed, err := d.st.ClientCallbackSecret(ctx, clientID)
 	if err != nil {

@@ -305,9 +305,9 @@ func TestUnknownClientsWarningMatchesTheCount(t *testing.T) {
 		n    int
 		want string
 	}{
-		{1, "callbacks.clients names a client that is no API client; its bearer token is not used"},
-		{2, "callbacks.clients names clients that are no API clients; their bearer tokens are not used"},
-		{5, "callbacks.clients names clients that are no API clients; their bearer tokens are not used"},
+		{1, "callbacks.clients names a client that is no API client; its settings are not used"},
+		{2, "callbacks.clients names clients that are no API clients; their settings are not used"},
+		{5, "callbacks.clients names clients that are no API clients; their settings are not used"},
 	}
 	for _, tc := range tests {
 		if got := unknownClientsWarning(tc.n); got != tc.want {

@@ -45,6 +45,7 @@ callbacks:
   #   my-bot:
   #     bearer_token_env: MY_BOT_CALLBACK_TOKEN
   #     # bearer_token_file: /run/secrets/my-bot-callback-token
+  #     # log_lines: 20   # the last lines of the run log go into the callback (at most 200)
 push:                  # Web Push to the PWA (docs/push.md)
   disabled: false
   # subject: "mailto:ops@example.org"   # default: server.base_url when it is https://

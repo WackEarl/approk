@@ -32,18 +32,29 @@ Body (example):
   "run_id": "01J...",
   "action": "restart-service",
   "kind": "fixed",
+  "title": "Restart the service",
+  "ticket": "T-42",
+  "reason": "certificate renewed",
   "state": "succeeded",
   "started": "2026-01-01T10:00:00Z",
   "finished": "2026-01-01T10:00:20Z",
   "parts": [
     {"id": "restart", "category": "reversible", "state": "ok", "exit_code": 0, "test_passed": true, "reverted": false}
   ],
+  "log_tail": ["10:00:19.870 [restart/run] service restarted", "10:00:20.001 [approk] run exited with 0"],
+  "log_truncated": true,
   "run_url": "https://approk.example.com/runs/01J..."
 }
 ```
 
 `kind` is `fixed`, `adhoc` or `revert` (a run that reverts an earlier run, see
 [Request the revert of a finished run](api.md#request-the-revert-of-a-finished-run)).
+
+`title`, `ticket` and `reason` (the last two only when the request had them)
+are the ones of the run, so a receiver does not need a second request. They
+are text typed by the requester, not secrets; do not put secrets in them.
+`log_tail` is only sent to clients with `log_lines` (see
+[Log excerpt](#log-excerpt)).
 
 Storage review events carry `submission_id`, `action`, `version_no`,
 `state` and `approval_url` instead of run fields. Callbacks never contain
@@ -82,6 +93,31 @@ callbacks:
   sent and the failure (naming the source) is written to the audit log.
 - The token is not logged, not written to the audit log, and not shown by the
   admin page or the API; error messages mask it.
+
+## Log excerpt
+
+A client can get the end of the run log in the callback, so the receiver does
+not need a second request. It is set per API client (by name) in the
+configuration file:
+
+```yaml
+callbacks:
+  clients:
+    my-bot:
+      log_lines: 20   # 0 (default) = no log; at most 200
+```
+
+- `log_tail` holds the last `log_lines` lines of the run log, as the run page
+  shows them (with the time and the part in front). `log_truncated: true`
+  says that the log has more lines before them. Lines longer than 1000 bytes
+  are cut. Without a log (for example `approval_requested`, `denied`) the
+  fields are left out.
+- The log was masked when it was written: parameters marked `secret` and
+  secrets from the server configuration are `***`, as on the run page and in
+  `GET /runs/{id}/logs`. The limit of that masking applies (see SPEC.md,
+  *Secrets*): an altered value (encoded or split) is not recognised. Only
+  turn `log_lines` on for a receiver that may read the log.
+- `log_lines` can be used with or without a bearer token.
 
 ## Delivery
 

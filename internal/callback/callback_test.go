@@ -115,10 +115,19 @@ func (en *env) client(t *testing.T, url string) string {
 
 func (en *env) run(t *testing.T) string {
 	t.Helper()
+	return en.runWith(t, nil)
+}
+
+// runWith is run with a hook that edits the run before it is stored.
+func (en *env) runWith(t *testing.T, edit func(*store.Run)) string {
+	t.Helper()
 	exit := 0
 	r := &store.Run{ID: "r1", ActionID: "hello", Kind: "fixed", Title: "Hello", Category: "safe", ClientID: "c1",
 		Params: map[string]string{"token": "***", "who": "secret-value"}, State: store.StatePendingApproval, CodeHash: "x", ArchivePath: t.TempDir(),
 		Parts: []*store.RunPart{{Idx: 0, PartID: "greet", Category: "safe", Executor: "local", State: "pending", ExitCode: &exit}}}
+	if edit != nil {
+		edit(r)
+	}
 	if err := en.st.CreateRun(t.Context(), r, &store.Approval{ID: "ap1", State: "pending", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}

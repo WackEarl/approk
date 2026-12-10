@@ -467,7 +467,7 @@ callbacks:
 
 func TestCallbackClientBearerErrors(t *testing.T) {
 	for name, tc := range map[string]struct{ yaml, want string }{
-		"neither":         {"callbacks: { clients: { bot: {} } }", "set bearer_token_env or bearer_token_file"},
+		"neither":         {"callbacks: { clients: { bot: {} } }", "set at least one of bearer_token_env, bearer_token_file and log_lines"},
 		"both":            {"callbacks: { clients: { bot: { bearer_token_env: A, bearer_token_file: /f } } }", "only one of"},
 		"token as env":    {"callbacks: { clients: { bot: { bearer_token_env: 'abc def-123' } } }", "name of an environment variable, not the token"},
 		"bad client name": {"callbacks: { clients: { 'a b': { bearer_token_env: A } } }", "is not a client name"},

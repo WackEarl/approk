@@ -224,15 +224,22 @@ type Probe struct {
 	Cache Duration `yaml:"cache"`
 }
 
+// MaxCallbackLogLines is the most lines of the log that a callback can carry.
+const MaxCallbackLogLines = 200
+
 // CallbackClient configures how approk delivers the callbacks of one API
 // client. Besides the signature, approk can send a fixed
 // "Authorization: Bearer <token>" header. The token is never part of the
-// configuration file or the database: exactly one of BearerTokenEnv (the name
+// configuration file or the database: at most one of BearerTokenEnv (the name
 // of an environment variable) and BearerTokenFile (a file whose content is
-// the token) names where approk reads it.
+// the token) names where approk reads it. LogLines adds the last lines of the
+// run log to the payload.
 type CallbackClient struct {
 	BearerTokenEnv  string `yaml:"bearer_token_env"`
 	BearerTokenFile string `yaml:"bearer_token_file"`
+	// LogLines is how many of the last log lines a run callback carries
+	// (0 = none, at most MaxCallbackLogLines).
+	LogLines int `yaml:"log_lines"`
 }
 
 // HTTPHeader is a header value of the http executor: either a plain Value
@@ -611,9 +618,12 @@ func checkCallbackClient(name string, cc CallbackClient) []string {
 	if !clientNameRE.MatchString(name) {
 		out = append(out, fmt.Sprintf("callbacks.clients: %q is not a client name", name))
 	}
+	if cc.LogLines < 0 || cc.LogLines > MaxCallbackLogLines {
+		out = append(out, fmt.Sprintf("%s.log_lines: must be between 0 and %d", label, MaxCallbackLogLines))
+	}
 	switch {
-	case cc.BearerTokenEnv == "" && cc.BearerTokenFile == "":
-		out = append(out, label+": set bearer_token_env or bearer_token_file")
+	case cc == CallbackClient{}:
+		out = append(out, label+": set at least one of bearer_token_env, bearer_token_file and log_lines")
 	case cc.BearerTokenEnv != "" && cc.BearerTokenFile != "":
 		out = append(out, label+": set only one of bearer_token_env and bearer_token_file")
 	case cc.BearerTokenEnv != "" && !envNameRE.MatchString(cc.BearerTokenEnv):
