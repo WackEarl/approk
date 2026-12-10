@@ -287,11 +287,17 @@ default) does not have, and keep the proxy out of reach of `ssh` targets.
 
 ## Reverse proxy
 
-Sign-in failures are throttled per user name and per client address (50
-failures in 15 minutes lock the address for 15 minutes). Behind a reverse
-proxy every request comes from the proxy's address, so set
-`server.trusted_proxies` to the proxy, otherwise one client's failures lock
-out everybody:
+Sign-in failures are throttled per user name (5 failures in a row lock the
+name for 15 minutes) and per client address (50 failures lock the address
+for 15 minutes). Attempts that are refused because the name is locked count
+against the address too, so a client cannot go on with one account after the
+other.
+
+**Behind a reverse proxy you must set `server.trusted_proxies`.** Without it
+approk cannot know who the client is: every request comes from the proxy's
+address, so all clients share one address, one client's failures lock out
+everybody, and the audit log names the proxy for every sign-in. Set it to
+the proxy:
 
 ```yaml
 server:
@@ -305,7 +311,11 @@ the header is ignored for requests that do not come from a trusted proxy.
 The proxy must append the address it sees (nginx
 `proxy_add_x_forwarded_for`, Caddy and Traefik do it by default). The
 setting is off by default; approk then logs a warning once when sign-in
-requests carry `X-Forwarded-For`. It only affects login throttling.
+requests carry `X-Forwarded-For`. It only affects login throttling and the
+client address in the audit log: the entries `login`, `login_failed` and
+`login_throttled` carry `client=<address>`, the address approk resolved by
+the rules above (the full address, also for IPv6; the throttle itself counts
+an IPv6 client by its /64).
 
 Make sure that approk is not reachable directly from other peers inside a
 trusted proxy network (for example other containers in the same Docker

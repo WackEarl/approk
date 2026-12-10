@@ -211,17 +211,14 @@ func csrfOK(r *http.Request, p *principal) bool {
 	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(p.session.CSRF)) == 1
 }
 
-// clientIP is used only as a key for login throttling. It is the TCP peer,
-// or, when the peer is a trusted proxy, the rightmost X-Forwarded-For entry
-// that is not a trusted proxy itself. Entries left of it were written by
-// the client and are never used.
-func clientIP(r *http.Request, trusted []netip.Prefix) string {
+// resolveClient is the address of the client of r: the TCP peer, or, when the
+// peer is a trusted proxy, the rightmost X-Forwarded-For entry that is not a
+// trusted proxy itself. Entries left of it were written by the client and
+// are never used. It reports false when the peer address cannot be parsed.
+func resolveClient(r *http.Request, trusted []netip.Prefix) (netip.Addr, bool) {
 	peer, ok := parseHostAddr(r.RemoteAddr)
-	if !ok {
-		return r.RemoteAddr
-	}
-	if !inPrefixes(peer, trusted) {
-		return throttleKey(peer)
+	if !ok || !inPrefixes(peer, trusted) {
+		return peer, ok
 	}
 	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
 	client := peer
@@ -235,7 +232,27 @@ func clientIP(r *http.Request, trusted []netip.Prefix) string {
 			break
 		}
 	}
-	return throttleKey(client)
+	return client, true
+}
+
+// clientIP is the key of the per-address login throttle for r (see
+// resolveClient and throttleKey).
+func clientIP(r *http.Request, trusted []netip.Prefix) string {
+	a, ok := resolveClient(r, trusted)
+	if !ok {
+		return r.RemoteAddr
+	}
+	return throttleKey(a)
+}
+
+// clientAddr is the client address for the audit log: like clientIP, but the
+// address itself, not the /64 of an IPv6 client.
+func (s *Server) clientAddr(r *http.Request) string {
+	a, ok := resolveClient(r, s.cfg.TrustedProxyNets)
+	if !ok {
+		return r.RemoteAddr
+	}
+	return a.String()
 }
 
 // throttleKey is the per-address key of the login throttle. An IPv6 client
@@ -283,11 +300,23 @@ func (s *Server) loginIP(r *http.Request) string {
 	return clientIP(r, s.cfg.TrustedProxyNets)
 }
 
-// login checks credentials with throttling and creates a session.
+// login checks credentials with throttling and creates a session. Every
+// audit entry it writes names the resolved client address.
 func (s *Server) login(w http.ResponseWriter, r *http.Request, username, password, code string) (*store.User, string, error) {
 	keyUser, keyIP := "user:"+strings.ToLower(username), "ip:"+s.loginIP(r)
-	if !s.limiter.Allowed(keyUser) || !s.ipLimit.Allowed(keyIP) {
-		s.audit(r.Context(), "user:"+username, "login_throttled", "", "", "")
+	client := "client=" + s.clientAddr(r)
+	userOK, ipOK := s.limiter.Allowed(keyUser), s.ipLimit.Allowed(keyIP)
+	if !userOK || !ipOK {
+		if ipOK {
+			// Refused only because the account is locked: the attempt still
+			// counts against the address, or a client could hammer one
+			// account after the other and never reach the address limit.
+			// A locked address is not counted again, so a client that goes
+			// on cannot keep it (and, behind a proxy that is not listed in
+			// server.trusted_proxies, everybody) locked for longer.
+			s.ipLimit.Fail(keyIP)
+		}
+		s.audit(r.Context(), "user:"+username, "login_throttled", "", "", client)
 		return nil, "", errThrottled
 	}
 	u, err := s.st.UserByName(r.Context(), username)
@@ -295,20 +324,20 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 		auth.DummyCheck(password)
 		s.limiter.Fail(keyUser)
 		s.ipLimit.Fail(keyIP)
-		s.audit(r.Context(), "user:"+username, "login_failed", "", "", "")
+		s.audit(r.Context(), "user:"+username, "login_failed", "", "", client)
 		return nil, "", errBadLogin
 	}
 	if !auth.CheckPassword(u.PasswordHash, password) {
 		s.limiter.Fail(keyUser)
 		s.ipLimit.Fail(keyIP)
-		s.audit(r.Context(), "user:"+username, "login_failed", "", "", "")
+		s.audit(r.Context(), "user:"+username, "login_failed", "", "", client)
 		return nil, "", errBadLogin
 	}
 	if err := s.secondFactor(r.Context(), u, code); err != nil {
 		if errors.Is(err, errBadCode) {
 			s.limiter.Fail(keyUser)
 			s.ipLimit.Fail(keyIP)
-			s.audit(r.Context(), "user:"+u.Username, "login_failed", "", "", "invalid second factor")
+			s.audit(r.Context(), "user:"+u.Username, "login_failed", "", "", "invalid second factor; "+client)
 		}
 		return nil, "", err
 	}
@@ -320,7 +349,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", Expires: exp, //nolint:gosec // G124: Secure follows the configured base URL so plain-HTTP LAN setups keep working
 		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteStrictMode})
-	s.audit(r.Context(), "user:"+u.Username, "login", "", "", "")
+	s.audit(r.Context(), "user:"+u.Username, "login", "", "", client)
 	return u, csrf, nil
 }
 

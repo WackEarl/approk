@@ -109,3 +109,82 @@ func TestClientIP(t *testing.T) {
 		}
 	}
 }
+
+// Attempts that are refused only because the account is locked still count
+// against the address. Before, a client that hammered one account was
+// stopped by the per-account lockout after 5 attempts and its address
+// never reached the per-address limit, so it could go on with the next
+// account.
+func TestLoginThrottleCountsAttemptsOnLockedAccount(t *testing.T) {
+	for name, tc := range map[string]struct {
+		trusted []string
+		xff     func(client string) string
+	}{
+		"behind a trusted proxy": {trusted: []string{"127.0.0.0/8", "::1/128"}, xff: func(c string) string { return c }},
+		"direct":                 {xff: func(string) string { return "" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if len(tc.trusted) > 0 {
+				trustProxy(t, tc.trusted...)
+			}
+			en := newEnv(t)
+			attacker := tc.xff("203.0.113.5")
+			for i := range 130 {
+				if st := loginFrom(t, en, attacker, "alice", "wrong password!"); st != 401 && st != 429 {
+					t.Fatalf("attempt %d: %d", i, st)
+				}
+			}
+			if st := loginFrom(t, en, attacker, "admin", password); st != 429 {
+				t.Errorf("another account from the address that failed 130 times: %d, want 429 (address throttled)", st)
+			}
+			if len(tc.trusted) > 0 {
+				if st := loginFrom(t, en, tc.xff("198.51.100.7"), "admin", password); st != 200 {
+					t.Errorf("a different client behind the proxy was locked out: %d", st)
+				}
+			}
+		})
+	}
+}
+
+// The audit entries of logins name the resolved client address: the address
+// from X-Forwarded-For behind a trusted proxy, otherwise the TCP peer, and a
+// header sent by an untrusted peer is never used.
+func TestLoginAuditNamesClientAddress(t *testing.T) {
+	audited := func(t *testing.T, en *env, event string) string {
+		t.Helper()
+		es, err := en.st.SearchAudit(t.Context(), store.AuditFilter{Event: event, Limit: 10})
+		if err != nil || len(es) == 0 {
+			t.Fatalf("no %s audit entry: %v", event, err)
+		}
+		return es[0].Details
+	}
+	t.Run("behind a trusted proxy", func(t *testing.T) {
+		trustProxy(t, "127.0.0.0/8", "::1/128")
+		en := newEnv(t)
+		loginFrom(t, en, "203.0.113.5", "alice", "wrong password!")
+		loginFrom(t, en, "203.0.113.6", "alice", password)
+		if d := audited(t, en, "login_failed"); !strings.Contains(d, "client=203.0.113.5") {
+			t.Errorf("login_failed details = %q, want the client address 203.0.113.5", d)
+		}
+		if d := audited(t, en, "login"); !strings.Contains(d, "client=203.0.113.6") {
+			t.Errorf("login details = %q, want the client address 203.0.113.6", d)
+		}
+	})
+	t.Run("untrusted peer cannot choose its address", func(t *testing.T) {
+		en := newEnv(t)
+		loginFrom(t, en, "203.0.113.5", "alice", "wrong password!")
+		d := audited(t, en, "login_failed")
+		if strings.Contains(d, "203.0.113.5") || !strings.Contains(d, "client=127.0.0.1") {
+			t.Errorf("login_failed details = %q, want the peer address 127.0.0.1 and not the header", d)
+		}
+	})
+	t.Run("throttled attempts", func(t *testing.T) {
+		en := newEnv(t)
+		for range 6 {
+			loginFrom(t, en, "", "alice", "wrong password!")
+		}
+		if d := audited(t, en, "login_throttled"); !strings.Contains(d, "client=127.0.0.1") {
+			t.Errorf("login_throttled details = %q, want the client address", d)
+		}
+	})
+}
