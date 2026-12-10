@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Callbacks can carry a fixed `Authorization: Bearer <token>` header per API client, in addition to `X-Approk-Signature`, for receivers behind a gateway that requires it. Configure it under `callbacks.clients.<client name>` with `bearer_token_env` or `bearer_token_file`; the token never lives in the configuration file or the database, is never logged, audited or shown, and a missing or invalid source stops the start ([docs](docs/callbacks.md#bearer-token)).
+- Admins can delete users on the admin page: **Delete** next to a user opens a confirmation page. A deleted user disappears from the user list and can no longer sign in; its sessions end, and its second factor, recovery codes and push devices are removed. The row stays in the database, so runs, approvals and audit entries keep the name, and the username stays reserved. Nobody can delete their own account, the last admin that can still sign in, or the reserved user `test-mode`. The command line has `approk user delete <name>`, and the audit log records `user_deleted`. The database gets migration 7 (a `deleted` flag on users). `DELETE /api/v1/admin/users/{id}` still disables the user, as before.
+
+### Changed
+
+- The theme dropdown in the header is now a sun/moon button: a moon in the light theme switches to dark, a sun in the dark theme switches to light. On the first visit the page follows the browser's colour scheme; a click stores the choice. A stored "system" from earlier versions keeps following the browser until the button is clicked. On narrow screens the button stays in the top row, next to the menu button; the UI cache is now `approk-ui-v21`.
+
+### Fixed
+
+- Users on the admin page at phone width (390 px): the Disable button was squeezed and its label broke in the middle ("Disabl/e"). On narrow screens each user is now a block with labelled lines and the actions in a row below, and button labels no longer break.
 
 ### Fixed
 

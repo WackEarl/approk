@@ -150,4 +150,4 @@ jobs:
       - name: Accessibility check
         env:
           APPROK_REQUIRE_AXE: "1"
-        run: go test -count=1 -v -run '^TestAccessibilityAxe$' ./internal/server
+        run: go test -count=1 -v -run '^(TestAccessibilityAxe|TestThemeToggleBrowser|TestUsersTableMobile)$' ./internal/server

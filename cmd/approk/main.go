@@ -43,6 +43,7 @@ Usage:
   approk user add <name> <role>         add a user (role: admin, approver, viewer); password from stdin
   approk user reset-password <name>     set a new password, read from stdin
   approk user disable|enable <name>
+  approk user delete <name>             delete a user (its sessions end; runs keep its name)
   approk user disable-totp <name>       remove the second factor (lost device and recovery codes)
   approk client add <name> [flags]      add an API client and print its token once
       --actions a,b,group:x  --submit-adhoc  --submit-action  --read-all-runs  --read-audit  --cancel  --share-document
@@ -485,6 +486,18 @@ func (a *app) user(ctx context.Context, args []string) error {
 				return err
 			}
 			fmt.Fprintln(a.out, "user created:", args[1])
+		case args[0] == "delete" && len(args) == 2:
+			u, err := st.UserByName(ctx, args[1])
+			if err != nil {
+				return err
+			}
+			if u.Deleted {
+				return store.ErrNotFound
+			}
+			if err := admin.DeleteUser(ctx, st, "cli", "", u.ID); err != nil {
+				return err
+			}
+			fmt.Fprintln(a.out, "user deleted:", args[1])
 		case args[0] == "reset-password" && len(args) == 2:
 			pw, err := a.readPassword()
 			if err != nil {
@@ -499,6 +512,9 @@ func (a *app) user(ctx context.Context, args []string) error {
 			if err != nil {
 				return err
 			}
+			if u.Deleted {
+				return store.ErrNotFound
+			}
 			if err := admin.SetUserDisabled(ctx, st, "cli", u.ID, args[0] == "disable"); err != nil {
 				return err
 			}
@@ -507,6 +523,9 @@ func (a *app) user(ctx context.Context, args []string) error {
 			u, err := st.UserByName(ctx, args[1])
 			if err != nil {
 				return err
+			}
+			if u.Deleted {
+				return store.ErrNotFound
 			}
 			if err := st.DisableTOTP(ctx, u.ID); err != nil {
 				return err

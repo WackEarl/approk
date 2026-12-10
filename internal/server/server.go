@@ -320,7 +320,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 		return nil, "", errThrottled
 	}
 	u, err := s.st.UserByName(r.Context(), username)
-	if err != nil || u.Disabled {
+	if err != nil || u.Disabled || u.Deleted {
 		auth.DummyCheck(password)
 		s.limiter.Fail(keyUser)
 		s.ipLimit.Fail(keyIP)

@@ -2,10 +2,11 @@
 <h1>Admin</h1>
 {{with .Data.Token}}<p class="flash token">{{.}}</p>{{end}}
 <h2>Users</h2>
-<table><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col">State</th><th scope="col">TOTP</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
-{{range .Data.Users}}<tr><td>{{.Username}}</td><td>{{.Role}}</td><td>{{if .Disabled}}disabled{{else}}active{{end}}</td><td>{{if .TOTPEnabled}}on{{else}}off{{end}}</td>
-<td><form method="post" action="/admin/users/{{.ID}}/disabled" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-{{if .Disabled}}<input type="hidden" name="disabled" value="false"><button>Enable</button>{{else}}<input type="hidden" name="disabled" value="true"><button class="danger">Disable</button>{{end}}</form></td></tr>{{end}}
+<table class="users"><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col">State</th><th scope="col">TOTP</th><th scope="col" class="actions-col"><span class="sr-only">Actions</span></th></tr>
+{{range .Data.Users}}<tr><td class="user-name">{{.Username}}</td><td data-label="Role">{{.Role}}</td><td data-label="State">{{if .Disabled}}disabled{{else}}active{{end}}</td><td data-label="TOTP">{{if .TOTPEnabled}}on{{else}}off{{end}}</td>
+<td class="row-actions"><form method="post" action="/admin/users/{{.ID}}/disabled" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+{{if .Disabled}}<input type="hidden" name="disabled" value="false"><button>Enable</button>{{else}}<input type="hidden" name="disabled" value="true"><button class="danger">Disable</button>{{end}}</form>
+{{if ne .Username testModeUser}}<a class="button" href="/admin/users/{{.ID}}/delete">Delete<span class="sr-only"> user {{.Username}}</span></a>{{end}}</td></tr>{{end}}
 </table>
 <form method="post" action="/admin/users" class="card">
   <h3>New user</h3>

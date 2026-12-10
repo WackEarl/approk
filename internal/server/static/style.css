@@ -106,8 +106,18 @@ details summary { cursor: pointer; }
 .doc pre { overflow-x: auto; }
 .doc-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 form.callback input { width: 14em; max-width: 100%; }
-.theme { display: flex; align-items: center; gap: .4rem; margin-left: auto; font-size: .9rem; }
-.theme select { width: auto; margin: 0; padding: .3rem .4rem; }
+/* Sun/moon theme toggle: a moon in the light theme (click: dark), a sun in
+   the dark theme (click: light). It needs JavaScript, so it is hidden
+   without it. */
+.theme-toggle { display: none; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; margin-left: auto; padding: .4rem; border-color: transparent; background: transparent; color: var(--fg); }
+html.js .theme-toggle { display: inline-flex; }
+.theme-toggle .theme-icon-sun { display: none; }
+:root[data-theme="dark"] .theme-toggle .theme-icon-sun { display: block; }
+:root[data-theme="dark"] .theme-toggle .theme-icon-moon { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .theme-toggle .theme-icon-sun { display: block; }
+  :root:not([data-theme="light"]) .theme-toggle .theme-icon-moon { display: none; }
+}
 
 /* Site header. Wide screens: logo, navigation and theme switch in one row.
    Narrow screens with JavaScript: one row with logo, inbox badge and a menu
@@ -126,7 +136,6 @@ form.callback input { width: 14em; max-width: 100%; }
 @media (max-width: 40rem) {
   html.js .menu-toggle { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; margin-left: auto; padding: .4rem; }
   html.js .inbox-badge { display: inline-flex; }
-  html.js .inbox-badge + .menu-toggle { margin-left: 0; }
   /* Signed out there is only the theme switch: keep it in the row, no menu. */
   html.js .topbar.guest .menu-toggle { display: none; }
   html.js .topbar.guest .site-menu { display: flex; flex: none; margin-left: auto; padding-top: 0; border-top: 0; }
@@ -138,8 +147,13 @@ form.callback input { width: 14em; max-width: 100%; }
   html.js .site-menu nav { flex-direction: column; align-items: stretch; gap: 0; }
   html.js .site-menu nav a, html.js .site-menu nav button.link { display: flex; align-items: center; gap: .4rem; min-height: 2.75rem; padding: .4rem .25rem; }
   html.js .site-menu nav form.inline { display: block; }
-  html.js .site-menu .theme { margin: .25rem 0 0; padding: .4rem .25rem; min-height: 2.75rem; }
-  html.js .site-menu .theme select { min-height: 2.75rem; }
+  /* The theme toggle stays in the top row, left of the menu button. */
+  html.js .topbar .theme-toggle { order: 1; margin-left: auto; }
+  html.js .topbar .inbox-badge { margin-left: auto; }
+  /* With an inbox badge the badge takes the free space, the toggle follows it. */
+  html.js .topbar:has(.inbox-badge) .theme-toggle { margin-left: 0; }
+  html.js .topbar .menu-toggle { order: 2; margin-left: 0; }
+  html.js .topbar .site-menu { order: 3; }
 }
 
 /* Approval layout: summary, part cards, details, sticky decision bar */
@@ -230,3 +244,23 @@ details.code pre.code { margin: .3rem 0; max-height: 28rem; overflow: auto; }
 .push-devices li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem .75rem; margin: 0; }
 .push-device-name, .push-devices .muted { overflow-wrap: anywhere; }
 .push-prefs { display: grid; gap: .5rem; justify-items: start; }
+
+/* Users on the admin page. The action buttons keep their label on one line.
+   Narrow screens: every user is a block with labelled lines, and the actions
+   sit in a row below, so Disable and Delete stay reachable at 390 px. */
+.row-actions { white-space: nowrap; }
+.row-actions form.inline, .row-actions .button { display: inline-block; vertical-align: middle; }
+.row-actions > * + * { margin-left: .35rem; }
+.row-actions button, .row-actions .button { white-space: nowrap; }
+a.button { text-decoration: none; }
+@media (max-width: 40rem) {
+  table.users, table.users tbody { display: block; }
+  table.users tr:first-child { display: none; }
+  table.users tr { display: grid; grid-template-columns: 1fr 1fr; gap: .15rem .75rem; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+  table.users td { display: block; border-bottom: 0; padding: .1rem 0; }
+  table.users td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+  table.users td.user-name { grid-column: 1 / -1; font-weight: 600; }
+  table.users td.row-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .35rem; }
+  table.users td.row-actions > * + * { margin-left: 0; }
+  table.users td.row-actions button, table.users td.row-actions .button { min-height: 2.75rem; }
+}

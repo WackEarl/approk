@@ -20,6 +20,7 @@ import (
 	"github.com/WackEarl/approk/internal/admin"
 	"github.com/WackEarl/approk/internal/engine"
 	"github.com/WackEarl/approk/internal/store"
+	"github.com/WackEarl/approk/internal/testmode"
 )
 
 //go:embed templates/*.html
@@ -31,6 +32,7 @@ var staticFS embed.FS
 type pages struct{ t map[string]*template.Template }
 
 var funcs = template.FuncMap{
+	"testModeUser": func() string { return testmode.Username },
 	"when": func(t time.Time) string {
 		if t.IsZero() {
 			return "–"
@@ -362,6 +364,25 @@ func (s *Server) routesWeb() {
 			return err
 		}
 		redirect(w, r, "/admin", "User updated.")
+		return nil
+	}))
+	m.HandleFunc("GET /admin/users/{id}/delete", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		u, err := s.deletableUser(r, p)
+		if err != nil {
+			return err
+		}
+		s.render(w, r, p, 200, "userdelete", "Delete user", map[string]any{"U": u})
+		return nil
+	}))
+	m.HandleFunc("POST /admin/users/{id}/delete", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		u, err := s.deletableUser(r, p)
+		if err != nil {
+			return err
+		}
+		if err := admin.DeleteUser(r.Context(), s.st, p.actor(), p.user.ID, u.ID); err != nil {
+			return deleteUserError(err)
+		}
+		redirect(w, r, "/admin", "User "+u.Username+" deleted.")
 		return nil
 	}))
 	m.HandleFunc("POST /admin/clients", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
@@ -791,4 +812,29 @@ func (s *Server) renderAdmin(w http.ResponseWriter, r *http.Request, p *principa
 	s.render(w, r, p, 200, "admin", "Admin", map[string]any{"Users": us, "Clients": cs, "Token": token,
 		"Validation": validationReport(s.e.Catalog())})
 	return nil
+}
+
+// deletableUser returns the user of the {id} path value for the delete
+// confirmation page and the deletion itself, or the reason why the acting
+// admin may not delete it.
+func (s *Server) deletableUser(r *http.Request, p *principal) (*store.User, error) {
+	u, err := s.st.CheckUserDeletable(r.Context(), r.PathValue("id"), p.user.ID)
+	if err != nil {
+		return nil, deleteUserError(err)
+	}
+	return u, nil
+}
+
+// deleteUserError turns the refusals of store.DeleteUser into a message for
+// the admin.
+func deleteUserError(err error) error {
+	switch {
+	case errors.Is(err, store.ErrUserSelf):
+		return &action.ValidationError{Problems: []string{"you cannot delete yourself"}}
+	case errors.Is(err, store.ErrLastAdmin):
+		return &action.ValidationError{Problems: []string{"the last active admin cannot be deleted"}}
+	case errors.Is(err, store.ErrTestModeUser):
+		return &action.ValidationError{Problems: []string{"the test mode account cannot be deleted"}}
+	}
+	return err
 }

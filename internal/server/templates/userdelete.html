@@ -1,0 +1,12 @@
+{{define "content"}}{{$u := .Data.U}}
+<h1>Delete user {{$u.Username}}?</h1>
+<div class="card confirm-delete">
+  <p>The user <strong>{{$u.Username}}</strong> ({{$u.Role}}) is removed from the user list and can no longer sign in. Its sessions end{{if $u.TOTPEnabled}}, and its second factor and recovery codes are removed{{end}}.</p>
+  <p class="muted">Runs, approvals and audit entries keep the name {{$u.Username}}. The username stays reserved and cannot be used for a new user. To block a user for a while instead, use Disable.</p>
+  <form method="post" action="/admin/users/{{$u.ID}}/delete" class="inline">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <button class="danger">Delete user</button>
+  </form>
+  <a class="button" href="/admin">Cancel</a>
+</div>
+{{end}}
