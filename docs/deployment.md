@@ -80,8 +80,9 @@ approk client add <name> [--actions a,b,group:x] [--submit-adhoc] [--submit-acti
 | `--request-revert` | ask for the revert of a `succeeded` run it may see. The revert needs its own approval; a client can never approve it. |
 | `--share-document` | share documents. |
 
-Without flags the client can only read its own runs. Every client still
-needs an approval by a person for runs that are not `safe`.
+Without flags the client can only read its own runs. The flags give
+permissions; they do not skip approvals. Runs still need an approval by a
+person, unless the action is configured with `approval: none`.
 
 **Where to run it.** In a container, run the command inside it, for example
 `docker exec -it <container> approk client add my-bot --submit-adhoc`. The
