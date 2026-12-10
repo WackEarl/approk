@@ -24,7 +24,6 @@
   </details>
 </section>
 {{template "params" $r.Params}}
-{{if eq $r.State "interrupted"}}<p class="warn" id="interrupted-hint">approk stopped while this run was active (a restart or a shutdown). What the run started may still be running or half done, and nothing was reverted. An approver can check the targets and, when it is safe to touch them again, release the locks of this run.</p>{{end}}
 {{if and (eq $r.State "stale") .Approve}}{{template "again" (dict "ID" $r.ID "CSRF" .CSRF)}}{{end}}
 {{with .Data.ArchiveError}}<p class="error">{{.}}</p>{{end}}
 {{if .Approve}}
