@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The page of an interrupted run explains what interrupted means (approk stopped, nothing was reverted, the locks are kept) and what to do next.
+
 ## [1.0.0-rc5] - 2026-12-10
 
 Fifth release candidate: the fixes for the rc4 test round (shutdown inside Docker's 10 s, private data directory, login throttle behind a proxy, log cap, run category, release-locks) and a calmer approval UI.
