@@ -63,8 +63,7 @@ func TestApprovalTTLMustFit(t *testing.T) {
 			req := bot
 			req.ApprovalTTL = tc.ttl
 			_, err := en.e.RequestFixed(t.Context(), req, "act", nil, "because", "", false)
-			var ve *action.ValidationError
-			if !errors.As(err, &ve) {
+			if _, ok := errors.AsType[*action.ValidationError](err); !ok {
 				t.Fatalf("RequestFixed(ttl %v) error = %v, want a validation error", tc.ttl, err)
 			}
 			if runs, _ := en.st.ListRuns(t.Context(), store.RunFilter{}); len(runs) != 0 {
