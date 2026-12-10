@@ -70,7 +70,7 @@ fails the tests.
 | `GET /audit?q=&actor=&event=&action=&run=&from=&to=` | user, client with `read_audit` | search the audit log |
 | `GET/POST /admin/users`, `DELETE /admin/users/{id}` | admin | users (delete disables) |
 | `GET/POST /admin/clients`, `DELETE /admin/clients/{id}`, `POST /admin/clients/{id}/rotate` | admin | clients and tokens |
-| `PUT /admin/clients/{id}/callback`, `DELETE /admin/clients/{id}/callback` | admin | set the callback URL `{url}` (returns a new signing secret once) or remove it |
+| `PUT /admin/clients/{id}/callback`, `DELETE /admin/clients/{id}/callback` | admin | set the callback URL `{url}` (returns a new signing secret once) or remove it. A bearer token for the callback is not part of the API: the operator configures it in the configuration file ([callbacks](callbacks.md#bearer-token)) |
 | `POST /admin/reload`, `GET /admin/validation` | admin | reload actions, validation results |
 | `POST /documents` | client with `share_document` | share a read-only document (see below) |
 | `GET /documents`, `GET /documents/{id}` | user | list and read shared documents |

@@ -307,7 +307,15 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	cb := callback.New(st, cfg, e.Box(), a.log, version)
+	cb, err := callback.New(st, cfg, e.Box(), a.log, version)
+	if err != nil {
+		return err
+	}
+	if names, err := cb.UnknownClients(ctx); err != nil {
+		a.log.Warn("callbacks.clients: cannot check the client names", "error", err)
+	} else if len(names) > 0 {
+		a.log.Warn("callbacks.clients names no API client; its bearer token is not used", "clients", names)
+	}
 	e.OnEvent(cb.Notify)
 	cb.Start(life)
 	defer cb.Stop(deliveryStopGrace)

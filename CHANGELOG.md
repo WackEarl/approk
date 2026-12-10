@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Callbacks can carry a fixed `Authorization: Bearer <token>` header per API client, in addition to `X-Approk-Signature`, for receivers behind a gateway that requires it. Configure it under `callbacks.clients.<client name>` with `bearer_token_env` or `bearer_token_file`; the token never lives in the configuration file or the database, is never logged, audited or shown, and a missing or invalid source stops the start ([docs](docs/callbacks.md#bearer-token)).
+
 ## [1.0.0-rc5] - 2026-12-10
 
 Fifth release candidate: the fixes for the rc4 test round (shutdown inside Docker's 10 s, private data directory, login throttle behind a proxy, log cap, run category, release-locks) and a calmer approval UI.

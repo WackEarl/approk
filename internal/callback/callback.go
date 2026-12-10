@@ -138,6 +138,7 @@ type Dispatcher struct {
 	box     *secretbox.Box
 	log     *slog.Logger
 	version string
+	bearer  map[string]bearerSource // by client name, from callbacks.clients
 
 	queue chan engine.Event
 	sem   chan struct{}
@@ -149,10 +150,15 @@ type Dispatcher struct {
 	Sleep func(ctx context.Context, d time.Duration) error
 }
 
-// New creates a dispatcher. Call Start before events arrive.
-func New(st *store.Store, cfg *config.Config, box *secretbox.Box, log *slog.Logger, version string) *Dispatcher {
+// New creates a dispatcher. It fails when the bearer token of a client in
+// callbacks.clients cannot be read. Call Start before events arrive.
+func New(st *store.Store, cfg *config.Config, box *secretbox.Box, log *slog.Logger, version string) (*Dispatcher, error) {
+	bearer, err := loadBearers(cfg)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &Dispatcher{st: st, cfg: cfg, box: box, log: log, version: version,
+	return &Dispatcher{st: st, cfg: cfg, box: box, log: log, version: version, bearer: bearer,
 		queue: make(chan engine.Event, 1000), sem: make(chan struct{}, 8), ctx: ctx, stop: cancel,
 		Sleep: func(ctx context.Context, d time.Duration) error {
 			t := time.NewTimer(d)
@@ -163,7 +169,7 @@ func New(st *store.Store, cfg *config.Config, box *secretbox.Box, log *slog.Logg
 			case <-ctx.Done():
 				return ctx.Err()
 			}
-		}}
+		}}, nil
 }
 
 // Notify queues an event without blocking. It is an engine listener.
@@ -289,9 +295,13 @@ func (d *Dispatcher) deliver(ctx context.Context, c *store.Client, secret string
 	client := netguard.NewHTTPClient(d.cfg.Callbacks.Timeout.D(), u.Scheme == "http", d.cfg.Callbacks.AllowLoopback)
 	defer client.CloseIdleConnections()
 	delay := d.cfg.Callbacks.Backoff.D()
+	var bearer *bearerSource
+	if src, ok := d.bearer[c.Name]; ok {
+		bearer = &src
+	}
 	var last string
 	for attempt := 1; attempt <= d.cfg.Callbacks.Attempts; attempt++ {
-		status, err := d.post(client, c.CallbackURL, secret, p, body)
+		status, err := d.post(client, c.CallbackURL, secret, bearer, p, body)
 		if err == nil && status >= 200 && status < 300 {
 			d.audit(ctx, "callback_delivered", p.RunID, p.Action,
 				fmt.Sprintf("client=%s event=%s delivery=%s attempts=%d status=%d", c.Name, p.Event, p.DeliveryID, attempt, status))
@@ -323,7 +333,10 @@ func retryable(status int) bool {
 	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
 }
 
-func (d *Dispatcher) post(client *http.Client, target, secret string, p *Payload, body []byte) (int, error) {
+// post sends one attempt. A configured bearer token is read for the attempt
+// and sent in addition to the signature; when it cannot be read nothing is
+// sent.
+func (d *Dispatcher) post(client *http.Client, target, secret string, bearer *bearerSource, p *Payload, body []byte) (int, error) {
 	ctx, cancel := context.WithTimeout(d.ctx, d.cfg.Callbacks.Timeout.D())
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
@@ -335,9 +348,17 @@ func (d *Dispatcher) post(client *http.Client, target, secret string, p *Payload
 	req.Header.Set(HeaderSignature, Sign(secret, time.Now(), body))
 	req.Header.Set(HeaderDelivery, p.DeliveryID)
 	req.Header.Set(HeaderEvent, p.Event)
+	var token string
+	if bearer != nil {
+		var err error
+		if token, err = bearer.read(); err != nil {
+			return 0, fmt.Errorf("bearer token: %w", err)
+		}
+		req.Header.Set(HeaderAuthorization, "Bearer "+token)
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, err
+		return 0, errors.New(redact(err.Error(), token))
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10)) // drain a bounded amount so the connection can be reused

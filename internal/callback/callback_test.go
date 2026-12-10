@@ -71,6 +71,13 @@ type env struct {
 
 func newEnv(t *testing.T, allowLoopback bool) *env {
 	t.Helper()
+	return newEnvWith(t, allowLoopback, nil)
+}
+
+// newEnvWith is newEnv with a hook that edits the configuration before the
+// dispatcher is created.
+func newEnvWith(t *testing.T, allowLoopback bool, edit func(*config.Config)) *env {
+	t.Helper()
 	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "c.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -80,8 +87,13 @@ func newEnv(t *testing.T, allowLoopback bool) *env {
 	cfg.Callbacks.Attempts = 3
 	cfg.Callbacks.Backoff = action.Duration(time.Second)
 	cfg.Callbacks.Timeout = action.Duration(2 * time.Second)
+	if edit != nil {
+		edit(cfg)
+	}
 	en := &env{st: st, cfg: cfg, box: secretbox.New("k")}
-	en.d = New(st, cfg, en.box, slog.New(slog.DiscardHandler), "test")
+	if en.d, err = New(st, cfg, en.box, slog.New(slog.DiscardHandler), "test"); err != nil {
+		t.Fatal(err)
+	}
 	en.d.Sleep = func(context.Context, time.Duration) error { return nil }
 	t.Cleanup(func() { en.d.Stop(5 * time.Second); st.Close() })
 	return en

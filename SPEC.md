@@ -873,7 +873,7 @@ Content, **without script contents, without parameter values and without secrets
 }
 ```
 
-A callback failure never changes the result of the run. Retries with backoff (Proposal: 5 attempts), result in the audit log. **Decided (2026-12-08):** signature in the header `X-Approk-Signature: t=<unix>,v1=<HMAC-SHA256(secret, t + "." + body)>`, so that retries can be recognized; additionally a delivery ID and a time limit. Instead of `log_path` the callback contains a `run_url` to the UI. The callback URL is `https` (or `http` inside the LAN); redirects are not followed (SSRF).
+A callback failure never changes the result of the run. Retries with backoff (Proposal: 5 attempts), result in the audit log. **Decided (2026-12-08):** signature in the header `X-Approk-Signature: t=<unix>,v1=<HMAC-SHA256(secret, t + "." + body)>`, so that retries can be recognized; additionally a delivery ID and a time limit. Instead of `log_path` the callback contains a `run_url` to the UI. The callback URL is `https` (or `http` inside the LAN); redirects are not followed (SSRF). **Decided (2026-12-10):** per client an optional fixed `Authorization: Bearer <token>` header in addition to the signature; the token comes from an environment variable or a file named in `callbacks.clients.<client>` (`bearer_token_env` / `bearer_token_file`), never from the configuration file or the database, and is never logged, audited or shown.
 
 ## 16. Security
 
