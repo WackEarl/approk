@@ -613,6 +613,8 @@ func (s *Server) apiStream(w http.ResponseWriter, r *http.Request, p *principal)
 		select {
 		case <-r.Context().Done():
 			return nil
+		case <-s.closing:
+			return nil
 		case <-poll.C:
 		}
 	}

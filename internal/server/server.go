@@ -53,6 +53,11 @@ type Server struct {
 	MCPWaitPoll time.Duration
 	pages       *pages
 
+	// closing is closed by BeginShutdown; long-lived responses (the live
+	// log, MCP calls that wait for a run) end when it is.
+	closing   chan struct{}
+	closeOnce sync.Once
+
 	// test is set only by EnableTestMode.
 	test *testState
 }
@@ -64,6 +69,7 @@ func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
 		limiter: auth.NewLimiter(5, 15*time.Minute),
 		ipLimit: auth.NewLimiter(50, 15*time.Minute),
 		mux:     &routeMux{ServeMux: http.NewServeMux()},
+		closing: make(chan struct{}),
 		box:     e.Box(),
 		docs:    docs.New(e.Store(), filepath.Join(e.Config().Paths.Archive, "documents"), e.Config().Documents.MaxBytes),
 
@@ -81,6 +87,12 @@ func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
 	s.routesPush()
 	return s, nil
 }
+
+// BeginShutdown ends the long-lived responses: live-log streams finish and
+// MCP calls that wait for a run answer with the current state. http.Server
+// waits for open responses on Shutdown, so call this first. It is safe to
+// call more than once.
+func (s *Server) BeginShutdown() { s.closeOnce.Do(func() { close(s.closing) }) }
 
 // routeMux is the router of the server. It also remembers every pattern that
 // is registered, so that a test can compare the routes with the OpenAPI

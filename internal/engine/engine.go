@@ -78,10 +78,11 @@ type Engine struct {
 	wg      sync.WaitGroup // runs and dry runs
 	bg      sync.WaitGroup // background loop
 	mu      sync.Mutex
-	active  map[string]context.CancelFunc
-	dirSig  string          // guarded by catMu
-	started atomic.Bool     // Start finished and Shutdown has not begun
-	yaml    []action.Loaded // last YAML load, before merging saved actions
+	active  map[string]context.CancelCauseFunc // cancel functions of running work, guarded by mu
+	closing bool                               // Shutdown has begun, guarded by mu
+	dirSig  string                             // guarded by catMu
+	started atomic.Bool                        // Start finished and Shutdown has not begun
+	yaml    []action.Loaded                    // last YAML load, before merging saved actions
 	listen  []func(Event)
 	lmu     sync.RWMutex
 	catMu   sync.Mutex
@@ -104,7 +105,7 @@ func New(cfg *config.Config, st *store.Store, execs map[string]executor.Executor
 	e := &Engine{
 		cfg: cfg, store: st, execs: execs, opts: cfg.ValidateOptions(linter), box: box, log: log,
 		sem: make(chan struct{}, cfg.Limits.MaxParallelRuns), ctx: ctx, stop: stop,
-		active: map[string]context.CancelFunc{}, probes: newProbes(),
+		active: map[string]context.CancelCauseFunc{}, probes: newProbes(),
 		LockPoll: 500 * time.Millisecond, SweepInterval: 30 * time.Second, ReloadPoll: 5 * time.Second,
 		UnlockPauses: []time.Duration{100 * time.Millisecond, time.Second},
 	}
@@ -211,7 +212,7 @@ func dirSignature(dir string) string {
 // bounds the recovery and is the parent of the engine's lifetime: when it is
 // cancelled, background jobs, dry runs and runs waiting for a slot or locks
 // stop as on Shutdown (call Shutdown anyway to wait for them). Started runs
-// are never cancelled by it, see execute.
+// are not cancelled by it; Shutdown stops them (see ErrShutdown).
 func (e *Engine) Start(ctx context.Context) error {
 	context.AfterFunc(ctx, e.stop)
 	if _, err := e.Reload(ctx); err != nil {
@@ -248,11 +249,26 @@ func (e *Engine) Start(ctx context.Context) error {
 // Started reports whether Start finished and Shutdown has not begun.
 func (e *Engine) Started() bool { return e.started.Load() }
 
+// ErrShutdown is the cancellation cause of runs that are stopped because
+// approk shuts down. Such a run is not cancelled and not reverted: it ends
+// as interrupted and keeps its locks, like a run that was active when
+// approk died, so that a person decides what happens next.
+var ErrShutdown = errors.New("approk is shutting down")
+
 // Shutdown stops background jobs, dry runs and runs that wait for a slot
-// or locks. It waits up to timeout for active runs to finish.
+// or locks, and stops the runs that are executing: their scripts get the
+// termination signal, and the runs are recorded as interrupted with their
+// locks kept. It waits up to timeout for all of that; what is still active
+// afterwards is marked interrupted on the next start.
 func (e *Engine) Shutdown(timeout time.Duration) {
 	e.started.Store(false)
 	e.stop()
+	e.mu.Lock()
+	e.closing = true
+	for _, cancel := range e.active {
+		cancel(ErrShutdown)
+	}
+	e.mu.Unlock()
 	e.bg.Wait()
 	done := make(chan struct{})
 	go func() { e.wg.Wait(); close(done) }()
@@ -261,6 +277,29 @@ func (e *Engine) Shutdown(timeout time.Duration) {
 	case <-time.After(timeout):
 		e.log.Warn("shutdown: runs still active, they will be marked interrupted on the next start")
 	}
+}
+
+// register records the cancel function of a run or revert under its ID. It
+// reports false when the engine is shutting down: the work must not start.
+func (e *Engine) register(runID string, cancel context.CancelCauseFunc) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.closing {
+		return false
+	}
+	e.active[runID] = cancel
+	return true
+}
+
+func (e *Engine) unregister(runID string) {
+	e.mu.Lock()
+	delete(e.active, runID)
+	e.mu.Unlock()
+}
+
+// shuttingDown reports whether ctx was cancelled because of Shutdown.
+func shuttingDown(ctx context.Context) bool {
+	return errors.Is(context.Cause(ctx), ErrShutdown)
 }
 
 // Wait blocks until no run or dry run is active (used by tests and CLI).
@@ -968,7 +1007,7 @@ func (e *Engine) Cancel(ctx context.Context, runID, actor string) error {
 		cancel := e.active[runID]
 		e.mu.Unlock()
 		if cancel != nil {
-			cancel()
+			cancel(nil)
 		} else if ok, _ := e.store.SetRunState(ctx, runID, []string{store.StateQueued}, store.StateCancelled, "cancelled by "+actor); !ok {
 			return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
 		}

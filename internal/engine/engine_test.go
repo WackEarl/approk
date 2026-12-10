@@ -120,7 +120,7 @@ func (e *Engine) cancelActive() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, cancel := range e.active {
-		cancel()
+		cancel(nil)
 	}
 }
 

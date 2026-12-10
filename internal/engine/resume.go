@@ -177,16 +177,12 @@ func (e *Engine) remainingRevert(runID, earlier string) {
 	// Like execute: ctx bounds the revert and is cancelled only by Cancel,
 	// bk records the outcome.
 	bk := e.detached()
-	ctx, cancel := context.WithCancel(bk)
-	defer cancel()
-	e.mu.Lock()
-	e.active[runID] = cancel
-	e.mu.Unlock()
-	defer func() {
-		e.mu.Lock()
-		delete(e.active, runID)
-		e.mu.Unlock()
-	}()
+	ctx, cancel := context.WithCancelCause(bk)
+	defer cancel(nil)
+	if !e.register(runID, cancel) {
+		return // shutting down: nothing started, the next start marks the run interrupted
+	}
+	defer e.unregister(runID)
 
 	r, err := e.store.GetRun(bk, runID)
 	if err != nil || r.State != store.StateReverting {
@@ -208,7 +204,9 @@ func (e *Engine) remainingRevert(runID, earlier string) {
 	case e.sem <- struct{}{}:
 		defer func() { <-e.sem }()
 	case <-ctx.Done():
-		finish(store.StateHalted, "remaining revert cancelled before it started")
+		if !shuttingDown(ctx) {
+			finish(store.StateHalted, "remaining revert cancelled before it started")
+		}
 		return
 	case <-e.ctx.Done():
 		return
@@ -296,5 +294,9 @@ func (rc *runCtx) loadOutputs(ctx context.Context) {
 
 // note writes a line of the service to the run log, with secrets masked.
 func (rc *runCtx) note(format string, args ...any) {
-	_, _ = rc.runLog.Write([]byte(rc.masker.Replace("[approk] "+fmt.Sprintf(format, args...)) + "\n"))
+	line := "[approk] " + fmt.Sprintf(format, args...)
+	if rc.masker != nil { // nil when the run has no secrets
+		line = rc.masker.Replace(line)
+	}
+	_, _ = rc.runLog.Write([]byte(line + "\n"))
 }

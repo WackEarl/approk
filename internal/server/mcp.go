@@ -183,6 +183,7 @@ func (s *Server) created(ctx context.Context, c *engine.Created, wait int) (any,
 		deadline := time.Now().Add(time.Duration(wait) * time.Second)
 		t := time.NewTicker(s.MCPWaitPoll)
 		defer t.Stop()
+	poll:
 		for time.Now().Before(deadline) {
 			if r, err := s.st.GetRun(ctx, c.Run.ID); err == nil && store.Final(r.State) {
 				break
@@ -190,6 +191,8 @@ func (s *Server) created(ctx context.Context, c *engine.Created, wait int) (any,
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
+			case <-s.closing:
+				break poll // shutting down: answer with the state as it is
 			case <-t.C:
 			}
 		}
