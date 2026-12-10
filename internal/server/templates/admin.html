@@ -3,7 +3,7 @@
 {{with .Data.Token}}<p class="flash token">{{.}}</p>{{end}}
 <h2>Users</h2>
 <table class="users"><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col">State</th><th scope="col">TOTP</th><th scope="col" class="actions-col"><span class="sr-only">Actions</span></th></tr>
-{{range .Data.Users}}<tr><td class="user-name">{{.Username}}</td><td data-label="Role">{{.Role}}</td><td data-label="State">{{if .Disabled}}disabled{{else}}active{{end}}</td><td data-label="TOTP">{{if .TOTPEnabled}}on{{else}}off{{end}}</td>
+{{range .Data.Users}}<tr><td class="user-name">{{.Username}}</td><td data-label="Role">{{.Role}}</td><td data-label="State">{{if .Disabled}}<span class="state disabled">disabled</span>{{else}}<span class="state active">active</span>{{end}}</td><td data-label="TOTP">{{if .TOTPEnabled}}on{{else}}off{{end}}</td>
 <td class="row-actions"><form method="post" action="/admin/users/{{.ID}}/disabled" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">
 {{if .Disabled}}<input type="hidden" name="disabled" value="false"><button>Enable</button>{{else}}<input type="hidden" name="disabled" value="true"><button>Disable</button>{{end}}</form>
 {{if ne .Username testModeUser}}<a class="button danger" href="/admin/users/{{.ID}}/delete">Delete<span class="sr-only"> user {{.Username}}</span></a>{{end}}</td></tr>{{end}}
@@ -17,13 +17,13 @@
   <button class="primary">Create user</button>
 </form>
 <h2>Clients</h2>
-<table><tr><th scope="col">Client</th><th scope="col">Token</th><th scope="col">Rights</th><th scope="col">Callback</th><th scope="col">Last used</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
-{{range .Data.Clients}}<tr><td>{{.Name}}</td><td><code>apk_{{.TokenPrefix}}_…</code></td>
-<td>{{join .Permissions.Actions ", "}}{{if .Permissions.SubmitAdhoc}} · submit_adhoc{{end}}{{if .Permissions.SubmitAction}} · submit_action{{end}}{{if .Permissions.ReadAllRuns}} · read_all_runs{{end}}{{if .Permissions.ReadAudit}} · read_audit{{end}}{{if .Permissions.Cancel}} · cancel{{end}}{{if .Permissions.RequestRevert}} · request_revert{{end}}{{if .Permissions.ShareDocument}} · share_document{{end}}</td>
-<td>{{if .RevokedAt.IsZero}}<form method="post" action="/admin/clients/{{.ID}}/callback" class="inline callback"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+<table class="clients"><tr><th scope="col">Client</th><th scope="col">Token</th><th scope="col">Rights</th><th scope="col">Callback</th><th scope="col">Last used</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
+{{range .Data.Clients}}<tr><td class="user-name">{{.Name}}</td><td data-label="Token"><code>apk_{{.TokenPrefix}}_…</code></td>
+<td class="wide" data-label="Rights">{{join .Permissions.Actions ", "}}{{if .Permissions.SubmitAdhoc}} · submit_adhoc{{end}}{{if .Permissions.SubmitAction}} · submit_action{{end}}{{if .Permissions.ReadAllRuns}} · read_all_runs{{end}}{{if .Permissions.ReadAudit}} · read_audit{{end}}{{if .Permissions.Cancel}} · cancel{{end}}{{if .Permissions.RequestRevert}} · request_revert{{end}}{{if .Permissions.ShareDocument}} · share_document{{end}}</td>
+<td class="wide" data-label="Callback">{{if .RevokedAt.IsZero}}<form method="post" action="/admin/clients/{{.ID}}/callback" class="inline callback"><input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input name="url" type="url" value="{{.CallbackURL}}" placeholder="https://…" aria-label="Callback URL"><button data-confirm="Save the callback URL? A new signing secret is issued.">Save</button></form>{{else}}{{.CallbackURL}}{{end}}</td>
-<td>{{when .LastUsedAt}}</td>
-<td>{{if .RevokedAt.IsZero}}<form method="post" action="/admin/clients/{{.ID}}/rotate" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button data-confirm="Rotate the token? The old one stops working.">Rotate</button></form>
+<td data-label="Last used">{{when .LastUsedAt}}</td>
+<td class="row-actions">{{if .RevokedAt.IsZero}}<form method="post" action="/admin/clients/{{.ID}}/rotate" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button data-confirm="Rotate the token? The old one stops working.">Rotate</button></form>
 <form method="post" action="/admin/clients/{{.ID}}/revoke" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" data-confirm="Revoke this client?">Revoke</button></form>{{else}}revoked {{when .RevokedAt}}{{end}}</td></tr>{{end}}
 </table>
 <form method="post" action="/admin/clients" class="card">
