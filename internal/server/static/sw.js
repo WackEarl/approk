@@ -1,7 +1,7 @@
 // Caches the UI shell and the offline page only. Pages and API responses always
 // come from the network and are never stored. It also shows Web Push
 // notifications and opens the page they name.
-const CACHE = "approk-ui-v20";
+const CACHE = "approk-ui-v21";
 const OFFLINE = "/static/offline.html";
 const SHELL = [
   "/static/style.css", "/static/theme.js", "/static/app.js", "/static/pwa.js", "/static/push.js", "/static/offline.js",

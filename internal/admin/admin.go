@@ -74,6 +74,9 @@ func ResetPassword(ctx context.Context, st *store.Store, actor, username, passwo
 	if err != nil {
 		return err
 	}
+	if u.Deleted {
+		return store.ErrNotFound
+	}
 	if err := checkPassword(password); err != nil {
 		return err
 	}
@@ -94,6 +97,9 @@ func SetUserDisabled(ctx context.Context, st *store.Store, actor, id string, dis
 	if err != nil {
 		return err
 	}
+	if u.Deleted {
+		return store.ErrNotFound
+	}
 	if err := st.SetUserDisabled(ctx, id, disabled); err != nil {
 		return err
 	}
@@ -102,6 +108,18 @@ func SetUserDisabled(ctx context.Context, st *store.Store, actor, id string, dis
 		ev = "user_disabled"
 	}
 	audit(ctx, st, actor, ev, u.Username)
+	return nil
+}
+
+// DeleteUser deletes a user (see store.DeleteUser for the rules) and writes
+// the audit entry. actorID is the ID of the acting admin, or "" for the
+// command line.
+func DeleteUser(ctx context.Context, st *store.Store, actor, actorID, id string) error {
+	u, err := st.DeleteUser(ctx, id, actorID)
+	if err != nil {
+		return err
+	}
+	audit(ctx, st, actor, "user_deleted", u.Username)
 	return nil
 }
 

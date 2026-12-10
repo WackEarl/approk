@@ -804,10 +804,9 @@ func TestThemeSwitchControl(t *testing.T) {
 		}
 		for _, want := range []string{
 			`<script src="/static/theme.js"></script>`,
-			`<select id="theme-select"`,
-			`<option value="system">System</option>`,
-			`<option value="light">Light</option>`,
-			`<option value="dark">Dark</option>`,
+			`<button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to dark theme"`,
+			`class="theme-icon theme-icon-moon"`,
+			`class="theme-icon theme-icon-sun"`,
 		} {
 			if !strings.Contains(body, want) {
 				t.Errorf("page lacks %s", want)

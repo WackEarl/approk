@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/WackEarl/approk/internal/testmode"
 	_ "modernc.org/sqlite" // driver
 )
 
@@ -43,9 +44,13 @@ func pt(s string) time.Time {
 
 // Open opens (and migrates) the database at path. Use ":memory:" in tests.
 func Open(ctx context.Context, path string) (*Store, error) {
-	dsn := "file:" + path + "?_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+	// _txlock=immediate: a transaction that reads and then writes (DeleteUser
+	// counts the admins before it deletes one) takes the write lock at BEGIN,
+	// so two of them run one after the other instead of failing with
+	// SQLITE_BUSY_SNAPSHOT.
+	dsn := "file:" + path + "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
 	if path == ":memory:" {
-		dsn = "file::memory:?_pragma=foreign_keys(1)"
+		dsn = "file::memory:?_txlock=immediate&_pragma=foreign_keys(1)"
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -105,6 +110,7 @@ type User struct {
 	PasswordHash string    `json:"-"`
 	Role         string    `json:"role"`
 	Disabled     bool      `json:"disabled"`
+	Deleted      bool      `json:"-"`
 	TOTPEnabled  bool      `json:"totp_enabled"`
 	CreatedAt    time.Time `json:"created_at"`
 }
@@ -112,19 +118,19 @@ type User struct {
 const userCols = `id, username, password_hash, role, disabled, created_at`
 
 // userSelect adds columns that are not set on insert.
-const userSelect = userCols + `, totp_enabled`
+const userSelect = userCols + `, totp_enabled, deleted`
 
 func scanUser(r interface{ Scan(...any) error }) (*User, error) {
 	var u User
 	var created string
-	var disabled, totp int
-	if err := r.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &created, &totp); err != nil {
+	var disabled, totp, deleted int
+	if err := r.Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role, &disabled, &created, &totp, &deleted); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
 		}
 		return nil, err
 	}
-	u.Disabled, u.CreatedAt, u.TOTPEnabled = disabled == 1, pt(created), totp == 1
+	u.Disabled, u.CreatedAt, u.TOTPEnabled, u.Deleted = disabled == 1, pt(created), totp == 1, deleted == 1
 	return &u, nil
 }
 
@@ -148,7 +154,7 @@ func (s *Store) UserByID(ctx context.Context, id string) (*User, error) {
 
 // Users lists all users.
 func (s *Store) Users(ctx context.Context) ([]*User, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+userSelect+` FROM users ORDER BY username`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+userSelect+` FROM users WHERE deleted = 0 ORDER BY username`)
 	if err != nil {
 		return nil, err
 	}
@@ -474,4 +480,93 @@ func auditQuery(f AuditFilter) (string, []any) {
 	}
 	q += fmt.Sprintf(` ORDER BY id DESC LIMIT %d`, f.Limit)
 	return q, args
+}
+
+// Errors of DeleteUser.
+var (
+	ErrUserSelf     = errors.New("you cannot delete yourself")
+	ErrLastAdmin    = errors.New("the last active admin cannot be deleted")
+	ErrTestModeUser = errors.New("the test mode account cannot be deleted")
+)
+
+// DeleteUser marks a user as deleted and ends everything that signs in as the
+// user: sessions, TOTP and recovery codes, and the push subscriptions and
+// settings. The row itself stays, so runs and approvals the user requested
+// still show its name, and the username stays reserved. It refuses to delete
+// the acting admin (actorID), the last admin that can still sign in, and the
+// reserved test mode account. Deleting an already deleted user is
+// ErrNotFound.
+func (s *Store) DeleteUser(ctx context.Context, id, actorID string) (*User, error) {
+	if id == actorID {
+		return nil, ErrUserSelf
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	u, err := scanUser(tx.QueryRowContext(ctx, `SELECT `+userSelect+` FROM users WHERE id = ? AND deleted = 0`, id))
+	if err != nil {
+		return nil, err
+	}
+	if err := checkLastAdmin(ctx, tx, u); err != nil {
+		return nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET deleted = 1, disabled = 1, password_hash = '!', totp_secret = '', totp_enabled = 0, totp_last_step = 0 WHERE id = ?`, id); err != nil {
+		return nil, err
+	}
+	for _, q := range []string{
+		`DELETE FROM sessions WHERE user_id = ?`,
+		`DELETE FROM recovery_codes WHERE user_id = ?`,
+		`DELETE FROM push_subscriptions WHERE user_id = ?`,
+		`DELETE FROM push_prefs WHERE user_id = ?`,
+	} {
+		if _, err := tx.ExecContext(ctx, q, id); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, err
+	}
+	return u, nil
+}
+
+// CheckUserDeletable reports why the acting admin (actorID) may not delete
+// the user id, without changing anything: for the confirmation page.
+func (s *Store) CheckUserDeletable(ctx context.Context, id, actorID string) (*User, error) {
+	if id == actorID {
+		return nil, ErrUserSelf
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	u, err := scanUser(tx.QueryRowContext(ctx, `SELECT `+userSelect+` FROM users WHERE id = ? AND deleted = 0`, id))
+	if err != nil {
+		return nil, err
+	}
+	return u, checkLastAdmin(ctx, tx, u)
+}
+
+type queryer interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// checkLastAdmin refuses the reserved test mode account and the last admin
+// that can still sign in.
+func checkLastAdmin(ctx context.Context, q queryer, u *User) error {
+	if u.Username == testmode.Username {
+		return ErrTestModeUser
+	}
+	if u.Role == "admin" && !u.Disabled {
+		var admins int
+		if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = 'admin' AND disabled = 0 AND deleted = 0`).Scan(&admins); err != nil {
+			return err
+		}
+		if admins <= 1 {
+			return ErrLastAdmin
+		}
+	}
+	return nil
 }

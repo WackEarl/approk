@@ -66,6 +66,15 @@ and the recovery codes, remove the second factor with
 `approk user disable-totp <name>`. Passwords are reset only on the command
 line: `approk user reset-password <name>`.
 
+An admin deletes a user on the admin page (**Delete** next to the user, then
+**Delete user** on the confirmation page) or with `approk user delete <name>`.
+A deleted user disappears from the user list and can no longer sign in; its
+sessions end, and its second factor, recovery codes and push devices are
+removed. Runs, approvals and audit entries keep its name. The username stays
+reserved, so it cannot be given to a new user. Nobody can delete their own
+account, the last admin that can still sign in, or the reserved user
+`test-mode`. To block a user for a while, use **Disable** instead.
+
 ## Hardening
 
 Run `approk doctor` after every change of host, kernel or configuration. It

@@ -240,7 +240,7 @@ func jsBlock(t *testing.T, js, marker string) string {
 }
 
 // TestThemeSyncAcrossTabs (Cody's T2): when another tab changes the stored
-// theme, this tab updates both the colours and the theme <select>.
+// theme, this tab updates both the colours and the label of the theme toggle.
 func TestThemeSyncAcrossTabs(t *testing.T) {
 	b, err := os.ReadFile("static/theme.js")
 	if err != nil {
@@ -251,12 +251,9 @@ func TestThemeSyncAcrossTabs(t *testing.T) {
 	if !strings.Contains(handler, "apply(") {
 		t.Error("storage handler does not apply the theme")
 	}
-	updatesSelect := strings.Contains(handler, "select.value")
-	if m := regexp.MustCompile(`\b(sync\w*)\(`).FindStringSubmatch(handler); m != nil {
-		updatesSelect = updatesSelect || strings.Contains(jsBlock(t, js, "function "+m[1]), "select.value")
-	}
-	if !updatesSelect {
-		t.Error("storage handler does not update the theme select in this tab")
+	updatesToggle := strings.Contains(handler, "syncToggle(")
+	if !updatesToggle {
+		t.Error("storage handler does not update the theme toggle in this tab")
 	}
 }
 
