@@ -97,6 +97,8 @@ func (w *logWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
+// emit writes a line of script output. Once the cap is reached it writes
+// the truncation marker and drops everything after it.
 func (w *logWriter) emit(line string) {
 	if w.truncated {
 		return
@@ -106,13 +108,16 @@ func (w *logWriter) emit(line string) {
 	}
 	if w.limit > 0 && w.written+len(line) > w.limit {
 		w.truncated = true
-		note := fmt.Sprintf("[approk: log truncated after %d bytes]\n", w.written)
-		w.part.WriteString(note) //nolint:errcheck // best-effort run log; the line is also kept in the tail and the run log
-		w.writeRun(note)
-		w.tail.add(note)
+		w.put(fmt.Sprintf("[approk: log truncated after %d bytes]\n", w.written))
 		return
 	}
 	w.written += len(line)
+	w.put(line)
+}
+
+// put appends an already masked line to the part log, the run log and the
+// tail.
+func (w *logWriter) put(line string) {
 	w.part.WriteString(line) //nolint:errcheck // best-effort run log; the line is also kept in the tail and the run log
 	w.writeRun(line)
 	w.tail.add(line)
@@ -167,11 +172,18 @@ func (r *tailRing) String() string {
 	return string(r.buf[r.pos:]) + string(r.buf[:r.pos])
 }
 
-// Note writes an approk message (not script output) to the logs.
+// Note writes an approk message (not script output, such as "run exited
+// with 0") to the logs. The cap applies to script output only: a note is
+// always written, after the truncation marker if the cap was reached, so the
+// outcome of a part is never missing from a log.
 func (w *logWriter) Note(format string, args ...any) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	w.emit("[approk] " + fmt.Sprintf(format, args...) + "\n")
+	line := "[approk] " + fmt.Sprintf(format, args...) + "\n"
+	if w.masker != nil {
+		line = w.masker.Replace(line)
+	}
+	w.put(line)
 }
 
 // Tail returns the last part of the output.

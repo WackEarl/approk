@@ -92,6 +92,51 @@ func TestLogWriterTailKeepsTruncationNote(t *testing.T) {
 	}
 }
 
+// TestLogWriterNotesSurviveTheCap is the regression test for the rc4 finding
+// that approk's own status lines (such as "run exited with 0") were missing
+// once the part log hit its cap: they must always be appended, after the
+// truncation marker, to the part log, the run log and the tail, and the
+// secrets in them stay masked.
+func TestLogWriterNotesSurviveTheCap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "p.log")
+	var run bytes.Buffer
+	w, err := newLogWriter(path, &run, "[p/run]", newMasker([]string{"s3cr3t"}), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := range 500 {
+		fmt.Fprintf(w, "output line %d\n", i)
+	}
+	w.Note("run exited with %d", 0)
+	w.Note("test exited with %d, token s3cr3t", 7)
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	part, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string]string{"part log": string(part), "run log": run.String(), "tail": w.Tail()} {
+		marker := strings.Index(got, "[approk: log truncated after ")
+		note := strings.Index(got, "[approk] run exited with 0\n")
+		second := strings.Index(got, "[approk] test exited with 7, token ***\n")
+		switch {
+		case marker < 0:
+			t.Errorf("%s: no truncation marker:\n%s", name, got[max(0, len(got)-200):])
+		case note < marker:
+			t.Errorf("%s: status line missing after the truncation marker (marker at %d, status line at %d)", name, marker, note)
+		case second < note:
+			t.Errorf("%s: second status line missing or masked wrongly (at %d)", name, second)
+		}
+		if strings.Contains(got, "s3cr3t") {
+			t.Errorf("%s: secret visible", name)
+		}
+	}
+	if !strings.HasSuffix(w.Tail(), "token ***\n") {
+		t.Errorf("tail does not end with the last status line: %q", w.Tail()[max(0, len(w.Tail())-60):])
+	}
+}
+
 // BenchmarkLogWriter writes a 1 MiB log (the default cap) in short lines,
 // the worst case for the tail buffer.
 func BenchmarkLogWriter(b *testing.B) {
