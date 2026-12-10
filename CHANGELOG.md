@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc5] - 2026-12-10
+
+Fifth release candidate: the fixes for the rc4 test round (shutdown inside Docker's 10 s, private data directory, login throttle behind a proxy, log cap, run category, release-locks) and a calmer approval UI.
+
 > **Upgrading from rc4** (no database migration):
 >
 > - **Script work root `/work`.** The image has a new `/work` volume (`0711`). To get the stricter setup, mount a volume or directory at `/work` and set `work_dir: /work` on your `script` executor (the container example, the quick start and the Compose snippets do it now). Without it approk keeps working as before, but it has to keep the data directory searchable (`0711`) and logs a warning at start: `a script work directory is inside the data directory`. Work directories of earlier runs stay where they are and are cleaned up as usual.
