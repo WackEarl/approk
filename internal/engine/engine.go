@@ -43,6 +43,39 @@ type Requester struct {
 	ClientID string // API client, or
 	UserID   string // web user
 	Actor    string // "client:<name>" or "user:<name>", for the audit log
+	// ApprovalTTL is an optional shorter time to live for the approval of
+	// this one request (see ParseApprovalTTL). Zero means approvals.ttl.
+	ApprovalTTL time.Duration
+}
+
+// MinApprovalTTL is the shortest time to live a request can ask for.
+const MinApprovalTTL = time.Minute
+
+// ParseApprovalTTL parses the optional approval_ttl of a request, a Go
+// duration such as "15m" or "2h". Empty means none (approvals.ttl applies).
+// Whether the value fits is checked when the run is created.
+func ParseApprovalTTL(s string) (time.Duration, error) {
+	if s == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, &action.ValidationError{Problems: []string{fmt.Sprintf("approval_ttl %q is not a duration such as 15m or 2h", s)}}
+	}
+	return d, nil
+}
+
+// approvalTTL is the time to live of the approval of a request: the one it
+// asked for, which can only be shorter than approvals.ttl, or approvals.ttl.
+func (e *Engine) approvalTTL(req Requester) (time.Duration, error) {
+	limit := e.cfg.Approvals.TTL.D()
+	if req.ApprovalTTL == 0 {
+		return limit, nil
+	}
+	if req.ApprovalTTL < MinApprovalTTL || req.ApprovalTTL > limit {
+		return 0, &action.ValidationError{Problems: []string{fmt.Sprintf("approval_ttl must be between %s and approvals.ttl (%s)", MinApprovalTTL, limit)}}
+	}
+	return req.ApprovalTTL, nil
 }
 
 // Catalog is the current set of fixed actions from both sources.
@@ -464,6 +497,11 @@ func (e *Engine) requestFixed(ctx context.Context, req Requester, actionID strin
 
 // SubmitAdhoc validates and records an ad-hoc submission.
 func (e *Engine) SubmitAdhoc(ctx context.Context, req Requester, sub *action.Submission) (*Created, error) {
+	ttl, err := ParseApprovalTTL(sub.ApprovalTTL)
+	if err != nil {
+		return nil, err
+	}
+	req.ApprovalTTL = ttl
 	id := "adhoc-" + ulid.New()
 	a := sub.ToAction(id)
 	res, err := action.Validate(a, e.opts)
@@ -566,6 +604,10 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	if len(reason) > 2000 || len(ticket) > 2000 {
 		return nil, &action.ValidationError{Problems: []string{"reason and ticket are limited to 2000 characters"}}
 	}
+	ttl, err := e.approvalTTL(req)
+	if err != nil {
+		return nil, err
+	}
 	secret := a.SecretParams()
 	codeHash := action.CodeHash(a)
 	ph := paramsHash(params)
@@ -653,7 +695,7 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	switch {
 	case needsApproval:
 		r.State = store.StatePendingApproval
-		ap = &store.Approval{ID: ulid.New(), State: "pending", BackupEnabled: hasBackup, ExpiresAt: created.Add(e.cfg.Approvals.TTL.D())}
+		ap = &store.Approval{ID: ulid.New(), State: "pending", BackupEnabled: hasBackup, ExpiresAt: created.Add(ttl)}
 	default:
 		r.State = store.StateQueued
 		r.BackupEnabled = hasBackup

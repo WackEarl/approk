@@ -49,7 +49,7 @@ fails the tests.
 | `POST /me/totp`, `POST /me/totp/confirm`, `DELETE /me/totp` | user | set up TOTP (returns secret and QR code), confirm with `{code}` (returns 10 recovery codes once), turn off with `{password, code}` |
 | `GET /me/push`, `POST /me/push/subscriptions`, `POST /me/push/status`, `POST /me/push/resubscribe`, `DELETE /me/push/subscriptions/{id}`, `POST /me/push/unsubscribe`, `POST /me/push/test`, `PUT /me/push/prefs` | user | Web Push devices and choices of the signed-in user (see [Push notifications](push.md)) |
 | `GET /actions`, `GET /actions/{id}` | any | fixed actions (clients only see allowed ones) |
-| `POST /actions/{id}/runs` | client, approver | request a run `{params, reason, ticket, dry_run}` |
+| `POST /actions/{id}/runs` | client, approver | request a run `{params, reason, ticket, dry_run, approval_ttl}` |
 | `POST /actions/{id}/disable`, `/enable`, `DELETE /actions/{id}` | approver | manage saved actions |
 | `POST /action-submissions` | client with `submit_action` | submit an action definition (YAML or JSON, same format as action files) |
 | `GET /action-submissions/{id}` | submitter, user | state of a storage review |
@@ -84,6 +84,17 @@ fails the tests.
 A run request answers `{run_id, state, approval_url, warnings}` (HTTP 201,
 or 200 with `deduped: true` when an identical request is already pending).
 Rate limits and cooldowns answer HTTP 429.
+
+### Shorter approval time per request
+
+A pending approval expires after `approvals.ttl` (24 h by default). A request
+for a risky run can ask for less with `approval_ttl`, a duration such as
+`"15m"` or `"2h"`, in `POST /actions/{id}/runs`, in an ad-hoc submission
+(`POST /runs`) and over MCP (`action_<id>`, `approk_run_action`,
+`approk_submit_script`). It can only shorten: at least one minute and at most
+`approvals.ttl`, otherwise the request is refused as a validation error. The
+approval's `expires_at` shows the result. An identical request that is already
+open is returned unchanged (`deduped: true`), with the deadline it has.
 
 ## Live log
 

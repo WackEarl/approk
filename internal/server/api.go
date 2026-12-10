@@ -323,11 +323,18 @@ func (s *Server) apiRequestRun(w http.ResponseWriter, r *http.Request, p *princi
 		Reason string         `json:"reason"`
 		Ticket string         `json:"ticket"`
 		DryRun bool           `json:"dry_run"`
+		// ApprovalTTL shortens the approval time to live, for example "15m".
+		ApprovalTTL string `json:"approval_ttl"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	c, err := s.e.RequestFixed(r.Context(), p.requester(), r.PathValue("id"), in.Params, in.Reason, in.Ticket, in.DryRun)
+	req := p.requester()
+	var err error
+	if req.ApprovalTTL, err = engine.ParseApprovalTTL(in.ApprovalTTL); err != nil {
+		return err
+	}
+	c, err := s.e.RequestFixed(r.Context(), req, r.PathValue("id"), in.Params, in.Reason, in.Ticket, in.DryRun)
 	if err != nil {
 		return err
 	}

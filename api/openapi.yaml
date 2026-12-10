@@ -516,6 +516,14 @@ paths:
                   type: string
                 dry_run:
                   type: boolean
+                approval_ttl:
+                  type: string
+                  example: 15m
+                  description: |
+                    Optional shorter time to live of the approval of this request, a duration
+                    such as `15m` or `2h`. At least `1m` and at most `approvals.ttl`; anything
+                    else is a validation error. Empty: `approvals.ttl`. If an identical
+                    request is already open, that one is returned unchanged.
       responses:
         "200":
           description: An identical request is already open.
@@ -2689,6 +2697,14 @@ components:
             $ref: "#/components/schemas/ActionFile"
         dry_run:
           type: boolean
+        approval_ttl:
+          type: string
+          example: 15m
+          description: |
+            Optional shorter time to live of the approval of this request, a duration
+            such as `15m` or `2h`. At least `1m` and at most `approvals.ttl`; anything
+            else is a validation error. Empty: `approvals.ttl`. If an identical
+            request is already open, that one is returned unchanged.
     RunResponse:
       type: object
       required: [run_id, state, warnings]

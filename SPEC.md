@@ -419,7 +419,7 @@ Rules:
 ### 9.1 Approval flow
 
 1. A client requests an action (`approk_run_action`, `approk_submit_script` or REST). The service validates, creates the run and (if needed) starts the dry run (9.2).
-2. With `approval: required`, an approval in `pending` is created with a deadline (`approvals.ttl`, default 24 h). The answer to the client contains `run_id`, `state` and `approval_url`. The client does not block; it polls the state or receives the callback.
+2. With `approval: required`, an approval in `pending` is created with a deadline (`approvals.ttl`, default 24 h). A request can ask for a shorter deadline for its own approval with `approval_ttl` (a duration, at least 1 minute, at most `approvals.ttl`; REST, ad-hoc submission and MCP). The answer to the client contains `run_id`, `state` and `approval_url`. The client does not block; it polls the state or receives the callback.
 3. The human opens the **approval view** (section 12), sees everything in one view and decides:
    - **Approve:** with confirmed categories, backup choice and (for `irreversible`) double confirmation.
    - **Deny:** button, optional reason. The run ends as `denied`; the client learns the reason.

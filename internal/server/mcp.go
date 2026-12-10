@@ -60,6 +60,8 @@ func str(desc string) obj { return obj{"type": "string", "description": desc} }
 var waitProp = obj{"type": "integer", "minimum": 0, "maximum": maxWait,
 	"description": fmt.Sprintf("wait up to this many seconds (max %d) for the run to finish; 0 answers at once", maxWait)}
 
+var ttlProp = str("optional shorter time to live of the approval, a duration such as 15m or 2h (at least 1m, at most approvals.ttl)")
+
 // toolResult turns a value or an error into an MCP result. Errors are tool
 // errors so the model can read and correct them.
 func (s *Server) toolResult(v any, err error) (*mcp.CallToolResult, error) {
@@ -161,6 +163,7 @@ func paramSchema(a *action.Action) obj {
 		"reason":       str("why the action is needed (shown to the approver)"),
 		"ticket":       str("optional ticket reference"),
 		"dry_run":      obj{"type": "boolean", "description": "ask for a dry run only"},
+		"approval_ttl": ttlProp,
 		"wait_seconds": waitProp,
 	})
 }
@@ -171,6 +174,7 @@ type runInput struct {
 	Reason      string         `json:"reason"`
 	Ticket      string         `json:"ticket"`
 	DryRun      bool           `json:"dry_run"`
+	ApprovalTTL string         `json:"approval_ttl"`
 	WaitSeconds int            `json:"wait_seconds"`
 }
 
@@ -242,7 +246,12 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 		if _, _, err := s.lookupAction(p, in.Action); err != nil {
 			return nil, err
 		}
-		c, err := s.e.RequestFixed(ctx, p.requester(), in.Action, in.Params, in.Reason, in.Ticket, in.DryRun)
+		rq := p.requester()
+		var err error
+		if rq.ApprovalTTL, err = engine.ParseApprovalTTL(in.ApprovalTTL); err != nil {
+			return nil, err
+		}
+		c, err := s.e.RequestFixed(ctx, rq, in.Action, in.Params, in.Reason, in.Ticket, in.DryRun)
 		if err != nil {
 			return nil, err
 		}
@@ -278,7 +287,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			InputSchema: schema(obj{
 				"action": str("action ID"), "params": obj{"type": "object", "description": "parameter values"},
 				"reason": str("why the action is needed"), "ticket": str("optional ticket reference"),
-				"dry_run": obj{"type": "boolean"}, "wait_seconds": waitProp,
+				"dry_run": obj{"type": "boolean"}, "approval_ttl": ttlProp, "wait_seconds": waitProp,
 			}, "action")},
 			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 				var in runInput
@@ -292,8 +301,8 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 	if perms.SubmitAdhoc {
 		s.add(srv, &mcp.Tool{Name: "approk_submit_script",
 			Description: "Submit an ad-hoc action (title, reason, parts with code, category, test and revert) for one-time approval. " +
-				"Same JSON format as POST /api/v1/runs. Optional wait_seconds.",
-			InputSchema: obj{"type": "object", "properties": obj{"wait_seconds": waitProp}, "additionalProperties": true}},
+				"Same JSON format as POST /api/v1/runs. Optional wait_seconds and approval_ttl.",
+			InputSchema: obj{"type": "object", "properties": obj{"wait_seconds": waitProp, "approval_ttl": ttlProp}, "additionalProperties": true}},
 			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 				var raw map[string]json.RawMessage
 				if err := args(req, &raw); err != nil {
