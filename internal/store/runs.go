@@ -535,6 +535,29 @@ func (s *Store) Unlock(ctx context.Context, runID string) error {
 	return err
 }
 
+// UnlockTargets releases every lock of a run like Unlock and returns the
+// targets that were locked, sorted. The list is empty when the run held none.
+func (s *Store) UnlockTargets(ctx context.Context, runID string) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `DELETE FROM locks WHERE run_id = ? RETURNING target`, runID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var t string
+		if err := rows.Scan(&t); err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
 // LocksOf lists the targets locked by a run.
 func (s *Store) LocksOf(ctx context.Context, runID string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT target FROM locks WHERE run_id = ? ORDER BY target`, runID)

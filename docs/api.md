@@ -63,7 +63,7 @@ fails the tests.
 | `POST /runs/{id}/request-again` | approver | request a `stale` run again; creates a new run that needs its own approval (see below) |
 | `POST /runs/{id}/revert` | approver | start the remaining revert of a halted run `{plan, confirm: true}` (see below) |
 | `GET /runs/{id}/target-status` | user | are processes of the run still alive |
-| `POST /runs/{id}/release-locks` | approver | release locks of an interrupted run |
+| `POST /runs/{id}/release-locks` | approver | release the locks of a finished (for example interrupted) run; answers `{"status": "locks released", "released": [targets]}`, or `{"status": "no locks to release", "released": []}` with status 200 when the run held none (nothing is recorded in the audit log then) |
 | `GET /approvals`, `GET /approvals/{id}` | user | open approvals (runs and storage reviews) |
 | `POST /approvals/{id}/approve` | approver | `{categories: {part: category}, backup, double_confirm}` |
 | `POST /approvals/{id}/deny` | approver | `{reason}` |

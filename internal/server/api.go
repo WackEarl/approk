@@ -105,10 +105,15 @@ func (s *Server) routesAPI() {
 	m.HandleFunc("POST /api/v1/runs/{id}/revert", s.api(approverReq, s.apiRevert))
 	m.HandleFunc("GET /api/v1/runs/{id}/target-status", s.api(userOnly, s.apiTargetStatus))
 	m.HandleFunc("POST /api/v1/runs/{id}/release-locks", s.api(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.ReleaseLocks(r.Context(), r.PathValue("id"), p.user); err != nil {
+		released, err := s.e.ReleaseLocks(r.Context(), r.PathValue("id"), p.user)
+		if err != nil {
 			return err
 		}
-		writeJSON(w, 200, map[string]string{"status": "locks released"})
+		status := "locks released"
+		if len(released) == 0 {
+			status = "no locks to release"
+		}
+		writeJSON(w, 200, map[string]any{"status": status, "released": nonNil(released)})
 		return nil
 	}))
 

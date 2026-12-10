@@ -1078,23 +1078,28 @@ func (e *Engine) TargetStatus(ctx context.Context, runID string) (map[string]str
 	return out, nil
 }
 
-// ReleaseLocks frees the locks of a finished (e.g. interrupted) run.
-func (e *Engine) ReleaseLocks(ctx context.Context, runID string, u *store.User) error {
+// ReleaseLocks frees the locks of a finished (e.g. interrupted) run and
+// returns the targets it released. A run without locks is not an error: the
+// result is empty and nothing is recorded in the audit log.
+func (e *Engine) ReleaseLocks(ctx context.Context, runID string, u *store.User) ([]string, error) {
 	if u == nil || !auth.CanApprove(u.Role) {
-		return ErrForbidden
+		return nil, ErrForbidden
 	}
 	r, err := e.store.GetRun(ctx, runID)
 	if err != nil {
-		return ErrNotFound
+		return nil, ErrNotFound
 	}
 	if !store.Final(r.State) {
-		return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
+		return nil, fmt.Errorf("%w: run is %s", ErrConflict, r.State)
 	}
-	if err := e.store.Unlock(ctx, runID); err != nil {
-		return err
+	released, err := e.store.UnlockTargets(ctx, runID)
+	if err != nil {
+		return nil, err
 	}
-	e.audit(ctx, "user:"+u.Username, "locks_released", runID, r.ActionID, "")
-	return nil
+	if len(released) > 0 {
+		e.audit(ctx, "user:"+u.Username, "locks_released", runID, r.ActionID, strings.Join(released, ", "))
+	}
+	return released, nil
 }
 
 // ---- retention ----

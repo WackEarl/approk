@@ -1099,11 +1099,11 @@ paths:
           csrfToken: []
       responses:
         "200":
-          description: The locks were released.
+          description: The locks were released, or the run held none (`status` is `no locks to release`, `released` is empty and nothing is recorded in the audit log).
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Status"
+                $ref: "#/components/schemas/ReleasedLocks"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -2259,6 +2259,18 @@ components:
       properties:
         status:
           type: string
+    ReleasedLocks:
+      type: object
+      required: [status, released]
+      properties:
+        status:
+          type: string
+          enum: [locks released, no locks to release]
+        released:
+          type: array
+          items:
+            type: string
+          description: The targets whose locks were released, sorted. Empty when the run held none.
     ProbeStatus:
       type: object
       required: [status]
