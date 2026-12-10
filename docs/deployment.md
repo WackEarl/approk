@@ -14,6 +14,7 @@ docker run -d --name approk \
   -v <APPDATA>/actions:/actions:ro \
   -v <APPDATA>/data:/data \
   -v <APPDATA>/archive:/archive \
+  -v <APPDATA>/work:/work \
   -v <APPDATA>/keys:/keys:ro \
   --cap-drop ALL \
   --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
@@ -91,10 +92,37 @@ docker exec approk approk doctor
 
 With `sandbox.run_as: auto` (default) and approk running as root, scripts of
 the `script` executor run as `10001:10001` (`approk-run` in the image) with no
-supplementary groups. approk keeps its database (`0600`), archive (`0700`) and
-everything it creates (umask `077`) private to root; the data directory and
-the work root are only searchable. Set `run_as: "UID:GID"` to use another
+supplementary groups. Set `run_as: "UID:GID"` to use another
 user, or `none` to run scripts as approk itself (not recommended).
+
+#### File permissions
+
+The data directory, the database, the keys and the backups belong to approk
+alone; the script user must not be able to list or read them. approk
+enforces this itself:
+
+- The data directory (`paths.data`) is `0700`, the database with its `-wal`
+  and `-shm` files, `vapid.pem` and every other file in it `0600`, every
+  subdirectory `0700`; the archive directory is `0700`. New files are created
+  private (umask `077` while the database is opened). `approk backup <file>`
+  creates a missing directory `0700` and the copy `0600`.
+- At every start approk checks what already exists, for example a data
+  directory that came from the host as `0755`, a database copied in with
+  `0644`, or a `backup/` directory made with `mkdir`. Anything that is too
+  open is restricted with `chmod` and logged as
+  `permissions: restricted a path that was too open` (a path it cannot change,
+  for example one owned by another user, is logged as a warning too).
+- Only the **work root** of the script executor is reachable for the script
+  user, because a script needs a searchable path to its work directory
+  (`0711`: search, not list or read). Set `work_dir` of the executor to a
+  directory **outside** the data directory, for example `/work` (the image has
+  it, and the example configurations use it): then nothing in the data
+  directory is reachable at all. Without `work_dir` the work root is
+  `<data>/work/<executor>`, so the data directory itself has to stay `0711`;
+  approk then logs a warning, leaves the work tree to the executor and still
+  restricts everything else in the data directory.
+
+The checks and warnings need no extra setting.
 
 This works on every kernel and needs these capabilities: `SETUID` and
 `SETGID` (switch user), `CHOWN` and `FOWNER` (hand `out/` and `tmp/` to the

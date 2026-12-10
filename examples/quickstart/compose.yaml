@@ -11,6 +11,7 @@ services:
       - ./actions:/actions:ro            # fixed actions (*.yaml)
       - approk-data:/data                # SQLite database
       - approk-archive:/archive          # per-run code and logs
+      - approk-work:/work                # work directories of the scripts
     environment:
       APPROK_SECRET_KEY_FILE: /secrets/secret.key
       APPROK_BOOTSTRAP_USER: admin
@@ -25,3 +26,4 @@ services:
 volumes:
   approk-data:
   approk-archive:
+  approk-work:

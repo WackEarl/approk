@@ -258,6 +258,7 @@ services:
       - ./actions:/actions:ro    # fixed actions (*.yaml)
       - approk-data:/data        # SQLite database
       - approk-archive:/archive  # per-run code and logs
+      - approk-work:/work        # work directories of the scripts (work_dir: /work)
       # - ./keys:/keys:ro        # key and known_hosts for an ssh executor
     environment:
       APPROK_SECRET_KEY_FILE: /config/secret.key
@@ -267,6 +268,7 @@ services:
 volumes:
   approk-data:
   approk-archive:
+  approk-work:
 ```
 
 For the `docker` executor, add a Docker socket proxy on an internal network and point the executor at it; never mount `/var/run/docker.sock` into approk. The [docker executor guide](docs/docker-executor.md) has a Compose example and the proxy permissions each operation needs.

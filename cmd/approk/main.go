@@ -112,7 +112,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		if len(rest) != 2 {
 			err = errUsage
 		} else {
-			err = a.withStore(ctx, func(_ *config.Config, st *store.Store) error { return st.Backup(ctx, rest[1]) })
+			err = a.withStore(ctx, func(_ *config.Config, st *store.Store) error { return backupTo(ctx, st, rest[1]) })
 		}
 	case "doctor":
 		err = a.doctor(rest[1:])
@@ -279,14 +279,14 @@ func (a *app) serve(ctx context.Context, args []string) error {
 			return err
 		}
 	}
+	restoreUmask := privateUmask() // the database files are created private
 	st, err := openStore(ctx, cfg)
+	restoreUmask()
 	if err != nil {
 		return err
 	}
 	defer st.Close()
-	if so.RunAs.Set {
-		protectData(cfg, a.log)
-	}
+	protectData(cfg, so, a.log)
 	if hasScriptExecutor(cfg) {
 		abi := sandbox.ABI()
 		a.log.Info("script sandbox", "landlock_abi", abi, "run_as", so.RunAs.String(), "required", so.Required, "allow_unconfined", so.AllowUnconfined)

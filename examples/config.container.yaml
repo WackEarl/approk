@@ -12,4 +12,5 @@ paths:
 executors:
   local:
     type: script
+    work_dir: /work   # outside /data, which stays private to approk (see docs/deployment.md)
     allow_adhoc: true
