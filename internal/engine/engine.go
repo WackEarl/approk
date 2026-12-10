@@ -101,7 +101,10 @@ func New(cfg *config.Config, st *store.Store, execs map[string]executor.Executor
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
 	}
-	ctx, stop := context.WithCancel(context.Background())
+	// Whatever stops the engine is a shutdown: work that hangs off e.ctx (dry
+	// runs, probes) learns it from the cause and stops fast.
+	ctx, cancel := context.WithCancelCause(context.Background())
+	stop := func() { cancel(ErrShutdown) }
 	e := &Engine{
 		cfg: cfg, store: st, execs: execs, opts: cfg.ValidateOptions(linter), box: box, log: log,
 		sem: make(chan struct{}, cfg.Limits.MaxParallelRuns), ctx: ctx, stop: stop,

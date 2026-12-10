@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -70,5 +71,28 @@ func TestShutdownInterruptsActiveRunAndKeepsLocks(t *testing.T) {
 	}
 	if !slices.Contains(en.auditEvents(r1.ID), "run_finished") {
 		t.Errorf("no run_finished audit entry: %v", en.auditEvents(r1.ID))
+	}
+}
+
+// A dry run that a shutdown stops must be told why (the cancellation cause is
+// ErrShutdown): the executors then kill within the shutdown budget instead
+// of after kill_grace.
+func TestShutdownStopsDryRunWithShutdownCause(t *testing.T) {
+	en := newEnv(t, nil)
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Reversible, "sleep 60s")}})
+	if _, err := en.e.RequestFixed(t.Context(), bot, "act", nil, "", "", true); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !slices.Contains(en.fake.Calls(), "a.dryrun") {
+		if time.Now().After(deadline) {
+			t.Fatal("the dry run did not start")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	en.e.Shutdown(5 * time.Second)
+	causes := en.fake.Causes()
+	if len(causes) != 1 || !errors.Is(causes[0], ErrShutdown) {
+		t.Errorf("cancellation cause of the dry run after Shutdown = %v, want [%v]", causes, ErrShutdown)
 	}
 }
