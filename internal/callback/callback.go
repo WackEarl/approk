@@ -345,17 +345,55 @@ func (d *Dispatcher) deliver(ctx context.Context, c *store.Client, secret string
 		fmt.Sprintf("client=%s event=%s delivery=%s: %s", c.Name, p.Event, p.DeliveryID, last))
 }
 
+// BearerOverPlainHTTP reports whether a bearer token is configured for the
+// client and rawURL is a plain http target that is not on the local machine:
+// anybody on the path can read the token there.
+func BearerOverPlainHTTP(cfg *config.Config, client, rawURL string) bool {
+	cc, ok := cfg.Callbacks.Clients[client]
+	if !ok || (cc.BearerTokenEnv == "" && cc.BearerTokenFile == "") {
+		return false
+	}
+	u, err := url.Parse(rawURL)
+	return err == nil && plainRemoteHTTP(u)
+}
+
+func plainRemoteHTTP(u *url.URL) bool {
+	return u.Scheme == "http" && !loopbackHost(u.Hostname())
+}
+
+// BearerOverHTTPWarning is the warning for a client whose bearer token goes
+// over plain http; delivery, the command line and start-up use the same words.
+const BearerOverHTTPWarning = "callback bearer token is sent over plain http: use an https callback URL, or anybody on the path can read the token"
+
 // warnBearerOverHTTP logs, once per client, that a bearer token goes to a
-// plain http target that is not on the local machine: anybody on the path can
-// read it. Delivery still happens; https is the answer.
+// plain http target that is not on the local machine. Delivery still happens;
+// https is the answer.
 func (d *Dispatcher) warnBearerOverHTTP(client string, u *url.URL) {
-	if u.Scheme != "http" || loopbackHost(u.Hostname()) {
+	if !plainRemoteHTTP(u) {
 		return
 	}
 	if _, seen := d.warned.LoadOrStore(client, true); seen {
 		return
 	}
-	d.log.Warn("callback bearer token is sent over plain http: use an https callback URL, or anybody on the path can read the token", "client", client, "host", u.Hostname())
+	d.log.Warn(BearerOverHTTPWarning, "client", client, "host", u.Hostname())
+}
+
+// PlainHTTPBearerClients lists the clients whose callback URL is a plain http
+// target that is not local and that have a bearer token configured, for a
+// warning at start-up.
+func (d *Dispatcher) PlainHTTPBearerClients(ctx context.Context) ([]string, error) {
+	cs, err := d.st.Clients(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, c := range cs {
+		if c.CallbackURL != "" && c.RevokedAt.IsZero() && BearerOverPlainHTTP(d.cfg, c.Name, c.CallbackURL) {
+			out = append(out, c.Name)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 func loopbackHost(host string) bool {

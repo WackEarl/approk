@@ -299,3 +299,30 @@ func TestBearerOverPlainHTTPIsWarnedAboutOnce(t *testing.T) {
 		t.Errorf("warning leaks the token: %s", buf.String())
 	}
 }
+
+// N-7: the start-up check finds the clients that already send a bearer token
+// over plain http (for example a callback URL set through the API earlier).
+func TestPlainHTTPBearerClients(t *testing.T) {
+	t.Setenv("APPROK_TEST_BEARER", testBearer)
+	for url, want := range map[string][]string{
+		"http://192.168.0.5:8080/x": {"bot"},
+		"https://hook.example/x":    nil,
+		"http://127.0.0.1:9/x":      nil,
+	} {
+		en := newEnvWith(t, true, clientBearer("bot", config.CallbackClient{BearerTokenEnv: "APPROK_TEST_BEARER"}))
+		en.client(t, url)
+		got, err := en.d.PlainHTTPBearerClients(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("PlainHTTPBearerClients() for %s = %v, want %v", url, got, want)
+		}
+	}
+	// A client without a bearer token is not in the list.
+	en := newEnvWith(t, true, func(*config.Config) {})
+	en.client(t, "http://192.168.0.5:8080/x")
+	if got, _ := en.d.PlainHTTPBearerClients(t.Context()); len(got) != 0 {
+		t.Errorf("client without a token listed: %v", got)
+	}
+}

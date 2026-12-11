@@ -334,6 +334,10 @@ default) does not have, and keep the proxy out of reach of `ssh` targets.
 - Concurrent local runs share the script user: Landlock separates their
   work directories, the user alone does not, and `processes` counts the
   processes of all runs together.
+- Sign-in hashes passwords with Argon2id, which needs 64 MiB per hash and runs
+  at most 4 hashes at once, so plan for about 256 MiB on top of the base use
+  when a container has a memory limit (`--memory`); a limit below roughly
+  350 MiB can get the process killed under a burst of logins.
 - Memory, disk usage of `out/` and `tmp/` as a whole, and CPU time are not
   limited; use the container's limits (`--memory`, `--pids-limit`, a size
   limited volume) for that.

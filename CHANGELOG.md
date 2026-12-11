@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The owner check of the data directory now runs before the database is opened, so approk no longer creates `approk.db` in a directory of another user before it refuses to start. When the data directory cannot be opened at all (for example it belongs to root after an upgrade of a container that ran as root), the error `unable to open database file` is followed by the `chown` hint (`65532:65532`, or `--user 0:0`). The message names which directory it is (data or archive).
 - `approk listening` is logged only after the address is bound, and a prune that fails because the service is going down is no longer logged.
 - The login throttle no longer locks the real user out for 15 minutes when somebody else guesses the password: the strict limit (5 attempts) is now per user name and client address together, a looser limit (50 attempts) per user name from all addresses stops guesses spread over many addresses, and the limit per address stays ([docs](docs/deployment.md#reverse-proxy)).
+- `approk validate` now warns when an executor uses `sandbox: none` without a separate script user and without `sandbox.allow_unconfined: true`: its script parts are refused at run time, so a bare `ok` for the action files was misleading. `approk doctor` and the start-up log use the same words.
+- The warning about a callback bearer token sent over plain http (not to the local machine) now also appears when the callback URL is set (`approk client callback`, the admin API) and once at start-up for URLs that are already stored, not only at the first delivery.
+
+### Documentation
+
+- Test mode in a container: publish the port on the loopback address of the host. Memory limit: Argon2 sign-in hashing needs about 256 MiB at peak.
 
 ## [1.0.0-rc6] - 2026-12-11
 
