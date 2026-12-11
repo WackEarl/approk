@@ -3,3 +3,6 @@
 *.db
 *.db-*
 /internal/server/a11y/node_modules/
+
+# Test coverage profile
+coverage.out

@@ -37,7 +37,14 @@ jobs:
           APPROK_REQUIRE_SSHD: "1"
           APPROK_REQUIRE_LANDLOCK: "1"
           APPROK_REQUIRE_NODE: "1"
-        run: go test -race -count=1 ./...
+        run: go test -race -count=1 -coverprofile=coverage.out ./...
+      - name: Upload the coverage profile
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: coverage.out
+          if-no-files-found: error
+          retention-days: 7
       - name: Docker executor against a real engine behind socket proxies
         env:
           APPROK_DOCKER_ENDPOINT: tcp://127.0.0.1:2375

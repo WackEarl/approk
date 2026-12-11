@@ -22,9 +22,13 @@
 
 <p align="center">
   <a href="https://github.com/WackEarl/approk/actions/workflows/ci.yml"><img src="https://github.com/WackEarl/approk/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <a href="https://github.com/WackEarl/approk/releases"><img src="https://img.shields.io/github/v/release/WackEarl/approk?include_prereleases" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/WackEarl/approk" alt="License: MIT"></a>
   <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/WackEarl/approk" alt="Go version"></a>
   <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP-6f42c1" alt="MCP over Streamable HTTP">
+  <a href="https://github.com/WackEarl/approk/actions/workflows/ci.yml"><img src="https://raw.githubusercontent.com/WackEarl/approk/badges/coverage.svg" alt="Test coverage"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/WackEarl/approk"><img src="https://api.scorecard.dev/projects/github.com/WackEarl/approk/badge" alt="OpenSSF Scorecard"></a>
+  <a href="https://github.com/WackEarl/approk/pkgs/container/approk"><img src="https://img.shields.io/badge/ghcr.io-wackearl%2Fapprok-2496ED?logo=docker&logoColor=white" alt="Container image on ghcr.io"></a>
 </p>
 
 <p align="center">
