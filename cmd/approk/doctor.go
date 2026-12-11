@@ -101,6 +101,9 @@ func sandboxWarnings(cfg *config.Config, so executor.SandboxOptions, abi int) []
 			w = append(w, fmt.Sprintf("executor %s: scripts run as the supervisor's user and nothing scopes signals (profile %s, Landlock ABI %d, needs 6): a script can kill the supervisor and leave processes behind; run approk as root with sandbox.run_as", alias, e.Sandbox, abi))
 		}
 		if e.Sandbox == string(sandbox.None) {
+			if !so.RunAs.Set && !so.AllowUnconfined {
+				w = append(w, fmt.Sprintf("executor %s: sandbox none without a separate script user leaves scripts unconfined, so script parts are refused; run approk as root with sandbox.run_as, or set sandbox.allow_unconfined: true if the container or host around approk is the isolation", alias))
+			}
 			continue
 		}
 		switch {

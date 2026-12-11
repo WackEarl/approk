@@ -233,8 +233,10 @@ If the kernel has no Landlock **and** there is no separate script user
 (approk does not run as root and `run_as` is `auto` or `none`), nothing at
 all would confine a script, so approk **refuses the part** (fail closed):
 the approval view says so before the run, the start-up log and
-`approk doctor` warn, and `approk doctor` exits with 1. Profile `none` is an
-explicit choice and is not affected. If the container or host around approk
+`approk doctor` warn, and `approk doctor` exits with 1. Profile `none` is
+treated the same way: without a separate script user it leaves the script
+unconfined (it could read approk's database, keys and environment), so the
+part is refused as well, whatever `sandbox.required` says. If the container or host around approk
 is the isolation (for example a container that is thrown away after the
 run), set `sandbox.allow_unconfined: true` to run scripts anyway; the run
 view then records that nothing is enforced. `allow_unconfined` is part of the
