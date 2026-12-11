@@ -27,6 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Test mode no longer starts on an instance that does not look like a throw-away test instance: `approk serve --test-mode` refuses to start when the database has users other than the test account or has runs, or when `server.base_url` is not a loopback address. `APPROK_TEST_MODE_ALLOW_EXISTING=1` lifts the check.
+
 - Users on the admin page at phone width (390 px): the Disable button was squeezed and its label broke in the middle ("Disabl/e"). On narrow screens each user is now a block with labelled lines and the actions in a row below, and button labels no longer break.
 - Callback bearer token: the start-up warning for names under `callbacks.clients` that match no API client now reads correctly for one and for several names, and an unreadable token file keeps its cause (for example "permission denied") in the error. The error never contains the token.
 

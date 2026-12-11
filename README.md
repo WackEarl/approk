@@ -338,6 +338,8 @@ approk serve --test-mode             # flag (also accepted by `approk doctor`)
 
 Only `1` turns it on. Unset, empty and `0` mean off, and any other value is an error. A flag on the command line wins over the variable.
 
+`approk serve` refuses test mode when the instance does not look like a throw-away test instance: the database has users other than the test account or has runs, or `server.base_url` is not a loopback address (`localhost`, `127.0.0.0/8`, `::1`). Use a new, empty database with a loopback `base_url`. If a test instance really needs it, `APPROK_TEST_MODE_ALLOW_EXISTING=1` lifts this check.
+
 What changes:
 
 - Requests without credentials act as the user `test-mode` with the role `admin`. The account is stored disabled with a password that matches nothing, so nobody can sign in as it. Audit entries and approvals show `user:test-mode`.

@@ -338,6 +338,10 @@ func (a *app) serve(ctx context.Context, args []string) error {
 		h.SetPusher(pushSvc)
 	}
 	if testMode {
+		allow := os.Getenv("APPROK_TEST_MODE_ALLOW_EXISTING") == "1"
+		if err := h.CheckTestModeSafe(ctx, allow); err != nil {
+			return err
+		}
 		if err := h.EnableTestMode(ctx); err != nil {
 			return err
 		}
