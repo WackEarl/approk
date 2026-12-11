@@ -278,15 +278,15 @@ func buildEngine(cfg *config.Config, st *store.Store, log *slog.Logger) (*engine
 func provisionOptions(cfg *config.Config, so executor.SandboxOptions, getenv func(string) string) provision.Options {
 	opts := provision.Options{
 		Bootstrap: provision.Bootstrap{
-			User:         getenv("APPROK_BOOTSTRAP_USER"),
-			Password:     getenv("APPROK_BOOTSTRAP_PASSWORD"),
-			PasswordFile: absPath(getenv("APPROK_BOOTSTRAP_PASSWORD_FILE")),
+			User:       getenv("APPROK_BOOTSTRAP_USER"),
+			Password:   getenv("APPROK_BOOTSTRAP_PASSWORD"),
+			SecretFile: absPath(getenv("APPROK_BOOTSTRAP_PASSWORD_FILE")),
 		},
 		Script: provision.ScriptUser{UID: so.RunAs.UID, GID: so.RunAs.GID, Set: so.RunAs.Set},
 	}
 	for _, name := range slices.Sorted(maps.Keys(cfg.Provision.Users)) {
 		u := cfg.Provision.Users[name]
-		opts.Users = append(opts.Users, provision.User{Name: name, Role: u.Role, PasswordFile: u.PasswordFile})
+		opts.Users = append(opts.Users, provision.User{Name: name, Role: u.Role, SecretFile: u.SecretFile})
 	}
 	for _, name := range slices.Sorted(maps.Keys(cfg.Provision.Clients)) {
 		c := cfg.Provision.Clients[name]

@@ -92,7 +92,7 @@ func (e *env) clients() []string {
 
 func TestBootstrapFromFile(t *testing.T) {
 	e := newEnv(t)
-	opts := Options{Bootstrap: Bootstrap{User: "root", PasswordFile: e.file("pw", adminPW+"\n")}}
+	opts := Options{Bootstrap: Bootstrap{User: "root", SecretFile: e.file("pw", adminPW+"\n")}}
 	if err := e.run(opts); err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestBootstrapOnlyWhenThereAreNoUsers(t *testing.T) {
 	if _, err := admin.CreateUser(t.Context(), e.st, "t", "existing", otherPW, auth.RoleAdmin); err != nil {
 		t.Fatal(err)
 	}
-	opts := Options{Bootstrap: Bootstrap{User: "root", PasswordFile: filepath.Join(e.dir, "gone")}}
+	opts := Options{Bootstrap: Bootstrap{User: "root", SecretFile: filepath.Join(e.dir, "gone")}}
 	if err := e.run(opts); err != nil {
 		t.Fatalf("a missing bootstrap file stopped a start that has users: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestBootstrapOnlyWhenThereAreNoUsers(t *testing.T) {
 
 func TestBootstrapPasswordWinsOnlyIfNoAdminExists(t *testing.T) {
 	e := newEnv(t)
-	opts := Options{Bootstrap: Bootstrap{User: "root", PasswordFile: e.file("pw", adminPW)}}
+	opts := Options{Bootstrap: Bootstrap{User: "root", SecretFile: e.file("pw", adminPW)}}
 	if err := e.run(opts); err != nil {
 		t.Fatal(err)
 	}
@@ -167,11 +167,11 @@ func TestBootstrapRefusals(t *testing.T) {
 		mk   func(e *env) Bootstrap
 		want string
 	}{
-		{"short password", func(e *env) Bootstrap { return Bootstrap{User: "root", PasswordFile: e.file("pw", "short")} }, "at least"},
-		{"empty file", func(e *env) Bootstrap { return Bootstrap{User: "root", PasswordFile: e.file("pw", "\n")} }, "empty"},
-		{"two lines", func(e *env) Bootstrap { return Bootstrap{User: "root", PasswordFile: e.file("pw", adminPW+"\nmore\n")} }, "one line"},
-		{"missing file", func(e *env) Bootstrap { return Bootstrap{User: "root", PasswordFile: filepath.Join(e.dir, "gone")} }, "no such file"},
-		{"bad user name", func(e *env) Bootstrap { return Bootstrap{User: "ro ot", PasswordFile: e.file("pw", adminPW)} }, "APPROK_BOOTSTRAP_USER"},
+		{"short password", func(e *env) Bootstrap { return Bootstrap{User: "root", SecretFile: e.file("pw", "short")} }, "at least"},
+		{"empty file", func(e *env) Bootstrap { return Bootstrap{User: "root", SecretFile: e.file("pw", "\n")} }, "empty"},
+		{"two lines", func(e *env) Bootstrap { return Bootstrap{User: "root", SecretFile: e.file("pw", adminPW+"\nmore\n")} }, "one line"},
+		{"missing file", func(e *env) Bootstrap { return Bootstrap{User: "root", SecretFile: filepath.Join(e.dir, "gone")} }, "no such file"},
+		{"bad user name", func(e *env) Bootstrap { return Bootstrap{User: "ro ot", SecretFile: e.file("pw", adminPW)} }, "APPROK_BOOTSTRAP_USER"},
 		{"short plain password", func(*env) Bootstrap { return Bootstrap{User: "root", Password: "short"} }, "at least"},
 	}
 	for _, tc := range tests {
@@ -191,8 +191,8 @@ func TestBootstrapRefusals(t *testing.T) {
 func TestUsersAreCreatedFromFiles(t *testing.T) {
 	e := newEnv(t)
 	opts := Options{Users: []User{
-		{Name: "tester", Role: auth.RoleApprover, PasswordFile: e.file("tester", otherPW+"\r\n")},
-		{Name: "watcher", Role: auth.RoleViewer, PasswordFile: e.file("watcher", adminPW)},
+		{Name: "tester", Role: auth.RoleApprover, SecretFile: e.file("tester", otherPW+"\r\n")},
+		{Name: "watcher", Role: auth.RoleViewer, SecretFile: e.file("watcher", adminPW)},
 	}}
 	if err := e.run(opts); err != nil {
 		t.Fatal(err)
@@ -216,8 +216,8 @@ func TestUsersAreCreatedFromFiles(t *testing.T) {
 func TestRunTwiceChangesNothing(t *testing.T) {
 	e := newEnv(t)
 	opts := Options{
-		Bootstrap: Bootstrap{User: "root", PasswordFile: e.file("pw", adminPW)},
-		Users:     []User{{Name: "tester", Role: auth.RoleViewer, PasswordFile: e.file("t", otherPW)}},
+		Bootstrap: Bootstrap{User: "root", SecretFile: e.file("pw", adminPW)},
+		Users:     []User{{Name: "tester", Role: auth.RoleViewer, SecretFile: e.file("t", otherPW)}},
 		Clients:   []Client{{Name: "callback", TokenFile: e.file("tok", tokenA), Permissions: store.Permissions{ReadAllRuns: true}}},
 	}
 	if err := e.run(opts); err != nil {
@@ -273,8 +273,8 @@ func TestExistingUsersAreNeverOverwritten(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := Options{Users: []User{
-		{Name: "tester", Role: auth.RoleViewer, PasswordFile: e.file("a", adminPW)},
-		{Name: "gone", Role: auth.RoleViewer, PasswordFile: e.file("b", adminPW)},
+		{Name: "tester", Role: auth.RoleViewer, SecretFile: e.file("a", adminPW)},
+		{Name: "gone", Role: auth.RoleViewer, SecretFile: e.file("b", adminPW)},
 	}}
 	if err := e.run(opts); err != nil {
 		t.Fatal(err)
@@ -380,21 +380,21 @@ func TestNothingIsCreatedWhenOneFileIsBad(t *testing.T) {
 		},
 		"short user password": func(e *env) Options {
 			return Options{
-				Bootstrap: Bootstrap{User: "root", PasswordFile: e.file("r", adminPW)},
-				Users:     []User{{Name: "tester", Role: auth.RoleViewer, PasswordFile: e.file("t", "short")}},
+				Bootstrap: Bootstrap{User: "root", SecretFile: e.file("r", adminPW)},
+				Users:     []User{{Name: "tester", Role: auth.RoleViewer, SecretFile: e.file("t", "short")}},
 				Clients:   []Client{{Name: "good", TokenFile: e.file("g", tokenA)}},
 			}
 		},
 		"missing user file": func(e *env) Options {
 			return Options{
-				Users:   []User{{Name: "tester", Role: auth.RoleViewer, PasswordFile: filepath.Join(e.dir, "gone")}},
+				Users:   []User{{Name: "tester", Role: auth.RoleViewer, SecretFile: filepath.Join(e.dir, "gone")}},
 				Clients: []Client{{Name: "good", TokenFile: e.file("g", tokenA)}},
 			}
 		},
 		"prefix of another client": func(e *env) Options {
 			e.takenPrefix()
 			return Options{
-				Users:   []User{{Name: "tester", Role: auth.RoleViewer, PasswordFile: e.file("t", adminPW)}},
+				Users:   []User{{Name: "tester", Role: auth.RoleViewer, SecretFile: e.file("t", adminPW)}},
 				Clients: []Client{{Name: "mine", TokenFile: e.file("g", tokenAlt)}},
 			}
 		},
@@ -417,7 +417,7 @@ func TestNothingIsCreatedWhenOneFileIsBad(t *testing.T) {
 func TestAllProblemsAreListed(t *testing.T) {
 	e := newEnv(t)
 	err := e.run(Options{
-		Users:   []User{{Name: "a", Role: auth.RoleViewer, PasswordFile: e.file("a", "short")}},
+		Users:   []User{{Name: "a", Role: auth.RoleViewer, SecretFile: e.file("a", "short")}},
 		Clients: []Client{{Name: "b", TokenFile: e.file("b", "nope")}},
 	})
 	if err == nil {
@@ -433,8 +433,8 @@ func TestAllProblemsAreListed(t *testing.T) {
 func TestCheckIsAdvisoryForTheBootstrap(t *testing.T) {
 	e := newEnv(t)
 	warnings, problems := Check(Options{
-		Bootstrap: Bootstrap{User: "root", PasswordFile: filepath.Join(e.dir, "gone")},
-		Users:     []User{{Name: "a", Role: auth.RoleViewer, PasswordFile: filepath.Join(e.dir, "gone2")}},
+		Bootstrap: Bootstrap{User: "root", SecretFile: filepath.Join(e.dir, "gone")},
+		Users:     []User{{Name: "a", Role: auth.RoleViewer, SecretFile: filepath.Join(e.dir, "gone2")}},
 	})
 	if len(problems) != 1 || !strings.Contains(problems[0].Error(), "provision.users.a.password_file") {
 		t.Errorf("problems = %v", problems)
@@ -453,7 +453,7 @@ func TestWorldReadableFilesWarn(t *testing.T) {
 	if err := os.Chmod(p, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.run(Options{Bootstrap: Bootstrap{User: "root", PasswordFile: p}}); err != nil {
+	if err := e.run(Options{Bootstrap: Bootstrap{User: "root", SecretFile: p}}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(e.log.String(), "readable by every user") {
@@ -481,8 +481,8 @@ func TestSecretsNeverLeak(t *testing.T) {
 	scenarios := map[string]func(e *env) Options{
 		"created": func(e *env) Options {
 			return Options{
-				Bootstrap: Bootstrap{User: "root", PasswordFile: e.file("r", adminPW)},
-				Users:     []User{{Name: "t", Role: auth.RoleViewer, PasswordFile: e.file("t", otherPW)}},
+				Bootstrap: Bootstrap{User: "root", SecretFile: e.file("r", adminPW)},
+				Users:     []User{{Name: "t", Role: auth.RoleViewer, SecretFile: e.file("t", otherPW)}},
 				Clients:   []Client{{Name: "c", TokenFile: e.file("c", tokenA)}},
 			}
 		},
@@ -491,7 +491,7 @@ func TestSecretsNeverLeak(t *testing.T) {
 		},
 		"bad contents": func(e *env) Options {
 			return Options{
-				Users:   []User{{Name: "t", Role: auth.RoleViewer, PasswordFile: e.file("t", otherPW[:5])}},
+				Users:   []User{{Name: "t", Role: auth.RoleViewer, SecretFile: e.file("t", otherPW[:5])}},
 				Clients: []Client{{Name: "c", TokenFile: e.file("c", tokenA+"\n"+tokenB)}, {Name: "d", TokenFile: e.file("d", tokenB+"x")}},
 			}
 		},
@@ -515,7 +515,7 @@ func TestSecretsNeverLeak(t *testing.T) {
 				e.t.Fatal(err)
 			}
 			return Options{
-				Users:   []User{{Name: "t", Role: auth.RoleViewer, PasswordFile: e.file("t", otherPW)}},
+				Users:   []User{{Name: "t", Role: auth.RoleViewer, SecretFile: e.file("t", otherPW)}},
 				Clients: []Client{{Name: "c", TokenFile: e.file("c", tokenB)}},
 			}
 		},
@@ -550,7 +550,7 @@ func TestSecretsNeverLeak(t *testing.T) {
 
 func TestErrorsNameTheSetting(t *testing.T) {
 	e := newEnv(t)
-	err := e.run(Options{Bootstrap: Bootstrap{User: "root", PasswordFile: e.file("pw", "short")}})
+	err := e.run(Options{Bootstrap: Bootstrap{User: "root", SecretFile: e.file("pw", "short")}})
 	if err == nil || !strings.Contains(err.Error(), "APPROK_BOOTSTRAP_PASSWORD_FILE") {
 		t.Errorf("error does not name the setting: %v", err)
 	}

@@ -402,8 +402,8 @@ func (c *Config) absPaths() error {
 	abs(&c.Paths.Archive)
 	abs(&c.Push.VAPIDKeyFile)
 	for name, u := range c.Provision.Users {
-		u.PasswordFile = strings.TrimSpace(u.PasswordFile) // a blank value is "missing", not a path
-		abs(&u.PasswordFile)
+		u.SecretFile = strings.TrimSpace(u.SecretFile) // a blank value is "missing", not a path
+		abs(&u.SecretFile)
 		c.Provision.Users[name] = u
 	}
 	for name, cl := range c.Provision.Clients {

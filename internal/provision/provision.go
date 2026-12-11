@@ -34,14 +34,14 @@ type Bootstrap struct {
 	// kept for existing setups; a value in the environment is visible in
 	// "docker inspect", so a file is better.
 	Password string
-	// PasswordFile is the file with the password
+	// SecretFile is the file with the password
 	// (APPROK_BOOTSTRAP_PASSWORD_FILE). Password wins when both are set.
-	PasswordFile string
+	SecretFile string
 }
 
 // User is a user to create.
 type User struct {
-	Name, Role, PasswordFile string
+	Name, Role, SecretFile string
 }
 
 // Client is an API client to create.
@@ -87,7 +87,7 @@ const (
 // bootstrapDue (the database has no users); a problem with its file is a
 // warning when advisory (validate and doctor do not know whether it is due).
 func prepare(opts Options, bootstrapDue, advisory bool) (p plan, warnings []string, problems []error) {
-	if b := opts.Bootstrap; bootstrapDue && b.User != "" && (b.Password != "" || b.PasswordFile != "") {
+	if b := opts.Bootstrap; bootstrapDue && b.User != "" && (b.Password != "" || b.SecretFile != "") {
 		up, w, errs := prepareBootstrap(b, opts.Script)
 		warnings = append(warnings, w...)
 		for _, err := range errs {
@@ -103,7 +103,7 @@ func prepare(opts Options, bootstrapDue, advisory bool) (p plan, warnings []stri
 	}
 	for _, u := range opts.Users {
 		label := "provision.users." + u.Name + ".password_file"
-		secret, warning, err := ReadSecretFile(u.PasswordFile, opts.Script)
+		secret, warning, err := ReadSecretFile(u.SecretFile, opts.Script)
 		if err == nil {
 			err = auth.ValidatePassword(secret)
 		}
@@ -114,7 +114,7 @@ func prepare(opts Options, bootstrapDue, advisory bool) (p plan, warnings []stri
 			problems = append(problems, fmt.Errorf("%s: %w", label, err))
 			continue
 		}
-		p.users = append(p.users, userPlan{name: u.Name, role: u.Role, file: u.PasswordFile, password: secret})
+		p.users = append(p.users, userPlan{name: u.Name, role: u.Role, file: u.SecretFile, password: secret})
 	}
 	owner := map[string]string{} // token hash -> client
 	for _, c := range opts.Clients {
@@ -157,7 +157,7 @@ func prepareBootstrap(b Bootstrap, script ScriptUser) (up userPlan, warnings []s
 	if password != "" {
 		warnings = append(warnings, bootstrapSetting+" holds the password in the environment, where \"docker inspect\" shows it; use "+bootstrapFileSetting+" with a file")
 	} else {
-		setting, file = bootstrapFileSetting, b.PasswordFile
+		setting, file = bootstrapFileSetting, b.SecretFile
 		var warning string
 		var err error
 		password, warning, err = ReadSecretFile(file, script)

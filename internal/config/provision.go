@@ -23,9 +23,9 @@ type Provision struct {
 type ProvisionUser struct {
 	// Role is admin, approver or viewer.
 	Role string `yaml:"role"`
-	// PasswordFile is a file with the password: one line of at least 12
+	// SecretFile is a file with the password: one line of at least 12
 	// characters.
-	PasswordFile string `yaml:"password_file"`
+	SecretFile string `yaml:"password_file"`
 }
 
 // ProvisionClient is an API client to create with a token from a file. The
@@ -54,7 +54,7 @@ func (c *Config) checkProvision() []string {
 		if u.Role != "admin" && u.Role != "approver" && u.Role != "viewer" {
 			out = append(out, label+".role: must be admin, approver or viewer")
 		}
-		if strings.TrimSpace(u.PasswordFile) == "" {
+		if strings.TrimSpace(u.SecretFile) == "" {
 			out = append(out, label+".password_file: is required")
 		}
 	}

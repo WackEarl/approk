@@ -44,7 +44,7 @@ func protectedPaths(cfg *config.Config) []string {
 		paths = append(paths, cfg.Push.VAPIDKeyFile)
 	}
 	for _, u := range cfg.Provision.Users {
-		paths = append(paths, u.PasswordFile)
+		paths = append(paths, u.SecretFile)
 	}
 	for _, c := range cfg.Provision.Clients {
 		paths = append(paths, c.TokenFile)

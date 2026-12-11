@@ -521,10 +521,10 @@ provision:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := c.Provision.Users["tester"]; got.Role != "approver" || got.PasswordFile != filepath.Join(dir, "secrets", "tester") {
+	if got := c.Provision.Users["tester"]; got.Role != "approver" || got.SecretFile != filepath.Join(dir, "secrets", "tester") {
 		t.Errorf("tester %+v", got)
 	}
-	if got := c.Provision.Users["root"].PasswordFile; got != "/run/secrets/root" {
+	if got := c.Provision.Users["root"].SecretFile; got != "/run/secrets/root" {
 		t.Errorf("root file %q", got)
 	}
 	cb := c.Provision.Clients["callback"]
