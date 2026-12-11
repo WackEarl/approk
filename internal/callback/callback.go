@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -148,6 +149,7 @@ type Dispatcher struct {
 	log     *slog.Logger
 	version string
 	bearer  map[string]bearerSource // by client name, from callbacks.clients
+	warned  sync.Map                // client names already warned about a bearer token over http
 
 	queue chan engine.Event
 	sem   chan struct{}
@@ -314,6 +316,7 @@ func (d *Dispatcher) deliver(ctx context.Context, c *store.Client, secret string
 	var bearer *bearerSource
 	if src, ok := d.bearer[c.Name]; ok {
 		bearer = &src
+		d.warnBearerOverHTTP(c.Name, u)
 	}
 	var last string
 	for attempt := 1; attempt <= d.cfg.Callbacks.Attempts; attempt++ {
@@ -340,6 +343,27 @@ func (d *Dispatcher) deliver(ctx context.Context, c *store.Client, secret string
 	}
 	d.audit(ctx, "callback_failed", p.RunID, p.Action,
 		fmt.Sprintf("client=%s event=%s delivery=%s: %s", c.Name, p.Event, p.DeliveryID, last))
+}
+
+// warnBearerOverHTTP logs, once per client, that a bearer token goes to a
+// plain http target that is not on the local machine: anybody on the path can
+// read it. Delivery still happens; https is the answer.
+func (d *Dispatcher) warnBearerOverHTTP(client string, u *url.URL) {
+	if u.Scheme != "http" || loopbackHost(u.Hostname()) {
+		return
+	}
+	if _, seen := d.warned.LoadOrStore(client, true); seen {
+		return
+	}
+	d.log.Warn("callback bearer token is sent over plain http: use an https callback URL, or anybody on the path can read the token", "client", client, "host", u.Hostname())
+}
+
+func loopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // retryable reports whether a failed delivery with this HTTP status is worth

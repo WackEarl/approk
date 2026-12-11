@@ -80,6 +80,7 @@ callbacks:
       bearer_token_env: MY_BOT_CALLBACK_TOKEN # or: bearer_token_file: /run/secrets/my-bot-callback-token
 ```
 
+- A bearer token is sent in clear text over a plain `http://` callback URL. For a target that is not on the local machine, approk logs a warning once per client at the first delivery; use `https://`.
 - Set exactly one of `bearer_token_env` (the name of an environment variable
   of approk) and `bearer_token_file` (a file that holds the token; a trailing
   line break is ignored). The token itself is never written to the

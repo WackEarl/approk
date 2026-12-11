@@ -248,6 +248,8 @@ What is enforced depends on the ABI:
 | 9 | plus pathname unix sockets |
 | 10+ | plus UDP |
 
+Below ABI 10, `network: deny` blocks TCP only: a script can still send UDP (for example DNS queries), and `approk doctor` says so. Where that matters, use a network namespace or a firewall around approk.
+
 `sandbox.required: false` (default) runs scripts without Landlock when the
 kernel lacks it **if a separate script user confines them** (see above) and
 records "landlock unavailable: files and network NOT enforced" for the part.

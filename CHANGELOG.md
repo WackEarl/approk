@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Callbacks warn (once per client) when a bearer token goes over plain `http://` to a target that is not on the local machine. `approk doctor` and the start-up log say that `network: deny` blocks TCP only below Landlock ABI 10 (UDP, for example DNS, stays possible), and the deployment guide says so too.
 - The container image now runs approk as the fixed non-root user `65532:65532` instead of root. Scripts then run as that same user and rely on Landlock; to keep the separate script user, start the container as root (`--user 0:0`). **Existing installs that ran approk as root** have data directories that belong to root: give them to `65532:65532` or keep running as root, see [Data directory owner](docs/deployment.md#data-directory-owner).
 - At start approk checks that its data and archive directories belong to the user it runs as, and not to the separate script user. Otherwise it stops with an error that names the directory and the `chown` command to fix it. File modes alone do not protect a directory whose owner is another user.
 - `sandbox: none` without a separate script user no longer runs scripts unconfined: the part is refused unless `sandbox.allow_unconfined: true` is set, whatever `sandbox.required` says. Such a script runs as approk's own user and could read approk's database, keys and environment. `approk doctor` reports it. The approk process also makes itself non-dumpable, so a script of the same user cannot read its environment through `/proc`.

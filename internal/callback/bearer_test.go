@@ -1,11 +1,14 @@
 package callback
 
 import (
+	"bytes"
 	"errors"
 	"io"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
@@ -263,5 +266,36 @@ func TestBearerFileErrorKeepsTheCause(t *testing.T) {
 				t.Errorf("error %q contains the token", err)
 			}
 		})
+	}
+}
+
+// A-CB-BEARER-HTTP: a bearer token sent to a plain http target that is not on
+// the local machine is warned about once per client; https and loopback are
+// not.
+func TestBearerOverPlainHTTPIsWarnedAboutOnce(t *testing.T) {
+	t.Setenv("APPROK_TEST_BEARER", testBearer)
+	en := newEnvWith(t, true, clientBearer("bot", config.CallbackClient{BearerTokenEnv: "APPROK_TEST_BEARER"}))
+	var buf bytes.Buffer
+	en.d.log = slog.New(slog.NewTextHandler(&buf, nil))
+	parse := func(s string) *url.URL {
+		u, err := url.Parse(s)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u
+	}
+	for _, safe := range []string{"https://hook.example/x", "http://127.0.0.1:9/x", "http://localhost/x", "http://[::1]/x"} {
+		en.d.warnBearerOverHTTP("bot", parse(safe))
+	}
+	if buf.Len() != 0 {
+		t.Fatalf("warned for a safe target: %s", buf.String())
+	}
+	en.d.warnBearerOverHTTP("bot", parse("http://192.168.0.5:8080/x"))
+	en.d.warnBearerOverHTTP("bot", parse("http://192.168.0.5:8080/x"))
+	if n := strings.Count(buf.String(), "plain http"); n != 1 {
+		t.Fatalf("warnings = %d, want exactly 1:\n%s", n, buf.String())
+	}
+	if strings.Contains(buf.String(), testBearer) {
+		t.Errorf("warning leaks the token: %s", buf.String())
 	}
 }

@@ -122,6 +122,9 @@ func sandboxWarnings(cfg *config.Config, so executor.SandboxOptions, abi int) []
 		case e.Network == string(sandbox.NetDeny) && abi < 4:
 			w = append(w, fmt.Sprintf("executor %s: network deny is NOT enforced (Landlock ABI %d < 4)", alias, abi))
 		}
+		if e.Network == string(sandbox.NetDeny) && abi >= 4 && abi < 10 {
+			w = append(w, fmt.Sprintf("executor %s: network deny blocks TCP only (Landlock ABI %d < 10): a script can still send UDP, for example DNS queries", alias, abi))
+		}
 	}
 	for _, p := range append(slices.Clone(so.ReadPaths), so.WritePaths...) {
 		if _, err := os.Stat(p); err != nil {
