@@ -259,3 +259,22 @@ executors:
 		t.Errorf("zmcp: %q", w[2])
 	}
 }
+
+// A-UDP: before Landlock ABI 10, network deny blocks TCP only. Doctor says so.
+func TestSandboxWarnsThatNetworkDenyIsTCPOnlyBelowABI10(t *testing.T) {
+	c, err := config.Parse([]byte("executors:\n  local: { type: script, network: deny }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sep := executor.SandboxOptions{RunAs: sandbox.RunAs{UID: 1, GID: 1, Set: true}}
+	for _, abi := range []int{4, 6, 9} {
+		if w := strings.Join(sandboxWarnings(c, sep, abi), "\n"); !strings.Contains(w, "network deny blocks TCP only") {
+			t.Errorf("ABI %d: no TCP-only warning in:\n%s", abi, w)
+		}
+	}
+	for _, abi := range []int{3, 10} {
+		if w := strings.Join(sandboxWarnings(c, sep, abi), "\n"); strings.Contains(w, "blocks TCP only") {
+			t.Errorf("ABI %d: unexpected TCP-only warning:\n%s", abi, w)
+		}
+	}
+}
