@@ -292,6 +292,9 @@ func (a *app) serve(ctx context.Context, args []string) error {
 		return err
 	}
 	defer st.Close()
+	if err := checkDataOwner(cfg, so); err != nil {
+		return err
+	}
 	protectData(cfg, so, a.log)
 	if hasScriptExecutor(cfg) {
 		abi := sandbox.ABI()

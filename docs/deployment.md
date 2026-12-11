@@ -29,14 +29,36 @@ docker run -d --name approk \
 The image is published for `linux/amd64` and `linux/arm64` for every version tag (pre-releases included); you can also build it from the repository (`docker build -t approk .`). It contains
 `bash`, `openssh-client`, `python3` and `shellcheck` and needs no Docker
 socket (the `docker` executor talks to a socket proxy, see
-[Docker executor: socket proxy](#docker-executor-socket-proxy)). The container starts approk as root, which lets approk run local
-scripts as the separate, unprivileged user `approk-run` (`10001:10001`,
-`sandbox.run_as: auto`, the default). If approk runs as a non-root user
-(e.g. `--user`), scripts run as that same user: `auto` and `none` both keep
-approk's user, and `UID:GID` needs root (approk refuses to start otherwise).
+[Docker executor: socket proxy](#docker-executor-socket-proxy)). The container runs approk as the fixed non-root user
+`65532:65532`. Scripts of the `script` executor then run as that same user,
+and Landlock keeps them away from approk's files. To run scripts as the
+separate, unprivileged user `approk-run` (`10001:10001`,
+`sandbox.run_as: auto` when approk is root), start the container as root
+(`--user 0:0`): only root can switch the user of a script. With a non-root
+user, `auto` and `none` both keep approk's user, and `UID:GID` needs root
+(approk refuses to start otherwise).
 On a kernel without Landlock such a script part is then refused, unless
 `sandbox.allow_unconfined: true` is set (see [Local scripts: Landlock](#local-scripts-landlock)).
 See [Hardening](#hardening).
+
+### Data directory owner
+
+At start approk checks that its data directory and archive directory belong
+to the user it runs as. File modes alone do not protect a directory, because
+its owner can change them. If a directory belongs to another user, or to the
+separate script user, approk stops with an error that names the directory,
+the owner and the command to fix it, for example `chown -R 65532:65532` on
+the data directory for the container image. The directories approk creates
+itself belong to its own user.
+
+**Existing container installs that ran approk as root** have data
+directories that belong to root. With the new default user `65532:65532`
+approk then refuses to start. Either give the directories to the new user
+(stop the container, then change the owner of the data, archive and work
+directories to `65532:65532` from a root shell or a helper container), or
+keep running the container as root (`--user 0:0`), which keeps the separate
+script user. Installs that already ran approk as root and keep doing so need
+no change.
 
 ## Environment variables
 
