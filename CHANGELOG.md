@@ -7,19 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
+## [1.0.0-rc9] - 2026-12-12
 
-- `approk_runs_finished_total{state}` now also counts runs that end as `denied` or `expired`. Denying or expiring an approval ends the run without a `run_finished` event, so these runs were missing from the counter.
-- `metrics_series_dropped_total` now also counts the samples of a gauge that are dropped because the gauge returned more than 1,000 samples.
-- A gauge that returns more than 1,000 samples now keeps the first samples in label order, so the same samples stay on every scrape, and rendering no longer changes the slice that the gauge function returned.
+Ninth release candidate: Prometheus metrics, provisioning of users and API clients from files, and the removal of test mode and of the plain bootstrap password variable.
 
-### Changed
-
-- The separate metrics server (`APPROK_METRICS_LISTEN`) uses the same read, write and idle timeouts as the main server, so slow or idle clients cannot hold its connections open.
-
-### Documentation
-
-- Internal design notes removed from the documentation: the draft header, the marker legend, the "Decided" and "Proposal" markers, the stage labels, the stage plan, the list of decisions, the success criterion and the proposed repository layout in `SPEC.md`, the stage lists in the README roadmap, and review finding labels in code comments. Where a marker stood for a proposed value, the text now names the configuration key and its default; the roadmap lists only possible later additions. `SPEC.md` now describes only the behaviour of approk.
+> **Upgrading from rc8:** this release has two breaking changes and a database migration. Take a backup first (`approk backup <file>`). `APPROK_BOOTSTRAP_PASSWORD` is gone: put the password of the first admin into a file and set `APPROK_BOOTSTRAP_PASSWORD_FILE`, otherwise `approk serve` stops with an error that says so. Test mode is gone too (`APPROK_TEST_MODE`, `--test-mode`); a leftover `APPROK_TEST_MODE` is ignored with a warning, and migration 9 removes the account that test mode created.
 
 ### Added
 
@@ -28,6 +20,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Startup provisioning from files.** approk can create users and API clients when it starts, from files that the operator places in the container, so nobody has to run commands in the container or read a generated secret. The new `provision` block of `config.yaml` lists `users` (`role`, `password_file`) and `clients` (`token_file` and the rights of `approk client add` in snake_case, for example `actions`, `read_all_runs`), keyed by name. Only files are accepted, never a value. Provisioning only creates: an existing user or client (also a disabled, deleted or revoked one) is skipped, with a warning when its stored password or token differs from the file. All files are read and checked first; if one is missing, unreadable, malformed, too short or clashes with another client's token, the start stops with an error that lists every problem and nothing is created. Passwords, tokens and token prefixes are never logged or put in errors. Created accounts are audited with the actor `provision`. Files that every user, or the script user, can read produce warnings; the files are protected paths for scripts.
 - `approk validate` and `approk doctor` check the provisioning files without touching the database (`FAIL provisioning: ...` and exit code 1 in `validate`; warnings in `doctor`).
 
+### Changed
+
+- The separate metrics server (`APPROK_METRICS_LISTEN`) uses the same read, write and idle timeouts as the main server, so slow or idle clients cannot hold its connections open.
+- **`APPROK_BOOTSTRAP_PASSWORD_FILE` is read strictly:** one line, trailing line break removed, a regular file of at most 4096 bytes; an empty file, a file with only white space or with several lines, or a directory or pipe stops the start (only while the database has no users, as before). Leading and trailing spaces in the password are no longer trimmed. The password rules are unchanged (12 to 1024 bytes). The plain `APPROK_BOOTSTRAP_PASSWORD` is no longer accepted (see Removed). The first admin is still created only while the database has no users, so a restart never sets a changed password back.
+- **Database migration 9** cleans up the account that test mode created (the disabled user `test-mode` with a password hash that matches nothing): its sessions, recovery codes and push subscriptions and settings are deleted, and the user is deleted. When that account requested a run, its row stays as a deleted user (like any deleted user), so the run still shows who asked. A user that is named `test-mode` but has a real password is not touched. Users and clients (tokens) that were created while test mode was on stay; review them on `/admin` and with `approk client list`, and revoke what you do not recognize. Migrations only go forward: take a backup (`approk backup <file>`) before upgrading.
+- The browser checks of the web UI (`internal/server/a11y`) now sign in as a test user (`APPROK_UI_USER`, `APPROK_UI_PASSWORD`) instead of relying on test mode, and the approval guard tests (second confirmation, CSRF, expiry, stale approvals, code binding) run as a signed-in approver.
+- The OpenAPI specification no longer lists `test_mode` and `warning` on the probe answers.
+
 ### Removed
 
 - **Breaking: the plain `APPROK_BOOTSTRAP_PASSWORD` is gone.** The password of the first admin only comes from a file named by `APPROK_BOOTSTRAP_PASSWORD_FILE`. When `APPROK_BOOTSTRAP_PASSWORD` is still set (even empty), `approk serve`, `approk validate` and `approk doctor` stop with an error that says to use `APPROK_BOOTSTRAP_PASSWORD_FILE` instead; the value is never shown. Move the password into a file (one line, for example `printf '%s' 'a long password' > bootstrap.password`), set `APPROK_BOOTSTRAP_PASSWORD_FILE` to its path and remove `APPROK_BOOTSTRAP_PASSWORD` from the environment. An admin that the variable created earlier stays; the first admin is only created while the database has no users.
@@ -35,19 +35,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `--test-mode` is now an unknown flag: `approk serve --test-mode` and `approk doctor --test-mode` fail with `flag provided but not defined: -test-mode` and exit code 2. A still set `APPROK_TEST_MODE` or `APPROK_TEST_MODE_ALLOW_EXISTING` is ignored, and `approk serve` (log) and `approk doctor` (output) warn that the variable was removed, so a leftover setting is not mistaken for a working one.
 - The API no longer answers `409 push_unavailable` ("notifications are not available in test mode").
 
-### Changed
+### Fixed
 
-- **`APPROK_BOOTSTRAP_PASSWORD_FILE` is read strictly:** one line, trailing line break removed, a regular file of at most 4096 bytes; an empty file, a file with only white space or with several lines, or a directory or pipe stops the start (only while the database has no users, as before). Leading and trailing spaces in the password are no longer trimmed. The password rules are unchanged (12 to 1024 bytes). The plain `APPROK_BOOTSTRAP_PASSWORD` is no longer accepted (see Removed). The first admin is still created only while the database has no users, so a restart never sets a changed password back.
-- **Database migration 9** cleans up the account that test mode created (the disabled user `test-mode` with a password hash that matches nothing): its sessions, recovery codes and push subscriptions and settings are deleted, and the user is deleted. When that account requested a run, its row stays as a deleted user (like any deleted user), so the run still shows who asked. A user that is named `test-mode` but has a real password is not touched. Users and clients (tokens) that were created while test mode was on stay; review them on `/admin` and with `approk client list`, and revoke what you do not recognize. Migrations only go forward: take a backup (`approk backup <file>`) before upgrading.
-- The browser checks of the web UI (`internal/server/a11y`) now sign in as a test user (`APPROK_UI_USER`, `APPROK_UI_PASSWORD`) instead of relying on test mode, and the approval guard tests (second confirmation, CSRF, expiry, stale approvals, code binding) run as a signed-in approver.
-- The OpenAPI specification no longer lists `test_mode` and `warning` on the probe answers.
+- `approk_runs_finished_total{state}` now also counts runs that end as `denied` or `expired`. Denying or expiring an approval ends the run without a `run_finished` event, so these runs were missing from the counter.
+- `metrics_series_dropped_total` now also counts the samples of a gauge that are dropped because the gauge returned more than 1,000 samples.
+- A gauge that returns more than 1,000 samples now keeps the first samples in label order, so the same samples stay on every scrape, and rendering no longer changes the slice that the gauge function returned.
 
 ### Documentation
 
+- Internal design notes removed from the documentation: the draft header, the marker legend, the "Decided" and "Proposal" markers, the stage labels, the stage plan, the list of decisions, the success criterion and the proposed repository layout in `SPEC.md`, the stage lists in the README roadmap, and review finding labels in code comments. Where a marker stood for a proposed value, the text now names the configuration key and its default; the roadmap lists only possible later additions. `SPEC.md` now describes only the behaviour of approk.
 - New section "Provisioning from files" in `docs/deployment.md`, entries in `docs/security.md` and the README.
 - The test mode section of the README, the entry in `docs/security.md` and the variable in `docs/deployment.md` are removed.
 - The README header shows the new banner (`assets/banner.svg`, dark version `assets/banner-dark.svg`) and an animated demo of a run from the request by a bot to the approval and the live log (`docs/assets/demo.gif`). It also shows the runs page and an action page as screenshots, each in a light and a dark version.
 - `assets/` now also contains the icon, favicons and a 1280×640 social preview image for the GitHub repository. `assets/README.md` describes every brand asset, and `contrib/make-icons.sh` also renders the favicons and the social preview PNG. `contrib/record-demo.sh` re-records the demo GIF.
+
+### Tests
+
+- The race tests are about twice as fast: test binaries hash passwords with cheaper argon2id parameters (8 MiB, 1 iteration; production binaries never use them, and hashes with the production parameters still verify), and a test asserts the production defaults. Random failures of the `cmd/approk` tests (`signal: terminated`, `disk I/O error`) are fixed: services started by a test are stopped through their context instead of a signal, and `sandbox-exec` runs in a child process in its test. The CI jobs use the default `go test` timeout again.
 
 ## [1.0.0-rc8] - 2026-12-11
 
@@ -346,7 +350,8 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
-[Unreleased]: https://github.com/WackEarl/approk/compare/v1.0.0-rc8...HEAD
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.0.0-rc9...HEAD
+[1.0.0-rc9]: https://github.com/WackEarl/approk/compare/v1.0.0-rc8...v1.0.0-rc9
 [1.0.0-rc8]: https://github.com/WackEarl/approk/compare/v1.0.0-rc7...v1.0.0-rc8
 [1.0.0-rc7]: https://github.com/WackEarl/approk/compare/v1.0.0-rc6...v1.0.0-rc7
 [1.0.0-rc6]: https://github.com/WackEarl/approk/compare/v1.0.0-rc5...v1.0.0-rc6
