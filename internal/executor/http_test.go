@@ -660,7 +660,7 @@ func TestHTTPIsolationIgnoresStatusOrder(t *testing.T) {
 	}
 }
 
-// Review nit: a secret in a file is read again when the file changes, so
+// A secret in a file is read again when the file changes, so
 // rotating a token needs no restart. The value is never logged, the old one
 // stays masked, and a file that can no longer be read is not used from memory.
 func TestHTTPSecretFileIsReadAgainWhenItChanges(t *testing.T) {
@@ -780,7 +780,7 @@ func writeClientCert(t *testing.T) (certFile, keyFile string) {
 	return certFile, keyFile
 }
 
-// Review nit: the TLS client certificate identifies approk to the base_url
+// The TLS client certificate identifies approk to the base_url
 // host only. A redirect to a host in redirect_hosts is a different service
 // and does not get it (the connection to it is still verified with the CA).
 func TestHTTPClientCertGoesOnlyToTheBaseHost(t *testing.T) {

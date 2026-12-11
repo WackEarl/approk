@@ -418,7 +418,7 @@ Details: [docs/security.md](docs/security.md) (what approk protects against and 
 
 | Document | Contents |
 |---|---|
-| [SPEC.md](SPEC.md) | Full design: action model, life cycle, categories, approval, security, stage plan |
+| [SPEC.md](SPEC.md) | Full design: action model, life cycle, categories, approval, security |
 | [Security model](docs/security.md) | What approk protects against, what it does not, what the sandbox does |
 | [Deployment](docs/deployment.md) | Container, environment variables, reverse proxy, health checks, backup, restore, upgrade, retention |
 | [Action reference](docs/actions.md) | The action YAML format: fields, parts, categories, parameters, files |
@@ -446,18 +446,7 @@ Details: [docs/security.md](docs/security.md) (what approk protects against and 
 
 ## 🗺️ Roadmap
 
-**Stage 1 (implemented):** fixed, saved and ad-hoc actions, approval UI, `script` and `ssh` executors, archive, audit, REST API, MCP server with one tool per action, live log, signed callbacks, TOTP and the read-only document view.
-
-**Stage 2 (in progress):**
-- Executor `docker` (implemented): start, stop, restart, status checks and allowlisted `exec` through a socket proxy
-- Executor `http` (implemented): configured HTTP requests with parameters, checked by status code and JSON values
-- Executor `mcp` (implemented): configured tool calls on an MCP server (Streamable HTTP) with parameters as data, checked against the tool schema and by the result
-- Live status next to fixed actions (implemented): read-only `docker`, `http` and `mcp` probes shown on the action list and page
-- PWA polish (implemented, see [PWA](docs/pwa.md)): complete manifest with maskable icons, offline page, "new version available" update prompt and iOS meta tags; plus the button "Request again" for `stale` runs
-- Button "Start remaining revert" after a halted run (implemented, see [Runs and halting](docs/api.md#start-the-remaining-revert))
-- Web Push for the PWA (implemented, see [Push notifications](docs/push.md)): approvers get a notification when an approval is waiting, on Android and on iPhone and iPad (iOS 16.4 or later, app on the Home Screen); there is no native app
-
-**Later (outlook):**
+**Possible later additions:**
 - **Webhook triggers for fixed actions:** one signed endpoint per fixed action that accepts calls from outside.
 - **File sharing:** upload and download with expiring share links, size limits and sign-in, building on the document view.
 - OIDC sign-in and passkeys (WebAuthn).

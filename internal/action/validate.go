@@ -574,7 +574,7 @@ func RequiredFieldsFor(p Part, c Category) error {
 }
 
 // dockerTargets checks the targets (the lock keys) of a docker part against
-// the containers its code touches (review finding D4). Every container that
+// the containers its code touches. Every container that
 // the code, precheck, test, revert or backup of the part touches must be
 // listed as "container:<name>", and every "container:<name>" target must be
 // one of them. Targets with another prefix are not about containers and are

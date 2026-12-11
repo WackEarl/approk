@@ -99,8 +99,8 @@ func TestDockerIntegration(t *testing.T) {
 }
 
 // TestDockerIntegrationNames checks against a real Docker Engine that an
-// allowlisted name only reaches a container with exactly this name (review
-// finding D1): not a container whose name differs in case. The ID prefix
+// allowlisted name only reaches a container with exactly this name: not a container whose
+// name differs in case. The ID prefix
 // case is covered by the fake API tests, because a real engine assigns the
 // IDs.
 func TestDockerIntegrationNames(t *testing.T) {

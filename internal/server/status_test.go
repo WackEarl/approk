@@ -248,7 +248,7 @@ func probeList(t *testing.T, c *caller, path string) (int, probeListJSON) {
 	return resp.StatusCode, out
 }
 
-// Review nit: a page used to ask for every probe in a request of its own. One
+// A page used to ask for every probe in a request of its own. One
 // request per executor alias answers all of that alias's probes that an
 // action lists, with the same fields and the same caching as the single one.
 func TestProbeCollectionEndpoint(t *testing.T) {

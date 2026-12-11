@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The separate metrics server (`APPROK_METRICS_LISTEN`) uses the same read, write and idle timeouts as the main server, so slow or idle clients cannot hold its connections open.
 
+### Documentation
+
+- Internal design notes removed from the documentation: the draft header, the marker legend, the "Decided" and "Proposal" markers, the stage labels, the stage plan, the list of decisions, the success criterion and the proposed repository layout in `SPEC.md`, the stage lists in the README roadmap, and review finding labels in code comments. Where a marker stood for a proposed value, the text now names the configuration key and its default; the roadmap lists only possible later additions. `SPEC.md` now describes only the behaviour of approk.
+
 ### Added
 
 - **Prometheus metrics** on `GET /metrics`, off by default: set `APPROK_METRICS_TOKEN` or `APPROK_METRICS_TOKEN_FILE` (Bearer token, at least 16 characters, on the main address) or `APPROK_METRICS_LISTEN` (a separate address that serves only `/metrics`). The metrics are `approk_approval_requests_created_total`, `approk_approval_requests_decided_total{outcome}`, `approk_approval_requests_pending`, `approk_action_submissions_total{outcome}`, `approk_action_submissions_pending`, `approk_runs_finished_total{state}`, `approk_runs_active`, `approk_callback_deliveries_total{result}`, `approk_logins_total{outcome}`, `approk_http_requests_total{route,status}` and `approk_build_info{version}`. Labels come from small fixed sets; no user or client names, action names, run IDs or secrets. A bad setting stops the start, and `approk validate` and `approk doctor` check it.

@@ -127,7 +127,7 @@ func TestDockerTargetsWithAParameterAreRefused(t *testing.T) {
 }
 
 // Only the docker executor reports the containers its code touches; the
-// interface says so in its name (review nit: TargetUser.Containers).
+// interface says so in its name (TargetUser.Containers).
 func TestOnlyDockerReportsTouchedContainers(t *testing.T) {
 	var _ executor.ContainerUser = (*executor.Docker)(nil)
 	for name, ex := range map[string]any{"http": (*executor.HTTP)(nil), "mcp": (*executor.MCP)(nil)} {

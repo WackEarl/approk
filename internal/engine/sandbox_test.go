@@ -264,7 +264,7 @@ func TestSupervisorLostPartMessage(t *testing.T) {
 	}
 }
 
-// Review stage 2, B3: when the isolation changed but the approval cannot be
+// When the isolation changed but the approval cannot be
 // loaded, users see a fixed text; the store error only goes to the log.
 func TestUnreadableApprovalIsNotShownToUsers(t *testing.T) {
 	en, iso := newIsoEnv(t)

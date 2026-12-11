@@ -244,7 +244,7 @@ func removeAction(en *env, id string) error {
 	return err
 }
 
-// Review stage 2, N2: if the action stops needing an approval after "Request
+// If the action stops needing an approval after "Request
 // again" looked at it, creating the request is refused, so nothing runs
 // without a human. The check uses the action that would be recorded.
 func TestCreateWithMustWaitRefusesAnActionWithoutApproval(t *testing.T) {
