@@ -25,7 +25,7 @@ approk lets automated clients (bots, agents, scripts) ask for actions and lets a
 
 The `script` executor starts every script as a child of a small helper. Two layers keep a script away from approk's database, secret key, archive and SSH keys:
 
-1. **A separate unprivileged user** (`sandbox.run_as`). It works on every kernel when approk runs as root, as in the container image.
+1. **A separate unprivileged user** (`sandbox.run_as`). It works on every kernel when approk runs as root. The container image runs approk as the non-root user `65532:65532` by default; start it as root (`--user 0:0`) to use the separate user.
 2. **Landlock**, where the kernel offers it: the script can read the system directories and its own work directory and write only its `out/` and `tmp/`, plus the paths the operator allows. Optionally it cannot open TCP connections.
 
 What confines a script therefore depends on the kernel and the settings. `approk doctor` prints what is enforced and warns about gaps, and the run page shows what was enforced for each part. Read the [deployment guide](deployment.md#hardening) before you run approk on a host whose kernel has no Landlock.
