@@ -102,6 +102,20 @@ func TestBrandAssets(t *testing.T) {
 			t.Errorf("%s: missing %s", name, want)
 		}
 	}
+	// The banners show the logo only (two shapes: "appr" and "ok"); the
+	// tagline stands right below them in the README.
+	for _, name := range []string{"assets/banner.svg", "assets/banner-dark.svg"} {
+		b, err := os.ReadFile(filepath.Join("..", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Count(string(b), "<path"); got != 2 {
+			t.Errorf("%s: %d paths, want 2 (the logo without a tagline)", name, got)
+		}
+		if strings.Contains(string(b), "Bots request actions") {
+			t.Errorf("%s: contains the tagline", name)
+		}
+	}
 	icon, err := os.ReadFile("../assets/icon.svg")
 	if err != nil {
 		t.Fatal(err)
