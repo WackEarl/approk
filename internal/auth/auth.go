@@ -49,7 +49,12 @@ func HashPassword(pw string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
+	if len(pw) > MaxPasswordLen {
+		return "", fmt.Errorf("password must have at most %d bytes", MaxPasswordLen)
+	}
+	acquirePasswordSlot()
 	key := argon2.IDKey([]byte(pw), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	releasePasswordSlot()
 	b := base64.RawStdEncoding
 	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argonMemory, argonTime, argonThreads,
 		b.EncodeToString(salt), b.EncodeToString(key)), nil
@@ -72,12 +77,30 @@ func CheckPassword(hash, pw string) bool {
 	if err1 != nil || err2 != nil {
 		return false
 	}
+	acquirePasswordSlot()
 	got := argon2.IDKey([]byte(pw), salt, t, m, p, uint32(len(want))) //nolint:gosec // G115: length of a decoded argon2 hash, bounded by the stored format
+	releasePasswordSlot()
 	return subtle.ConstantTimeCompare(got, want) == 1
 }
 
+// MaxPasswordLen is the longest password that is hashed or checked, in
+// bytes. A longer one is refused before Argon2 runs.
+const MaxPasswordLen = 1024
+
+// PasswordSlots bounds how many Argon2 hashes run at the same time. Each
+// one needs argonMemory KiB, so without a bound parallel logins can use
+// gigabytes.
+const PasswordSlots = 4
+
+var passwordSem = make(chan struct{}, PasswordSlots)
+
+func acquirePasswordSlot() { passwordSem <- struct{}{} }
+func releasePasswordSlot() { <-passwordSem }
+
 // DummyCheck spends the same time as a real check (unknown users).
 func DummyCheck(pw string) {
+	acquirePasswordSlot()
+	defer releasePasswordSlot()
 	argon2.IDKey([]byte(pw), make([]byte, 16), argonTime, argonMemory, argonThreads, argonKeyLen)
 }
 
@@ -155,6 +178,39 @@ func (l *Limiter) Allowed(key string) bool {
 	defer l.mu.Unlock()
 	f := l.failures[key]
 	return f == nil || l.now().After(f.until)
+}
+
+// Reserve counts a login attempt before the password is checked and
+// reports whether it may proceed. Counting first means that parallel
+// attempts cannot all pass a check that only looks at earlier failures.
+// The attempt that reaches the limit is still checked; later ones are
+// refused until the lockout ends or Reset. A successful login calls Reset.
+func (l *Limiter) Reserve(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	t := l.now()
+	f := l.failures[key]
+	if f != nil && !t.After(f.until) && f.count >= l.max && !f.until.IsZero() {
+		return false
+	}
+	if t.Sub(l.swept) > limiterSweepEvery {
+		l.sweep(t)
+	}
+	f = l.failures[key]
+	if f == nil && len(l.failures) >= l.maxKeys {
+		l.evict(t)
+		f = l.failures[key]
+	}
+	if f == nil || (t.After(f.until) && f.count >= l.max) {
+		f = &failure{}
+		l.failures[key] = f
+	}
+	f.count++
+	f.last = t
+	if f.count >= l.max {
+		f.until = t.Add(l.lockout)
+	}
+	return true
 }
 
 // Fail records a failure; it returns true if the key is now locked. Stale

@@ -300,7 +300,10 @@ Sign-in failures are throttled per user name (5 failures in a row lock the
 name for 15 minutes) and per client address (50 failures lock the address
 for 15 minutes). Attempts that are refused because the name is locked count
 against the address too, so a client cannot go on with one account after the
-other.
+other. Every attempt is counted before the password is checked, so
+parallel attempts cannot get past the limit. Passwords are at most 1024
+bytes; a longer one is refused without checking it. At most 4 password
+checks run at the same time (each needs 64 MiB), further ones wait.
 
 **Behind a reverse proxy you must set `server.trusted_proxies`.** Without it
 approk cannot know who the client is: every request comes from the proxy's

@@ -220,7 +220,7 @@ func (s *Server) disableTOTP(ctx context.Context, u *store.User, password, code 
 	if err != nil {
 		return err
 	}
-	if !auth.CheckPassword(u.PasswordHash, password) {
+	if len(password) > auth.MaxPasswordLen || !auth.CheckPassword(u.PasswordHash, password) {
 		s.limiter.Fail(key)
 		return errf(http.StatusForbidden, "bad_login", "wrong password")
 	}

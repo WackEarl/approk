@@ -38,6 +38,7 @@ type Server struct {
 	log     *slog.Logger
 	limiter *auth.Limiter // per username
 	ipLimit *auth.Limiter // per client address; looser, a proxy may hide many users
+	loginMu sync.Mutex    // makes the throttle check and count of a login one step
 	xffWarn sync.Once     // X-Forwarded-For seen without trusted proxies
 	version string
 	box     *secretbox.Box
@@ -300,36 +301,53 @@ func (s *Server) loginIP(r *http.Request) string {
 	return clientIP(r, s.cfg.TrustedProxyNets)
 }
 
+// reserveLogin counts a login attempt against the username and the client
+// address before the password is checked, and reports whether it may
+// proceed. Both checks and both counts happen under loginMu, so parallel
+// requests cannot all see "allowed" before any of them is counted.
+//
+// An attempt that is refused only because the account is locked still
+// counts against the address, or a client could hammer one account after
+// the other and never reach the address limit. A locked address is not
+// counted again, so a client that goes on cannot keep it (and, behind a
+// proxy that is not listed in server.trusted_proxies, everybody) locked for
+// longer.
+func (s *Server) reserveLogin(keyUser, keyIP string) bool {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	userOK, ipOK := s.limiter.Allowed(keyUser), s.ipLimit.Allowed(keyIP)
+	if !userOK || !ipOK {
+		if ipOK {
+			s.ipLimit.Reserve(keyIP)
+		}
+		return false
+	}
+	s.limiter.Reserve(keyUser)
+	s.ipLimit.Reserve(keyIP)
+	return true
+}
+
 // login checks credentials with throttling and creates a session. Every
 // audit entry it writes names the resolved client address.
 func (s *Server) login(w http.ResponseWriter, r *http.Request, username, password, code string) (*store.User, string, error) {
 	keyUser, keyIP := "user:"+strings.ToLower(username), "ip:"+s.loginIP(r)
 	client := "client=" + s.clientAddr(r)
-	userOK, ipOK := s.limiter.Allowed(keyUser), s.ipLimit.Allowed(keyIP)
-	if !userOK || !ipOK {
-		if ipOK {
-			// Refused only because the account is locked: the attempt still
-			// counts against the address, or a client could hammer one
-			// account after the other and never reach the address limit.
-			// A locked address is not counted again, so a client that goes
-			// on cannot keep it (and, behind a proxy that is not listed in
-			// server.trusted_proxies, everybody) locked for longer.
-			s.ipLimit.Fail(keyIP)
-		}
+	if !s.reserveLogin(keyUser, keyIP) {
 		s.audit(r.Context(), "user:"+username, "login_throttled", "", "", client)
 		return nil, "", errThrottled
+	}
+	if len(password) > auth.MaxPasswordLen {
+		// Too long to be a password: refused without hashing it.
+		s.audit(r.Context(), "user:"+username, "login_failed", "", "", "password too long; "+client)
+		return nil, "", errBadLogin
 	}
 	u, err := s.st.UserByName(r.Context(), username)
 	if err != nil || u.Disabled || u.Deleted {
 		auth.DummyCheck(password)
-		s.limiter.Fail(keyUser)
-		s.ipLimit.Fail(keyIP)
 		s.audit(r.Context(), "user:"+username, "login_failed", "", "", client)
 		return nil, "", errBadLogin
 	}
 	if !auth.CheckPassword(u.PasswordHash, password) {
-		s.limiter.Fail(keyUser)
-		s.ipLimit.Fail(keyIP)
 		s.audit(r.Context(), "user:"+username, "login_failed", "", "", client)
 		return nil, "", errBadLogin
 	}
