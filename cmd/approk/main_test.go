@@ -3,7 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -110,11 +109,8 @@ func TestServeBootstrapAndShutdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("APPROK_BOOTSTRAP_PASSWORD_FILE", bootFile)
-	done := make(chan int, 1)
 	var errb bytes.Buffer
-	go func() {
-		done <- run(t.Context(), []string{"-config", cfg, "serve"}, strings.NewReader(""), io.Discard, &errb)
-	}()
+	done, _ := startServe(t, &errb, "-config", cfg)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for {
@@ -240,11 +236,8 @@ func TestServeWarnsAboutRawDockerSocket(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			done := make(chan int, 1)
 			var errb bytes.Buffer
-			go func() {
-				done <- run(t.Context(), []string{"-config", cfg, "serve"}, strings.NewReader(""), io.Discard, &errb)
-			}()
+			done, _ := startServe(t, &errb, "-config", cfg)
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			for {
