@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"log/slog"
 	"sync/atomic"
@@ -45,4 +46,20 @@ func TestPruneDocumentsRunsHourlyAndStopsOnCancel(t *testing.T) {
 			t.Fatal("pruneDocuments still running after cancel")
 		}
 	})
+}
+
+type failingPruner struct{}
+
+func (failingPruner) PruneDocuments(ctx context.Context) (int, error) { return 0, ctx.Err() }
+
+// A prune that fails because the service is going down is not logged: the
+// log may be gone by then (and the failure says nothing).
+func TestPruneDocumentsDoesNotLogTheCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	var buf bytes.Buffer
+	pruneDocuments(ctx, failingPruner{}, slog.New(slog.NewTextHandler(&buf, nil)))
+	if buf.Len() != 0 {
+		t.Errorf("logged on cancellation: %s", buf.String())
+	}
 }

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The owner check of the data directory now runs before the database is opened, so approk no longer creates `approk.db` in a directory of another user before it refuses to start. When the data directory cannot be opened at all (for example it belongs to root after an upgrade of a container that ran as root), the error `unable to open database file` is followed by the `chown` hint (`65532:65532`, or `--user 0:0`). The message names which directory it is (data or archive).
+- `approk listening` is logged only after the address is bound, and a prune that fails because the service is going down is no longer logged.
+
 ## [1.0.0-rc6] - 2026-12-11
 
 Sixth release candidate: the fixes of the rc5 review (login throttle, test mode, `sandbox: none`, data directory owner), the container image as a non-root user, a callback event filter, richer callbacks, per-request approval time and the revert of finished runs. The API for a client to cancel its own run (`POST /api/v1/runs/{id}/cancel`, permission `cancel`) is unchanged from rc5 and now documented and covered by tests, so a receiver can pin this version.
