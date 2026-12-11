@@ -276,7 +276,7 @@ executors:
 		"executors:\n  local: { type: script, requests: { a: { method: GET } } }\n":       "only apply to the http executor",
 		"executors:\n  local: { type: ssh, tls: { ca_file: /ca.pem } }\n":                 "tls only applies to the docker, http and mcp executors",
 		"executors:\n  api: { type: http, endpoint: \"tcp://x:1\" }\n":                    "only apply to the docker executor",
-		"executors:\n  api: { type: http, requests: { a: { method: GET, bogus: 1 } } }\n": "field bogus not found",
+		"executors:\n  api: { type: http, requests: { a: { method: GET, bogus: 1 } } }\n": `unknown key "bogus"`,
 	} {
 		if _, err := Parse([]byte(in)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", in, err, want)
@@ -332,8 +332,8 @@ executors:
 		"executors:\n  ops: { type: mcp, follow_redirects: true }\n":                      "only apply to the http executor",
 		"executors:\n  local: { type: script, headers: { X-A: b } }\n":                    "headers and max_response_bytes only apply to the http and mcp executors",
 		"executors:\n  local: { type: ssh, max_response_bytes: 10 }\n":                    "headers and max_response_bytes only apply to the http and mcp executors",
-		"executors:\n  ops: { type: mcp, calls: { a: { tool: t, bogus: 1 } } }\n":         "field bogus not found",
-		"executors:\n  ops: { type: mcp, calls: { a: { expect: { status: [200] } } } }\n": "field status not found",
+		"executors:\n  ops: { type: mcp, calls: { a: { tool: t, bogus: 1 } } }\n":         `unknown key "bogus"`,
+		"executors:\n  ops: { type: mcp, calls: { a: { expect: { status: [200] } } } }\n": `unknown key "status"`,
 	} {
 		if _, err := Parse([]byte(in)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %v, want %q", in, err, want)
@@ -371,7 +371,7 @@ executors:
 		`ok: { code: "status web", cache: 1s }`:     "cache must be 0",
 		`ok: { code: "status web", cache: 2h }`:     "cache must be 0",
 		`ok: { code: "status web", title: "a\nb" }`: "title must be one line",
-		`ok: { code: "status web", bogus: 1 }`:      "field bogus not found",
+		`ok: { code: "status web", bogus: 1 }`:      `unknown key "bogus"`,
 	} {
 		if _, err := Parse([]byte(strings.Replace(base, "%s", in, 1))); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", in, err, want)
@@ -471,7 +471,7 @@ func TestCallbackClientBearerErrors(t *testing.T) {
 		"both":            {"callbacks: { clients: { bot: { bearer_token_env: A, bearer_token_file: /f } } }", "only one of"},
 		"token as env":    {"callbacks: { clients: { bot: { bearer_token_env: 'abc def-123' } } }", "name of an environment variable, not the token"},
 		"bad client name": {"callbacks: { clients: { 'a b': { bearer_token_env: A } } }", "is not a client name"},
-		"token in config": {"callbacks: { clients: { bot: { bearer_token: plain } } }", "field bearer_token not found"},
+		"token in config": {"callbacks: { clients: { bot: { bearer_token: plain } } }", `unknown key "bearer_token"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := Parse([]byte(tc.yaml))
@@ -479,5 +479,29 @@ func TestCallbackClientBearerErrors(t *testing.T) {
 				t.Errorf("Parse(%q) error = %v, want it to contain %q", tc.yaml, err, tc.want)
 			}
 		})
+	}
+}
+
+// A misspelled key is reported with its name and place, not with the Go
+// struct type the YAML decoder prints.
+func TestParseUnknownKeyMessage(t *testing.T) {
+	_, err := Parse([]byte("server:\n  listne: \":8080\"\npaths:\n  dta: x\nexecutors:\n  local:\n    type: script\n    sandbx: none\n"))
+	if err == nil {
+		t.Fatal("Parse accepted misspelled keys")
+	}
+	msg := err.Error()
+	for _, want := range []string{
+		`line 2: unknown key "listne" in server (did you mean "listen"?)`,
+		`line 4: unknown key "dta" in paths (did you mean "data"?)`,
+		`line 8: unknown key "sandbx" in executors.local (did you mean "sandbox"?)`,
+	} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("Parse error = %q, want it to contain %q", msg, want)
+		}
+	}
+	for _, leak := range []string{"not found in type", "struct {", "config.Executor"} {
+		if strings.Contains(msg, leak) {
+			t.Errorf("Parse error leaks %q: %s", leak, msg)
+		}
 	}
 }

@@ -114,7 +114,7 @@ func selectorMatches(prelude, want string) bool {
 // TestThemeTextContrastWCAGAA computes WCAG contrast for text on coloured
 // backgrounds (buttons, inbox count) and text on the page and card surfaces,
 // in the light theme, the system dark theme and the forced dark theme.
-// Cody's review T1: white labels on the light-blue and light-red buttons in
+// Review finding T1: white labels on the light-blue and light-red buttons in
 // the dark theme had 2.27:1 and 2.52:1.
 func TestThemeTextContrastWCAGAA(t *testing.T) {
 	b, err := os.ReadFile("static/style.css")
@@ -239,7 +239,7 @@ func jsBlock(t *testing.T, js, marker string) string {
 	return ""
 }
 
-// TestThemeSyncAcrossTabs (Cody's T2): when another tab changes the stored
+// TestThemeSyncAcrossTabs (review finding T2): when another tab changes the stored
 // theme, this tab updates both the colours and the label of the theme toggle.
 func TestThemeSyncAcrossTabs(t *testing.T) {
 	b, err := os.ReadFile("static/theme.js")
@@ -259,7 +259,7 @@ func TestThemeSyncAcrossTabs(t *testing.T) {
 
 var themeColorMeta = regexp.MustCompile(`<meta name="theme-color" content="(#[0-9a-fA-F]{6})"(?: media="\(prefers-color-scheme: (light|dark)\)")?>`)
 
-// TestThemeColorMeta (Cody's T3): the browser UI colour follows the theme,
+// TestThemeColorMeta (review finding T3): the browser UI colour follows the theme,
 // via one theme-color tag per colour scheme, and theme.js overrides the media
 // attributes when the user picks a theme manually.
 func TestThemeColorMeta(t *testing.T) {

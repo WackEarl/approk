@@ -1,7 +1,7 @@
 # Quick start: see README.md in this directory.
 services:
   approk:
-    image: ghcr.io/wackearl/approk:${APPROK_VERSION:?set APPROK_VERSION to a release tag, for example 1.0.0-rc3}
+    image: ghcr.io/wackearl/approk:${APPROK_VERSION:?set APPROK_VERSION to a release tag, for example 1.0.0-rc8}
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"   # a reverse proxy with HTTPS goes in front
@@ -16,10 +16,12 @@ services:
       APPROK_SECRET_KEY_FILE: /secrets/secret.key
       APPROK_BOOTSTRAP_USER: admin
       APPROK_BOOTSTRAP_PASSWORD_FILE: /secrets/bootstrap.password
-    # approk starts as root so that it can run scripts as the unprivileged
-    # user approk-run; it needs only these capabilities.
+    # The image runs approk as the non-root user 65532:65532, which needs no
+    # capabilities. The files in ./secrets must be readable by that user
+    # (see README.md). To run scripts as the separate user approk-run, set
+    # `user: "0:0"` and add cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID,
+    # SETGID, KILL] (docs/deployment.md).
     cap_drop: [ALL]
-    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]
     security_opt:
       - no-new-privileges:true
 

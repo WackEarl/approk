@@ -2,8 +2,9 @@
 package config
 
 import (
-	"bytes"
+	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"net/netip"
 	"os"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/sandbox"
+	"github.com/WackEarl/approk/internal/yamlerr"
 	"gopkg.in/yaml.v3"
 )
 
@@ -372,9 +374,7 @@ func Load(path string) (*Config, error) {
 // Parse parses configuration YAML and applies defaults.
 func Parse(data []byte) (*Config, error) {
 	var c Config
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(&c); err != nil && err.Error() != "EOF" {
+	if err := yamlerr.Decode(data, &c); err != nil && !errors.Is(err, io.EOF) {
 		return nil, fmt.Errorf("config: %w", err)
 	}
 	c.defaults()

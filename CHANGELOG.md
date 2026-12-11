@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `APPROK_LOG_LEVEL` (`debug`, `info` by default, `warn`, `error`) and `APPROK_LOG_FORMAT` (`text` by default, or `json` with one object per line). An invalid value stops the command with an error that names the variable; `version`, `help` and `sandbox-exec` ignore them.
+- `approk help [command]`, and `--help` / `-h` on every command, print the usage of that command to standard output and exit with 0. A real usage error still prints to standard error and exits with 2.
+- The README has a command overview, an environment variable table and an "Upgrading" section, and links the CHANGELOG and the release documentation.
+- CI starts the container image as the quick start documents it (non-root user, secret files handed to `65532`) and requests the example action.
+
+### Changed
+
+- A misspelled or unknown key in `config.yaml` or an action file is now reported with its line and its place (`line 7: unknown key "listne" in executors.local (did you mean "listen"?)`) instead of the Go type behind it. The same applies to action files.
+- CI cancels a superseded run of the same pull request (`concurrency`), and the workflows no longer keep the checkout token (`persist-credentials: false`) where they do not push.
+
+### Documentation
+
+- The container documentation matches the image since rc6: approk runs as `65532:65532` and needs no capabilities; the secret files of the quick start and the README are handed to that user (`chown 65532:65532`, or `chmod` as the fallback), and the compose files drop all capabilities. The capability list and `--user 0:0` belong to the separate script user only. `docs/deployment.md` no longer says the secret files must be owned by root.
+- The README summarises the sign-in throttle, `sandbox: none`, the client cancel API, per-request `approval_ttl`, the revert of a succeeded run, callback options, user deletion and the `provenance.intoto.jsonl` release asset, and no longer lists the Deployment page twice. Version examples no longer point at old release candidates.
+
+### Tests
+
+- More tests for the script sandbox helper and limits, the store (accounts, runs, saved scripts) and the admin pages. Statement coverage: sandbox 39.5% to 58.4%, store 60.5% to 85.2%, admin 62.9% to 93.3%.
+
 ## [1.0.0-rc7] - 2026-12-11
 
 Seventh release candidate: the findings of the rc6 retest. The data directory owner is checked before the database is created, the login throttle no longer locks the real user out because of somebody else's guesses, and `approk validate` no longer says a bare `ok` for `sandbox: none` that would be refused. No database migration; rc7 opens an rc6 database.

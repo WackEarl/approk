@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"syscall"
@@ -59,6 +60,11 @@ Usage:
 
 Global flag:
   -config <path>   configuration file (default: $APPROK_CONFIG or ./config.yaml)
+
+Environment:
+  APPROK_CONFIG       configuration file, like -config
+  APPROK_LOG_LEVEL    debug, info (default), warn or error
+  APPROK_LOG_FORMAT   text (default) or json
 `
 
 func main() {
@@ -89,16 +95,31 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		def = "config.yaml"
 	}
 	cfgPath := fs.String("config", def, "configuration file")
-	fs.Usage = func() { fmt.Fprint(stderr, usage) }
+	fs.Usage = func() {} // run prints the usage itself: to stdout for a help request, to stderr for a mistake
 	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			fmt.Fprint(stdout, usage)
+			return 0
+		}
+		fmt.Fprint(stderr, usage)
 		return 2
 	}
-	a := &app{cfgPath: *cfgPath, stdin: stdin, out: stdout, errOut: stderr,
-		log: slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))}
+	logger, logErr := newLogger(stderr, os.Getenv)
+	a := &app{cfgPath: *cfgPath, stdin: stdin, out: stdout, errOut: stderr, log: logger}
 	rest := fs.Args()
 	if len(rest) == 0 {
 		fmt.Fprint(stderr, usage)
 		return 2
+	}
+	// A help request never starts the command. sandbox-exec is left out:
+	// everything after its "--" belongs to the script.
+	if rest[0] != "sandbox-exec" && rest[0] != "help" && wantsHelp(rest[1:]) {
+		fmt.Fprint(stdout, commandUsage(rest[0]))
+		return 0
+	}
+	if logErr != nil && !slices.Contains([]string{"version", "help", "sandbox-exec", "-h", "-help", "--help"}, rest[0]) {
+		fmt.Fprintln(stderr, "error:", logErr)
+		return 1
 	}
 	var err error
 	switch rest[0] {
@@ -122,8 +143,14 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		return sandbox.Main(rest[1:])
 	case "version":
 		fmt.Fprintln(stdout, version)
-	case "help", "-h", "--help":
+	case "-h", "-help", "--help":
 		fmt.Fprint(stdout, usage)
+	case "help":
+		if len(rest) > 1 {
+			fmt.Fprint(stdout, commandUsage(rest[1]))
+		} else {
+			fmt.Fprint(stdout, usage)
+		}
 	default:
 		err = errUsage
 	}
@@ -139,6 +166,36 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 }
 
 var errUsage = errors.New("usage")
+
+// wantsHelp reports whether args ask for help.
+func wantsHelp(args []string) bool {
+	return slices.ContainsFunc(args, func(a string) bool { return a == "-h" || a == "-help" || a == "--help" })
+}
+
+// commandUsage returns the part of the usage text that belongs to one
+// command: its lines and their continuation lines. For a name that is no
+// command it is the whole usage text.
+func commandUsage(cmd string) string {
+	var out strings.Builder
+	in := false
+	for line := range strings.Lines(usage) {
+		switch {
+		case strings.HasPrefix(line, "  approk "+cmd+" ") || strings.TrimSpace(line) == "approk "+cmd:
+			in = true
+		case strings.HasPrefix(line, "  approk "):
+			in = false
+		case !strings.HasPrefix(line, "      "):
+			in = false
+		}
+		if in {
+			out.WriteString(line)
+		}
+	}
+	if out.Len() == 0 {
+		return usage
+	}
+	return "Usage:\n" + out.String() + "\nGlobal flag:\n  -config <path>   configuration file (default: $APPROK_CONFIG or ./config.yaml)\n"
+}
 
 func (a *app) config() (*config.Config, error) {
 	return config.Load(a.cfgPath)

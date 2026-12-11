@@ -256,6 +256,26 @@ func TestUnknownYAMLFieldRejected(t *testing.T) {
 	}
 }
 
+// The message names the key and where it is, not the Go type behind it.
+func TestUnknownYAMLFieldMessage(t *testing.T) {
+	for name, parse := range map[string]func([]byte) (*Action, error){
+		"ParseYAML":       func(b []byte) (*Action, error) { return ParseYAML(b, ".") },
+		"ParseDefinition": ParseDefinition,
+	} {
+		_, err := parse([]byte("id: x\ntitel: y\nparts: []\n"))
+		if err == nil {
+			t.Fatalf("%s accepted an unknown field", name)
+		}
+		msg := err.Error()
+		if want := `unknown key "titel" at the top level (did you mean "title"?)`; !strings.Contains(msg, want) {
+			t.Errorf("%s error = %q, want it to contain %q", name, msg, want)
+		}
+		if strings.Contains(msg, "not found in type") {
+			t.Errorf("%s error leaks the Go type: %s", name, msg)
+		}
+	}
+}
+
 func TestLoadDirIsolatesBrokenFiles(t *testing.T) {
 	dir := t.TempDir()
 	good, _ := os.ReadFile("../../examples/actions/set-log-level.yaml")
