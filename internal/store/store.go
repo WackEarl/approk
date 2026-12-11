@@ -573,3 +573,14 @@ func checkLastAdmin(ctx context.Context, q queryer, u *User) error {
 	}
 	return nil
 }
+
+// CountRealUsersAndRuns counts the users other than the named one (deleted
+// users included) and all runs. Test mode uses it to see whether a database
+// belongs to a real instance.
+func (s *Store) CountRealUsersAndRuns(ctx context.Context, exceptUser string) (users, runs int, err error) {
+	if err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE username <> ?`, exceptUser).Scan(&users); err != nil {
+		return 0, 0, err
+	}
+	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs`).Scan(&runs)
+	return users, runs, err
+}
