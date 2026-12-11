@@ -75,7 +75,7 @@ no change.
 |---|---|
 | `APPROK_CONFIG` | Path of the configuration file (default in the image: `/config/config.yaml`). |
 | `APPROK_SECRET_KEY` / `APPROK_SECRET_KEY_FILE` | Key used to encrypt `secret` parameter values, TOTP secrets and callback signing secrets at rest. Without it, actions with secret parameters, TOTP and callbacks are refused. Use random data of at least 32 characters, for example `openssl rand -hex 32`. The value is stretched with Argon2id (64 MiB, once at start), which slows guessing down but does not make a short passphrase safe: it can still be guessed offline from a copy of the database (approk logs a warning below 16 characters). **Breaking:** sealed values must carry the `v2:` prefix. Secrets stored by earlier versions (secret parameters, TOTP secrets and callback secrets) can no longer be read and are rejected with `unsupported secret format: re-create secrets`; existing installs must re-create these secrets or start with a new database. Keep it stable: changing it makes stored secrets unreadable. |
-| `APPROK_BOOTSTRAP_USER`, `APPROK_BOOTSTRAP_PASSWORD` / `APPROK_BOOTSTRAP_PASSWORD_FILE` | Creates the first admin when the database has no users yet. |
+| `APPROK_BOOTSTRAP_USER`, `APPROK_BOOTSTRAP_PASSWORD_FILE` (`APPROK_BOOTSTRAP_PASSWORD`) | Creates the first admin when the database has no users yet, with the password from the file. The plain `APPROK_BOOTSTRAP_PASSWORD` is deprecated (it sits in the environment). More users and API clients: [Provisioning from files](#provisioning-from-files). |
 | `APPROK_LOG_LEVEL` | Log level: `debug`, `info` (default), `warn` or `error`. Any other value stops the command with an error (`version`, `help` and `sandbox-exec` ignore it). |
 | `APPROK_LOG_FORMAT` | Log format on standard error: `text` (default, `key=value`) or `json` (one object per line). Any other value stops the command with an error. |
 
@@ -139,6 +139,91 @@ removed. Runs, approvals and audit entries keep its name. The username stays
 reserved, so it cannot be given to a new user. Nobody can delete their own
 account or the last admin that can still sign in. To block a user for a while, use **Disable** instead.
 
+## Provisioning from files
+
+Accounts can be created when approk starts, from files that the operator
+places in the container (container secrets, a mounted directory). Nobody has
+to run `approk user add` or `approk client add` in the container or copy a
+value out of it. approk only ever **creates**: a user or client that exists is
+left exactly as it is, so provisioning is safe at every start.
+
+There are two parts. Neither takes a secret value from the environment or from
+the configuration file; both name **files**.
+
+**The first admin** (`APPROK_BOOTSTRAP_USER` and `APPROK_BOOTSTRAP_PASSWORD_FILE`)
+is created only while the database has no users at all. It stays set for good:
+once any user exists, approk does not look at it (a file that is gone then
+does not stop the start). A password that was changed later is therefore never
+set back. The old variable `APPROK_BOOTSTRAP_PASSWORD` still works, but it puts the
+password in the environment, where `docker inspect` shows it; approk warns
+when it is used, and the file wins when both are set.
+
+**More users and API clients** go into the `provision` block of the
+configuration file, keyed by name:
+
+```yaml
+provision:
+  users:
+    tester:                          # username
+      role: approver                 # admin, approver or viewer
+      password_file: /run/secrets/approk-tester-password
+  clients:
+    callback:                        # client name
+      token_file: /run/secrets/approk-callback-token
+      actions: [deploy, "group:maintenance"]   # same as --actions
+      read_all_runs: true            # the other flags of "approk client add", in snake_case:
+      # submit_adhoc, submit_action, share_document, read_audit, cancel, request_revert
+```
+
+Relative paths are made absolute against the working directory, like the other
+paths of the configuration.
+
+**Password file:** one line, at least 12 characters (the same rule as for
+`approk user add`), at most 1024 bytes. **Token file:** one line with a token of
+the form `apk_` + 8 + `_` + 48 lowercase hex characters, for example
+
+```sh
+(umask 077; printf 'apk_%s_%s\n' "$(openssl rand -hex 4)" "$(openssl rand -hex 24)" > callback-token)
+```
+
+The caller sends that token as `Authorization: Bearer <token>`. approk stores
+only its SHA-256 hash and the 8-character prefix (which identifies the client
+and must be unique). A single trailing line break is removed; an empty file, a
+file with only white space, several lines, a directory, a pipe and a file
+larger than 4096 bytes are refused.
+
+What happens at every start:
+
+- **All or nothing.** approk reads and checks every file first. If any of them
+  is missing, unreadable, malformed, too short, or a token clashes with another
+  client (the same token twice, or a prefix that another client has), the
+  start stops with an error that names every problem and the setting, and
+  **nothing is created**. The error never contains a file's content, a token or
+  a token prefix.
+- **Create only.** A user or client whose name exists is skipped, also when it
+  is disabled, deleted or revoked: a revoked client is not enabled again and a
+  deleted user is not brought back. When the stored password or token differs
+  from the file, approk logs a warning (`... another password than its file` /
+  `... another token than its file`) and changes nothing. To change a secret,
+  use `approk user reset-password` or `approk client rotate`; to make the file
+  the truth again, change the file to match, or remove the account first
+  (names stay reserved, so use a new name for a deleted or revoked account).
+- **Audit.** Created accounts appear in the audit log with the actor
+  `provision`.
+- **Never logged.** Log lines and warnings name the user or client and the file
+  path, never a password, a token or a prefix.
+- **Permissions.** approk warns for a file that every user can read, and for a
+  file that the script user (`sandbox.run_as`) can read through its owner or
+  group. Use mode `0400`, owned by the user approk runs as (`65532` in the
+  image). The files are also listed as protected paths, so `approk doctor`
+  warns when a script could read them.
+
+`approk validate` and `approk doctor` check the files without touching the
+database: `validate` prints `FAIL provisioning: ...` and exits with 1 for what
+would stop the start, `doctor` prints the same as a warning. A problem with
+the first-admin file is only a warning there, because it matters only while
+the database has no users.
+
 ## Hardening
 
 Run `approk doctor` after every change of host, kernel or configuration. It
@@ -152,8 +237,10 @@ docker exec approk approk doctor
 ### Secrets
 
 - Pass secrets as files: `APPROK_SECRET_KEY_FILE`,
-  `APPROK_BOOTSTRAP_PASSWORD_FILE`. Values in `APPROK_SECRET_KEY` or
-  `APPROK_BOOTSTRAP_PASSWORD` sit in approk's environment.
+  `APPROK_BOOTSTRAP_PASSWORD_FILE` and the files of the `provision` block
+  ([Provisioning from files](#provisioning-from-files)). Values in
+  `APPROK_SECRET_KEY` or `APPROK_BOOTSTRAP_PASSWORD` sit in approk's
+  environment.
 - Give the files, SSH keys and Docker TLS keys mode `0600` (or `0400`), owned
   by the user approk runs as (`65532` in the image, root when the container
   starts with `--user 0:0`), in a directory that is not world-readable. A file

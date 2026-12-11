@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -21,12 +22,12 @@ import (
 	"time"
 
 	"github.com/WackEarl/approk/internal/admin"
-	"github.com/WackEarl/approk/internal/auth"
 	"github.com/WackEarl/approk/internal/callback"
 	"github.com/WackEarl/approk/internal/config"
 	"github.com/WackEarl/approk/internal/engine"
 	"github.com/WackEarl/approk/internal/executor"
 	"github.com/WackEarl/approk/internal/lint"
+	"github.com/WackEarl/approk/internal/provision"
 	"github.com/WackEarl/approk/internal/sandbox"
 	"github.com/WackEarl/approk/internal/secretbox"
 	"github.com/WackEarl/approk/internal/server"
@@ -271,30 +272,42 @@ func buildEngine(cfg *config.Config, st *store.Store, log *slog.Logger) (*engine
 	return engine.New(cfg, st, execs, linter, secretbox.New(key), log), nil
 }
 
-// bootstrap creates the first admin from environment variables when the
-// database has no users yet.
-func bootstrap(ctx context.Context, st *store.Store, log *slog.Logger) error {
-	n, err := st.CountUsers(ctx)
-	if err != nil || n > 0 {
-		return err
+// provisionOptions returns what to create at start: the bootstrap admin of
+// the environment and the users and clients of the config, with their
+// secret files.
+func provisionOptions(cfg *config.Config, so executor.SandboxOptions, getenv func(string) string) provision.Options {
+	opts := provision.Options{
+		Bootstrap: provision.Bootstrap{
+			User:       getenv("APPROK_BOOTSTRAP_USER"),
+			Password:   getenv("APPROK_BOOTSTRAP_PASSWORD"),
+			SecretFile: absPath(getenv("APPROK_BOOTSTRAP_PASSWORD_FILE")),
+		},
+		Script: provision.ScriptUser{UID: so.RunAs.UID, GID: so.RunAs.GID, Set: so.RunAs.Set},
 	}
-	user, pw := os.Getenv("APPROK_BOOTSTRAP_USER"), os.Getenv("APPROK_BOOTSTRAP_PASSWORD")
-	if f := os.Getenv("APPROK_BOOTSTRAP_PASSWORD_FILE"); pw == "" && f != "" {
-		b, err := os.ReadFile(f) //nolint:gosec // G703: path comes from the operator's environment, not from request data
-		if err != nil {
-			return fmt.Errorf("APPROK_BOOTSTRAP_PASSWORD_FILE: %w", err)
-		}
-		pw = strings.TrimSpace(string(b))
+	for _, name := range slices.Sorted(maps.Keys(cfg.Provision.Users)) {
+		u := cfg.Provision.Users[name]
+		opts.Users = append(opts.Users, provision.User{Name: name, Role: u.Role, SecretFile: u.SecretFile})
 	}
-	if user == "" || pw == "" {
-		log.Warn("no users yet: create one with 'approk user add <name> admin' or set APPROK_BOOTSTRAP_USER and APPROK_BOOTSTRAP_PASSWORD")
-		return nil
+	for _, name := range slices.Sorted(maps.Keys(cfg.Provision.Clients)) {
+		c := cfg.Provision.Clients[name]
+		opts.Clients = append(opts.Clients, provision.Client{Name: name, TokenFile: c.TokenFile, Permissions: store.Permissions{
+			Actions: c.Actions, SubmitAdhoc: c.SubmitAdhoc, SubmitAction: c.SubmitAction, ShareDocument: c.ShareDocument,
+			ReadAllRuns: c.ReadAllRuns, ReadAudit: c.ReadAudit, Cancel: c.Cancel, RequestRevert: c.RequestRevert,
+		}})
 	}
-	if _, err := admin.CreateUser(ctx, st, "system", user, pw, auth.RoleAdmin); err != nil {
-		return fmt.Errorf("bootstrap user: %w", err)
+	return opts
+}
+
+// absPath makes a path from the environment absolute, like the paths of the
+// config file; "" stays "".
+func absPath(p string) string {
+	if p == "" {
+		return ""
 	}
-	log.Info("bootstrap admin created", "user", user)
-	return nil
+	if abs, err := filepath.Abs(p); err == nil {
+		return abs
+	}
+	return p
 }
 
 // noArgs parses the arguments of a command that takes none. An unknown flag
@@ -381,8 +394,8 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	for _, w := range plaintextWarnings(cfg) {
 		a.log.Warn("plaintext: " + w)
 	}
-	if err := bootstrap(ctx, st, a.log); err != nil {
-		return err
+	if err := provision.Run(ctx, a.log, st, provisionOptions(cfg, so, os.Getenv)); err != nil {
+		return fmt.Errorf("provisioning: %w", err)
 	}
 	e, err := buildEngine(cfg, st, a.log)
 	if err != nil {
@@ -551,8 +564,15 @@ func (a *app) validate(ctx context.Context) error {
 			}
 		}
 	}
+	provisioning := 0
+	if so, err := sandboxOptions(cfg); err == nil {
+		provisioning = provisionReport(a.out, cfg, so)
+	}
 	if bad > 0 {
 		return fmt.Errorf("%d action file(s) failed validation", bad)
+	}
+	if provisioning > 0 {
+		return fmt.Errorf("%d provisioning problem(s)", provisioning)
 	}
 	return nil
 }

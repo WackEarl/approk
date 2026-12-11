@@ -16,6 +16,7 @@ import (
 
 	"github.com/WackEarl/approk/internal/config"
 	"github.com/WackEarl/approk/internal/executor"
+	"github.com/WackEarl/approk/internal/provision"
 	"github.com/WackEarl/approk/internal/sandbox"
 )
 
@@ -42,12 +43,32 @@ func protectedPaths(cfg *config.Config) []string {
 	if cfg.Push.VAPIDKeyFile != "" {
 		paths = append(paths, cfg.Push.VAPIDKeyFile)
 	}
+	for _, u := range cfg.Provision.Users {
+		paths = append(paths, u.SecretFile)
+	}
+	for _, c := range cfg.Provision.Clients {
+		paths = append(paths, c.TokenFile)
+	}
 	for _, alias := range sortedAliases(cfg) {
 		if e := cfg.Executors[alias]; e.KeyFile != "" {
 			paths = append(paths, e.KeyFile)
 		}
 	}
 	return paths
+}
+
+// provisionReport prints what provisioning would warn about and refuse,
+// without touching the database, and returns the number of problems. It
+// prints paths and reasons, never a secret.
+func provisionReport(out io.Writer, cfg *config.Config, so executor.SandboxOptions) int {
+	warnings, problems := provision.Check(provisionOptions(cfg, so, os.Getenv))
+	for _, w := range warnings {
+		fmt.Fprintf(out, "warning: %s\n", w)
+	}
+	for _, err := range problems {
+		fmt.Fprintf(out, "FAIL provisioning: %v\n", err)
+	}
+	return len(problems)
 }
 
 func sortedAliases(cfg *config.Config) []string {
@@ -294,6 +315,11 @@ func (a *app) doctor(args []string) error {
 	w := append(sandboxWarnings(cfg, so, abi), dockerWarnings(cfg)...)
 	w = append(w, plaintextWarnings(cfg)...)
 	w = append(w, removedEnvWarnings(os.Getenv)...)
+	pw, pp := provision.Check(provisionOptions(cfg, so, os.Getenv))
+	w = append(w, pw...)
+	for _, err := range pp {
+		w = append(w, "provisioning would stop the server from starting: "+err.Error())
+	}
 	if len(w) == 0 {
 		fmt.Fprintln(out, "No warnings.")
 	}
