@@ -112,6 +112,7 @@ flowchart LR
 - One typed tool per fixed or saved action (`action_<id>`)
 - REST API under `/api/v1`, described as OpenAPI 3.1 in [`api/openapi.yaml`](api/openapi.yaml) (also served at `/api/v1/openapi.yaml`)
 - Clients (tokens) and MCP can never approve; approving needs a signed-in user with the role `approver` or `admin`
+- A client can cancel its own run (`POST /api/v1/runs/{id}/cancel`, permission `cancel`, see [REST API](docs/api.md#cancelling-a-run-from-a-client))
 
 </td>
 </tr>
@@ -121,6 +122,7 @@ flowchart LR
 **📡 Live log and callbacks**
 - Live run log as Server-Sent Events, also shown on the run page
 - Signed webhook callbacks per client (`t=…,v1=HMAC-SHA256`)
+- Optional per client: an [event filter](docs/callbacks.md#event-filter), a [bearer token](docs/callbacks.md#bearer-token) and a [log excerpt](docs/callbacks.md#log-excerpt) (`log_tail`, `log_lines`)
 - Retries with exponential backoff, no redirects, SSRF guard
 
 </td>
@@ -129,6 +131,8 @@ flowchart LR
 **🛡️ Safety rails**
 - Dry runs as a separate mode
 - Locks per target, timeouts, retries, rate limits and cooldowns
+- A request can ask for a shorter approval time (`approval_ttl`, see [REST API](docs/api.md#shorter-approval-time-per-request))
+- A succeeded run can be reverted later with its own approval (see [REST API](docs/api.md#request-the-revert-of-a-finished-run))
 - Linting with shellcheck (warnings only)
 - Configurable path warnings in the approval view
 
@@ -141,7 +145,8 @@ flowchart LR
 - Local users with roles `admin`, `approver`, `viewer`
 - Optional TOTP with single-use recovery codes
 - Per-client API tokens, stored hashed and revocable
-- Password reset only on the command line
+- Sign-in throttle per user name and client address
+- Users can be disabled and deleted; password reset only on the command line
 
 </td>
 <td valign="top">
@@ -229,10 +234,10 @@ For remote targets, see the [ssh executor](docs/ssh-executor.md). To start, stop
 Container images for `linux/amd64` and `linux/arm64` are published to the GitHub Container Registry for every version tag. Final releases get the tags `1.2.3`, `1.2`, `1` and `latest`; pre-releases only their own tag, so pick the tag you want from the [releases](https://github.com/WackEarl/approk/releases):
 
 ```sh
-docker pull ghcr.io/wackearl/approk:<VERSION>   # e.g. 1.0.0-rc4
+docker pull ghcr.io/wackearl/approk:<VERSION>   # a tag from the releases page, without the leading "v"
 ```
 
-Images, binaries and checksums are signed (keyless, with Sigstore) and come with an SBOM and a build provenance attestation; [docs/releasing.md](docs/releasing.md) shows how to verify them.
+Images, binaries and checksums are signed (keyless, with Sigstore) and come with an SBOM and a build provenance attestation (the release asset `provenance.intoto.jsonl` and the image attestations); [docs/releasing.md](docs/releasing.md) shows how to verify them.
 
 You can also build the image from the repository:
 
@@ -240,14 +245,18 @@ You can also build the image from the repository:
 docker build -t approk .
 ```
 
-Create the configuration and the secret key, and put the first admin password in a file:
+**The image runs approk as the non-root user `65532:65532`.** Everything approk reads must therefore be readable by that user, and the directories it writes to must belong to it. The named volumes below get the right owner from the image. Secret files are the usual trap: with a `umask` of `077` or mode `0600` they belong to you and the container cannot read them. Create the configuration and the secret key, and put the first admin password in a file that user `65532` can read:
 
 ```sh
 mkdir -p config actions
 cp examples/config.container.yaml config/config.yaml  # adjust the URL and executors
-openssl rand -hex 32 > config/secret.key
-printf '%s' 'a long password' > config/bootstrap.password
+(umask 077
+ openssl rand -hex 32 > config/secret.key
+ printf '%s' 'a long password' > config/bootstrap.password)
+sudo chown -R 65532:65532 config   # hand the files to the user approk runs as
 ```
+
+Without `sudo`, `chmod 0755 config && chmod 0644 config/*` makes them readable by every user of the host, which is only acceptable on a machine that you alone use. Bind-mounted data, archive and work directories (instead of the named volumes below) need `chown -R 65532:65532` as well.
 
 Then start it with Compose (a ready-to-use setup with an example action is in [`examples/quickstart`](examples/quickstart/README.md)):
 
@@ -259,7 +268,7 @@ services:
     ports:
       - "8080:8080"
     volumes:
-      - ./config:/config:ro      # config.yaml, secret.key
+      - ./config:/config:ro      # config.yaml, secret.key, bootstrap.password
       - ./actions:/actions:ro    # fixed actions (*.yaml)
       - approk-data:/data        # SQLite database
       - approk-archive:/archive  # per-run code and logs
@@ -269,6 +278,10 @@ services:
       APPROK_SECRET_KEY_FILE: /config/secret.key
       APPROK_BOOTSTRAP_USER: admin
       APPROK_BOOTSTRAP_PASSWORD_FILE: /config/bootstrap.password
+    # A non-root process needs no capabilities.
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
 
 volumes:
   approk-data:
@@ -276,11 +289,52 @@ volumes:
   approk-work:
 ```
 
+Scripts of the `script` executor then run as the same user `65532`, kept away from approk's files by Landlock. To run them as the separate unprivileged user `approk-run` (`10001:10001`), start the container as root (`user: "0:0"`, with `cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETUID, SETGID, KILL]`): only root can switch the user of a script. A script executor with `sandbox: none` needs that separate user or `sandbox.allow_unconfined: true`, otherwise its script parts are refused (`approk validate` and `approk doctor` say so).
+
+**Upgrading a container that ran as root:** the data directories belong to root and approk refuses to start (before it creates anything). Either `chown -R 65532:65532` the data, archive and work directories, or keep running the container as root with `--user 0:0`. Details: [Deployment, Data directory owner](docs/deployment.md#data-directory-owner).
+
 For the `docker` executor, add a Docker socket proxy on an internal network and point the executor at it; never mount `/var/run/docker.sock` into approk. The [docker executor guide](docs/docker-executor.md) has a Compose example and the proxy permissions each operation needs.
 
 `APPROK_SECRET_KEY` encrypts secret parameter values, TOTP secrets and callback secrets at rest. Keep the key safe and stable: changing it makes stored secrets unreadable. More in [Deployment](docs/deployment.md).
 
 For health checks, `GET /livez` answers 200 while the process runs, and `GET /readyz` answers 200 when startup has finished and the database responds (otherwise 503). Both need no sign-in and reveal no details.
+
+### Command line
+
+`approk help` (or `--help` on any command) prints the usage to standard output and exits with 0. The global option `-config <path>` (or `APPROK_CONFIG`) selects the configuration file.
+
+| Command | What it does |
+|---|---|
+| `approk serve [--test-mode]` | Runs the service ([test mode](#test-mode) is never for production). |
+| `approk validate` | Checks the configuration and all action files without starting anything. A misspelled key is reported with its line and a "did you mean" hint. |
+| `approk user add <name> <role>` | Adds a user (`admin`, `approver` or `viewer`); the password is read from standard input. |
+| `approk user reset-password <name>` | Sets a new password, read from standard input. |
+| `approk user disable <name>`, `approk user enable <name>` | Disables a user (its sessions end) or enables it again. |
+| `approk user delete <name>` | Deletes a user; its sessions end and its runs keep the name. The last admin cannot be deleted. |
+| `approk user disable-totp <name>` | Removes the second factor of a user who lost the device and the recovery codes. |
+| `approk client add <name> [flags]` | Adds an API client and prints its token once. Flags: `--actions`, `--submit-adhoc`, `--submit-action`, `--read-all-runs`, `--read-audit`, `--cancel`, `--request-revert`, `--share-document`. |
+| `approk client list`, `approk client rotate <name\|id>`, `approk client revoke <name\|id>` | Lists clients, issues a new token (the old one stops working), revokes a client. |
+| `approk client callback <name\|id> <url\|->` | Sets the callback URL of a client (prints a new signing secret once) or removes it with `-`. |
+| `approk backup <file>` | Writes a consistent copy of the database. |
+| `approk doctor [--test-mode]` | Shows what the script sandbox enforces on this host; exits with 1 when script parts would be refused. |
+| `approk version` | Prints the version. |
+
+### Environment variables
+
+| Variable | Purpose |
+|---|---|
+| `APPROK_CONFIG` | Path of the configuration file (default: `config.yaml`, `/config/config.yaml` in the image). |
+| `APPROK_SECRET_KEY`, `APPROK_SECRET_KEY_FILE` | Key that encrypts secrets at rest. Prefer the file. |
+| `APPROK_BOOTSTRAP_USER`, `APPROK_BOOTSTRAP_PASSWORD`, `APPROK_BOOTSTRAP_PASSWORD_FILE` | Create the first admin when the database has no users yet. |
+| `APPROK_LOG_LEVEL` | Log level: `debug`, `info` (default), `warn` or `error`. Any other value stops the command with an error. |
+| `APPROK_LOG_FORMAT` | Log format: `text` (default) or `json`, one JSON object per line, for log collectors. Any other value stops the command with an error. |
+| `APPROK_TEST_MODE` | `1` turns on [test mode](#test-mode). |
+
+Logs go to standard error. All variables are described in [Deployment](docs/deployment.md#environment-variables).
+
+### Upgrading
+
+Read the [CHANGELOG](CHANGELOG.md) for the versions in between, take a backup (`approk backup <file>`), pull the new image tag or replace the binary, and restart. Database migrations run at start and only go forward, so a downgrade means restoring the backup from before the upgrade. [Deployment, Upgrade](docs/deployment.md#upgrade) has the steps and [Stability](docs/stability.md) says what stays compatible.
 
 <a id="mcp"></a>
 
@@ -318,7 +372,9 @@ The tool list follows the client's permissions: `approk_list_actions`, one typed
 - **Read-only live status.** Probes only run checks that change nothing, are cached and rate limited, and show no secrets.
 - **Fixed HTTP targets.** The `http` executor only sends configured requests to the origin of its `base_url`; parameters fill placeholders as data, redirects to other hosts are refused, certificates are verified and secret headers come from the environment or a file.
 - **Fixed MCP tools, outbound only.** The `mcp` executor only calls configured tools on the one MCP server of its `url`, with the same network limits; parameters are data checked against the tool's input schema, and no approval ever happens over MCP.
-- **Hardened web and SSH.** Secure session cookies, CSRF protection, a strict Content Security Policy and a login rate limit; SSH host key checks and a forced-command wrapper on the target.
+- **Throttled sign-in.** Failed sign-ins lock a user name for 15 minutes after 5 attempts from the same client address; 50 attempts per user name from all addresses and 50 per address are the outer limits, so one address cannot lock the real user out. Behind a reverse proxy set `server.trusted_proxies` ([details](docs/deployment.md#reverse-proxy)).
+- **No unconfined scripts by accident.** An executor with `sandbox: none` needs a separate script user (approk as root with `sandbox.run_as`) or `sandbox.allow_unconfined: true`; on a kernel without Landlock the same holds for every script part. Otherwise the part is refused, and `approk validate` and `approk doctor` warn.
+- **Hardened web and SSH.** Secure session cookies, CSRF protection, a strict Content Security Policy and the sign-in throttle above; SSH host key checks and a forced-command wrapper on the target.
 - **Safe documents.** Shared documents are sanitized and only visible to signed-in users.
 
 Details: [docs/security.md](docs/security.md) (what approk protects against and what it does not) and [SPEC.md, section 16](SPEC.md#16-security). To report a vulnerability, see [SECURITY.md](SECURITY.md).
@@ -361,7 +417,6 @@ In a container approk has to listen on `0.0.0.0` inside the container, and the s
 |---|---|
 | [SPEC.md](SPEC.md) | Full design: action model, life cycle, categories, approval, security, stage plan |
 | [Security model](docs/security.md) | What approk protects against, what it does not, what the sandbox does |
-| [Deployment](docs/deployment.md) | Container, environment variables, reverse proxy, backup |
 | [Deployment](docs/deployment.md) | Container, environment variables, reverse proxy, health checks, backup, restore, upgrade, retention |
 | [Action reference](docs/actions.md) | The action YAML format: fields, parts, categories, parameters, files |
 | [Quick start](examples/quickstart/README.md) | A working Compose setup with one example action |
@@ -375,6 +430,8 @@ In a container approk has to listen on `0.0.0.0` inside the container, and the s
 | [MCP server](docs/mcp.md) | Tools, permissions, `wait_seconds` |
 | [Callbacks](docs/callbacks.md) | Events, signature format, verification, delivery rules |
 | [Example action](examples/actions/set-log-level.yaml) | Fixed action with parameters, tests and revert |
+| [CHANGELOG](CHANGELOG.md) | What changed in every version, with upgrade notes |
+| [Releases](docs/releasing.md) | What a release contains and how to verify binaries and images |
 | [Stability](docs/stability.md) | What stays compatible between versions: configuration, API, action YAML, database; upgrades and downgrades |
 | [Docker example action](examples/actions/restart-web.yaml) | Configuration test and restart through the `docker` executor |
 | [HTTP example action](examples/actions/enable-maintenance.yaml) | Health check, maintenance mode with test and revert through the `http` executor |

@@ -17,14 +17,23 @@ docker run -d --name approk \
   -v <APPDATA>/work:/work \
   -v <APPDATA>/keys:/keys:ro \
   --cap-drop ALL \
-  --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER \
-  --cap-add SETUID --cap-add SETGID --cap-add KILL \
   --security-opt no-new-privileges \
   -e APPROK_SECRET_KEY_FILE=/config/secret.key \
   -e APPROK_BOOTSTRAP_USER=admin \
   -e APPROK_BOOTSTRAP_PASSWORD_FILE=/config/bootstrap.password \
   ghcr.io/wackearl/approk:<VERSION>   # or your own build: approk
 ```
+
+approk runs as the non-root user `65532:65532`, so it needs no capability and
+everything it reads must be readable by that user: `chown` the bind-mounted
+directories (`data`, `archive`, `work`) and the files in `config` to
+`65532:65532` (named volumes get the owner from the image). A file that belongs
+to you with mode `0600`, for example one created with `umask 077`, cannot be
+read by the container. The same command with `--user 0:0` and the capabilities
+`CHOWN`, `DAC_OVERRIDE`, `FOWNER`, `SETUID`, `SETGID` and `KILL`
+(`--cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETUID --cap-add SETGID --cap-add KILL`)
+runs approk as root, which scripts need if they are to run as the separate user
+`approk-run` (see below).
 
 The image is published for `linux/amd64` and `linux/arm64` for every version tag (pre-releases included); you can also build it from the repository (`docker build -t approk .`). It contains
 `bash`, `openssh-client`, `python3` and `shellcheck` and needs no Docker
@@ -67,6 +76,8 @@ no change.
 | `APPROK_CONFIG` | Path of the configuration file (default in the image: `/config/config.yaml`). |
 | `APPROK_SECRET_KEY` / `APPROK_SECRET_KEY_FILE` | Key used to encrypt `secret` parameter values, TOTP secrets and callback signing secrets at rest. Without it, actions with secret parameters, TOTP and callbacks are refused. Use random data of at least 32 characters, for example `openssl rand -hex 32`. The value is stretched with Argon2id (64 MiB, once at start), which slows guessing down but does not make a short passphrase safe: it can still be guessed offline from a copy of the database (approk logs a warning below 16 characters). **Breaking:** sealed values must carry the `v2:` prefix. Secrets stored by earlier versions (secret parameters, TOTP secrets and callback secrets) can no longer be read and are rejected with `unsupported secret format: re-create secrets`; existing installs must re-create these secrets or start with a new database. Keep it stable: changing it makes stored secrets unreadable. |
 | `APPROK_BOOTSTRAP_USER`, `APPROK_BOOTSTRAP_PASSWORD` / `APPROK_BOOTSTRAP_PASSWORD_FILE` | Creates the first admin when the database has no users yet. |
+| `APPROK_LOG_LEVEL` | Log level: `debug`, `info` (default), `warn` or `error`. Any other value stops the command with an error (`version`, `help` and `sandbox-exec` ignore it). |
+| `APPROK_LOG_FORMAT` | Log format on standard error: `text` (default, `key=value`) or `json` (one object per line). Any other value stops the command with an error. |
 | `APPROK_TEST_MODE` | `1` turns on [test mode](../README.md#test-mode): no sign-in, for throw-away test instances only. Unset, empty and `0` mean off. Users and clients created while it was on stay in the database after it is turned off, and `/admin` shows the disabled reserved user `test-mode`. |
 
 ## First steps
@@ -145,9 +156,13 @@ docker exec approk approk doctor
 - Pass secrets as files: `APPROK_SECRET_KEY_FILE`,
   `APPROK_BOOTSTRAP_PASSWORD_FILE`. Values in `APPROK_SECRET_KEY` or
   `APPROK_BOOTSTRAP_PASSWORD` sit in approk's environment.
-- Give the files, SSH keys and Docker TLS keys mode `0600` (or `0400`), owned by root, in a
-  directory that is not world-readable. `approk doctor` warns when the script
-  user could read one of them.
+- Give the files, SSH keys and Docker TLS keys mode `0600` (or `0400`), owned
+  by the user approk runs as (`65532` in the image, root when the container
+  starts with `--user 0:0`), in a directory that is not world-readable. A file
+  that belongs to another user, for example to you after `umask 077`, cannot be
+  read by approk and the start fails with a permission error; hand it over with
+  `chown 65532:65532 <file>`. `approk doctor` warns when the script user could
+  read one of them.
 - Scripts never inherit approk's environment: they get only `PATH`, `LANG`,
   `HOME`, `TMPDIR`, the `APPROK_*` variables of the run, the parameters and
   the `env:` values of the action file.
@@ -188,7 +203,8 @@ enforces this itself:
 
 The checks and warnings need no extra setting.
 
-This works on every kernel and needs these capabilities: `SETUID` and
+This works on every kernel. approk has to run as root for it (`--user 0:0` in
+the container) and needs these capabilities: `SETUID` and
 `SETGID` (switch user), `CHOWN` and `FOWNER` (hand `out/` and `tmp/` to the
 script user), `DAC_OVERRIDE` (clean up work directories) and `KILL` (stop
 scripts on cancel or timeout). Drop all others.
