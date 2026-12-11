@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc6] - 2026-12-11
+
+Sixth release candidate: the fixes of the rc5 review (login throttle, test mode, `sandbox: none`, data directory owner), the container image as a non-root user, a callback event filter, richer callbacks, per-request approval time and the revert of finished runs. The API for a client to cancel its own run (`POST /api/v1/runs/{id}/cancel`, permission `cancel`) is unchanged from rc5 and now documented and covered by tests, so a receiver can pin this version.
+
+> **Upgrading from rc5** (database migrations 7 and 8 run automatically, and a database that was upgraded cannot be opened by rc5 again, so keep a backup):
+>
+> - **The container image runs as `65532:65532` now instead of root.** An install that ran approk as root has data directories that belong to root, and approk refuses to start until they are given to `65532:65532` (or the container keeps running as root with `--user 0:0`, which needs no change). See [Data directory owner](docs/deployment.md#data-directory-owner).
+> - **`sandbox: none` needs a separate script user or `sandbox.allow_unconfined: true`.** Without either, script parts of such an executor are refused. `approk doctor` shows it.
+> - **Test mode refuses a database with real users or runs**, and a `server.base_url` that is not a loopback address. `APPROK_TEST_MODE_ALLOW_EXISTING=1` lifts the check for a test instance.
+> - **Behind a reverse proxy** keep `server.trusted_proxies` set: the login throttle now counts every attempt (user name and client address) before the password is checked.
+
 ### Added
 
 - Docs: how a client cancels its own pending run with `POST /api/v1/runs/{id}/cancel`, and that a later approval of the cancelled run is refused ([API](docs/api.md#cancelling-a-run-from-a-client)). A test covers it. Tests also check that a client with `cancel` cannot cancel another client's run, that concurrent approve, deny, cancel and expiry decisions never conflict, and fuzz the callback signature header and the configuration parser. The CI runs the tests on arm64 as well.
@@ -248,6 +259,7 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
+[1.0.0-rc6]: https://github.com/WackEarl/approk/compare/v1.0.0-rc5...v1.0.0-rc6
 [1.0.0-rc5]: https://github.com/WackEarl/approk/compare/v1.0.0-rc4...v1.0.0-rc5
 [1.0.0-rc4]: https://github.com/WackEarl/approk/compare/v1.0.0-rc3...v1.0.0-rc4
 [1.0.0-rc3]: https://github.com/WackEarl/approk/compare/v1.0.0-rc2...v1.0.0-rc3
