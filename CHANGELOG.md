@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - The theme dropdown in the header is now a sun/moon button: a moon in the light theme switches to dark, a sun in the dark theme switches to light. On the first visit the page follows the browser's colour scheme; a click stores the choice. A stored "system" from earlier versions keeps following the browser until the button is clicked. On narrow screens the button stays in the top row, next to the menu button; the UI cache is now `approk-ui-v21`.
 
+- New look for the web UI ("soft" style): the accent is now the green of the approk logo (light `#1a7a30`, dark `#3fcf64`, both checked for WCAG AA contrast) on soft green-tinted surfaces, the header is a floating bar with the current section marked, and the lists are rows with rounded corners. Buttons and fields share one corner radius (8 px), cards and sections use 12 px and badges 6 px; nothing is pill-shaped. The status badges show an icon next to the text; `interrupted`, `stale`, `expired` and `queued_timeout` are amber now instead of red. The user state on the admin page is a badge as well, and the clients table has the same phone layout as the users table. Headings use Poppins, text DM Sans and code JetBrains Mono. The fonts are served from the app itself (`/static/fonts/`, SIL Open Font License 1.1, license texts next to the files), so the Content Security Policy stays unchanged; the UI cache is now `approk-ui-v22`.
+
 ### Fixed
 
 - Users on the admin page at phone width (390 px): the Disable button was squeezed and its label broke in the middle ("Disabl/e"). On narrow screens each user is now a block with labelled lines and the actions in a row below, and button labels no longer break.

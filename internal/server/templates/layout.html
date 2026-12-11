@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#151517" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#f2f7f3" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0c1310" media="(prefers-color-scheme: dark)">
 <title>{{.Title}} · approk</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
@@ -14,6 +14,8 @@
 <meta name="apple-mobile-web-app-title" content="approk">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <script src="/static/theme.js"></script>
+<link rel="preload" href="/static/fonts/DMSans-var.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/static/fonts/Poppins-600.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/style.css">
 <script src="/static/app.js" defer></script>
 <script src="/static/pwa.js" defer></script>
@@ -37,13 +39,13 @@
   <div class="site-menu" id="site-menu">
   {{if .User}}
   <nav aria-label="Main">
-    <a href="/">Inbox{{if .Inbox}} <span class="count">{{.Inbox}}<span class="sr-only"> waiting for approval</span></span>{{end}}</a>
-    <a href="/actions">Actions</a>
-    <a href="/runs">Runs</a>
-    <a href="/documents">Documents</a>
-    <a href="/audit">Audit</a>
-    <a href="/account">Account</a>
-    {{if .Admin}}<a href="/admin">Admin</a>{{end}}
+    <a href="/"{{if eq .Section "inbox"}} aria-current="page"{{end}}>Inbox{{if .Inbox}} <span class="count">{{.Inbox}}<span class="sr-only"> waiting for approval</span></span>{{end}}</a>
+    <a href="/actions"{{if eq .Section "actions"}} aria-current="page"{{end}}>Actions</a>
+    <a href="/runs"{{if eq .Section "runs"}} aria-current="page"{{end}}>Runs</a>
+    <a href="/documents"{{if eq .Section "documents"}} aria-current="page"{{end}}>Documents</a>
+    <a href="/audit"{{if eq .Section "audit"}} aria-current="page"{{end}}>Audit</a>
+    <a href="/account"{{if eq .Section "account"}} aria-current="page"{{end}}>Account</a>
+    {{if .Admin}}<a href="/admin"{{if eq .Section "admin"}} aria-current="page"{{end}}>Admin</a>{{end}}
     {{if not .TestMode}}<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link">Sign out</button></form>{{end}}
   </nav>
   {{end}}

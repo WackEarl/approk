@@ -159,10 +159,27 @@ type view struct {
 	Data    any
 	// TestMode shows the permanent test mode banner.
 	TestMode bool
+	// Section is the part of the site the page belongs to ("inbox", "runs",
+	// ...); the header marks its link with aria-current.
+	Section string
+}
+
+// navSection maps a request path to the header link that stands for it. The
+// sign-in page and unknown paths belong to no link.
+func navSection(path string) string {
+	if path == "/" || strings.HasPrefix(path, "/approvals/") || strings.HasPrefix(path, "/submissions/") {
+		return "inbox"
+	}
+	for _, sec := range []string{"actions", "runs", "documents", "audit", "account", "admin"} {
+		if path == "/"+sec || strings.HasPrefix(path, "/"+sec+"/") {
+			return sec
+		}
+	}
+	return ""
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, p *principal, status int, page, title string, data any) {
-	v := view{Title: title, Data: data, Flash: r.URL.Query().Get("msg"), TestMode: s.test != nil}
+	v := view{Title: title, Data: data, Flash: r.URL.Query().Get("msg"), TestMode: s.test != nil, Section: navSection(r.URL.Path)}
 	if p != nil && p.user != nil {
 		v.User, v.CSRF, v.Admin, v.Approve = p.user, p.session.CSRF, p.isAdmin(), p.canApprove()
 		if items, err := s.inbox(r.Context()); err == nil {
@@ -225,11 +242,24 @@ func redirect(w http.ResponseWriter, r *http.Request, to, msg string) {
 	http.Redirect(w, r, to, http.StatusSeeOther) //nolint:gosec // G710: target is a local path (safeNext / fixed paths), never an external URL
 }
 
+// staticFiles serves the embedded UI files. The font files get their type
+// explicitly (the table of Go's mime package depends on the system's
+// /etc/mime.types) and may be cached for a day; the service worker keeps
+// its own copy under a versioned cache name.
+func staticFiles(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, ".woff2") {
+			w.Header().Set("Content-Type", "font/woff2")
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 func (s *Server) routesWeb() {
 	m := s.mux
 	static, _ := fs.Sub(staticFS, "static")
-	fileServer := http.FileServerFS(static)
-	m.Handle("GET /static/", http.StripPrefix("/static/", fileServer))
+	m.Handle("GET /static/", http.StripPrefix("/static/", staticFiles(http.FileServerFS(static))))
 	m.HandleFunc("GET /manifest.webmanifest", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/manifest+json")
 		w.Header().Set("Cache-Control", "no-cache")
