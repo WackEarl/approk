@@ -174,7 +174,9 @@ func routeClass(path, mcpPath string) string {
 	return "other"
 }
 
-// statusWriter records the status code of a response.
+// statusWriter records the status code of a response. It does not wrap
+// Write: a response written without WriteHeader has status 200, which is
+// what status 0 means here.
 type statusWriter struct {
 	http.ResponseWriter
 	status int
@@ -185,13 +187,6 @@ func (w *statusWriter) WriteHeader(code int) {
 		w.status = code
 	}
 	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *statusWriter) Write(b []byte) (int, error) {
-	if w.status == 0 {
-		w.status = http.StatusOK
-	}
-	return w.ResponseWriter.Write(b)
 }
 
 // Unwrap lets http.ResponseController reach flushing and deadlines of the
