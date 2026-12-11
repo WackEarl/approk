@@ -310,7 +310,7 @@ Formats, restart behavior and checks (`approk validate`, `approk doctor`): [Depl
 
 `APPROK_SECRET_KEY` encrypts secret parameter values, TOTP secrets and callback secrets at rest. Keep the key safe and stable: changing it makes stored secrets unreadable. More in [Deployment](docs/deployment.md).
 
-For health checks, `GET /livez` answers 200 while the process runs, and `GET /readyz` answers 200 when startup has finished and the database responds (otherwise 503). Both need no sign-in and reveal no details.
+For health checks, `GET /livez` answers 200 while the process runs, and `GET /readyz` answers 200 when startup has finished and the database responds (otherwise 503). Both need no sign-in and reveal no details. `/healthz` is a deprecated alias of `/livez`, and `/version` returns the version. For Prometheus, `GET /metrics` can be turned on with `APPROK_METRICS_TOKEN` (or `APPROK_METRICS_TOKEN_FILE`) or served on a separate address with `APPROK_METRICS_LISTEN`; it is off by default ([Deployment, Metrics](docs/deployment.md#metrics)).
 
 ### Command line
 
@@ -339,6 +339,7 @@ For health checks, `GET /livez` answers 200 while the process runs, and `GET /re
 | `APPROK_CONFIG` | Path of the configuration file (default: `config.yaml`, `/config/config.yaml` in the image). |
 | `APPROK_SECRET_KEY`, `APPROK_SECRET_KEY_FILE` | Key that encrypts secrets at rest. Prefer the file. |
 | `APPROK_BOOTSTRAP_USER`, `APPROK_BOOTSTRAP_PASSWORD_FILE` | Create the first admin when the database has no users yet, with the password from the file. The removed plain variable `APPROK_BOOTSTRAP_PASSWORD` stops `serve`, `validate` and `doctor` with an error. |
+| `APPROK_METRICS_TOKEN`, `APPROK_METRICS_TOKEN_FILE`, `APPROK_METRICS_LISTEN` | Turn on Prometheus [metrics](docs/deployment.md#metrics) at `/metrics` (Bearer token) and/or on a separate address; off by default. |
 | `APPROK_LOG_LEVEL` | Log level: `debug`, `info` (default), `warn` or `error`. Any other value stops the command with an error. |
 | `APPROK_LOG_FORMAT` | Log format: `text` (default) or `json`, one JSON object per line, for log collectors. Any other value stops the command with an error. |
 

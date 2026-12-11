@@ -62,6 +62,13 @@ type Server struct {
 	// log, MCP calls that wait for a run) end when it is.
 	closing   chan struct{}
 	closeOnce sync.Once
+
+	// metrics is the root handler when metrics are on: it counts the
+	// requests and serves /metrics on the main address when asked to.
+	metrics http.Handler
+	// loginObserver, if set, hears the outcome of every sign-in attempt:
+	// "succeeded", "failed" or "throttled".
+	loginObserver func(outcome string)
 }
 
 // New builds the HTTP handler.
@@ -116,6 +123,33 @@ func (m *routeMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if s.metrics != nil {
+		s.metrics.ServeHTTP(w, r)
+		return
+	}
+	s.serve(w, r)
+}
+
+// SetMetrics makes h the root handler of the server: h counts requests and
+// calls the server itself (Server.Serve) or serves /metrics. Call it before
+// the server serves.
+func (s *Server) SetMetrics(h http.Handler) { s.metrics = h }
+
+// SetLoginObserver sets the function that hears the outcome of every
+// sign-in attempt ("succeeded", "failed" or "throttled"). Call it before
+// the server serves.
+func (s *Server) SetLoginObserver(f func(outcome string)) { s.loginObserver = f }
+
+func (s *Server) loginResult(outcome string) {
+	if s.loginObserver != nil {
+		s.loginObserver(outcome)
+	}
+}
+
+// Serve handles one request with the security headers of approk.
+func (s *Server) Serve(w http.ResponseWriter, r *http.Request) { s.serve(w, r) }
+
+func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "+
 		"connect-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
@@ -331,21 +365,25 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 	client := "client=" + s.clientAddr(r)
 	if !s.reserveLogin(keyUser, keyIP) {
 		s.audit(r.Context(), "user:"+username, "login_throttled", "", "", client)
+		s.loginResult("throttled")
 		return nil, "", errThrottled
 	}
 	if len(password) > auth.MaxPasswordLen {
 		// Too long to be a password: refused without hashing it.
 		s.audit(r.Context(), "user:"+username, "login_failed", "", "", "password too long; "+client)
+		s.loginResult("failed")
 		return nil, "", errBadLogin
 	}
 	u, err := s.st.UserByName(r.Context(), username)
 	if err != nil || u.Disabled || u.Deleted {
 		auth.DummyCheck(password)
 		s.audit(r.Context(), "user:"+username, "login_failed", "", "", client)
+		s.loginResult("failed")
 		return nil, "", errBadLogin
 	}
 	if !auth.CheckPassword(u.PasswordHash, password) {
 		s.audit(r.Context(), "user:"+username, "login_failed", "", "", client)
+		s.loginResult("failed")
 		return nil, "", errBadLogin
 	}
 	if err := s.secondFactor(r.Context(), u, code); err != nil {
@@ -354,6 +392,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 			s.userLimit.Fail(keyUser)
 			s.ipLimit.Fail(keyIP)
 			s.audit(r.Context(), "user:"+u.Username, "login_failed", "", "", "invalid second factor; "+client)
+			s.loginResult("failed")
 		}
 		return nil, "", err
 	}
@@ -366,6 +405,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", Expires: exp, //nolint:gosec // G124: Secure follows the configured base URL so plain-HTTP LAN setups keep working
 		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteStrictMode})
 	s.audit(r.Context(), "user:"+u.Username, "login", "", "", client)
+	s.loginResult("succeeded")
 	return u, csrf, nil
 }
 

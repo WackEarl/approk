@@ -646,3 +646,17 @@ func (s *Store) MarkInterrupted(ctx context.Context) ([]string, error) {
 	}
 	return ids, nil
 }
+
+// CountRunsInStates counts the runs in any of the given states.
+func (s *Store) CountRunsInStates(ctx context.Context, states []string) (int, error) {
+	if len(states) == 0 {
+		return 0, nil
+	}
+	args := make([]any, len(states))
+	for i, st := range states {
+		args[i] = st
+	}
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE state IN (?`+strings.Repeat(",?", len(states)-1)+`)`, args...).Scan(&n)
+	return n, err
+}

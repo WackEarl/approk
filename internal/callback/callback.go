@@ -150,6 +150,10 @@ type Dispatcher struct {
 	version string
 	bearer  map[string]bearerSource // by client name, from callbacks.clients
 	warned  sync.Map                // client names already warned about a bearer token over http
+	// onResult, if set, is told the final outcome of every callback
+	// delivery: "delivered", "failed" or "dropped" (the queue was full).
+	// It is set with SetResultObserver before Start.
+	onResult func(outcome string)
 
 	queue chan engine.Event
 	sem   chan struct{}
@@ -183,12 +187,23 @@ func New(st *store.Store, cfg *config.Config, box *secretbox.Box, log *slog.Logg
 		}}, nil
 }
 
+// SetResultObserver sets the function that hears the final outcome of every
+// callback delivery (see Dispatcher.onResult). Call it before Start.
+func (d *Dispatcher) SetResultObserver(f func(outcome string)) { d.onResult = f }
+
+func (d *Dispatcher) result(outcome string) {
+	if d.onResult != nil {
+		d.onResult(outcome)
+	}
+}
+
 // Notify queues an event without blocking. It is an engine listener.
 func (d *Dispatcher) Notify(ev engine.Event) {
 	select {
 	case d.queue <- ev:
 	default:
 		d.log.Error("callback queue full, event dropped", "event", ev.Name, "run", ev.RunID)
+		d.result("dropped")
 	}
 }
 
@@ -290,6 +305,7 @@ func (d *Dispatcher) handle(ctx context.Context, ev engine.Event) {
 	secret, err := d.box.Open(sealed)
 	if err != nil {
 		d.audit(ctx, "callback_failed", p.RunID, p.Action, "cannot open callback secret: "+err.Error())
+		d.result("failed")
 		return
 	}
 	select {
@@ -324,6 +340,7 @@ func (d *Dispatcher) deliver(ctx context.Context, c *store.Client, secret string
 		if err == nil && status >= 200 && status < 300 {
 			d.audit(ctx, "callback_delivered", p.RunID, p.Action,
 				fmt.Sprintf("client=%s event=%s delivery=%s attempts=%d status=%d", c.Name, p.Event, p.DeliveryID, attempt, status))
+			d.result("delivered")
 			return
 		}
 		if err != nil {
@@ -343,6 +360,7 @@ func (d *Dispatcher) deliver(ctx context.Context, c *store.Client, secret string
 	}
 	d.audit(ctx, "callback_failed", p.RunID, p.Action,
 		fmt.Sprintf("client=%s event=%s delivery=%s: %s", c.Name, p.Event, p.DeliveryID, last))
+	d.result("failed")
 }
 
 // BearerOverPlainHTTP reports whether a bearer token is configured for the
