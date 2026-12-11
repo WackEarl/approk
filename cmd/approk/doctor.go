@@ -35,7 +35,7 @@ func sandboxOptions(cfg *config.Config) (executor.SandboxOptions, error) {
 // protectedPaths are files and directories scripts must never read.
 func protectedPaths(cfg *config.Config) []string {
 	paths := []string{cfg.Paths.Data, filepath.Join(cfg.Paths.Data, "approk.db"), cfg.Paths.Archive}
-	for _, env := range []string{"APPROK_SECRET_KEY_FILE", "APPROK_BOOTSTRAP_PASSWORD_FILE"} {
+	for _, env := range []string{"APPROK_SECRET_KEY_FILE", "APPROK_BOOTSTRAP_PASSWORD_FILE", "APPROK_METRICS_TOKEN_FILE"} {
 		if f := os.Getenv(env); f != "" {
 			paths = append(paths, f)
 		}
@@ -318,6 +318,11 @@ func (a *app) doctor(args []string) error {
 	w := append(sandboxWarnings(cfg, so, abi), dockerWarnings(cfg)...)
 	w = append(w, plaintextWarnings(cfg)...)
 	w = append(w, removedEnvWarnings(os.Getenv)...)
+	mw, merr := metricsSettingsWarnings(cfg, so)
+	w = append(w, mw...)
+	if merr != nil {
+		w = append(w, "metrics: "+merr.Error()+" (approk serve would not start)")
+	}
 	pw, pp := provision.Check(provisionOptions(cfg, so, os.Getenv))
 	w = append(w, pw...)
 	for _, err := range pp {

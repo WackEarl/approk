@@ -362,6 +362,13 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	ms, warnings, err := loadMetricsSettings(os.Getenv, cfg.Server.Listen, provision.ScriptUser{UID: so.RunAs.UID, GID: so.RunAs.GID, Set: so.RunAs.Set})
+	if err != nil {
+		return fmt.Errorf("metrics: %w", err)
+	}
+	for _, w := range warnings {
+		a.log.Warn("metrics: " + w)
+	}
 	// Before anything is created: a data directory of another user must stop
 	// the start before approk writes a database into it.
 	if err := checkDataOwner(cfg, so); err != nil {
@@ -418,6 +425,13 @@ func (a *app) serve(ctx context.Context, args []string) error {
 		a.log.Warn(callback.BearerOverHTTPWarning, "clients", names)
 	}
 	e.OnEvent(cb.Notify)
+	var am *approkMetrics
+	if ms.enabled() {
+		// Before Start, so that events of the restart recovery are counted.
+		am = newApprokMetrics(version, st)
+		e.OnEvent(am.onEvent)
+		cb.SetResultObserver(am.onCallback)
+	}
 	cb.Start(life)
 	defer cb.Stop(deliveryStopGrace)
 	pushSvc, err := startPush(life, cfg, st, e, a.log)
@@ -437,6 +451,14 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	if pushSvc != nil { // a nil *Service must not become a non-nil Pusher
 		h.SetPusher(pushSvc)
 	}
+	if am != nil {
+		h.SetLoginObserver(am.onLogin)
+		var main http.Handler
+		if ms.listen == "" {
+			main = am.reg.Handler(ms.bearer)
+		}
+		h.SetMetrics(am.handler(http.HandlerFunc(h.Serve), cfg.Server.MCPPath, main))
+	}
 	ctx, stop := signal.NotifyContext(life, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go pruneDocuments(ctx, h, a.log)
@@ -446,6 +468,34 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	if err != nil {
 		e.Shutdown(engineStopGrace)
 		return err
+	}
+	// /metrics on its own address: nothing else is served there, and
+	// /metrics is not served on the main address.
+	var metricsLn net.Listener
+	var metricsSrv *http.Server
+	if am != nil && ms.listen != "" {
+		if metricsLn, err = (&net.ListenConfig{}).Listen(ctx, "tcp", ms.listen); err != nil {
+			_ = ln.Close()
+			e.Shutdown(engineStopGrace)
+			return fmt.Errorf("metrics listen: %w", err)
+		}
+		mm := http.NewServeMux()
+		mm.Handle("/metrics", am.reg.Handler(ms.bearer))
+		metricsSrv = &http.Server{Handler: mm, ReadHeaderTimeout: 10 * time.Second}
+		metricsErr := make(chan error, 1)
+		go func() { metricsErr <- metricsSrv.Serve(metricsLn) }()
+		go func() {
+			if err := <-metricsErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
+				a.log.Error("metrics server stopped with an error", "error", err)
+			}
+		}()
+		defer metricsSrv.Close()
+		a.log.Info("metrics listening", "addr", metricsLn.Addr().String(), "path", "/metrics", "protected", ms.bearer != "")
+		if ms.bearer == "" && !isLoopbackAddr(metricsLn.Addr()) {
+			a.log.Warn("metrics are served without a token on a non-loopback address; set APPROK_METRICS_TOKEN or APPROK_METRICS_TOKEN_FILE, or bind to 127.0.0.1")
+		}
+	} else if am != nil {
+		a.log.Info("metrics enabled", "path", "/metrics", "protected", true)
 	}
 	errc := make(chan error, 1)
 	go func() {
@@ -576,8 +626,16 @@ func (a *app) validate(ctx context.Context) error {
 	if bad > 0 {
 		return fmt.Errorf("%d action file(s) failed validation", bad)
 	}
+	script := provision.ScriptUser{}
+	if so, err := sandboxOptions(cfg); err == nil {
+		script = provision.ScriptUser{UID: so.RunAs.UID, GID: so.RunAs.GID, Set: so.RunAs.Set}
+	}
+	metricsProblems := metricsReport(a.out, cfg.Server.Listen, script)
 	if provisioning > 0 {
 		return fmt.Errorf("%d provisioning problem(s)", provisioning)
+	}
+	if metricsProblems > 0 {
+		return fmt.Errorf("%d metrics problem(s)", metricsProblems)
 	}
 	return nil
 }

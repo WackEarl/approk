@@ -76,6 +76,8 @@ no change.
 | `APPROK_CONFIG` | Path of the configuration file (default in the image: `/config/config.yaml`). |
 | `APPROK_SECRET_KEY` / `APPROK_SECRET_KEY_FILE` | Key used to encrypt `secret` parameter values, TOTP secrets and callback signing secrets at rest. Without it, actions with secret parameters, TOTP and callbacks are refused. Use random data of at least 32 characters, for example `openssl rand -hex 32`. The value is stretched with Argon2id (64 MiB, once at start), which slows guessing down but does not make a short passphrase safe: it can still be guessed offline from a copy of the database (approk logs a warning below 16 characters). **Breaking:** sealed values must carry the `v2:` prefix. Secrets stored by earlier versions (secret parameters, TOTP secrets and callback secrets) can no longer be read and are rejected with `unsupported secret format: re-create secrets`; existing installs must re-create these secrets or start with a new database. Keep it stable: changing it makes stored secrets unreadable. |
 | `APPROK_BOOTSTRAP_USER`, `APPROK_BOOTSTRAP_PASSWORD_FILE` | Creates the first admin when the database has no users yet, with the password from the file. More users and API clients: [Provisioning from files](#provisioning-from-files). |
+| `APPROK_METRICS_TOKEN` / `APPROK_METRICS_TOKEN_FILE` | Turns on Prometheus metrics at `/metrics` on the main address; scrapers send it as a Bearer token. At least 16 printable characters, for example `openssl rand -hex 32`. The file wins when both are set. See [Metrics](#metrics). |
+| `APPROK_METRICS_LISTEN` | Serves `/metrics` only on this separate address (`host:port`, for example `127.0.0.1:9100`); the token is optional there. Must differ from `server.listen`. See [Metrics](#metrics). |
 | `APPROK_LOG_LEVEL` | Log level: `debug`, `info` (default), `warn` or `error`. Any other value stops the command with an error (`version`, `help` and `sandbox-exec` ignore it). |
 | `APPROK_LOG_FORMAT` | Log format on standard error: `text` (default, `key=value`) or `json` (one object per line). Any other value stops the command with an error. |
 
@@ -530,6 +532,43 @@ is not `https://`.
 | `GET /version` | always | the running version |
 
 None of them needs a sign-in, and none reveals details (no paths, no error text). A database that is locked, full or corrupt shows up in `/readyz`, not in `/livez`.
+
+## Metrics
+
+`/metrics` (Prometheus text format) is off until you set one of:
+
+- `APPROK_METRICS_TOKEN` or `APPROK_METRICS_TOKEN_FILE` (at least 16 characters, for example `openssl rand -hex 32`): serves `/metrics` on the main address; scrapers must send `Authorization: Bearer <token>`. Anything else gets `401`. Prefer the file, so the token is not visible in `docker inspect`.
+- `APPROK_METRICS_LISTEN` (for example `127.0.0.1:9100` or `:9100`): serves `/metrics` only on that address and nothing else, and no longer on the main one. Use it to keep metrics off the address your reverse proxy publishes; add the token as well if the address is reachable by more than the scraper. Without a token on a non-loopback address the start log warns.
+
+Without either variable there is no `/metrics`. A bad value stops the start; `approk validate` and `approk doctor` check the settings beforehand. The token is never logged.
+
+Scrape configuration:
+
+```yaml
+scrape_configs:
+  - job_name: approk
+    authorization:
+      credentials_file: /etc/prometheus/approk-metrics-token
+    static_configs:
+      - targets: ["approk:8080"]
+```
+
+| Metric | Type | Meaning |
+|---|---|---|
+| `approk_approval_requests_created_total` | counter | approval requests created for runs since the start |
+| `approk_approval_requests_decided_total{outcome}` | counter | decided approval requests: `approved`, `denied`, `expired`, `cancelled` (cancelled while waiting) or `stale` (the isolation changed before the decision) |
+| `approk_approval_requests_pending` | gauge | approval requests of runs waiting for a decision |
+| `approk_action_submissions_total{outcome}` | counter | submitted versions of saved actions: `created`, `approved`, `denied`, `expired` |
+| `approk_action_submissions_pending` | gauge | submitted action versions waiting for a decision |
+| `approk_runs_finished_total{state}` | counter | runs that reached a final state, by state (`succeeded`, `halted`, `denied`, ...) |
+| `approk_runs_active` | gauge | runs that are queued, running or reverting |
+| `approk_callback_deliveries_total{result}` | counter | callback deliveries: `delivered`, `failed` (after all attempts) or `dropped` (queue full) |
+| `approk_logins_total{outcome}` | counter | sign-in attempts: `succeeded`, `failed`, `throttled` |
+| `approk_http_requests_total{route,status}` | counter | HTTP requests on the main address by route class (`api`, `mcp`, `web`, `static`, `probe`, `other`) and status class (`2xx`, `4xx`, ...) |
+| `approk_build_info{version}` | gauge | always 1, labelled with the version |
+| `metrics_series_dropped_total` | counter | label combinations dropped at the limit of 1,000 series per metric |
+
+Counters count since the start of the process. The metrics never contain user or client names, action names, run IDs, paths, addresses or secrets.
 
 ## Backup
 

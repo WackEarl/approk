@@ -748,6 +748,41 @@ JSON, bearer token or session cookie. Errors as JSON `{error, code, details}`.
 | `POST /admin/reload`, `GET /admin/validation` | reload actions, validation errors |
 | `GET /livez`, `GET /healthz`, `GET /version` | liveness and version (without sign-in, without details); `/healthz` is a deprecated alias of `/livez` |
 | `GET /readyz` | readiness: 200 when startup finished and the database answers, otherwise 503 `{"status":"not ready"}` (without sign-in, without details) |
+| `GET /metrics` | Prometheus metrics, off by default (13.4) |
+
+### 13.4 Probes and metrics
+
+| Endpoint | Answer |
+|---|---|
+| `GET /livez` | always `200 {"status":"ok"}` while the process serves HTTP |
+| `GET /healthz` | deprecated alias of `/livez` |
+| `GET /readyz` | `200 {"status":"ok"}` when startup finished and the database answers a ping within 2 s, otherwise `503 {"status":"not ready"}` |
+| `GET /version` | `200 {"version":"…"}` |
+
+None of them needs a sign-in, and none reveals details. The container `HEALTHCHECK` asks `/livez`.
+
+**Metrics** in the Prometheus text format (0.0.4) on `GET /metrics`, **off by default**:
+- `APPROK_METRICS_TOKEN` (min. 16 printable ASCII characters without spaces, or the file `APPROK_METRICS_TOKEN_FILE`; the file wins when both are set) turns it on at `/metrics` of the main address; scrapers send `Authorization: Bearer <token>`. Anything else is `401`, compared in constant time.
+- `APPROK_METRICS_LISTEN` (`host:port`) serves `/metrics` **only** on that extra address (nothing else is served there, and the main address answers 404). The token is optional there; without one on a non-loopback address the start log warns. The address must differ from `server.listen`.
+- Without either variable there is no `/metrics`.
+- A bad value (short token, unreadable file, invalid address, address busy) stops the start. `approk validate` and `approk doctor` check the settings without starting the service. The token and the content of its file are never logged.
+
+| Metric | Type | Labels |
+|---|---|---|
+| `approk_approval_requests_created_total` | counter | none |
+| `approk_approval_requests_decided_total` | counter | `outcome`: `approved`, `denied`, `expired`, `cancelled`, `stale` |
+| `approk_approval_requests_pending` | gauge | none |
+| `approk_action_submissions_total` | counter | `outcome`: `created`, `approved`, `denied`, `expired` |
+| `approk_action_submissions_pending` | gauge | none |
+| `approk_runs_finished_total` | counter | `state`: the final state of the run |
+| `approk_runs_active` | gauge | none: queued, running or reverting |
+| `approk_callback_deliveries_total` | counter | `result`: `delivered`, `failed`, `dropped` |
+| `approk_logins_total` | counter | `outcome`: `succeeded`, `failed`, `throttled` |
+| `approk_http_requests_total` | counter | `route`: `api`, `mcp`, `web`, `static`, `probe`, `other`; `status`: `1xx` to `5xx` |
+| `approk_build_info` | gauge | `version` |
+| `metrics_series_dropped_total` | counter | none |
+
+Counters count since the start of the process; gauges are read from the database on every scrape. **Labels stay small and fixed:** no user or client names, action names, run IDs, paths, addresses or secrets. Each metric keeps at most 1,000 series; the rest is dropped and counted in `metrics_series_dropped_total`. The exporter is the package `internal/metrics` (standard library only), the settings and names are in `cmd/approk/metrics.go` and `cmd/approk/metricssettings.go`.
 
 ### 13.3 Submission format for ad-hoc scripts
 
