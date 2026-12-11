@@ -10,6 +10,8 @@ JSON body when one of the client's runs or storage reviews changes:
 Set the URL in the admin page, with `PUT /api/v1/admin/clients/{id}/callback`
 or with `approk client callback <client> <url>`. Each time a URL is set, a
 new signing secret is generated and shown once.
+`approk client list` shows the callback URL of each client in its last
+column, or `-` when the client has none.
 
 ## Request
 
