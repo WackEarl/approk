@@ -14,7 +14,6 @@ func TestHelpFlagExitsZeroOnStdout(t *testing.T) {
 		{"serve", "--help"}, {"serve", "-h"}, {"validate", "--help"}, {"doctor", "--help"},
 		{"user", "--help"}, {"user", "add", "--help"}, {"client", "--help"}, {"client", "add", "--help"},
 		{"backup", "--help"}, {"version", "--help"}, {"-config", "x.yaml", "serve", "--help"},
-		{"serve", "--test-mode", "--help"},
 	} {
 		code, out, errOut := cli(t, "", args...)
 		if code != 0 || errOut != "" || !strings.Contains(out, "approk") {

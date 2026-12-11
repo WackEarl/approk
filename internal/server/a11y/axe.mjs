@@ -1,10 +1,13 @@
 // Runs axe-core against pages of a running approk, in the light and the dark
 // theme, and checks keyboard focus. Called by TestAccessibilityAxe:
 //   node axe.mjs <base url> <path>...
+// The pages are checked signed in as APPROK_UI_USER (password in
+// APPROK_UI_PASSWORD), or signed out when APPROK_UI_USER is not set.
 // Exit code 1 when a page has a serious or critical violation (WCAG 2.0/2.1 A
 // and AA plus axe's best practices), or when keyboard focus is not visible.
 import { chromium } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
+import { newContext } from "./signin.mjs";
 
 const [base, ...paths] = process.argv.slice(2);
 if (!base || paths.length === 0) {
@@ -16,7 +19,7 @@ const browser = await chromium.launch({ channel: process.env.APPROK_AXE_CHANNEL 
 let failed = 0;
 
 for (const scheme of ["light", "dark"]) {
-  const context = await browser.newContext({ colorScheme: scheme, viewport: { width: 1000, height: 800 } });
+  const context = await newContext(browser, base, { colorScheme: scheme, viewport: { width: 1000, height: 800 } });
   for (const path of paths) {
     const page = await context.newPage();
     await page.goto(new URL(path, base).href, { waitUntil: "load" });

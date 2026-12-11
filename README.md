@@ -305,7 +305,7 @@ For health checks, `GET /livez` answers 200 while the process runs, and `GET /re
 
 | Command | What it does |
 |---|---|
-| `approk serve [--test-mode]` | Runs the service ([test mode](#test-mode) is never for production). |
+| `approk serve` | Runs the service. |
 | `approk validate` | Checks the configuration and all action files without starting anything. A misspelled key is reported with its line and a "did you mean" hint. |
 | `approk user add <name> <role>` | Adds a user (`admin`, `approver` or `viewer`); the password is read from standard input. |
 | `approk user reset-password <name>` | Sets a new password, read from standard input. |
@@ -316,7 +316,7 @@ For health checks, `GET /livez` answers 200 while the process runs, and `GET /re
 | `approk client list`, `approk client rotate <name\|id>`, `approk client revoke <name\|id>` | Lists clients, issues a new token (the old one stops working), revokes a client. |
 | `approk client callback <name\|id> <url\|->` | Sets the callback URL of a client (prints a new signing secret once) or removes it with `-`. |
 | `approk backup <file>` | Writes a consistent copy of the database. |
-| `approk doctor [--test-mode]` | Shows what the script sandbox enforces on this host; exits with 1 when script parts would be refused. |
+| `approk doctor` | Shows what the script sandbox enforces on this host; exits with 1 when script parts would be refused. |
 | `approk version` | Prints the version. |
 
 ### Environment variables
@@ -328,7 +328,6 @@ For health checks, `GET /livez` answers 200 while the process runs, and `GET /re
 | `APPROK_BOOTSTRAP_USER`, `APPROK_BOOTSTRAP_PASSWORD`, `APPROK_BOOTSTRAP_PASSWORD_FILE` | Create the first admin when the database has no users yet. |
 | `APPROK_LOG_LEVEL` | Log level: `debug`, `info` (default), `warn` or `error`. Any other value stops the command with an error. |
 | `APPROK_LOG_FORMAT` | Log format: `text` (default) or `json`, one JSON object per line, for log collectors. Any other value stops the command with an error. |
-| `APPROK_TEST_MODE` | `1` turns on [test mode](#test-mode). |
 
 Logs go to standard error. All variables are described in [Deployment](docs/deployment.md#environment-variables).
 
@@ -378,36 +377,6 @@ The tool list follows the client's permissions: `approk_list_actions`, one typed
 - **Safe documents.** Shared documents are sanitized and only visible to signed-in users.
 
 Details: [docs/security.md](docs/security.md) (what approk protects against and what it does not) and [SPEC.md, section 16](SPEC.md#16-security). To report a vulnerability, see [SECURITY.md](SECURITY.md).
-
-<a id="test-mode"></a>
-
-## 🧪 Test mode (never in production)
-
-Test mode turns off sign-in, so automated UI and API tests on a **throw-away test instance** can reach the approval screens without handling a password. Do not enable it on an instance that holds real data or real executors.
-
-Enable it with the environment variable or the flag. Nothing else switches it on: not the configuration file (a `test_mode` key is rejected like any unknown key), not the UI.
-
-```sh
-APPROK_TEST_MODE=1 approk serve      # environment variable
-approk serve --test-mode             # flag (also accepted by `approk doctor`)
-```
-
-Only `1` turns it on. Unset, empty and `0` mean off, and any other value is an error. A flag on the command line wins over the variable.
-
-`approk serve` refuses test mode when the instance does not look like a throw-away test instance: the database has users other than the test account or has runs, or `server.base_url` is not a loopback address (`localhost`, `127.0.0.0/8`, `::1`). Use a new, empty database with a loopback `base_url`. If a test instance really needs it, `APPROK_TEST_MODE_ALLOW_EXISTING=1` lifts this check.
-
-What changes:
-
-- Requests without credentials act as the user `test-mode` with the role `admin`. The account is stored disabled with a password that matches nothing, so nobody can sign in as it. Audit entries and approvals show `user:test-mode`.
-- Requests that bring a client token or a session cookie are handled as usual, and an invalid token is still refused. The MCP endpoint still needs a client token. `GET /api/v1/me` returns the CSRF token that state-changing requests must send.
-- A banner that cannot be dismissed is shown on every page, in light and dark mode and on narrow screens.
-- `GET /healthz`, `/livez`, `/readyz` and `/version` carry `"test_mode": true` and a `"warning"`, and keep their status codes. `approk doctor` prints a warning, and the start-up log has a warning line.
-
-Turning test mode off again does not clean up the database: users and clients (tokens) created while it was on stay there, and `/admin` lists the reserved user `test-mode` as disabled. It cannot sign in, and the button to enable it does not change that, because its password matches nothing. Run a test instance that should go back to normal with a fresh database.
-
-What does not change: approvals work exactly as without test mode. They are bound to the code and the decisions (`binding_hash`), go stale when the sandbox configuration changes, expire, need the second confirmation for irreversible parts, and CSRF checks stay on. Test mode does not check where the server listens, so restrict who can reach the port.
-
-In a container approk has to listen on `0.0.0.0` inside the container, and the start-up log then warns that test mode is reachable from the network. Keep the instance private by publishing the port on the loopback address of the host only, for example `-p 127.0.0.1:8080:8080` (the `server.base_url` check looks at the configured URL, not at the published port).
 
 <a id="documentation"></a>
 

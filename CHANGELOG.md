@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Removed
+
+- **Test mode is gone.** The `APPROK_TEST_MODE` environment variable, the `--test-mode` flag of `approk serve` and `approk doctor`, the `APPROK_TEST_MODE_ALLOW_EXISTING` override, the start-up guard, the yellow test mode banner, the `test_mode` and `warning` fields of `/healthz`, `/livez`, `/readyz` and `/version`, and the reserved username `test-mode` no longer exist. Sign-in cannot be switched off any more; log in with a user or use a client token.
+- `--test-mode` is now an unknown flag: `approk serve --test-mode` and `approk doctor --test-mode` fail with `flag provided but not defined: -test-mode` and exit code 2. A still set `APPROK_TEST_MODE` or `APPROK_TEST_MODE_ALLOW_EXISTING` is ignored, and `approk serve` (log) and `approk doctor` (output) warn that the variable was removed, so a leftover setting is not mistaken for a working one.
+- The API no longer answers `409 push_unavailable` ("notifications are not available in test mode").
+
+### Changed
+
+- **Database migration 9** cleans up the account that test mode created (the disabled user `test-mode` with a password hash that matches nothing): its sessions, recovery codes and push subscriptions and settings are deleted, and the user is deleted. When that account requested a run, its row stays as a deleted user (like any deleted user), so the run still shows who asked. A user that is named `test-mode` but has a real password is not touched. Users and clients (tokens) that were created while test mode was on stay; review them on `/admin` and with `approk client list`, and revoke what you do not recognize. Migrations only go forward: take a backup (`approk backup <file>`) before upgrading.
+- The browser checks of the web UI (`internal/server/a11y`) now sign in as a test user (`APPROK_UI_USER`, `APPROK_UI_PASSWORD`) instead of relying on test mode, and the approval guard tests (second confirmation, CSRF, expiry, stale approvals, code binding) run as a signed-in approver.
+- The OpenAPI specification no longer lists `test_mode` and `warning` on the probe answers.
+
+### Documentation
+
+- The test mode section of the README, the entry in `docs/security.md` and the variable in `docs/deployment.md` are removed.
+
 ## [1.0.0-rc8] - 2026-12-11
 
 Eighth release candidate: a polish round after rc7. Misspelled configuration keys are reported readably, `--help` works like `help`, the log level and format can be set, and the container documentation, the quick start and the compose files now match the non-root image.

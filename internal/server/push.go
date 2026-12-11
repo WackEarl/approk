@@ -51,8 +51,6 @@ func (s *Server) pushUnavailable(p *principal) *pushBlock {
 	switch {
 	case s.pusher == nil:
 		return &pushBlock{http.StatusServiceUnavailable, "push_disabled", "Web Push is not available on this server (turned off, or no https base_url or push.subject configured)"}
-	case p.synthetic:
-		return &pushBlock{http.StatusConflict, "push_unavailable", "notifications are not available in test mode"}
 	case !p.canApprove():
 		return &pushBlock{http.StatusForbidden, "forbidden", "only approvers and administrators get notifications"}
 	}

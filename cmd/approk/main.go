@@ -31,7 +31,6 @@ import (
 	"github.com/WackEarl/approk/internal/secretbox"
 	"github.com/WackEarl/approk/internal/server"
 	"github.com/WackEarl/approk/internal/store"
-	"github.com/WackEarl/approk/internal/testmode"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -40,7 +39,7 @@ var version = "dev"
 const usage = `approk – action service with human approval
 
 Usage:
-  approk serve [--test-mode]            run the service (test mode: no sign-in, never for production)
+  approk serve                          run the service
   approk validate                       check the configuration and all action files
   approk user add <name> <role>         add a user (role: admin, approver, viewer); password from stdin
   approk user reset-password <name>     set a new password, read from stdin
@@ -54,7 +53,7 @@ Usage:
   approk client revoke <name|id>
   approk client callback <name|id> <url|->  set the callback URL (prints a new signing secret) or remove it
   approk backup <file>                  write a consistent copy of the database
-  approk doctor [--test-mode]           show what the script sandbox enforces on this host
+  approk doctor                         show what the script sandbox enforces on this host
   approk sandbox-exec [flags] -- cmd    internal: confine and run one script (used by the script executor)
   approk version
 
@@ -298,17 +297,28 @@ func bootstrap(ctx context.Context, st *store.Store, log *slog.Logger) error {
 	return nil
 }
 
-// testModeFlag parses the flags of a command that knows --test-mode and
-// reports whether test mode is on (flag or APPROK_TEST_MODE=1).
-func (a *app) testModeFlag(name string, args []string) (bool, error) {
-	fs, merge := testmode.FlagSet(name, a.errOut, os.Getenv)
-	if err := fs.Parse(args); err != nil {
-		return false, errUsage
+// noArgs parses the arguments of a command that takes none. An unknown flag
+// (--test-mode, which no longer exists, for one) is reported by name.
+func (a *app) noArgs(name string, args []string) error {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(a.errOut)
+	fs.Usage = func() {}
+	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+		return errUsage
 	}
-	if fs.NArg() > 0 {
-		return false, errUsage
+	return nil
+}
+
+// removedEnvWarnings names the environment variables of the removed test
+// mode that are still set. They are ignored: sign-in is always on.
+func removedEnvWarnings(getenv func(string) string) []string {
+	var out []string
+	for _, name := range []string{"APPROK_TEST_MODE", "APPROK_TEST_MODE_ALLOW_EXISTING"} {
+		if getenv(name) != "" {
+			out = append(out, name+" is set, but test mode was removed in this version: the variable is ignored and sign-in stays on. Remove it from the environment and log in with a real user or a client token")
+		}
 	}
-	return merge()
+	return out
 }
 
 func (a *app) serve(ctx context.Context, args []string) error {
@@ -317,9 +327,11 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	if err := sandbox.ProtectProcess(); err != nil {
 		a.log.Warn("cannot make the approk process non-dumpable", "error", err)
 	}
-	testMode, err := a.testModeFlag("serve", args)
-	if err != nil {
+	if err := a.noArgs("serve", args); err != nil {
 		return err
+	}
+	for _, w := range removedEnvWarnings(os.Getenv) {
+		a.log.Warn(w)
 	}
 	// life is the lifetime of the background services: engine jobs,
 	// callback and push delivery, document pruning. It ends when serve
@@ -409,16 +421,6 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	}
 	if pushSvc != nil { // a nil *Service must not become a non-nil Pusher
 		h.SetPusher(pushSvc)
-	}
-	if testMode {
-		allow := os.Getenv("APPROK_TEST_MODE_ALLOW_EXISTING") == "1"
-		if err := h.CheckTestModeSafe(ctx, allow); err != nil {
-			return err
-		}
-		if err := h.EnableTestMode(ctx); err != nil {
-			return err
-		}
-		a.log.Warn(strings.ToUpper(testmode.Warning))
 	}
 	ctx, stop := signal.NotifyContext(life, os.Interrupt, syscall.SIGTERM)
 	defer stop()

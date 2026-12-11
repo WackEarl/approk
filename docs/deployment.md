@@ -78,7 +78,6 @@ no change.
 | `APPROK_BOOTSTRAP_USER`, `APPROK_BOOTSTRAP_PASSWORD` / `APPROK_BOOTSTRAP_PASSWORD_FILE` | Creates the first admin when the database has no users yet. |
 | `APPROK_LOG_LEVEL` | Log level: `debug`, `info` (default), `warn` or `error`. Any other value stops the command with an error (`version`, `help` and `sandbox-exec` ignore it). |
 | `APPROK_LOG_FORMAT` | Log format on standard error: `text` (default, `key=value`) or `json` (one object per line). Any other value stops the command with an error. |
-| `APPROK_TEST_MODE` | `1` turns on [test mode](../README.md#test-mode): no sign-in, for throw-away test instances only. Unset, empty and `0` mean off. Users and clients created while it was on stay in the database after it is turned off, and `/admin` shows the disabled reserved user `test-mode`. |
 
 ## First steps
 
@@ -138,8 +137,7 @@ A deleted user disappears from the user list and can no longer sign in; its
 sessions end, and its second factor, recovery codes and push devices are
 removed. Runs, approvals and audit entries keep its name. The username stays
 reserved, so it cannot be given to a new user. Nobody can delete their own
-account, the last admin that can still sign in, or the reserved user
-`test-mode`. To block a user for a while, use **Disable** instead.
+account or the last admin that can still sign in. To block a user for a while, use **Disable** instead.
 
 ## Hardening
 

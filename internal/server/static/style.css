@@ -64,8 +64,6 @@ main:focus { outline: none; }
 body { margin: 0; font: 16px/1.5 var(--font-body); background: var(--bg); color: var(--fg); -webkit-font-smoothing: antialiased; }
 /* A soft tint of the logo green behind the page. A pseudo element keeps body's own background a plain colour. */
 body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: var(--page-glow); }
-/* Test mode banner: fixed colours on purpose (same in light and dark theme, about 13:1), always visible, wraps on narrow screens. */
-.testmode-banner { position: sticky; top: 0; z-index: 30; padding: .35rem 1rem; background: #ffdd00; color: #1a1a1a; border-bottom: 3px solid #1a1a1a; font-size: .9rem; line-height: 1.35; text-align: center; overflow-wrap: anywhere; }
 /* The header is a floating bar with the radius of a card. */
 .topbar { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem 1rem; margin: .75rem; padding: .35rem .75rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
 .brand .logo { height: 2rem; width: auto; display: block; }

@@ -12,7 +12,6 @@ import (
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/auth"
 	"github.com/WackEarl/approk/internal/store"
-	"github.com/WackEarl/approk/internal/testmode"
 	"github.com/WackEarl/approk/internal/ulid"
 )
 
@@ -43,9 +42,6 @@ func checkPassword(pw string) error {
 func CreateUser(ctx context.Context, st *store.Store, actor, username, password, role string) (*store.User, error) {
 	if !nameRe.MatchString(username) {
 		return nil, invalid("username: letters, digits, '.', '_' and '-' only")
-	}
-	if username == testmode.Username {
-		return nil, invalid("username is reserved for test mode")
 	}
 	if !auth.ValidRole(role) {
 		return nil, invalid("role must be admin, approver or viewer")

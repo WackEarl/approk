@@ -34,25 +34,28 @@ func TestAccessibilityAxe(t *testing.T) {
 		skip("run `npm ci` in internal/server/a11y first")
 	}
 
-	en, _ := testModeEnv(t, true)
+	en := newEnv(t, mixedAction(), hello())
 	runID, apID := requestMixed(t, en)
 	pages := []string{"/", "/actions", "/actions/mixed", "/approvals/" + apID, "/runs", "/runs/" + runID, "/audit", "/documents", "/account", "/admin"}
 
-	run := func(base string, paths ...string) {
+	// run checks the pages as the user with the given environment
+	// (APPROK_UI_USER and APPROK_UI_PASSWORD), or signed out without one.
+	run := func(base string, extra []string, paths ...string) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 		defer cancel()
 		cmd := exec.CommandContext(ctx, node, append([]string{"axe.mjs", base}, paths...)...)
 		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), extra...)
 		out, err := cmd.CombinedOutput()
 		t.Logf("%s", out)
 		if err != nil {
 			t.Fatalf("accessibility check failed: %v", err)
 		}
 	}
-	run(en.srv.URL, pages...)
+	run(en.srv.URL, signInEnv("admin"), pages...)
 
 	// The sign-in page is for visitors without a session.
 	plain := newEnv(t, hello())
-	run(plain.srv.URL, "/login")
+	run(plain.srv.URL, nil, "/login")
 }

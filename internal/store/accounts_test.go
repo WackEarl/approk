@@ -333,20 +333,3 @@ func TestDocuments(t *testing.T) {
 		t.Errorf("DocumentByID(removed) = %v, want ErrNotFound", err)
 	}
 }
-
-func TestCountRealUsersAndRuns(t *testing.T) {
-	s := open(t)
-	ctx := t.Context()
-	seedUser(t, s, "u1", "test-mode", "admin")
-	seedUser(t, s, "u2", "alice", "admin")
-	if err := s.CreateRun(ctx, newRun("r1", "c1", StateSucceeded), nil); err != nil {
-		t.Fatal(err)
-	}
-	users, runs, err := s.CountRealUsersAndRuns(ctx, "test-mode")
-	if err != nil || users != 1 || runs != 1 {
-		t.Errorf("CountRealUsersAndRuns(test-mode) = %d users, %d runs, %v; want 1 user and 1 run", users, runs, err)
-	}
-	if users, _, _ = s.CountRealUsersAndRuns(ctx, ""); users != 2 {
-		t.Errorf("CountRealUsersAndRuns() counts %d users, want 2", users)
-	}
-}

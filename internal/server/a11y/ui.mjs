@@ -2,14 +2,20 @@
 // and the users table on the admin page (desktop and 390 px). Called by
 // TestThemeToggleBrowser and TestUsersTableMobile:
 //   node ui.mjs <base url> <theme|users>
+// Needs APPROK_UI_USER and APPROK_UI_PASSWORD: an admin to sign in as.
 // Exit code 1 when a check fails. Screenshots go to APPROK_UI_SHOTS when set.
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import { newContext } from "./signin.mjs";
 
 const [base, suite] = process.argv.slice(2);
 if (!base || !["theme", "users"].includes(suite)) {
   console.error("usage: node ui.mjs <base url> <theme|users>");
+  process.exit(2);
+}
+if (!process.env.APPROK_UI_USER) {
+  console.error("APPROK_UI_USER and APPROK_UI_PASSWORD are required: the pages are behind the sign-in");
   process.exit(2);
 }
 const shots = process.env.APPROK_UI_SHOTS || "";
@@ -62,7 +68,7 @@ async function themeState(page) {
 async function themeSuite() {
   for (const [scheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]]) {
     const tag = `[${scheme} system, ${width}px]`;
-    const ctx = await browser.newContext({ colorScheme: scheme, viewport: { width, height: width < 500 ? 844 : 800 } });
+    const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width, height: width < 500 ? 844 : 800 } });
     const page = await ctx.newPage();
     await page.goto(base + "/admin", { waitUntil: "load" });
 
@@ -120,7 +126,7 @@ async function themeSuite() {
 
   // Migration: "system" stored by earlier versions follows the browser.
   for (const scheme of ["light", "dark"]) {
-    const ctx = await browser.newContext({ colorScheme: scheme, viewport: { width: 1280, height: 800 } });
+    const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width: 1280, height: 800 } });
     await ctx.addInitScript(() => localStorage.setItem("approk-theme", "system"));
     const page = await ctx.newPage();
     await page.goto(base + "/admin", { waitUntil: "load" });
@@ -136,7 +142,7 @@ async function themeSuite() {
 
   // Another tab changes the stored theme: this tab follows, label included.
   {
-    const ctx = await browser.newContext({ colorScheme: "light", viewport: { width: 1280, height: 800 } });
+    const ctx = await newContext(browser, base, { colorScheme: "light", viewport: { width: 1280, height: 800 } });
     const a = await ctx.newPage();
     const b = await ctx.newPage();
     await a.goto(base + "/admin", { waitUntil: "load" });
@@ -152,7 +158,7 @@ async function themeSuite() {
 async function usersSuite() {
   for (const width of [1280, 390]) {
     const tag = `[${width}px]`;
-    const ctx = await browser.newContext({ viewport: { width, height: width < 500 ? 844 : 800 } });
+    const ctx = await newContext(browser, base, { viewport: { width, height: width < 500 ? 844 : 800 } });
     const page = await ctx.newPage();
     await page.goto(base + "/admin", { waitUntil: "load" });
     const info = await page.evaluate(() => {

@@ -8,7 +8,6 @@ import (
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/auth"
 	"github.com/WackEarl/approk/internal/store"
-	"github.com/WackEarl/approk/internal/testmode"
 )
 
 func openStore(t *testing.T) *store.Store {
@@ -42,7 +41,6 @@ func TestCreateUserRefusals(t *testing.T) {
 		{"bad characters", "bad name!", "long enough pw", auth.RoleAdmin, "username"},
 		{"starts with a dot", ".hidden", "long enough pw", auth.RoleAdmin, "username"},
 		{"too long", strings.Repeat("a", 65), "long enough pw", auth.RoleAdmin, "username"},
-		{"reserved for test mode", testmode.Username, "long enough pw", auth.RoleAdmin, "reserved"},
 		{"unknown role", "bob", "long enough pw", "root", "role"},
 		{"short password", "bob", "short", auth.RoleAdmin, "at least"},
 	}

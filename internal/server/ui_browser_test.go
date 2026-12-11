@@ -12,8 +12,16 @@ import (
 	"github.com/WackEarl/approk/internal/auth"
 )
 
-// uiBrowser runs internal/server/a11y/ui.mjs <suite> against a test mode
-// instance with a few users. It needs node and the Playwright browser of the
+// signInEnv is the environment that tells the browser scripts in
+// internal/server/a11y which user to sign in as (password: the test password).
+// The scripts get it through the environment, not the command line, so it does
+// not show up in a process list.
+func signInEnv(user string) []string {
+	return []string{"APPROK_UI_USER=" + user, "APPROK_UI_PASSWORD=" + password}
+}
+
+// uiBrowser runs internal/server/a11y/ui.mjs <suite> as an administrator
+// that signs in first, against an instance with a few users. It needs node and the Playwright browser of the
 // accessibility check (npm ci in internal/server/a11y).
 func uiBrowser(t *testing.T, suite string) {
 	t.Helper()
@@ -35,7 +43,7 @@ func uiBrowser(t *testing.T, suite string) {
 	if _, err := os.Stat(filepath.Join(dir, "node_modules", "playwright")); err != nil {
 		skip("run `npm ci` in internal/server/a11y first")
 	}
-	en, _ := testModeEnv(t, true)
+	en := newEnv(t, mixedAction(), hello())
 	// newEnv already has the users admin, alice and victor.
 	if _, err := admin.CreateUser(t.Context(), en.st, "test", "carol", password, auth.RoleAdmin); err != nil {
 		t.Fatal(err)
@@ -44,6 +52,7 @@ func uiBrowser(t *testing.T, suite string) {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, node, "ui.mjs", en.srv.URL, suite)
 	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), signInEnv("admin")...)
 	out, err := cmd.CombinedOutput()
 	t.Logf("%s", out)
 	if err != nil {

@@ -40,10 +40,6 @@ What confines a script therefore depends on the kernel and the settings. `approk
 - **Concurrent runs of the `script` executor** share the script user. Landlock separates their work directories, the user alone does not.
 - **Protected paths.** approk can warn about patterns (`ui.warn_paths`) but does not block them; a script with the executor's rights could read them. The control is the approval.
 
-## Test mode
-
-Test mode turns off sign-in for throw-away test instances. Never enable it on an instance with real data (see the README).
-
 ## Supply chain
 
 - Release binaries, checksums and the container image are signed and come with an SBOM and a build provenance attestation ([releasing.md](releasing.md)).
