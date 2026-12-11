@@ -46,7 +46,9 @@ jobs:
           APPROK_REQUIRE_SSHD: "1"
           APPROK_REQUIRE_LANDLOCK: "1"
           APPROK_REQUIRE_NODE: "1"
-        run: go test -race -count=1 -coverprofile=coverage.out ./...
+        # internal/server takes several minutes with the race detector and
+        # grows with every test; the default 10m limit of go test is too close.
+        run: go test -race -count=1 -timeout 30m -coverprofile=coverage.out ./...
       - name: Upload the coverage profile
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -111,7 +113,9 @@ jobs:
       - name: Tests (race)
         env:
           APPROK_REQUIRE_SSHD: "1"
-        run: go test -race -count=1 ./...
+        # internal/server needs 7 to 8.5 minutes on the arm64 runner and once
+        # exceeded the default 10m limit of go test (panic: test timed out).
+        run: go test -race -count=1 -timeout 30m ./...
       - name: Docker executor against a real engine behind socket proxies
         env:
           APPROK_DOCKER_ENDPOINT: tcp://127.0.0.1:2375
