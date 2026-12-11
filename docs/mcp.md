@@ -9,8 +9,8 @@ The tool list depends on the client's permissions:
 | Tool | Needs | Purpose |
 |---|---|---|
 | `approk_list_actions` | – | fixed actions the client may request, with parameters, categories and approval mode |
-| `action_<id>` | action allowed, `mcp.expose` not `false` | one tool per fixed or saved action with a typed parameter schema: `{params, reason, ticket, dry_run, wait_seconds}` |
-| `approk_run_action` | any allowed action | generic form: `{action, params, reason, ticket, dry_run, wait_seconds}` |
+| `action_<id>` | action allowed, `mcp.expose` not `false` | one tool per fixed or saved action with a typed parameter schema: `{params, reason, ticket, dry_run, approval_ttl, wait_seconds}` |
+| `approk_run_action` | any allowed action | generic form: `{action, params, reason, ticket, dry_run, approval_ttl, wait_seconds}` |
 | `approk_submit_script` | `submit_adhoc` | submit an ad-hoc action (same JSON as `POST /api/v1/runs`), optional `wait_seconds` |
 | `approk_submit_action` | `submit_action` | submit an action definition for storage review: `{definition}` as JSON object or YAML string |
 | `approk_get_action_submission` | `submit_action` | state of a submitted version |
