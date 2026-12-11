@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/logo-dark.svg">
-    <img src="assets/logo.svg" alt="approk logo" width="400">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
+    <img src="assets/banner.svg" alt="approk: Bots request actions. A human approves before risky ones run." width="800">
   </picture>
 </p>
 
@@ -36,6 +36,26 @@
     <source media="(prefers-color-scheme: dark)" srcset="docs/assets/approval-view-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="docs/assets/approval-view.png">
     <img src="docs/assets/approval-view.png" alt="approk approval view: a summary at the top shows the overall risk, who requested the run, why and the deadline; each part is a card coloured by category (safe, reversible, irreversible) with its complete code and a line about the sandbox; Approve and Deny sit in a bar at the bottom; the theme switch is in the header" width="900">
+  </picture>
+</p>
+
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="Animated demo: a bot requests a run of the action deploy-status-page through the API and it appears in the empty inbox; an approver opens it, reviews the complete code of both parts and approves; the run executes and its log appears live on the run page until the run succeeds" width="900">
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/runs-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/runs.png">
+    <img src="docs/assets/runs.png" alt="approk runs page: a filter by state and action id above the list of runs, each with its title, action id, time and state (succeeded, pending_approval or denied)" width="900">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/action-set-log-level-dark.png">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/action-set-log-level.png">
+    <img src="docs/assets/action-set-log-level.png" alt="approk action page: the action Set the log level of a service with its overall risk, a form with the parameter log_level, a reason and a ticket and a Request run button; below it the reversible part with its code, test, revert and revert test" width="900">
   </picture>
 </p>
 

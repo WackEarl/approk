@@ -45,6 +45,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - New section "Provisioning from files" in `docs/deployment.md`, entries in `docs/security.md` and the README.
 - The test mode section of the README, the entry in `docs/security.md` and the variable in `docs/deployment.md` are removed.
+- The README header shows the new banner (`assets/banner.svg`, dark version `assets/banner-dark.svg`) and an animated demo of a run from the request by a bot to the approval and the live log (`docs/assets/demo.gif`). It also shows the runs page and an action page as screenshots, each in a light and a dark version.
+- `assets/` now also contains the icon, favicons and a 1280×640 social preview image for the GitHub repository. `assets/README.md` describes every brand asset, and `contrib/make-icons.sh` also renders the favicons and the social preview PNG. `contrib/record-demo.sh` re-records the demo GIF.
 
 ## [1.0.0-rc8] - 2026-12-11
 
