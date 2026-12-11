@@ -17,7 +17,6 @@ import (
 	"github.com/WackEarl/approk/internal/config"
 	"github.com/WackEarl/approk/internal/executor"
 	"github.com/WackEarl/approk/internal/sandbox"
-	"github.com/WackEarl/approk/internal/testmode"
 )
 
 // sandboxOptions resolves the sandbox settings for this process.
@@ -246,8 +245,7 @@ func plaintextDockerEndpoint(e config.Executor) bool {
 // doctor reports what the sandbox enforces on this host. It exits with 1
 // when script parts would be refused.
 func (a *app) doctor(args []string) error {
-	testMode, err := a.testModeFlag("doctor", args)
-	if err != nil {
+	if err := a.noArgs("doctor", args); err != nil {
 		return err
 	}
 	cfg, err := a.config()
@@ -295,10 +293,8 @@ func (a *app) doctor(args []string) error {
 	}
 	w := append(sandboxWarnings(cfg, so, abi), dockerWarnings(cfg)...)
 	w = append(w, plaintextWarnings(cfg)...)
-	if testMode {
-		fmt.Fprintln(out, "WARNING:", testmode.Warning)
-	}
-	if len(w) == 0 && !testMode {
+	w = append(w, removedEnvWarnings(os.Getenv)...)
+	if len(w) == 0 {
 		fmt.Fprintln(out, "No warnings.")
 	}
 	for _, s := range w {

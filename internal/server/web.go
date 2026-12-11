@@ -20,7 +20,6 @@ import (
 	"github.com/WackEarl/approk/internal/admin"
 	"github.com/WackEarl/approk/internal/engine"
 	"github.com/WackEarl/approk/internal/store"
-	"github.com/WackEarl/approk/internal/testmode"
 )
 
 //go:embed templates/*.html
@@ -32,7 +31,6 @@ var staticFS embed.FS
 type pages struct{ t map[string]*template.Template }
 
 var funcs = template.FuncMap{
-	"testModeUser": func() string { return testmode.Username },
 	"when": func(t time.Time) string {
 		if t.IsZero() {
 			return "–"
@@ -157,8 +155,6 @@ type view struct {
 	Flash   string
 	Error   string
 	Data    any
-	// TestMode shows the permanent test mode banner.
-	TestMode bool
 	// Section is the part of the site the page belongs to ("inbox", "runs",
 	// ...); the header marks its link with aria-current.
 	Section string
@@ -179,7 +175,7 @@ func navSection(path string) string {
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, p *principal, status int, page, title string, data any) {
-	v := view{Title: title, Data: data, Flash: r.URL.Query().Get("msg"), TestMode: s.test != nil, Section: navSection(r.URL.Path)}
+	v := view{Title: title, Data: data, Flash: r.URL.Query().Get("msg"), Section: navSection(r.URL.Path)}
 	if p != nil && p.user != nil {
 		v.User, v.CSRF, v.Admin, v.Approve = p.user, p.session.CSRF, p.isAdmin(), p.canApprove()
 		if items, err := s.inbox(r.Context()); err == nil {
@@ -868,8 +864,6 @@ func deleteUserError(err error) error {
 		return &action.ValidationError{Problems: []string{"you cannot delete yourself"}}
 	case errors.Is(err, store.ErrLastAdmin):
 		return &action.ValidationError{Problems: []string{"the last active admin cannot be deleted"}}
-	case errors.Is(err, store.ErrTestModeUser):
-		return &action.ValidationError{Problems: []string{"the test mode account cannot be deleted"}}
 	}
 	return err
 }

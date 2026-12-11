@@ -22,7 +22,6 @@
 </head>
 <body>
 <a href="#main" class="skip-link">Skip to main content</a>
-{{if .TestMode}}<div class="testmode-banner" role="alert"><strong>TEST MODE</strong> Sign-in is off, everyone here acts as an admin. Not for production.</div>{{end}}
 <header class="topbar{{if not .User}} guest{{end}}">
   <a href="/" class="brand" aria-label="approk">
     <svg class="logo" viewBox="262 218 790 260" aria-hidden="true" focusable="false">
@@ -46,7 +45,7 @@
     <a href="/audit"{{if eq .Section "audit"}} aria-current="page"{{end}}>Audit</a>
     <a href="/account"{{if eq .Section "account"}} aria-current="page"{{end}}>Account</a>
     {{if .Admin}}<a href="/admin"{{if eq .Section "admin"}} aria-current="page"{{end}}>Admin</a>{{end}}
-    {{if not .TestMode}}<form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link">Sign out</button></form>{{end}}
+    <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link">Sign out</button></form>
   </nav>
   {{end}}
   </div>

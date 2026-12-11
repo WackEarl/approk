@@ -54,13 +54,13 @@ func (s *Server) api(level int, h apiHandler) http.HandlerFunc {
 func (s *Server) routesAPI() {
 	m := s.mux
 	live := func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, s.probeBody(map[string]any{"status": "ok"}))
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 	}
 	m.HandleFunc("GET /livez", live)
 	m.HandleFunc("GET /healthz", live) // deprecated alias of /livez
 	m.HandleFunc("GET /readyz", s.readyz)
 	m.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, 200, s.probeBody(map[string]any{"version": s.version}))
+		writeJSON(w, 200, map[string]any{"version": s.version})
 	})
 	m.HandleFunc("GET /api/v1/openapi.yaml", s.api(anyCaller, func(w http.ResponseWriter, _ *http.Request, _ *principal) error {
 		w.Header().Set("Content-Type", "application/yaml")
@@ -708,9 +708,9 @@ func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
 		defer cancel()
 		if err := s.st.Ping(ctx); err == nil {
-			writeJSON(w, http.StatusOK, s.probeBody(map[string]any{"status": "ok"}))
+			writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
 			return
 		}
 	}
-	writeJSON(w, http.StatusServiceUnavailable, s.probeBody(map[string]any{"status": "not ready"}))
+	writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "not ready"})
 }

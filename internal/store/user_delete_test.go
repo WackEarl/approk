@@ -83,16 +83,12 @@ func TestDeleteUser(t *testing.T) {
 }
 
 // TestDeleteUserRules: nobody deletes their own account, the last admin that
-// can still sign in stays, and the reserved test mode account stays.
+// can still sign in stays.
 func TestDeleteUserRules(t *testing.T) {
 	s := open(t)
 	ctx := t.Context()
 	root := addUser(t, s, "root", "admin")
 	second := addUser(t, s, "second", "admin")
-	tm := &User{ID: "id-tm", Username: "test-mode", PasswordHash: "!", Role: "admin", Disabled: true}
-	if err := s.CreateUser(ctx, tm); err != nil {
-		t.Fatal(err)
-	}
 
 	if _, err := s.DeleteUser(ctx, root.ID, root.ID); !errors.Is(err, ErrUserSelf) {
 		t.Errorf("DeleteUser(self) = %v, want ErrUserSelf", err)
@@ -100,14 +96,11 @@ func TestDeleteUserRules(t *testing.T) {
 	if _, err := s.CheckUserDeletable(ctx, root.ID, root.ID); !errors.Is(err, ErrUserSelf) {
 		t.Errorf("CheckUserDeletable(self) = %v, want ErrUserSelf", err)
 	}
-	if _, err := s.DeleteUser(ctx, tm.ID, root.ID); !errors.Is(err, ErrTestModeUser) {
-		t.Errorf("DeleteUser(test-mode) = %v, want ErrTestModeUser", err)
-	}
 	// root and second are active admins: second may go.
 	if _, err := s.DeleteUser(ctx, second.ID, root.ID); err != nil {
 		t.Errorf("DeleteUser(second admin) = %v, want nil", err)
 	}
-	// Now root is the last active admin (test-mode is disabled).
+	// Now root is the last active admin.
 	other := addUser(t, s, "other", "approver")
 	if _, err := s.DeleteUser(ctx, root.ID, other.ID); !errors.Is(err, ErrLastAdmin) {
 		t.Errorf("DeleteUser(last active admin) = %v, want ErrLastAdmin", err)

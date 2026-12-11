@@ -29,7 +29,7 @@ func TestEveryTableHeaderHasAScope(t *testing.T) {
 }
 
 func TestPagesStartWithASkipLinkToTheMainContent(t *testing.T) {
-	en, _ := testModeEnv(t, true)
+	en := newEnv(t, mixedAction(), hello())
 	runID, apID := requestMixed(t, en)
 	alice := en.session("alice")
 	for _, path := range []string{"/", "/actions", "/approvals/" + apID, "/runs/" + runID, "/runs", "/admin"} {
@@ -39,7 +39,7 @@ func TestPagesStartWithASkipLinkToTheMainContent(t *testing.T) {
 			t.Errorf("%s: no skip link", path)
 			continue
 		}
-		if first := strings.Index(body, "<a "); first != link && !strings.Contains(body[:link], "testmode-banner") {
+		if first := strings.Index(body, "<a "); first != link {
 			t.Errorf("%s: the skip link is not the first link", path)
 		}
 		if !strings.Contains(body, `<main id="main" tabindex="-1">`) {

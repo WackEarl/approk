@@ -6,7 +6,7 @@
 {{range .Data.Users}}<tr><td class="user-name">{{.Username}}</td><td data-label="Role">{{.Role}}</td><td data-label="State">{{if .Disabled}}<span class="state disabled">disabled</span>{{else}}<span class="state active">active</span>{{end}}</td><td data-label="TOTP">{{if .TOTPEnabled}}on{{else}}off{{end}}</td>
 <td class="row-actions"><form method="post" action="/admin/users/{{.ID}}/disabled" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">
 {{if .Disabled}}<input type="hidden" name="disabled" value="false"><button>Enable</button>{{else}}<input type="hidden" name="disabled" value="true"><button>Disable</button>{{end}}</form>
-{{if ne .Username testModeUser}}<a class="button danger" href="/admin/users/{{.ID}}/delete">Delete<span class="sr-only"> user {{.Username}}</span></a>{{end}}</td></tr>{{end}}
+<a class="button danger" href="/admin/users/{{.ID}}/delete">Delete<span class="sr-only"> user {{.Username}}</span></a></td></tr>{{end}}
 </table>
 <form method="post" action="/admin/users" class="card">
   <h3>New user</h3>

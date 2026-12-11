@@ -62,9 +62,6 @@ type Server struct {
 	// log, MCP calls that wait for a run) end when it is.
 	closing   chan struct{}
 	closeOnce sync.Once
-
-	// test is set only by EnableTestMode.
-	test *testState
 }
 
 // New builds the HTTP handler.
@@ -137,9 +134,6 @@ type principal struct {
 	user    *store.User
 	session *store.Session
 	client  *store.Client
-	// synthetic marks the fixed test user of test mode: it has no session
-	// in the database.
-	synthetic bool
 }
 
 func (p *principal) actor() string {
@@ -182,22 +176,13 @@ func (s *Server) identify(r *http.Request) *principal {
 	}
 	ck, err := r.Cookie(sessionCookie)
 	if err != nil || ck.Value == "" {
-		return s.anonymous()
+		return nil
 	}
 	se, u, err := s.st.SessionByHash(r.Context(), auth.SHA256(ck.Value))
 	if err != nil {
-		return s.anonymous()
+		return nil
 	}
 	return &principal{user: u, session: se}
-}
-
-// anonymous is the caller of a request without valid credentials: nobody,
-// except in test mode.
-func (s *Server) anonymous() *principal {
-	if s.test != nil {
-		return s.test.principal
-	}
-	return nil
 }
 
 // csrfOK checks the CSRF token of state-changing requests that use the
@@ -396,7 +381,7 @@ func (s *Server) audit(ctx context.Context, actor, event, runID, actionID, detai
 }
 
 func (s *Server) logout(ctx context.Context, w http.ResponseWriter, p *principal) {
-	if p != nil && p.session != nil && !p.synthetic {
+	if p != nil && p.session != nil {
 		if err := s.st.DeleteSession(ctx, p.session.TokenHash); err != nil {
 			s.log.Warn("delete session", "error", err)
 		}

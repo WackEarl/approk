@@ -128,12 +128,6 @@ paths:
                 properties:
                   version:
                     type: string
-                  test_mode:
-                    type: boolean
-                    description: Only present, and true, in test mode.
-                  warning:
-                    type: string
-                    description: Only present in test mode.
   /api/v1/openapi.yaml:
     get:
       tags: [Meta]
@@ -1940,7 +1934,7 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
         "409":
-          description: The account already has the maximum number of devices (`too_many_devices`), or notifications are not available in test mode (`push_unavailable`).
+          description: The account already has the maximum number of devices (`too_many_devices`).
           content:
             application/json:
               schema:
@@ -2370,12 +2364,6 @@ components:
         status:
           type: string
           enum: [ok, not ready]
-        test_mode:
-          type: boolean
-          description: Only present, and true, in test mode.
-        warning:
-          type: string
-          description: Only present in test mode.
     Role:
       type: string
       enum: [admin, approver, viewer]

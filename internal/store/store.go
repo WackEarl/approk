@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/WackEarl/approk/internal/testmode"
 	_ "modernc.org/sqlite" // driver
 )
 
@@ -487,18 +486,16 @@ func auditQuery(f AuditFilter) (string, []any) {
 
 // Errors of DeleteUser.
 var (
-	ErrUserSelf     = errors.New("you cannot delete yourself")
-	ErrLastAdmin    = errors.New("the last active admin cannot be deleted")
-	ErrTestModeUser = errors.New("the test mode account cannot be deleted")
+	ErrUserSelf  = errors.New("you cannot delete yourself")
+	ErrLastAdmin = errors.New("the last active admin cannot be deleted")
 )
 
 // DeleteUser marks a user as deleted and ends everything that signs in as the
 // user: sessions, TOTP and recovery codes, and the push subscriptions and
 // settings. The row itself stays, so runs and approvals the user requested
 // still show its name, and the username stays reserved. It refuses to delete
-// the acting admin (actorID), the last admin that can still sign in, and the
-// reserved test mode account. Deleting an already deleted user is
-// ErrNotFound.
+// the acting admin (actorID) and the last admin that can still sign in.
+// Deleting an already deleted user is ErrNotFound.
 func (s *Store) DeleteUser(ctx context.Context, id, actorID string) (*User, error) {
 	if id == actorID {
 		return nil, ErrUserSelf
@@ -556,12 +553,8 @@ type queryer interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
-// checkLastAdmin refuses the reserved test mode account and the last admin
-// that can still sign in.
+// checkLastAdmin refuses the last admin that can still sign in.
 func checkLastAdmin(ctx context.Context, q queryer, u *User) error {
-	if u.Username == testmode.Username {
-		return ErrTestModeUser
-	}
 	if u.Role == "admin" && !u.Disabled {
 		var admins int
 		if err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE role = 'admin' AND disabled = 0 AND deleted = 0`).Scan(&admins); err != nil {
@@ -572,15 +565,4 @@ func checkLastAdmin(ctx context.Context, q queryer, u *User) error {
 		}
 	}
 	return nil
-}
-
-// CountRealUsersAndRuns counts the users other than the named one (deleted
-// users included) and all runs. Test mode uses it to see whether a database
-// belongs to a real instance.
-func (s *Store) CountRealUsersAndRuns(ctx context.Context, exceptUser string) (users, runs int, err error) {
-	if err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM users WHERE username <> ?`, exceptUser).Scan(&users); err != nil {
-		return 0, 0, err
-	}
-	err = s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs`).Scan(&runs)
-	return users, runs, err
 }

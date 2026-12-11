@@ -505,28 +505,6 @@ func TestPushEndToEndFromApprovalToPage(t *testing.T) {
 	}
 }
 
-// The fixed user of test mode has no row in the database: notifications
-// cannot belong to it, and the account page says so instead of failing.
-func TestPushIsUnavailableInTestMode(t *testing.T) {
-	withPusher(t, &fakePusher{key: "KEY"})
-	en, c := testModeEnv(t, true)
-	c = testCaller(t, c)
-	var st pushState
-	if code := c.do("GET", "/api/v1/me/push", nil, &st); code != 200 || st.Enabled || !strings.Contains(st.Reason, "test mode") {
-		t.Fatalf("%d %+v", code, st)
-	}
-	var e struct{ Code string }
-	if code := c.do("POST", "/api/v1/me/push/subscriptions", subscription(t, "https://push.example/t"), &e); code != 409 || e.Code != "push_unavailable" {
-		t.Fatalf("subscribe: %d %+v", code, e)
-	}
-	if code, body := c.page("/account"); code != 200 || strings.Contains(body, `id="push"`) || !strings.Contains(body, "test mode") {
-		t.Fatalf("account page: %d", code)
-	}
-	if n := len(auditOf(t, en, "push_subscribed")); n != 0 {
-		t.Fatalf("%d audit entries", n)
-	}
-}
-
 // Review nit: when the browser replaces its subscription, the service worker
 // hands the new one to the server and the device keeps its identity.
 func TestPushResubscribeKeepsTheDevice(t *testing.T) {
