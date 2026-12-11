@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc8] - 2026-12-11
+
+Eighth release candidate: a polish round after rc7. Misspelled configuration keys are reported readably, `--help` works like `help`, the log level and format can be set, and the container documentation, the quick start and the compose files now match the non-root image.
+
+> **Upgrading from rc7:** nothing to change; there are no database migrations and no configuration changes. If you followed the old quick start or README with `umask 077` or mode `0600` secret files that belong to you, the container (user `65532`) cannot read them: `chown 65532:65532` them, as the updated documentation shows. The compose files no longer need `cap_add` for a non-root container.
+
 ### Added
 
 - `APPROK_LOG_LEVEL` (`debug`, `info` by default, `warn`, `error`) and `APPROK_LOG_FORMAT` (`text` by default, or `json` with one object per line). An invalid value stops the command with an error that names the variable; `version`, `help` and `sandbox-exec` ignore them.
@@ -298,6 +304,8 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.0.0-rc8...HEAD
+[1.0.0-rc8]: https://github.com/WackEarl/approk/compare/v1.0.0-rc7...v1.0.0-rc8
 [1.0.0-rc7]: https://github.com/WackEarl/approk/compare/v1.0.0-rc6...v1.0.0-rc7
 [1.0.0-rc6]: https://github.com/WackEarl/approk/compare/v1.0.0-rc5...v1.0.0-rc6
 [1.0.0-rc5]: https://github.com/WackEarl/approk/compare/v1.0.0-rc4...v1.0.0-rc5
