@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-// Review stage 2, N1: a rotated token that starts with the old token is
+// A rotated token that starts with the old token is
 // masked as a whole, not only its old part.
 func TestSecretMaskPrefersTheLongerValue(t *testing.T) {
 	s := newSecretSet()

@@ -505,7 +505,7 @@ func TestPushEndToEndFromApprovalToPage(t *testing.T) {
 	}
 }
 
-// Review nit: when the browser replaces its subscription, the service worker
+// When the browser replaces its subscription, the service worker
 // hands the new one to the server and the device keeps its identity.
 func TestPushResubscribeKeepsTheDevice(t *testing.T) {
 	withPusher(t, &fakePusher{key: "KEY"})

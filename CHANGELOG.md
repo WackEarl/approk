@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
-- Internal design notes removed from the documentation: the draft header, the marker legend, the "Decided" and "Proposal" markers, the stage labels, the stage plan, the list of decisions, the success criterion and the proposed repository layout in `SPEC.md`, the stage lists in the README roadmap, and a review finding label in a code comment. Where a marker stood for a proposed value, the text now names the configuration key and its default; the roadmap lists only possible later additions. `SPEC.md` now describes only the behaviour of approk.
+- Internal design notes removed from the documentation: the draft header, the marker legend, the "Decided" and "Proposal" markers, the stage labels, the stage plan, the list of decisions, the success criterion and the proposed repository layout in `SPEC.md`, the stage lists in the README roadmap, and review finding labels in code comments. Where a marker stood for a proposed value, the text now names the configuration key and its default; the roadmap lists only possible later additions. `SPEC.md` now describes only the behaviour of approk.
 
 ### Added
 

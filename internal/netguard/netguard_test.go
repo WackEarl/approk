@@ -49,7 +49,7 @@ func TestCheckPublicIP(t *testing.T) {
 	}
 }
 
-// Review stage 2, B1: IPv6 ranges that a NAT64 gateway or a 6to4 relay
+// IPv6 ranges that a NAT64 gateway or a 6to4 relay
 // forwards to an IPv4 address, and reserved ranges, must not count as public.
 func TestIPv6TranslationAndReservedRanges(t *testing.T) {
 	cases := []struct {

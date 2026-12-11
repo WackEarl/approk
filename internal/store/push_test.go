@@ -123,7 +123,7 @@ func TestPushPrefsAndTargets(t *testing.T) {
 }
 
 // A browser that replaces its subscription keeps its device: same ID, label
-// and age, new endpoint and keys. Review nit: pushsubscriptionchange.
+// and age, new endpoint and keys.
 func TestReplacePushEndpoint(t *testing.T) {
 	s := open(t)
 	pushUsers(t, s)
@@ -185,7 +185,7 @@ func TestReplacePushEndpoint(t *testing.T) {
 	}
 }
 
-// Review stage 2, B2: renewing a subscription never deletes or takes over
+// Renewing a subscription never deletes or takes over
 // the device of another user that already has the new endpoint.
 func TestReplacePushEndpointRefusesAnEndpointOfAnotherUser(t *testing.T) {
 	s := open(t)

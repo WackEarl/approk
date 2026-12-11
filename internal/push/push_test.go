@@ -542,7 +542,7 @@ func TestSlowPushServiceDoesNotStallOtherDevices(t *testing.T) {
 	}
 }
 
-// Review nit: a push service that hangs must not delay later events, not
+// A push service that hangs must not delay later events, not
 // even when more of its devices hang than the delivery pool is wide. The
 // events after it still reach the devices of other push services at once.
 func TestHangingPushServiceDoesNotDelayLaterEvents(t *testing.T) {

@@ -480,7 +480,7 @@ func TestMCPDryRunCallsOnlyReadOnlyTools(t *testing.T) {
 	}
 }
 
-// Review nit: read_only is enforced as far as the protocol allows. A call
+// `read_only` is enforced as far as the protocol allows. A call
 // configured read_only is refused, before anything is called, when the
 // server does not mark its tool read-only (annotation absent or false).
 func TestMCPRefusesReadOnlyCallsOnToolsThatAreNotMarkedReadOnly(t *testing.T) {
@@ -795,7 +795,7 @@ func hangingServer(t *testing.T) (url string, accepted func() int) {
 	return "http://" + ln.Addr().String(), func() int { return int(n.Load()) }
 }
 
-// Review nit: a server that is down or hangs must not hold up a request for
+// A server that is down or hangs must not hold up a request for
 // the whole check budget. The check stops after its own short timeout, and
 // the next requests skip it for a while. The check before each call stays.
 func TestMCPRequestCheckIsShortAndSkippedWhileTheServerIsDown(t *testing.T) {
@@ -854,7 +854,7 @@ func TestMCPRequestCheckIsShortAndSkippedWhileTheServerIsDown(t *testing.T) {
 	}
 }
 
-// Review nit: the token file of an MCP alias is read again when it changes.
+// The token file of an MCP alias is read again when it changes.
 func TestMCPSecretFileIsReadAgainWhenItChanges(t *testing.T) {
 	s := newMCPFake(t, mcpfake.Options{})
 	f := filepath.Join(t.TempDir(), "token")
