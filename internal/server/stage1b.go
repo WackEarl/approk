@@ -361,6 +361,9 @@ func (s *Server) setCallback(ctx context.Context, actor, clientID, rawURL string
 		return "", err
 	}
 	s.audit(ctx, actor, "callback_set", "", "", "client="+c.Name)
+	if callback.BearerOverPlainHTTP(s.cfg, c.Name, rawURL) {
+		s.log.Warn(callback.BearerOverHTTPWarning, "client", c.Name)
+	}
 	return secret, nil
 }
 

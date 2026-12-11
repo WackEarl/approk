@@ -69,6 +69,13 @@ func hasScriptExecutor(cfg *config.Config) bool {
 	return false
 }
 
+// noneUnconfinedWarning says that sandbox none without a separate script user
+// and without sandbox.allow_unconfined makes the script executor refuse its
+// parts. doctor, the start-up log and validate use the same words.
+func noneUnconfinedWarning(alias string) string {
+	return fmt.Sprintf("executor %s: sandbox none without a separate script user leaves scripts unconfined, so script parts are refused; run approk as root with sandbox.run_as, or set sandbox.allow_unconfined: true if the container or host around approk is the isolation", alias)
+}
+
 // sandboxWarnings lists what is not enforced for script executors. It never
 // fails: a kernel without Landlock must not stop the service unless
 // sandbox.required asks for it, and then the script executor refuses parts.
@@ -102,7 +109,7 @@ func sandboxWarnings(cfg *config.Config, so executor.SandboxOptions, abi int) []
 		}
 		if e.Sandbox == string(sandbox.None) {
 			if !so.RunAs.Set && !so.AllowUnconfined {
-				w = append(w, fmt.Sprintf("executor %s: sandbox none without a separate script user leaves scripts unconfined, so script parts are refused; run approk as root with sandbox.run_as, or set sandbox.allow_unconfined: true if the container or host around approk is the isolation", alias))
+				w = append(w, noneUnconfinedWarning(alias))
 			}
 			continue
 		}

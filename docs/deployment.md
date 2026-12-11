@@ -334,6 +334,10 @@ default) does not have, and keep the proxy out of reach of `ssh` targets.
 - Concurrent local runs share the script user: Landlock separates their
   work directories, the user alone does not, and `processes` counts the
   processes of all runs together.
+- Sign-in hashes passwords with Argon2id, which needs 64 MiB per hash and runs
+  at most 4 hashes at once, so plan for about 256 MiB on top of the base use
+  when a container has a memory limit (`--memory`); a limit below roughly
+  350 MiB can get the process killed under a burst of logins.
 - Memory, disk usage of `out/` and `tmp/` as a whole, and CPU time are not
   limited; use the container's limits (`--memory`, `--pids-limit`, a size
   limited volume) for that.
@@ -355,11 +359,14 @@ default) does not have, and keep the proxy out of reach of `ssh` targets.
 
 ## Reverse proxy
 
-Sign-in failures are throttled per user name (5 failures in a row lock the
-name for 15 minutes) and per client address (50 failures lock the address
-for 15 minutes). Attempts that are refused because the name is locked count
-against the address too, so a client cannot go on with one account after the
-other. Every attempt is counted before the password is checked, so
+Sign-in failures are throttled per user name and client address together
+(5 attempts lock that name for that address for 15 minutes), per user name
+from all addresses (50 attempts) and per client address (50 attempts, for
+15 minutes). Guessing from one address therefore cannot lock the real user
+out from the user's own address, while a guess that is spread over many
+addresses still stops at the limit per user name. Attempts that are refused
+because the name is locked for the address count against the address too,
+so a client cannot go on with one account after the other. Every attempt is counted before the password is checked, so
 parallel attempts cannot get past the limit. Passwords are at most 1024
 bytes; a longer one is refused without checking it. At most 4 password
 checks run at the same time (each needs 64 MiB), further ones wait.

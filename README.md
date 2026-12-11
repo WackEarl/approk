@@ -351,6 +351,8 @@ Turning test mode off again does not clean up the database: users and clients (t
 
 What does not change: approvals work exactly as without test mode. They are bound to the code and the decisions (`binding_hash`), go stale when the sandbox configuration changes, expire, need the second confirmation for irreversible parts, and CSRF checks stay on. Test mode does not check where the server listens, so restrict who can reach the port.
 
+In a container approk has to listen on `0.0.0.0` inside the container, and the start-up log then warns that test mode is reachable from the network. Keep the instance private by publishing the port on the loopback address of the host only, for example `-p 127.0.0.1:8080:8080` (the `server.base_url` check looks at the configured URL, not at the published port).
+
 <a id="documentation"></a>
 
 ## 📚 Documentation

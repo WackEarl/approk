@@ -328,6 +328,11 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	} else if len(names) > 0 {
 		a.log.Warn(unknownClientsWarning(len(names)), "clients", names)
 	}
+	if names, err := cb.PlainHTTPBearerClients(ctx); err != nil {
+		a.log.Warn("callbacks: cannot check the callback URLs", "error", err)
+	} else if len(names) > 0 {
+		a.log.Warn(callback.BearerOverHTTPWarning, "clients", names)
+	}
 	e.OnEvent(cb.Notify)
 	cb.Start(life)
 	defer cb.Stop(deliveryStopGrace)
@@ -478,6 +483,15 @@ func (a *app) validate(ctx context.Context) error {
 			}
 		}
 	}
+	// A part that is valid on its own is still refused at run time when the
+	// executor leaves it unconfined; say so here, not only in doctor.
+	if so, err := sandboxOptions(cfg); err == nil && !so.RunAs.Set && !so.AllowUnconfined {
+		for _, alias := range sortedAliases(cfg) {
+			if e := cfg.Executors[alias]; e.Type == "script" && e.Sandbox == string(sandbox.None) {
+				fmt.Fprintf(a.out, "warning: %s\n", noneUnconfinedWarning(alias))
+			}
+		}
+	}
 	if bad > 0 {
 		return fmt.Errorf("%d action file(s) failed validation", bad)
 	}
@@ -580,7 +594,7 @@ func (a *app) client(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return errUsage
 	}
-	return a.withStore(ctx, func(_ *config.Config, st *store.Store) error {
+	return a.withStore(ctx, func(cfg *config.Config, st *store.Store) error {
 		switch args[0] {
 		case "add":
 			fs := flag.NewFlagSet("client add", flag.ContinueOnError)
@@ -656,6 +670,9 @@ func (a *app) client(ctx context.Context, args []string) error {
 			a.audit(ctx, st, "callback_set", "client="+c.Name)
 			fmt.Fprintln(a.out, secret)
 			fmt.Fprintln(a.errOut, "The signing secret is shown only once.")
+			if callback.BearerOverPlainHTTP(cfg, c.Name, args[2]) {
+				fmt.Fprintln(a.errOut, "warning: "+callback.BearerOverHTTPWarning)
+			}
 		case "rotate", "revoke":
 			if len(args) != 2 {
 				return errUsage
