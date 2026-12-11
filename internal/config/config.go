@@ -240,6 +240,17 @@ type CallbackClient struct {
 	// LogLines is how many of the last log lines a run callback carries
 	// (0 = none, at most MaxCallbackLogLines).
 	LogLines int `yaml:"log_lines"`
+	// Events limits which events the client gets a callback for, for example
+	// [run_finished, denied, expired]. Empty means every callback event.
+	Events []string `yaml:"events"`
+}
+
+// CallbackEvents are the events a callback can carry. They are the events of
+// the engine except action_submission_requested, which is only for local
+// listeners; a test keeps the two lists in step.
+var CallbackEvents = []string{
+	"approval_requested", "approved", "denied", "expired", "run_finished",
+	"action_submission_approved", "action_submission_denied", "action_submission_expired",
 }
 
 // HTTPHeader is a header value of the http executor: either a plain Value
@@ -621,9 +632,19 @@ func checkCallbackClient(name string, cc CallbackClient) []string {
 	if cc.LogLines < 0 || cc.LogLines > MaxCallbackLogLines {
 		out = append(out, fmt.Sprintf("%s.log_lines: must be between 0 and %d", label, MaxCallbackLogLines))
 	}
+	seen := map[string]bool{}
+	for _, ev := range cc.Events {
+		switch {
+		case !slices.Contains(CallbackEvents, ev):
+			out = append(out, fmt.Sprintf("%s.events: unknown event %q (known: %s)", label, ev, strings.Join(CallbackEvents, ", ")))
+		case seen[ev]:
+			out = append(out, fmt.Sprintf("%s.events: %q is listed twice", label, ev))
+		}
+		seen[ev] = true
+	}
 	switch {
-	case cc == CallbackClient{}:
-		out = append(out, label+": set at least one of bearer_token_env, bearer_token_file and log_lines")
+	case cc.BearerTokenEnv == "" && cc.BearerTokenFile == "" && cc.LogLines == 0 && len(cc.Events) == 0:
+		out = append(out, label+": set at least one of bearer_token_env, bearer_token_file, log_lines and events")
 	case cc.BearerTokenEnv != "" && cc.BearerTokenFile != "":
 		out = append(out, label+": set only one of bearer_token_env and bearer_token_file")
 	case cc.BearerTokenEnv != "" && !envNameRE.MatchString(cc.BearerTokenEnv):

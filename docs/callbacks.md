@@ -119,6 +119,29 @@ callbacks:
   turn `log_lines` on for a receiver that may read the log.
 - `log_lines` can be used with or without a bearer token.
 
+## Event filter
+
+By default a client gets a callback for every event. A client that only wants
+some of them, for example only the end of a run and refusals, lists them per
+API client (by name) in the configuration file:
+
+```yaml
+callbacks:
+  clients:
+    my-bot:
+      events: [run_finished, denied, expired]
+```
+
+- Known events: `approval_requested`, `approved`, `denied`, `expired`,
+  `run_finished`, `action_submission_approved`, `action_submission_denied`
+  and `action_submission_expired`. An unknown name or the same name twice is
+  a configuration error.
+- An empty list means every event. Events that are filtered out are not sent
+  and leave no audit entry.
+- The filter only limits callbacks. It changes nothing about the runs, and
+  Web Push notifications have their own settings.
+- `events` can be used together with a bearer token and `log_lines`.
+
 ## Delivery
 
 - A 2xx answer counts as delivered. Network errors, timeouts, `408`, `429`

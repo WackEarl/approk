@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -272,6 +273,9 @@ func (d *Dispatcher) handle(ctx context.Context, ev engine.Event) {
 	}
 	c, err := d.st.ClientByID(ctx, clientID)
 	if err != nil || c.CallbackURL == "" || !c.RevokedAt.IsZero() {
+		return
+	}
+	if events := d.cfg.Callbacks.Clients[c.Name].Events; len(events) > 0 && !slices.Contains(events, ev.Name) {
 		return
 	}
 	if n := d.cfg.Callbacks.Clients[c.Name].LogLines; n > 0 && r != nil {
