@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -51,9 +53,25 @@ func TestUsageErrorsStayOnStderr(t *testing.T) {
 }
 
 // What follows -- belongs to the script, so a help flag there is not ours.
+//
+// sandbox-exec reports its status on file descriptor 3 and closes it. That is
+// right for the helper process, but in the test binary descriptor 3 is
+// whatever the test happens to hold (and the report's *os.File closes it
+// again when it is collected), so a later test saw "disk I/O error" on its
+// database at random. The command therefore runs in a child process.
 func TestSandboxExecKeepsItsArguments(t *testing.T) {
-	code, out, _ := cli(t, "", "sandbox-exec", "--help")
-	if strings.Contains(out, "Usage:") {
-		t.Errorf("sandbox-exec --help printed the usage (exit %d): %q", code, out)
+	if os.Getenv(sandboxExecChildEnv) == "1" {
+		code, out, _ := cli(t, "", "sandbox-exec", "--help")
+		if strings.Contains(out, "Usage:") {
+			t.Errorf("sandbox-exec --help printed the usage (exit %d): %q", code, out)
+		}
+		return
+	}
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestSandboxExecKeepsItsArguments$")
+	cmd.Env = append(os.Environ(), sandboxExecChildEnv+"=1")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("child process: %v\n%s", err, out)
 	}
 }
+
+const sandboxExecChildEnv = "APPROK_TEST_SANDBOX_EXEC_CHILD"
