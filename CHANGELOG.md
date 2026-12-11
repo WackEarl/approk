@@ -11,6 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `approk_runs_finished_total{state}` now also counts runs that end as `denied` or `expired`. Denying or expiring an approval ends the run without a `run_finished` event, so these runs were missing from the counter.
 - `metrics_series_dropped_total` now also counts the samples of a gauge that are dropped because the gauge returned more than 1,000 samples.
+- A gauge that returns more than 1,000 samples now keeps the first samples in label order, so the same samples stay on every scrape, and rendering no longer changes the slice that the gauge function returned.
 
 ### Changed
 
