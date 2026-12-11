@@ -97,4 +97,3 @@ Every device is switched on by its owner, once, from the page: **Account → Not
 
 - Tests use a fake push service (`internal/push/pushtest`) that decrypts what it gets with its own implementation of the receiving side of RFC 8291, and checks the VAPID token, TTL, urgency, retries, dead devices and the payload content. The service worker's `push` and `notificationclick` handlers and the settings page script run in fake browsers in the Node tests (`internal/server/testdata`).
 - The sender is [`github.com/SherClockHolmes/webpush-go`](https://github.com/SherClockHolmes/webpush-go); its HTTP client is replaced by the guarded one in `internal/netguard`.
-- The cache name in `internal/server/static/sw.js` was raised to `approk-ui-v16`.
