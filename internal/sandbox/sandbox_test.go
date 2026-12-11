@@ -154,8 +154,11 @@ func TestNoLandlockAndNoSeparateUserFailsClosed(t *testing.T) {
 	if sum := Expected(Spec{Profile: Workdir, RunAs: RunAs{UID: 1, GID: 1, Set: true}}).Summary(); strings.Contains(sum, "refused") {
 		t.Fatalf("approval view with a separate user: %q", sum)
 	}
-	if sum := Expected(Spec{Profile: None}).Summary(); strings.Contains(sum, "refused") {
-		t.Fatalf("profile none is an explicit choice: %q", sum)
+	if sum := Expected(Spec{Profile: None}).Summary(); !strings.Contains(sum, "refused") {
+		t.Fatalf("profile none without a separate user and without allow_unconfined must be refused: %q", sum)
+	}
+	if sum := Expected(Spec{Profile: None, AllowUnconfined: true}).Summary(); strings.Contains(sum, "refused") {
+		t.Fatalf("profile none with allow_unconfined: %q", sum)
 	}
 }
 
@@ -174,8 +177,12 @@ func TestEnforceWithoutLandlock(t *testing.T) {
 		t.Fatalf("required: %v", err)
 	}
 	spec.Profile = None
+	if _, err := enforce(spec, 0); !errors.Is(err, ErrNoneUnconfined) {
+		t.Fatalf("profile none without a separate user must be refused: %v", err)
+	}
+	spec.AllowUnconfined = true
 	if st, err := enforce(spec, 0); err != nil || st.Landlock != "off" {
-		t.Fatalf("profile none must not need Landlock: %+v %v", st, err)
+		t.Fatalf("profile none with allow_unconfined must not need Landlock: %+v %v", st, err)
 	}
 }
 

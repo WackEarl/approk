@@ -48,6 +48,10 @@ var ErrUnavailable = errors.New("landlock is not available in this kernel (requi
 // Landlock and the script has no separate user.
 var ErrUnconfined = errors.New("nothing would confine the script: this kernel has no Landlock and there is no separate script user (run approk as root with sandbox.run_as, or set sandbox.allow_unconfined: true to run scripts unconfined)")
 
+// ErrNoneUnconfined means a script with profile none would run as approk's
+// own user with no confinement at all.
+var ErrNoneUnconfined = errors.New("sandbox none without a separate script user leaves the script unconfined: it runs as approk's user and can read approk's database, keys and environment (run approk as root with sandbox.run_as, or set sandbox.allow_unconfined: true if the container or host around approk is the isolation)")
+
 // unconfined reports whether a script with this spec would run with no
 // confinement at all on a kernel with this Landlock ABI.
 func unconfined(spec Spec, abi int) bool {
@@ -65,6 +69,11 @@ func enforce(spec Spec, abi int) (Status, error) {
 		st.Net = "NOT enforced"
 	}
 	if spec.Profile == None {
+		// Without Landlock and without a separate user nothing keeps the
+		// script away from approk's files, database and environment.
+		if !spec.RunAs.Set && !spec.AllowUnconfined {
+			return st, ErrNoneUnconfined
+		}
 		return st, nil
 	}
 	st.ABI = abi
@@ -138,6 +147,9 @@ func Expected(spec Spec) Status {
 	st := Status{Profile: spec.Profile, Network: spec.Network, Net: "allowed", Landlock: "off"}
 	if spec.Network == NetDeny {
 		st.Net = "NOT enforced"
+	}
+	if spec.Profile == None && !spec.RunAs.Set && !spec.AllowUnconfined {
+		st.Error = ErrNoneUnconfined.Error()
 	}
 	if spec.Profile != None {
 		st.ABI = abi

@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `sandbox: none` without a separate script user no longer runs scripts unconfined: the part is refused unless `sandbox.allow_unconfined: true` is set, whatever `sandbox.required` says. Such a script runs as approk's own user and could read approk's database, keys and environment. `approk doctor` reports it. The approk process also makes itself non-dumpable, so a script of the same user cannot read its environment through `/proc`.
 - The login throttle can no longer be bypassed with parallel requests: every attempt is counted before the password is checked, for the user name and the client address together. Passwords longer than 1024 bytes are refused without hashing, and at most 4 password checks (Argon2, 64 MiB each) run at the same time, so parallel logins can no longer use gigabytes of memory.
 - Test mode no longer starts on an instance that does not look like a throw-away test instance: `approk serve --test-mode` refuses to start when the database has users other than the test account or has runs, or when `server.base_url` is not a loopback address. `APPROK_TEST_MODE_ALLOW_EXISTING=1` lifts the check.
 

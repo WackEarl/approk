@@ -104,7 +104,8 @@ func TestLandlockHidesSecrets(t *testing.T) {
 	}{{"none", true}, {"workdir", false}, {"readonly", false}}
 	for _, c := range cases {
 		t.Run(c.profile, func(t *testing.T) {
-			b := newSbox(t, config.Executor{Sandbox: c.profile}, SandboxOptions{})
+			// profile none runs only with allow_unconfined when there is no separate user
+			b := newSbox(t, config.Executor{Sandbox: c.profile}, SandboxOptions{AllowUnconfined: c.profile == "none"})
 			env := secretFixture(t, b.root)
 			res, out, err := b.run(secretScript, env)
 			if err != nil || !strings.Contains(out, "finished") {
@@ -254,7 +255,7 @@ func TestSandboxWithoutLandlock(t *testing.T) {
 		}
 	})
 	t.Run("profile none needs no Landlock", func(t *testing.T) {
-		b := newSbox(t, config.Executor{Sandbox: "none"}, SandboxOptions{Required: true})
+		b := newSbox(t, config.Executor{Sandbox: "none"}, SandboxOptions{Required: true, AllowUnconfined: true})
 		if res, _, err := b.run("true", nil); err != nil || !res.OK() {
 			t.Fatal(err, res)
 		}

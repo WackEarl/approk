@@ -254,6 +254,11 @@ func (a *app) testModeFlag(name string, args []string) (bool, error) {
 }
 
 func (a *app) serve(ctx context.Context, args []string) error {
+	// Not dumpable: a script that runs as approk's own user cannot read
+	// approk's environment or memory through /proc.
+	if err := sandbox.ProtectProcess(); err != nil {
+		a.log.Warn("cannot make the approk process non-dumpable", "error", err)
+	}
 	testMode, err := a.testModeFlag("serve", args)
 	if err != nil {
 		return err

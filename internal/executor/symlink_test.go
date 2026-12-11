@@ -56,7 +56,7 @@ echo finished
 // directory.
 func TestWorkdirAccessStaysInsideRoot(t *testing.T) {
 	t.Setenv(sandbox.TestABIEnv, "0")
-	b := newSbox(t, config.Executor{Sandbox: "none"}, SandboxOptions{})
+	b := newSbox(t, config.Executor{Sandbox: "none"}, SandboxOptions{AllowUnconfined: true})
 	victim := filepath.Join(b.root, "victim")
 	os.Mkdir(victim, 0o700)
 	os.WriteFile(filepath.Join(victim, "secret"), []byte("top-secret\n"), 0o600)
