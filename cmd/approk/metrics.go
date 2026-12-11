@@ -105,8 +105,11 @@ func (m *approkMetrics) onEvent(ev engine.Event) {
 		m.decided.Inc("approved")
 	case engine.EventDenied:
 		m.decided.Inc("denied")
+		m.finished.Inc(store.StateDenied)
 	case engine.EventExpired:
 		m.decided.Inc("expired")
+		// Deny and expire end the run but do not emit EventRunFinished.
+		m.finished.Inc(store.StateExpired)
 	case engine.EventSubmissionRequested:
 		m.submissions.Inc("created")
 	case engine.EventSubmissionApproved:
@@ -212,4 +215,12 @@ func (m *approkMetrics) handler(srv http.Handler, mcpPath string, main http.Hand
 		}
 		m.http.Inc(routeClass(r.URL.Path, mcpPath), strconv.Itoa(status/100)+"xx")
 	})
+}
+
+// newMetricsServer builds the HTTP server of the separate metrics address
+// with the same timeouts as the main server, so that slow or idle clients
+// cannot hold its connections open.
+func newMetricsServer(h http.Handler) *http.Server {
+	return &http.Server{Handler: h, ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout: time.Minute, WriteTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute}
 }

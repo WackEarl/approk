@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `approk_runs_finished_total{state}` now also counts runs that end as `denied` or `expired`. Denying or expiring an approval ends the run without a `run_finished` event, so these runs were missing from the counter.
+- `metrics_series_dropped_total` now also counts the samples of a gauge that are dropped because the gauge returned more than 1,000 samples.
+
+### Changed
+
+- The separate metrics server (`APPROK_METRICS_LISTEN`) uses the same read, write and idle timeouts as the main server, so slow or idle clients cannot hold its connections open.
+
 ### Documentation
 
 - Internal design notes removed from the documentation: the draft header, the marker legend, the "Decided" and "Proposal" markers, the stage labels, the stage plan, the list of decisions, the success criterion and the proposed repository layout in `SPEC.md`, the stage lists in the README roadmap, and a review finding label in a code comment. Where a marker stood for a proposed value, the text now names the configuration key and its default; the roadmap lists only possible later additions. `SPEC.md` now describes only the behaviour of approk.

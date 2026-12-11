@@ -88,16 +88,12 @@ func serveShutdownWithActiveRun(t *testing.T, actionYAML string) int {
 		t.Fatal(err)
 	}
 	t.Setenv("APPROK_BOOTSTRAP_PASSWORD_FILE", bootFile)
-	done := make(chan int, 1)
 	var errb bytes.Buffer
-	go func() {
-		done <- run(t.Context(), []string{"-config", cfg, "serve"}, strings.NewReader(""), io.Discard, &errb)
-	}()
+	done, stop := startServe(t, &errb, "-config", cfg)
 	var stopped atomic.Bool
 	t.Cleanup(func() { // do not leave the service running when the test fails early
 		if !stopped.Load() {
-			_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
-			<-done
+			stop()
 		}
 	})
 	base := "http://" + addr
