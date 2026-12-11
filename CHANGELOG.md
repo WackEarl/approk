@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Releases also publish the build provenance attestation as the asset `provenance.intoto.jsonl`, so it can be verified offline and OpenSSF Scorecard counts it.
 - README badges: latest release, test coverage (rendered by octocov in CI and stored on the `badges` branch), OpenSSF Scorecard and the container image on ghcr.io.
 - Callbacks can carry a fixed `Authorization: Bearer <token>` header per API client, in addition to `X-Approk-Signature`, for receivers behind a gateway that requires it. Configure it under `callbacks.clients.<client name>` with `bearer_token_env` or `bearer_token_file`; the token never lives in the configuration file or the database, is never logged, audited or shown, and a missing or invalid source stops the start ([docs](docs/callbacks.md#bearer-token)).
 - Callbacks of runs now carry `title`, `ticket` and `reason`, so a receiver such as a routine does not need a second request. With `log_lines` under `callbacks.clients.<client name>` (0 = off, at most 200) a client also gets the last lines of the run log as `log_tail` (masked like every log, lines cut at 1000 bytes, `log_truncated` when there is more). A client entry no longer needs a bearer token; `log_lines` alone is enough ([docs](docs/callbacks.md#log-excerpt)).
