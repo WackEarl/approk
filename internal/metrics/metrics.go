@@ -340,6 +340,7 @@ type Sample struct {
 
 // GaugeFunc is a gauge whose samples are produced at scrape time.
 type GaugeFunc struct {
+	reg     *Registry
 	n, help string
 	labels  []string
 	fn      func() []Sample
@@ -349,7 +350,7 @@ type GaugeFunc struct {
 // fast and safe for concurrent use. At most [MaxSeries] samples are written.
 func (r *Registry) NewGaugeFunc(name, help string, labels []string, fn func() []Sample) *GaugeFunc {
 	checkNames(name, labels)
-	g := &GaugeFunc{n: name, help: help, labels: labels, fn: fn}
+	g := &GaugeFunc{reg: r, n: name, help: help, labels: labels, fn: fn}
 	r.register(g)
 	return g
 }
@@ -360,6 +361,7 @@ func (g *GaugeFunc) write(w io.Writer) {
 	header(w, g.n, g.help, "gauge")
 	samples := g.fn()
 	if len(samples) > MaxSeries {
+		g.reg.overflow.Add(uint64(len(samples)) - MaxSeries)
 		samples = samples[:MaxSeries]
 	}
 	slices.SortFunc(samples, func(a, b Sample) int { return slices.Compare(a.Values, b.Values) })
