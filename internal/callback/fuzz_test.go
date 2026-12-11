@@ -36,9 +36,7 @@ func FuzzVerifySignatureHeader(f *testing.F) {
 			t.Fatalf("fresh signature %q did not verify", signed)
 		}
 		// A changed body does not verify, unless it is the same body.
-		if !Verify(secret, signed, append(append([]byte{}, b...), 'x'), now, maxAge) {
-			// expected
-		} else {
+		if Verify(secret, signed, append(append([]byte{}, b...), 'x'), now, maxAge) {
 			t.Fatalf("signature verified for a changed body")
 		}
 		// A different secret does not verify.

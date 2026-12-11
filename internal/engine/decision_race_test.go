@@ -2,7 +2,7 @@ package engine
 
 import (
 	"context"
-	"fmt"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -18,7 +18,7 @@ func TestConcurrentDecisionsOnOneApproval(t *testing.T) {
 	en := newEnv(t, nil)
 	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "echo hi")}})
 	for i := range 40 {
-		t.Run(fmt.Sprint(i), func(t *testing.T) {
+		t.Run(strconv.Itoa(i), func(t *testing.T) {
 			r := en.request("act", nil)
 			ap, err := en.st.ApprovalByRun(t.Context(), r.ID)
 			if err != nil {
