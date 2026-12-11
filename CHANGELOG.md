@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `approk_runs_finished_total{state}` now also counts runs that end as `denied` or `expired`. Denying or expiring an approval ends the run without a `run_finished` event, so these runs were missing from the counter.
+- `metrics_series_dropped_total` now also counts the samples of a gauge that are dropped because the gauge returned more than 1,000 samples.
+
+### Changed
+
+- The separate metrics server (`APPROK_METRICS_LISTEN`) uses the same read, write and idle timeouts as the main server, so slow or idle clients cannot hold its connections open.
+
 ### Added
 
 - **Prometheus metrics** on `GET /metrics`, off by default: set `APPROK_METRICS_TOKEN` or `APPROK_METRICS_TOKEN_FILE` (Bearer token, at least 16 characters, on the main address) or `APPROK_METRICS_LISTEN` (a separate address that serves only `/metrics`). The metrics are `approk_approval_requests_created_total`, `approk_approval_requests_decided_total{outcome}`, `approk_approval_requests_pending`, `approk_action_submissions_total{outcome}`, `approk_action_submissions_pending`, `approk_runs_finished_total{state}`, `approk_runs_active`, `approk_callback_deliveries_total{result}`, `approk_logins_total{outcome}`, `approk_http_requests_total{route,status}` and `approk_build_info{version}`. Labels come from small fixed sets; no user or client names, action names, run IDs or secrets. A bad setting stops the start, and `approk validate` and `approk doctor` check it.

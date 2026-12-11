@@ -481,7 +481,7 @@ func (a *app) serve(ctx context.Context, args []string) error {
 		}
 		mm := http.NewServeMux()
 		mm.Handle("/metrics", am.reg.Handler(ms.bearer))
-		metricsSrv = &http.Server{Handler: mm, ReadHeaderTimeout: 10 * time.Second}
+		metricsSrv = newMetricsServer(mm)
 		metricsErr := make(chan error, 1)
 		go func() { metricsErr <- metricsSrv.Serve(metricsLn) }()
 		go func() {
