@@ -10,10 +10,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -295,20 +297,137 @@ func (d *dockerAPI) getJSON(ctx context.Context, op, path string, out any) error
 	return nil
 }
 
-// containerInfo is the part of GET /containers/{name}/json approk uses.
+// containerInfo is the part of GET /containers/{name}/json approk uses. The
+// environment, the command and the labels of the container are left out on
+// purpose: they can hold secrets and are never decoded, let alone printed.
 type containerInfo struct {
-	ID     string `json:"Id"`
-	Name   string `json:"Name"` // with a leading slash
-	Config struct {
+	ID           string `json:"Id"`
+	Name         string `json:"Name"` // with a leading slash
+	Created      string `json:"Created"`
+	RestartCount int    `json:"RestartCount"`
+	Config       struct {
 		Image string `json:"Image"`
 	} `json:"Config"`
 	State struct {
-		Status  string `json:"Status"`
-		Running bool   `json:"Running"`
-		Health  *struct {
-			Status string `json:"Status"`
+		Status     string `json:"Status"`
+		Running    bool   `json:"Running"`
+		Paused     bool   `json:"Paused"`
+		Restarting bool   `json:"Restarting"`
+		OOMKilled  bool   `json:"OOMKilled"`
+		ExitCode   int    `json:"ExitCode"`
+		Error      string `json:"Error"`
+		StartedAt  string `json:"StartedAt"`
+		FinishedAt string `json:"FinishedAt"`
+		Health     *struct {
+			Status        string `json:"Status"`
+			FailingStreak int    `json:"FailingStreak"`
+			Log           []struct {
+				ExitCode int    `json:"ExitCode"`
+				End      string `json:"End"`
+				Output   string `json:"Output"`
+			} `json:"Log"`
 		} `json:"Health"`
 	} `json:"State"`
+	HostConfig struct {
+		RestartPolicy struct {
+			Name string `json:"Name"`
+		} `json:"RestartPolicy"`
+	} `json:"HostConfig"`
+	NetworkSettings struct {
+		Ports map[string][]struct {
+			HostIP   string `json:"HostIp"`
+			HostPort string `json:"HostPort"`
+		} `json:"Ports"`
+		Networks map[string]json.RawMessage `json:"Networks"`
+	} `json:"NetworkSettings"`
+	Mounts []struct {
+		Type        string `json:"Type"`
+		Destination string `json:"Destination"`
+		RW          bool   `json:"RW"`
+	} `json:"Mounts"`
+}
+
+// inspectView is what the operation "inspect" prints: the state of a
+// container for tests and diagnosis, without anything that can hold a secret.
+type inspectView struct {
+	Name          string            `json:"name"`
+	ID            string            `json:"id"`
+	Image         string            `json:"image"`
+	Created       string            `json:"created,omitempty"`
+	State         string            `json:"state"`
+	Running       bool              `json:"running"`
+	Paused        bool              `json:"paused,omitempty"`
+	Restarting    bool              `json:"restarting,omitempty"`
+	OOMKilled     bool              `json:"oom_killed,omitempty"`
+	ExitCode      int               `json:"exit_code"`
+	Error         string            `json:"error,omitempty"`
+	StartedAt     string            `json:"started_at,omitempty"`
+	FinishedAt    string            `json:"finished_at,omitempty"`
+	RestartCount  int               `json:"restart_count"`
+	RestartPolicy string            `json:"restart_policy,omitempty"`
+	Health        string            `json:"health"`
+	FailingStreak int               `json:"health_failing_streak,omitempty"`
+	LastCheck     *healthCheckView  `json:"health_last_check,omitempty"`
+	Ports         map[string]string `json:"ports,omitempty"`
+	Networks      []string          `json:"networks,omitempty"`
+	Mounts        []string          `json:"mounts,omitempty"`
+}
+
+type healthCheckView struct {
+	ExitCode int    `json:"exit_code"`
+	End      string `json:"end,omitempty"`
+	Output   string `json:"output,omitempty"`
+}
+
+// maxHealthOutput bounds the output of the last health check in the view.
+const maxHealthOutput = 200
+
+// view builds the printable details of the container.
+func (c containerInfo) view() inspectView {
+	v := inspectView{
+		Name: strings.TrimPrefix(c.Name, "/"), ID: c.ID[:12], Image: c.Config.Image, Created: c.Created,
+		State: c.State.Status, Running: c.State.Running, Paused: c.State.Paused, Restarting: c.State.Restarting,
+		OOMKilled: c.State.OOMKilled, ExitCode: c.State.ExitCode, Error: oneLine(c.State.Error, maxHealthOutput),
+		StartedAt: c.State.StartedAt, FinishedAt: c.State.FinishedAt, RestartCount: c.RestartCount,
+		RestartPolicy: c.HostConfig.RestartPolicy.Name, Health: c.health(),
+	}
+	if h := c.State.Health; h != nil {
+		v.FailingStreak = h.FailingStreak
+		if n := len(h.Log); n > 0 {
+			last := h.Log[n-1]
+			v.LastCheck = &healthCheckView{ExitCode: last.ExitCode, End: last.End, Output: oneLine(last.Output, maxHealthOutput)}
+		}
+	}
+	for port, binds := range c.NetworkSettings.Ports {
+		var to []string
+		for _, b := range binds {
+			to = append(to, net.JoinHostPort(b.HostIP, b.HostPort))
+		}
+		if v.Ports == nil {
+			v.Ports = map[string]string{}
+		}
+		slices.Sort(to)
+		v.Ports[port] = strings.Join(to, ", ")
+	}
+	v.Networks = slices.Sorted(maps.Keys(c.NetworkSettings.Networks))
+	for _, m := range c.Mounts {
+		mode := "ro"
+		if m.RW {
+			mode = "rw"
+		}
+		v.Mounts = append(v.Mounts, m.Type+" "+m.Destination+" "+mode)
+	}
+	slices.Sort(v.Mounts)
+	return v
+}
+
+// oneLine shortens s to n runes on one line.
+func oneLine(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
+	}
+	return s
 }
 
 // health returns the health status or "none" without a healthcheck.
@@ -355,6 +474,48 @@ func (d *dockerAPI) inspectRef(ctx context.Context, ref, name string) (container
 	var c containerInfo
 	err := d.getJSON(ctx, "inspect container "+name, "/containers/"+url.PathEscape(ref)+"/json", &c)
 	return c, err
+}
+
+// capWriter passes on at most left bytes and drops the rest, but always
+// reports a full write, so that a stream copy goes on to the end.
+type capWriter struct {
+	w    io.Writer
+	left int
+	cut  bool
+}
+
+func (c *capWriter) Write(p []byte) (int, error) {
+	full := len(p)
+	if full > c.left {
+		c.cut = true
+		p = p[:c.left]
+	}
+	n, err := c.w.Write(p)
+	c.left -= n
+	if err != nil {
+		return n, err
+	}
+	return full, nil
+}
+
+// containerLogs copies the last lines of the log of the container with the
+// full ID id (stdout and stderr, with timestamps) to w, at most
+// maxDockerLogBytes of them. name is only used in messages.
+func (d *dockerAPI) containerLogs(ctx context.Context, id, name string, lines int, w io.Writer) error {
+	q := url.Values{"stdout": {"1"}, "stderr": {"1"}, "timestamps": {"1"}, "tail": {strconv.Itoa(lines)}}
+	resp, err := d.do(ctx, "read the logs of container "+name, http.MethodGet, "/containers/"+url.PathEscape(id)+"/logs", q, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	cw := &capWriter{w: w, left: maxDockerLogBytes}
+	if err := demux(cw, resp.Body); err != nil && ctx.Err() == nil {
+		return fmt.Errorf("logs of container %s: %w", name, err)
+	}
+	if cw.cut {
+		fmt.Fprintf(w, "\n[approk: log output cut after %d KiB]\n", maxDockerLogBytes>>10)
+	}
+	return ctx.Err()
 }
 
 // containerAction posts start, stop or restart to the container with the

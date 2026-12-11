@@ -23,6 +23,14 @@ type Container struct {
 	Image   string
 	Running bool
 	Health  string // "" means no healthcheck
+	// Logs are the stdout lines of the container, oldest first, for
+	// GET /containers/{id}/logs. Stderr lines are sent on stream 2.
+	Logs, StderrLogs []string
+	// Env is part of the inspect answer, like in real Docker; tests check
+	// that approk never prints it.
+	Env          []string
+	RestartCount int
+	ExitCode     int
 }
 
 // Result is what an exec of a command produces.
@@ -252,13 +260,43 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
-		st := map[string]any{"Status": map[bool]string{true: "running", false: "exited"}[c.Running], "Running": c.Running}
+		st := map[string]any{"Status": map[bool]string{true: "running", false: "exited"}[c.Running], "Running": c.Running,
+			"ExitCode": c.ExitCode, "StartedAt": "2026-01-01T10:00:00Z", "FinishedAt": "0001-01-01T00:00:00Z"}
 		if c.Health != "" {
-			st["Health"] = map[string]string{"Status": c.Health}
+			st["Health"] = map[string]any{"Status": c.Health, "FailingStreak": 0,
+				"Log": []map[string]any{{"ExitCode": 0, "End": "2026-01-01T10:00:05Z", "Output": "ok\n"}}}
 		}
-		writeJSON(w, 200, map[string]any{"Id": c.ID, "Name": "/" + name, "Config": map[string]string{"Image": c.Image}, "State": st})
+		writeJSON(w, 200, map[string]any{"Id": c.ID, "Name": "/" + name, "Created": "2025-12-31T09:00:00Z", "RestartCount": c.RestartCount,
+			"Config":     map[string]any{"Image": c.Image, "Env": c.Env, "Cmd": []string{"serve", "--token=cmd-secret"}, "Labels": map[string]string{"k": "label-secret"}},
+			"HostConfig": map[string]any{"RestartPolicy": map[string]any{"Name": "unless-stopped"}},
+			"NetworkSettings": map[string]any{"Ports": map[string]any{"80/tcp": []map[string]string{{"HostIp": "0.0.0.0", "HostPort": "8080"}}},
+				"Networks": map[string]any{"bridge": map[string]any{}}},
+			"Mounts": []map[string]any{{"Type": "bind", "Destination": "/usr/share/nginx/html", "RW": false}},
+			"State":  st})
 		if s.AfterInspect != nil {
 			s.AfterInspect()
+		}
+	case "GET logs":
+		tail := len(c.Logs) + len(c.StderrLogs)
+		if t := r.URL.Query().Get("tail"); t != "" && t != "all" {
+			n := 0
+			for _, ch := range t {
+				n = n*10 + int(ch-'0')
+			}
+			tail = n
+		}
+		lines := append([]string(nil), c.Logs...)
+		if tail < len(lines) {
+			lines = lines[len(lines)-tail:]
+		}
+		errs := append([]string(nil), c.StderrLogs...)
+		w.Header().Set("Content-Type", "application/vnd.docker.multiplexed-stream")
+		w.WriteHeader(http.StatusOK)
+		for _, l := range lines {
+			frame(w, 1, l+"\n")
+		}
+		for _, l := range errs {
+			frame(w, 2, l+"\n")
 		}
 	case "POST start":
 		if c.Running {

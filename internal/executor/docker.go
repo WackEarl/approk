@@ -26,8 +26,26 @@ func init() { Register("docker", newDocker) }
 const DockerLanguage = "docker"
 
 // Container operations an alias can allow per container. "status" also
-// covers the checks "running" and "healthy".
-var dockerContainerOps = []string{"restart", "start", "status", "stop"}
+// covers the checks "running" and "healthy". "logs" and "inspect" only read.
+var dockerContainerOps = []string{"inspect", "logs", "restart", "start", "status", "stop"}
+
+const (
+	// defaultDockerLogLines and maxDockerLogLines bound "logs <container> [lines]".
+	defaultDockerLogLines = 100
+	maxDockerLogLines     = 1000
+	// maxDockerLogBytes caps the output of one logs operation.
+	maxDockerLogBytes = 256 << 10
+)
+
+// readOnlyVerb reports whether a docker operation changes nothing, so a dry
+// run and a probe can run it for real.
+func readOnlyVerb(verb string) bool {
+	switch verb {
+	case "status", "running", "healthy", "logs", "inspect":
+		return true
+	}
+	return false
+}
 
 var (
 	containerNameRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
@@ -128,15 +146,19 @@ func newDocker(alias string, c config.Executor, _ Options) (Executor, error) {
 	return d, nil
 }
 
-// CheckReadOnly implements ReadOnlyChecker: only the checks status,
-// running and healthy change nothing.
+// CheckReadOnly implements ReadOnlyChecker: only the checks status, running
+// and healthy change nothing and are shown to everyone who sees the action,
+// so a probe does not get logs and inspect, which can show more.
 func (d *Docker) CheckReadOnly(code string) error {
 	steps, err := d.parse(code)
 	if err != nil {
 		return err
 	}
 	for _, st := range steps {
-		if st.verb != "status" && st.verb != "running" && st.verb != "healthy" {
+		switch {
+		case st.verb == "logs" || st.verb == "inspect":
+			return fmt.Errorf("%q is not allowed in a probe, because a probe is shown to everyone who sees the action; a probe only allows status, running and healthy", st.verb)
+		case st.verb != "status" && st.verb != "running" && st.verb != "healthy":
 			return fmt.Errorf("%q changes things; a probe only allows status, running and healthy", st.verb)
 		}
 	}
@@ -180,8 +202,9 @@ func (d *Docker) Language() string { return DockerLanguage }
 
 // dockerStep is one line of docker code.
 type dockerStep struct {
-	verb string // start, stop, restart, status, running, healthy, exec
-	name string // container, or command for exec
+	verb  string // start, stop, restart, status, running, healthy, logs, inspect, exec
+	name  string // container, or command for exec
+	lines int    // logs: how many of the last lines
 }
 
 // parse checks docker code against the allowlist.
@@ -194,11 +217,28 @@ func (d *Docker) parse(code string) ([]dockerStep, error) {
 			continue
 		}
 		f := strings.Fields(line)
-		if len(f) != 2 {
+		st := dockerStep{}
+		switch {
+		case len(f) == 2 || (len(f) == 3 && f[0] == "logs"):
+			st = dockerStep{verb: f[0], name: f[1]}
+		case len(f) > 0 && f[0] == "logs":
+			problems = append(problems, fmt.Sprintf("line %d: expected \"logs <container> [lines]\"", i+1))
+			continue
+		default:
 			problems = append(problems, fmt.Sprintf("line %d: expected \"<operation> <name>\"", i+1))
 			continue
 		}
-		st := dockerStep{verb: f[0], name: f[1]}
+		if st.verb == "logs" {
+			st.lines = defaultDockerLogLines
+			if len(f) == 3 {
+				n, err := strconv.Atoi(f[2])
+				if err != nil || n < 1 || n > maxDockerLogLines {
+					problems = append(problems, fmt.Sprintf("line %d: lines must be a number from 1 to %d", i+1, maxDockerLogLines))
+					continue
+				}
+				st.lines = n
+			}
+		}
 		if err := d.allowed(st); err != nil {
 			problems = append(problems, fmt.Sprintf("line %d: %v", i+1, err))
 			continue
@@ -221,9 +261,9 @@ func (d *Docker) allowed(st dockerStep) error {
 			return fmt.Errorf("command %q is not configured for executor %s (configured: %s)", st.name, d.alias, listOrNone(slices.Sorted(maps.Keys(d.commands))))
 		}
 		return nil
-	case "start", "stop", "restart", "status", "running", "healthy":
+	case "start", "stop", "restart", "status", "running", "healthy", "logs", "inspect":
 	default:
-		return fmt.Errorf("unknown operation %q (start, stop, restart, status, running, healthy, exec)", st.verb)
+		return fmt.Errorf("unknown operation %q (start, stop, restart, status, running, healthy, logs, inspect, exec)", st.verb)
 	}
 	need := st.verb
 	if st.verb == "running" || st.verb == "healthy" {
@@ -274,6 +314,10 @@ func (d *Docker) describe(st dockerStep) string {
 		return "check that container " + st.name + " is running"
 	case "healthy":
 		return "check that container " + st.name + " is healthy"
+	case "logs":
+		return fmt.Sprintf("show the last %d log lines of container %s (at most %d KiB)", st.lines, st.name, maxDockerLogBytes>>10)
+	case "inspect":
+		return "show the details of container " + st.name + " (state, health, restarts, ports, mounts; never its environment, command or labels)"
 	}
 	cmd := d.commands[st.name]
 	s := fmt.Sprintf("run command %s in container %s", st.name, cmd.Container)
@@ -395,7 +439,7 @@ func (s *dockerSession) step(ctx context.Context, st dockerStep, dry bool, log i
 		fmt.Fprintf(log, "cannot %s: container %s is %s\n", desc, container, state)
 		return 1, nil
 	}
-	if dry && st.verb != "status" && st.verb != "running" && st.verb != "healthy" {
+	if dry && !readOnlyVerb(st.verb) {
 		fmt.Fprintf(log, "would %s; container %s is %s\n", desc, container, state)
 		return 0, nil
 	}
@@ -414,6 +458,19 @@ func (s *dockerSession) step(ctx context.Context, st dockerStep, dry bool, log i
 		}
 		fmt.Fprintf(log, "not %s: container %s is %s\n", st.verb, container, state)
 		return 1, nil
+	case "logs":
+		fmt.Fprintf(log, "container %s: last %d log lines\n", container, st.lines)
+		if err := api.containerLogs(ctx, c.ID, container, st.lines, log); err != nil {
+			return -1, err
+		}
+		return 0, nil
+	case "inspect":
+		out, err := json.MarshalIndent(c.view(), "", "  ")
+		if err != nil {
+			return -1, err
+		}
+		fmt.Fprintf(log, "container %s:\n%s\n", container, out)
+		return 0, nil
 	case "exec":
 		fmt.Fprintln(log, desc)
 		id, err := api.execCreate(ctx, c.ID, s.d.commands[st.name])
