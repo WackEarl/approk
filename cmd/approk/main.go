@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -277,6 +278,11 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	// Before anything is created: a data directory of another user must stop
+	// the start before approk writes a database into it.
+	if err := checkDataOwner(cfg, so); err != nil {
+		return err
+	}
 	if so.RunAs.Set {
 		syscall.Umask(0o077) // new database and archive files stay private
 	}
@@ -289,12 +295,9 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	st, err := openStore(ctx, cfg)
 	restoreUmask()
 	if err != nil {
-		return err
+		return dataOpenHint(err, cfg, os.Geteuid())
 	}
 	defer st.Close()
-	if err := checkDataOwner(cfg, so); err != nil {
-		return err
-	}
 	protectData(cfg, so, a.log)
 	if hasScriptExecutor(cfg) {
 		abi := sandbox.ABI()
@@ -360,10 +363,15 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	go pruneDocuments(ctx, h, a.log)
 	srv := &http.Server{Addr: cfg.Server.Listen, Handler: h, ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout: time.Minute, WriteTimeout: 2 * time.Minute, IdleTimeout: 2 * time.Minute}
+	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.Server.Listen)
+	if err != nil {
+		e.Shutdown(engineStopGrace)
+		return err
+	}
 	errc := make(chan error, 1)
 	go func() {
 		a.log.Info("approk listening", "addr", cfg.Server.Listen, "version", version)
-		errc <- srv.ListenAndServe()
+		errc <- srv.Serve(ln)
 	}()
 	select {
 	case err := <-errc:
@@ -417,6 +425,9 @@ func pruneDocuments(ctx context.Context, h documentPruner, log *slog.Logger) {
 	defer t.Stop()
 	for {
 		if n, err := h.PruneDocuments(ctx); err != nil {
+			if ctx.Err() != nil {
+				return // the service is going down; the store may be closed already
+			}
 			log.Error("prune documents", "err", err)
 		} else if n > 0 {
 			log.Info("expired documents removed", "count", n)
