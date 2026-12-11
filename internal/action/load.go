@@ -1,7 +1,6 @@
 package action
 
 import (
-	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -12,16 +11,14 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"gopkg.in/yaml.v3"
+	"github.com/WackEarl/approk/internal/yamlerr"
 )
 
 // ParseYAML parses one fixed action. Relative file paths are resolved
 // against baseDir, which must contain them (no escaping via "..").
 func ParseYAML(data []byte, baseDir string) (*Action, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
 	var a Action
-	if err := dec.Decode(&a); err != nil {
+	if err := yamlerr.Decode(data, &a); err != nil {
 		return nil, fmt.Errorf("parse: %w", err)
 	}
 	a.Kind = KindFixed
@@ -34,10 +31,8 @@ func ParseYAML(data []byte, baseDir string) (*Action, error) {
 // ParseDefinition parses a submitted fixed action definition (JSON or
 // YAML, same format as action files). Files must be inline.
 func ParseDefinition(data []byte) (*Action, error) {
-	dec := yaml.NewDecoder(bytes.NewReader(data)) // YAML is a superset of JSON
-	dec.KnownFields(true)
-	var a Action
-	if err := dec.Decode(&a); err != nil {
+	var a Action // YAML is a superset of JSON
+	if err := yamlerr.Decode(data, &a); err != nil {
 		return nil, fmt.Errorf("parse: %w", err)
 	}
 	a.Kind = KindFixed
