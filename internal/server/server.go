@@ -36,15 +36,19 @@ type Server struct {
 	st      *store.Store
 	cfg     *config.Config
 	log     *slog.Logger
-	limiter *auth.Limiter // per username
-	ipLimit *auth.Limiter // per client address; looser, a proxy may hide many users
-	loginMu sync.Mutex    // makes the throttle check and count of a login one step
-	xffWarn sync.Once     // X-Forwarded-For seen without trusted proxies
-	version string
-	box     *secretbox.Box
-	docs    *docs.Store
-	pusher  Pusher // nil: Web Push is off
-	mux     *routeMux
+	limiter *auth.Limiter // per username and client address together
+	// userLimit counts the attempts for one username from every address. It
+	// is looser than limiter, so one address cannot lock the account for
+	// everybody, but a guess spread over many addresses still stops.
+	userLimit *auth.Limiter
+	ipLimit   *auth.Limiter // per client address; looser, a proxy may hide many users
+	loginMu   sync.Mutex    // makes the throttle check and count of a login one step
+	xffWarn   sync.Once     // X-Forwarded-For seen without trusted proxies
+	version   string
+	box       *secretbox.Box
+	docs      *docs.Store
+	pusher    Pusher // nil: Web Push is off
+	mux       *routeMux
 
 	// StreamPoll is how often the live log checks for new output.
 	StreamPoll time.Duration
@@ -67,12 +71,13 @@ type Server struct {
 func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
 	s := &Server{
 		e: e, st: e.Store(), cfg: e.Config(), log: log, version: version,
-		limiter: auth.NewLimiter(5, 15*time.Minute),
-		ipLimit: auth.NewLimiter(50, 15*time.Minute),
-		mux:     &routeMux{ServeMux: http.NewServeMux()},
-		closing: make(chan struct{}),
-		box:     e.Box(),
-		docs:    docs.New(e.Store(), filepath.Join(e.Config().Paths.Archive, "documents"), e.Config().Documents.MaxBytes),
+		limiter:   auth.NewLimiter(5, 15*time.Minute),
+		userLimit: auth.NewLimiter(50, 15*time.Minute),
+		ipLimit:   auth.NewLimiter(50, 15*time.Minute),
+		mux:       &routeMux{ServeMux: http.NewServeMux()},
+		closing:   make(chan struct{}),
+		box:       e.Box(),
+		docs:      docs.New(e.Store(), filepath.Join(e.Config().Paths.Archive, "documents"), e.Config().Documents.MaxBytes),
 
 		StreamPoll:  250 * time.Millisecond,
 		MCPWaitPoll: 500 * time.Millisecond,
@@ -301,28 +306,35 @@ func (s *Server) loginIP(r *http.Request) string {
 	return clientIP(r, s.cfg.TrustedProxyNets)
 }
 
-// reserveLogin counts a login attempt against the username and the client
-// address before the password is checked, and reports whether it may
-// proceed. Both checks and both counts happen under loginMu, so parallel
-// requests cannot all see "allowed" before any of them is counted.
+// reserveLogin counts a login attempt before the password is checked and
+// reports whether it may proceed. It counts against the username together
+// with the client address (5 failures), the username from all addresses (50)
+// and the client address (50). All checks and counts happen under loginMu, so
+// parallel requests cannot all see "allowed" before any of them is counted.
 //
-// An attempt that is refused only because the account is locked still
-// counts against the address, or a client could hammer one account after
-// the other and never reach the address limit. A locked address is not
-// counted again, so a client that goes on cannot keep it (and, behind a
-// proxy that is not listed in server.trusted_proxies, everybody) locked for
-// longer.
+// Keying the strict limit by username and address means that somebody who
+// does not know the password cannot lock the real user out from the user's
+// own address by guessing from another one. The limit per username alone
+// still stops a guess that is spread over many addresses.
+//
+// An attempt that is refused only because the pair is locked still counts
+// against the address, or a client could hammer one account after the other
+// and never reach the address limit. A locked key is not counted again, so a
+// client that goes on cannot keep it (and, behind a proxy that is not listed
+// in server.trusted_proxies, everybody) locked for longer.
 func (s *Server) reserveLogin(keyUser, keyIP string) bool {
 	s.loginMu.Lock()
 	defer s.loginMu.Unlock()
-	userOK, ipOK := s.limiter.Allowed(keyUser), s.ipLimit.Allowed(keyIP)
-	if !userOK || !ipOK {
+	keyPair := keyUser + "|" + keyIP
+	pairOK, userOK, ipOK := s.limiter.Allowed(keyPair), s.userLimit.Allowed(keyUser), s.ipLimit.Allowed(keyIP)
+	if !pairOK || !userOK || !ipOK {
 		if ipOK {
 			s.ipLimit.Reserve(keyIP)
 		}
 		return false
 	}
-	s.limiter.Reserve(keyUser)
+	s.limiter.Reserve(keyPair)
+	s.userLimit.Reserve(keyUser)
 	s.ipLimit.Reserve(keyIP)
 	return true
 }
@@ -353,13 +365,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 	}
 	if err := s.secondFactor(r.Context(), u, code); err != nil {
 		if errors.Is(err, errBadCode) {
-			s.limiter.Fail(keyUser)
+			s.limiter.Fail(keyUser + "|" + keyIP)
+			s.userLimit.Fail(keyUser)
 			s.ipLimit.Fail(keyIP)
 			s.audit(r.Context(), "user:"+u.Username, "login_failed", "", "", "invalid second factor; "+client)
 		}
 		return nil, "", err
 	}
-	s.limiter.Reset(keyUser)
+	s.limiter.Reset(keyUser + "|" + keyIP)
 	tok, csrf := auth.NewSessionToken()
 	exp := time.Now().Add(s.cfg.Auth.SessionTTL.D())
 	if err := s.st.CreateSession(r.Context(), &store.Session{TokenHash: auth.SHA256(tok), UserID: u.ID, CSRF: csrf, ExpiresAt: exp}); err != nil {

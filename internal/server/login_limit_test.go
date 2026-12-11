@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/WackEarl/approk/internal/store"
@@ -95,5 +96,42 @@ func TestOverlongPasswordIsRefused(t *testing.T) {
 	// Exactly at the limit a wrong password is still a normal failure.
 	if st := en.bearer("").do("POST", "/api/v1/auth/login", map[string]string{"username": "alice", "password": strings.Repeat("y", 1024)}, nil); st != 401 {
 		t.Errorf("1024-byte password: %d, want 401", st)
+	}
+}
+
+// N-2: guessing from one address must not lock the user out from the
+// user's own address, but a guess spread over many addresses still stops.
+func TestLoginLockoutIsPerUserAndAddress(t *testing.T) {
+	en := newEnv(t)
+	s := en.srv.Config.Handler.(*Server)
+	const user = "user:admin"
+	for i := range 5 {
+		if !s.reserveLogin(user, "ip:198.51.100.7") {
+			t.Fatalf("attempt %d from the attacker's address refused before the limit", i+1)
+		}
+	}
+	if s.reserveLogin(user, "ip:198.51.100.7") {
+		t.Error("6th attempt from the same address was allowed")
+	}
+	if !s.reserveLogin(user, "ip:192.0.2.10") {
+		t.Error("the user's own address is locked by guesses from another address")
+	}
+
+	// 5 attempts from each of many addresses add up for the username.
+	allowed := 0
+	for i := range 40 {
+		ip := "ip:203.0.113." + strconv.Itoa(i+1)
+		for range 5 {
+			if s.reserveLogin(user, ip) {
+				allowed++
+			}
+		}
+	}
+	if allowed >= 200 || allowed < 40 {
+		t.Errorf("%d attempts from 40 addresses passed, want the username limit (50) to stop them", allowed)
+	}
+	// Another username is not affected.
+	if !s.reserveLogin("user:other", "ip:192.0.2.10") {
+		t.Error("another username is throttled by the lockout of admin")
 	}
 }
