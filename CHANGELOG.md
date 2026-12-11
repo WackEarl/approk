@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0-rc7] - 2026-12-11
+
+Seventh release candidate: the findings of the rc6 retest. The data directory owner is checked before the database is created, the login throttle no longer locks the real user out because of somebody else's guesses, and `approk validate` no longer says a bare `ok` for `sandbox: none` that would be refused. No database migration; rc7 opens an rc6 database.
+
+> **Upgrading from rc6:** nothing to change. If a container that now runs as `65532:65532` (see the rc6 notes) points at a data directory of another user, approk refuses to start before it creates anything there and tells you to `chown -R 65532:65532` it (or to start the container with `--user 0:0`).
+
 ### Fixed
 
 - The owner check of the data directory now runs before the database is opened, so approk no longer creates `approk.db` in a directory of another user before it refuses to start. When the data directory cannot be opened at all (for example it belongs to root after an upgrade of a container that ran as root), the error `unable to open database file` is followed by the `chown` hint (`65532:65532`, or `--user 0:0`). The message names which directory it is (data or archive).
@@ -271,6 +277,7 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
+[1.0.0-rc7]: https://github.com/WackEarl/approk/compare/v1.0.0-rc6...v1.0.0-rc7
 [1.0.0-rc6]: https://github.com/WackEarl/approk/compare/v1.0.0-rc5...v1.0.0-rc6
 [1.0.0-rc5]: https://github.com/WackEarl/approk/compare/v1.0.0-rc4...v1.0.0-rc5
 [1.0.0-rc4]: https://github.com/WackEarl/approk/compare/v1.0.0-rc3...v1.0.0-rc4
