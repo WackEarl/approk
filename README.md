@@ -211,7 +211,8 @@ Start the service and create an admin and a client:
 
 ```sh
 ./approk validate                                   # check config and action files
-APPROK_BOOTSTRAP_USER=admin APPROK_BOOTSTRAP_PASSWORD='a long password' ./approk serve
+printf '%s' 'a long password' > bootstrap.password
+APPROK_BOOTSTRAP_USER=admin APPROK_BOOTSTRAP_PASSWORD_FILE=bootstrap.password ./approk serve
 ./approk client add demo-bot --actions hello        # in a second terminal; prints the client token once
 ```
 
@@ -337,7 +338,7 @@ For health checks, `GET /livez` answers 200 while the process runs, and `GET /re
 |---|---|
 | `APPROK_CONFIG` | Path of the configuration file (default: `config.yaml`, `/config/config.yaml` in the image). |
 | `APPROK_SECRET_KEY`, `APPROK_SECRET_KEY_FILE` | Key that encrypts secrets at rest. Prefer the file. |
-| `APPROK_BOOTSTRAP_USER`, `APPROK_BOOTSTRAP_PASSWORD_FILE` | Create the first admin when the database has no users yet, with the password from the file. `APPROK_BOOTSTRAP_PASSWORD` (the plain value, visible in `docker inspect`) still works but is deprecated. |
+| `APPROK_BOOTSTRAP_USER`, `APPROK_BOOTSTRAP_PASSWORD_FILE` | Create the first admin when the database has no users yet, with the password from the file. The removed plain variable `APPROK_BOOTSTRAP_PASSWORD` stops `serve`, `validate` and `doctor` with an error. |
 | `APPROK_LOG_LEVEL` | Log level: `debug`, `info` (default), `warn` or `error`. Any other value stops the command with an error. |
 | `APPROK_LOG_FORMAT` | Log format: `text` (default) or `json`, one JSON object per line, for log collectors. Any other value stops the command with an error. |
 

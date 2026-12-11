@@ -30,12 +30,8 @@ const Actor = "provision"
 type Bootstrap struct {
 	// User is the username (APPROK_BOOTSTRAP_USER).
 	User string
-	// Password is the password itself (APPROK_BOOTSTRAP_PASSWORD). It is
-	// kept for existing setups; a value in the environment is visible in
-	// "docker inspect", so a file is better.
-	Password string
 	// SecretFile is the file with the password
-	// (APPROK_BOOTSTRAP_PASSWORD_FILE). Password wins when both are set.
+	// (APPROK_BOOTSTRAP_PASSWORD_FILE).
 	SecretFile string
 }
 
@@ -78,7 +74,6 @@ type clientPlan struct {
 // Names of the settings in messages.
 const (
 	bootstrapFileSetting = "APPROK_BOOTSTRAP_PASSWORD_FILE"
-	bootstrapSetting     = "APPROK_BOOTSTRAP_PASSWORD"
 )
 
 // prepare reads and checks every file. It returns all warnings and all
@@ -87,7 +82,7 @@ const (
 // bootstrapDue (the database has no users); a problem with its file is a
 // warning when advisory (validate and doctor do not know whether it is due).
 func prepare(opts Options, bootstrapDue, advisory bool) (p plan, warnings []string, problems []error) {
-	if b := opts.Bootstrap; bootstrapDue && b.User != "" && (b.Password != "" || b.SecretFile != "") {
+	if b := opts.Bootstrap; bootstrapDue && b.User != "" && b.SecretFile != "" {
 		up, w, errs := prepareBootstrap(b, opts.Script)
 		warnings = append(warnings, w...)
 		for _, err := range errs {
@@ -153,20 +148,13 @@ func prepareBootstrap(b Bootstrap, script ScriptUser) (up userPlan, warnings []s
 	if !admin.ValidName(b.User) {
 		problems = append(problems, errors.New("APPROK_BOOTSTRAP_USER: letters, digits, '.', '_' and '-' only"))
 	}
-	setting, file, password := bootstrapSetting, "", b.Password
-	if password != "" {
-		warnings = append(warnings, bootstrapSetting+" holds the password in the environment, where \"docker inspect\" shows it; use "+bootstrapFileSetting+" with a file")
-	} else {
-		setting, file = bootstrapFileSetting, b.SecretFile
-		var warning string
-		var err error
-		password, warning, err = ReadSecretFile(file, script)
-		if warning != "" {
-			warnings = append(warnings, setting+": "+warning)
-		}
-		if err != nil {
-			return up, warnings, append(problems, fmt.Errorf("%s: %w", setting, err))
-		}
+	setting, file := bootstrapFileSetting, b.SecretFile
+	password, warning, err := ReadSecretFile(file, script)
+	if warning != "" {
+		warnings = append(warnings, setting+": "+warning)
+	}
+	if err != nil {
+		return up, warnings, append(problems, fmt.Errorf("%s: %w", setting, err))
 	}
 	if err := auth.ValidatePassword(password); err != nil {
 		problems = append(problems, fmt.Errorf("%s: %w", setting, err))

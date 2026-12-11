@@ -75,7 +75,7 @@ no change.
 |---|---|
 | `APPROK_CONFIG` | Path of the configuration file (default in the image: `/config/config.yaml`). |
 | `APPROK_SECRET_KEY` / `APPROK_SECRET_KEY_FILE` | Key used to encrypt `secret` parameter values, TOTP secrets and callback signing secrets at rest. Without it, actions with secret parameters, TOTP and callbacks are refused. Use random data of at least 32 characters, for example `openssl rand -hex 32`. The value is stretched with Argon2id (64 MiB, once at start), which slows guessing down but does not make a short passphrase safe: it can still be guessed offline from a copy of the database (approk logs a warning below 16 characters). **Breaking:** sealed values must carry the `v2:` prefix. Secrets stored by earlier versions (secret parameters, TOTP secrets and callback secrets) can no longer be read and are rejected with `unsupported secret format: re-create secrets`; existing installs must re-create these secrets or start with a new database. Keep it stable: changing it makes stored secrets unreadable. |
-| `APPROK_BOOTSTRAP_USER`, `APPROK_BOOTSTRAP_PASSWORD_FILE` (`APPROK_BOOTSTRAP_PASSWORD`) | Creates the first admin when the database has no users yet, with the password from the file. The plain `APPROK_BOOTSTRAP_PASSWORD` is deprecated (it sits in the environment). More users and API clients: [Provisioning from files](#provisioning-from-files). |
+| `APPROK_BOOTSTRAP_USER`, `APPROK_BOOTSTRAP_PASSWORD_FILE` | Creates the first admin when the database has no users yet, with the password from the file. More users and API clients: [Provisioning from files](#provisioning-from-files). |
 | `APPROK_LOG_LEVEL` | Log level: `debug`, `info` (default), `warn` or `error`. Any other value stops the command with an error (`version`, `help` and `sandbox-exec` ignore it). |
 | `APPROK_LOG_FORMAT` | Log format on standard error: `text` (default, `key=value`) or `json` (one object per line). Any other value stops the command with an error. |
 
@@ -154,9 +154,11 @@ the configuration file; both name **files**.
 is created only while the database has no users at all. It stays set for good:
 once any user exists, approk does not look at it (a file that is gone then
 does not stop the start). A password that was changed later is therefore never
-set back. The old variable `APPROK_BOOTSTRAP_PASSWORD` still works, but it puts the
-password in the environment, where `docker inspect` shows it; approk warns
-when it is used, and the file wins when both are set.
+set back. The plain variable `APPROK_BOOTSTRAP_PASSWORD` is no longer supported:
+when it is still set (even empty), `approk serve`, `approk validate` and
+`approk doctor` stop with an error that names `APPROK_BOOTSTRAP_PASSWORD_FILE`;
+the value itself is never shown. Move the password into a file and remove the
+variable.
 
 **More users and API clients** go into the `provision` block of the
 configuration file, keyed by name:
@@ -239,8 +241,8 @@ docker exec approk approk doctor
 - Pass secrets as files: `APPROK_SECRET_KEY_FILE`,
   `APPROK_BOOTSTRAP_PASSWORD_FILE` and the files of the `provision` block
   ([Provisioning from files](#provisioning-from-files)). Values in
-  `APPROK_SECRET_KEY` or `APPROK_BOOTSTRAP_PASSWORD` sit in approk's
-  environment.
+  `APPROK_SECRET_KEY` sit in approk's environment; the plain
+  `APPROK_BOOTSTRAP_PASSWORD` is no longer accepted.
 - Give the files, SSH keys and Docker TLS keys mode `0600` (or `0400`), owned
   by the user approk runs as (`65532` in the image, root when the container
   starts with `--user 0:0`), in a directory that is not world-readable. A file
