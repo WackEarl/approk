@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Docs: how a client cancels its own pending run with `POST /api/v1/runs/{id}/cancel`, and that a later approval of the cancelled run is refused ([API](docs/api.md#cancelling-a-run-from-a-client)). A test covers it.
+
 - Releases also publish the build provenance attestation as the asset `provenance.intoto.jsonl`, so it can be verified offline and OpenSSF Scorecard counts it.
 - README badges: latest release, test coverage (rendered by octocov in CI and stored on the `badges` branch), OpenSSF Scorecard and the container image on ghcr.io.
 - The `docker` executor can read: `logs <container> [lines]` prints the last log lines (default 100, at most 1000 and 256 KiB) and `inspect <container>` prints state, health, restarts, image, ports, networks and mounts, never the environment, command line or labels. A container has to list `logs` or `inspect` in `containers` before an action may use them; a probe refuses them. Both run in a dry run. The socket proxy needs `LOGS=1` for `logs` ([docs](docs/docker-executor.md#logs-and-details)).

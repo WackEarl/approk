@@ -59,6 +59,25 @@ fails the tests.
 | `GET /runs/{id}/logs?part=&max_lines=&dry_run=` | any | run or part log |
 | `GET /runs/{id}/stream` | any | live run log as Server-Sent Events (see below) |
 | `POST /runs/{id}/cancel` | client with `cancel` (own runs), approver | cancel |
+
+### Cancelling a run from a client
+
+`POST /api/v1/runs/{id}/cancel` lets a client withdraw its own run, for
+example when the client stops waiting for the approval (its own timeout) or
+decides the request elsewhere. The client needs the permission `cancel`
+(`approk client add --cancel`) and can cancel only runs it requested itself.
+
+- A run that is `pending_approval` (or in a dry run) ends as `cancelled`, and
+  its approval is closed. A later approval of it is refused, so a run that
+  the client gave up on cannot start afterwards.
+- A queued run ends as `cancelled`. A running or reverting run is terminated
+  and reverted, as when an approver cancels it.
+- The answer is `202` with `{"status": "cancel requested"}`. A run that has
+  already finished answers `409`, a run of another client or a client without
+  `cancel` answers `403`, and an unknown run answers `404`.
+- The audit log records `cancel`, and a `run_finished` callback is sent when
+  the run ends as `cancelled`.
+
 | `POST /runs/{id}/dry-run` | approver | start a dry run of a pending run |
 | `POST /runs/{id}/request-again` | approver | request a `stale` run again; creates a new run that needs its own approval (see below) |
 | `POST /runs/{id}/request-revert` | client with `request_revert`, approver | request the revert of a `succeeded` run; creates a revert run that needs its own approval (see below) |
