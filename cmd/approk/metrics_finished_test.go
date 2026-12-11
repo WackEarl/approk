@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,15 +88,8 @@ func startMetricsServeShortTTL(t *testing.T) *metricsEnv {
 		t.Setenv(k, "")
 	}
 	t.Setenv("APPROK_METRICS_TOKEN", testMetricsSecret)
-	m := &metricsEnv{t: t, base: "http://" + addr, addr: addr, log: &bytes.Buffer{}, done: make(chan int, 1)}
-	go func() {
-		m.done <- run(t.Context(), []string{"-config", cfg, "serve"}, strings.NewReader(""), io.Discard, m.log)
-	}()
-	t.Cleanup(func() {
-		if !m.stop.Load() {
-			m.halt()
-		}
-	})
+	m := &metricsEnv{t: t, base: "http://" + addr, addr: addr, log: &bytes.Buffer{}}
+	m.done, m.stopServe = startServe(t, m.log, "-config", cfg)
 	waitReady(t, m.base, m.log)
 	return m
 }
