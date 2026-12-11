@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `approk client list` shows the callback URL of each client as a new last column. Clients without a callback URL show `-`.
+
 ### Removed
 
 - **Test mode is gone.** The `APPROK_TEST_MODE` environment variable, the `--test-mode` flag of `approk serve` and `approk doctor`, the `APPROK_TEST_MODE_ALLOW_EXISTING` override, the start-up guard, the yellow test mode banner, the `test_mode` and `warning` fields of `/healthz`, `/livez`, `/readyz` and `/version`, and the reserved username `test-mode` no longer exist. Sign-in cannot be switched off any more; log in with a user or use a client token.

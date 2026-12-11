@@ -694,7 +694,11 @@ func (a *app) client(ctx context.Context, args []string) error {
 				if !c.RevokedAt.IsZero() {
 					state = "revoked"
 				}
-				fmt.Fprintf(a.out, "%s\t%s\tapk_%s_…\t%s\t%s\n", c.ID, c.Name, c.TokenPrefix, state, rights(c.Permissions))
+				cb := c.CallbackURL
+				if cb == "" {
+					cb = "-"
+				}
+				fmt.Fprintf(a.out, "%s\t%s\tapk_%s_…\t%s\t%s\t%s\n", c.ID, c.Name, c.TokenPrefix, state, rights(c.Permissions), cb)
 			}
 		case "callback":
 			if len(args) != 3 {
