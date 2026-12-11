@@ -20,6 +20,7 @@ approk lets automated clients (bots, agents, scripts) ask for actions and lets a
 | A script reads approk's own data | See the sandbox below. |
 | Flooding | Rate limits, a limit of open approvals per client, size limits for code, parts and logs. |
 | Silent changes | Every request, decision and state change is written to an audit log. |
+| Secrets copied out of a container | Accounts can be created at start from files (`provision`, `APPROK_BOOTSTRAP_PASSWORD_FILE`), so nobody has to run commands in the container or read a generated password. Provisioning only creates, never overwrites or re-enables, checks every file before it creates anything and never logs or prints a password, a token or a token prefix. Files that others can read, or the script user can, are reported by `approk doctor` and in the log. See [Provisioning from files](deployment.md#provisioning-from-files). |
 
 ## What the sandbox of local scripts does
 
@@ -38,6 +39,7 @@ What confines a script therefore depends on the kernel and the settings. `approk
 - **Exposing approk without TLS.** approk speaks plain HTTP and expects a reverse proxy with HTTPS in front of it.
 - **Resource exhaustion by an approved script.** Memory, total disk usage and CPU time are not limited by approk; use container limits. The part timeout bounds the run time.
 - **Concurrent runs of the `script` executor** share the script user. Landlock separates their work directories, the user alone does not.
+- **A provisioning file that others can read.** Provisioned passwords and tokens are only as safe as their files and the container secrets or mounts that hold them. approk warns about readable files but does not change their permissions. A provisioned password stays valid until someone resets it, so use a one-time value and change it after the first sign-in where that matters.
 - **Protected paths.** approk can warn about patterns (`ui.warn_paths`) but does not block them; a script with the executor's rights could read them. The control is the approval.
 
 ## Supply chain

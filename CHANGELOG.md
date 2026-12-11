@@ -10,6 +10,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - `approk client list` shows the callback URL of each client as a new last column. Clients without a callback URL show `-`.
+- **Startup provisioning from files.** approk can create users and API clients when it starts, from files that the operator places in the container, so nobody has to run commands in the container or read a generated secret. The new `provision` block of `config.yaml` lists `users` (`role`, `password_file`) and `clients` (`token_file` and the rights of `approk client add` in snake_case, for example `actions`, `read_all_runs`), keyed by name. Only files are accepted, never a value. Provisioning only creates: an existing user or client (also a disabled, deleted or revoked one) is skipped, with a warning when its stored password or token differs from the file. All files are read and checked first; if one is missing, unreadable, malformed, too short or clashes with another client's token, the start stops with an error that lists every problem and nothing is created. Passwords, tokens and token prefixes are never logged or put in errors. Created accounts are audited with the actor `provision`. Files that every user, or the script user, can read produce warnings; the files are protected paths for scripts.
+- `approk validate` and `approk doctor` check the provisioning files without touching the database (`FAIL provisioning: ...` and exit code 1 in `validate`; warnings in `doctor`).
 
 ### Removed
 
@@ -19,12 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **`APPROK_BOOTSTRAP_PASSWORD_FILE` is read strictly:** one line, trailing line break removed, a regular file of at most 4096 bytes; an empty file, a file with only white space or with several lines, or a directory or pipe stops the start (only while the database has no users, as before). Leading and trailing spaces in the password are no longer trimmed. The password rules are unchanged (12 to 1024 bytes). The plain `APPROK_BOOTSTRAP_PASSWORD` still works but is deprecated: approk warns that it sits in the environment, and the file wins when both are set. The first admin is still created only while the database has no users, so a restart never sets a changed password back.
 - **Database migration 9** cleans up the account that test mode created (the disabled user `test-mode` with a password hash that matches nothing): its sessions, recovery codes and push subscriptions and settings are deleted, and the user is deleted. When that account requested a run, its row stays as a deleted user (like any deleted user), so the run still shows who asked. A user that is named `test-mode` but has a real password is not touched. Users and clients (tokens) that were created while test mode was on stay; review them on `/admin` and with `approk client list`, and revoke what you do not recognize. Migrations only go forward: take a backup (`approk backup <file>`) before upgrading.
 - The browser checks of the web UI (`internal/server/a11y`) now sign in as a test user (`APPROK_UI_USER`, `APPROK_UI_PASSWORD`) instead of relying on test mode, and the approval guard tests (second confirmation, CSRF, expiry, stale approvals, code binding) run as a signed-in approver.
 - The OpenAPI specification no longer lists `test_mode` and `warning` on the probe answers.
 
 ### Documentation
 
+- New section "Provisioning from files" in `docs/deployment.md`, entries in `docs/security.md` and the README.
 - The test mode section of the README, the entry in `docs/security.md` and the variable in `docs/deployment.md` are removed.
 
 ## [1.0.0-rc8] - 2026-12-11

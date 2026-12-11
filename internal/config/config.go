@@ -109,6 +109,8 @@ type Config struct {
 	} `yaml:"documents"`
 	Sandbox   Sandbox             `yaml:"sandbox"`
 	Executors map[string]Executor `yaml:"executors"`
+	// Provision creates users and API clients at start from files.
+	Provision Provision `yaml:"provision"`
 
 	// SafeRegexps is compiled from UI.SafePatterns.
 	SafeRegexps []*regexp.Regexp `yaml:"-"`
@@ -399,6 +401,16 @@ func (c *Config) absPaths() error {
 	abs(&c.Paths.Actions)
 	abs(&c.Paths.Archive)
 	abs(&c.Push.VAPIDKeyFile)
+	for name, u := range c.Provision.Users {
+		u.PasswordFile = strings.TrimSpace(u.PasswordFile) // a blank value is "missing", not a path
+		abs(&u.PasswordFile)
+		c.Provision.Users[name] = u
+	}
+	for name, cl := range c.Provision.Clients {
+		cl.TokenFile = strings.TrimSpace(cl.TokenFile)
+		abs(&cl.TokenFile)
+		c.Provision.Clients[name] = cl
+	}
 	for name, cc := range c.Callbacks.Clients {
 		abs(&cc.BearerTokenFile)
 		c.Callbacks.Clients[name] = cc
@@ -606,6 +618,7 @@ func (c *Config) check() error {
 	for _, name := range slices.Sorted(maps.Keys(c.Callbacks.Clients)) {
 		problems = append(problems, checkCallbackClient(name, c.Callbacks.Clients[name])...)
 	}
+	problems = append(problems, c.checkProvision()...)
 	if c.Push.Attempts < 1 || c.Push.Attempts > 10 {
 		problems = append(problems, "push.attempts must be between 1 and 10")
 	}

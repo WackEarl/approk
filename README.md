@@ -295,6 +295,18 @@ Scripts of the `script` executor then run as the same user `65532`, kept away fr
 
 For the `docker` executor, add a Docker socket proxy on an internal network and point the executor at it; never mount `/var/run/docker.sock` into approk. The [docker executor guide](docs/docker-executor.md) has a Compose example and the proxy permissions each operation needs.
 
+**Handing out accounts without running commands in the container:** besides the first admin, the `provision` block of `config.yaml` creates more users and API clients at start from files (`password_file`, `token_file`). It only creates, never overwrites, never logs a value, and stops the start without creating anything when a file is bad:
+
+```yaml
+provision:
+  users:
+    tester: { role: approver, password_file: /run/secrets/approk-tester-password }
+  clients:
+    callback: { token_file: /run/secrets/approk-callback-token, read_all_runs: true }
+```
+
+Formats, restart behavior and checks (`approk validate`, `approk doctor`): [Deployment, Provisioning from files](docs/deployment.md#provisioning-from-files).
+
 `APPROK_SECRET_KEY` encrypts secret parameter values, TOTP secrets and callback secrets at rest. Keep the key safe and stable: changing it makes stored secrets unreadable. More in [Deployment](docs/deployment.md).
 
 For health checks, `GET /livez` answers 200 while the process runs, and `GET /readyz` answers 200 when startup has finished and the database responds (otherwise 503). Both need no sign-in and reveal no details.
@@ -325,7 +337,7 @@ For health checks, `GET /livez` answers 200 while the process runs, and `GET /re
 |---|---|
 | `APPROK_CONFIG` | Path of the configuration file (default: `config.yaml`, `/config/config.yaml` in the image). |
 | `APPROK_SECRET_KEY`, `APPROK_SECRET_KEY_FILE` | Key that encrypts secrets at rest. Prefer the file. |
-| `APPROK_BOOTSTRAP_USER`, `APPROK_BOOTSTRAP_PASSWORD`, `APPROK_BOOTSTRAP_PASSWORD_FILE` | Create the first admin when the database has no users yet. |
+| `APPROK_BOOTSTRAP_USER`, `APPROK_BOOTSTRAP_PASSWORD_FILE` | Create the first admin when the database has no users yet, with the password from the file. `APPROK_BOOTSTRAP_PASSWORD` (the plain value, visible in `docker inspect`) still works but is deprecated. |
 | `APPROK_LOG_LEVEL` | Log level: `debug`, `info` (default), `warn` or `error`. Any other value stops the command with an error. |
 | `APPROK_LOG_FORMAT` | Log format: `text` (default) or `json`, one JSON object per line, for log collectors. Any other value stops the command with an error. |
 

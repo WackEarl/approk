@@ -188,3 +188,52 @@ func TestRotateReplacesTheTokenAndRevokedClientsStayRevoked(t *testing.T) {
 		}
 	}
 }
+
+func TestCreateClientWithToken(t *testing.T) {
+	st := openStore(t)
+	ctx := t.Context()
+	tok := "apk_01234567_" + strings.Repeat("ab12", 12)
+	c, err := CreateClientWithToken(ctx, st, "provision", "callback", tok, store.Permissions{ReadAllRuns: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := st.ClientByPrefix(ctx, "01234567")
+	if err != nil || got.ID != c.ID || !auth.TokenMatches(tok, got.TokenHash) || !got.Permissions.ReadAllRuns {
+		t.Fatalf("stored client %+v, %v", got, err)
+	}
+	if strings.Contains(got.TokenHash, tok) {
+		t.Error("the token is stored, not its hash")
+	}
+	events := auditEvents(t, st)
+	if len(events) != 1 || events[0] != "token_created:callback" {
+		t.Errorf("audit %v", events)
+	}
+	for _, e := range events {
+		if strings.Contains(e, tok) {
+			t.Error("the audit entry has the token")
+		}
+	}
+
+	for name, tc := range map[string]struct{ name, token string }{
+		"name taken":      {"callback", "apk_89abcdef_" + strings.Repeat("cd34", 12)},
+		"prefix taken":    {"other", "apk_01234567_" + strings.Repeat("cd34", 12)},
+		"bad name":        {"bad name", "apk_89abcdef_" + strings.Repeat("cd34", 12)},
+		"malformed token": {"other", "not-a-token"},
+	} {
+		if _, err := CreateClientWithToken(ctx, st, "provision", tc.name, tc.token, store.Permissions{}); err == nil {
+			t.Errorf("%s: accepted", name)
+		} else if strings.Contains(err.Error(), tc.token) {
+			t.Errorf("%s: the error has the token: %v", name, err)
+		}
+	}
+	// A revoked client keeps its name.
+	if err := RevokeClient(ctx, st, "t", c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CreateClientWithToken(ctx, st, "provision", "callback", "apk_89abcdef_"+strings.Repeat("cd34", 12), store.Permissions{}); err == nil {
+		t.Error("the name of a revoked client was reused")
+	}
+	if n := len(auditEvents(t, st)); n != 2 {
+		t.Errorf("%d audit entries; refused calls must not write any", n)
+	}
+}

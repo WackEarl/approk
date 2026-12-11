@@ -502,3 +502,62 @@ func TestParseUnknownKeyMessage(t *testing.T) {
 		}
 	}
 }
+
+func TestProvisionConfig(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	c, err := Parse([]byte(`
+provision:
+  users:
+    tester: { role: approver, password_file: secrets/tester }
+    root: { role: admin, password_file: /run/secrets/root }
+  clients:
+    callback:
+      token_file: ./secrets/callback
+      actions: [deploy, "group:ops"]
+      submit_action: true
+      read_all_runs: true
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Provision.Users["tester"]; got.Role != "approver" || got.PasswordFile != filepath.Join(dir, "secrets", "tester") {
+		t.Errorf("tester %+v", got)
+	}
+	if got := c.Provision.Users["root"].PasswordFile; got != "/run/secrets/root" {
+		t.Errorf("root file %q", got)
+	}
+	cb := c.Provision.Clients["callback"]
+	if cb.TokenFile != filepath.Join(dir, "secrets", "callback") || !cb.SubmitAction || !cb.ReadAllRuns || cb.SubmitAdhoc || strings.Join(cb.Actions, ",") != "deploy,group:ops" {
+		t.Errorf("callback %+v", cb)
+	}
+	if empty, err := Parse([]byte("")); err != nil || len(empty.Provision.Users)+len(empty.Provision.Clients) != 0 {
+		t.Errorf("default %+v %v", empty.Provision, err)
+	}
+}
+
+func TestProvisionConfigErrors(t *testing.T) {
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"no role":          {"provision: { users: { a: { password_file: /p } } }", "provision.users.a.role"},
+		"bad role":         {"provision: { users: { a: { role: root, password_file: /p } } }", "provision.users.a.role"},
+		"no password file": {"provision: { users: { a: { role: admin } } }", "provision.users.a.password_file"},
+		"blank file":       {"provision: { users: { a: { role: admin, password_file: ' ' } } }", "provision.users.a.password_file"},
+		"bad user name":    {"provision: { users: { 'a b': { role: admin, password_file: /p } } }", "not a username"},
+		"no token file":    {"provision: { clients: { a: { submit_adhoc: true } } }", "provision.clients.a.token_file"},
+		"bad client name":  {"provision: { clients: { 'a/b': { token_file: /t } } }", "not a client name"},
+		"empty action":     {"provision: { clients: { a: { token_file: /t, actions: [''] } } }", "provision.clients.a.actions"},
+		"double action":    {"provision: { clients: { a: { token_file: /t, actions: [x, x] } } }", "listed twice"},
+		"plain password":   {"provision: { users: { a: { role: admin, password: hunter2hunter2 } } }", "password"},
+		"plain token":      {"provision: { clients: { a: { token: apk_x } } }", "token"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Parse([]byte(tc.yaml))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want one with %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), "hunter2hunter2") {
+				t.Error("the error has the plain password")
+			}
+		})
+	}
+}

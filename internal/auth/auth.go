@@ -40,17 +40,26 @@ const (
 // MinPasswordLen is the minimum password length.
 const MinPasswordLen = 12
 
+// ValidatePassword checks the length of a password. The error does not
+// contain the password.
+func ValidatePassword(pw string) error {
+	if len([]rune(pw)) < MinPasswordLen {
+		return fmt.Errorf("password must have at least %d characters", MinPasswordLen)
+	}
+	if len(pw) > MaxPasswordLen {
+		return fmt.Errorf("password must have at most %d bytes", MaxPasswordLen)
+	}
+	return nil
+}
+
 // HashPassword returns an argon2id hash in PHC format.
 func HashPassword(pw string) (string, error) {
-	if len([]rune(pw)) < MinPasswordLen {
-		return "", fmt.Errorf("password must have at least %d characters", MinPasswordLen)
+	if err := ValidatePassword(pw); err != nil {
+		return "", err
 	}
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
-	}
-	if len(pw) > MaxPasswordLen {
-		return "", fmt.Errorf("password must have at most %d bytes", MaxPasswordLen)
 	}
 	acquirePasswordSlot()
 	key := argon2.IDKey([]byte(pw), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
@@ -134,6 +143,24 @@ func TokenPrefix(token string) (string, error) {
 		return "", ErrBadToken
 	}
 	return parts[1], nil
+}
+
+// ParseToken checks a token that was made outside approk (for example
+// "apk_" + 8 + "_" + 48 lowercase hex characters from openssl) and returns
+// the values to store, like NewToken. The error does not contain the token.
+func ParseToken(token string) (prefix, hash string, err error) {
+	prefix, err = TokenPrefix(token)
+	if err != nil {
+		return "", "", err
+	}
+	for part := range strings.SplitSeq(token[len("apk_"):], "_") {
+		for _, r := range part {
+			if (r < '0' || r > '9') && (r < 'a' || r > 'f') {
+				return "", "", ErrBadToken
+			}
+		}
+	}
+	return prefix, SHA256(token), nil
 }
 
 // TokenMatches compares a token with a stored hash in constant time.

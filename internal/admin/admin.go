@@ -27,6 +27,9 @@ func audit(ctx context.Context, st *store.Store, actor, event, details string) {
 	}
 }
 
+// ValidName reports whether name is a valid username or client name.
+func ValidName(name string) bool { return nameRe.MatchString(name) }
+
 func invalid(msg string) error {
 	return &action.ValidationError{Problems: []string{msg}}
 }
@@ -136,6 +139,33 @@ func CreateClient(ctx context.Context, st *store.Store, actor, name string, perm
 	}
 	audit(ctx, st, actor, "token_created", name)
 	return c, tok, nil
+}
+
+// CreateClientWithToken adds an API client with a token that was made
+// elsewhere (startup provisioning). The token is checked and only its hash
+// is stored. A name or token prefix that is taken is an error.
+func CreateClientWithToken(ctx context.Context, st *store.Store, actor, name, token string, perms store.Permissions) (*store.Client, error) {
+	if !nameRe.MatchString(name) {
+		return nil, invalid("client name: letters, digits, '.', '_' and '-' only")
+	}
+	prefix, err := auth.TokenPrefix(token)
+	if err != nil {
+		return nil, invalid("the token is malformed")
+	}
+	for _, c := range mustClients(ctx, st) {
+		if c.Name == name {
+			return nil, invalid("client name already exists (names of revoked clients stay reserved)")
+		}
+		if c.TokenPrefix == prefix {
+			return nil, invalid("the token belongs to another client")
+		}
+	}
+	c := &store.Client{ID: ulid.New(), Name: name, TokenPrefix: prefix, TokenHash: auth.SHA256(token), Permissions: perms}
+	if err := st.CreateClient(ctx, c); err != nil {
+		return nil, err
+	}
+	audit(ctx, st, actor, "token_created", name)
+	return c, nil
 }
 
 func mustClients(ctx context.Context, st *store.Store) []*store.Client {

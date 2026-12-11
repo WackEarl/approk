@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -119,5 +120,59 @@ func TestLimiterEvictsEarliestLockoutWhenAllLocked(t *testing.T) {
 	}
 	if l.Allowed("second") || l.Allowed("third") {
 		t.Fatal("second and third must stay locked")
+	}
+}
+
+func TestValidatePassword(t *testing.T) {
+	long := strings.Repeat("x", MaxPasswordLen+1)
+	tests := []struct {
+		name, pw, want string
+	}{
+		{"ok", "twelve chars", ""},
+		{"too short", "eleven char", "at least"},
+		{"empty", "", "at least"},
+		{"multibyte counts runes", "äöüäöüäöüäöü", ""},
+		{"limit", strings.Repeat("x", MaxPasswordLen), ""},
+		{"too long", long, "at most"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidatePassword(tc.pw)
+			if (tc.want == "") != (err == nil) || err != nil && !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want %q", err, tc.want)
+			}
+			if err != nil && tc.pw != "" && strings.Contains(err.Error(), tc.pw) {
+				t.Error("the error contains the password")
+			}
+		})
+	}
+}
+
+func TestParseToken(t *testing.T) {
+	tok, prefix, hash := NewToken()
+	gp, gh, err := ParseToken(tok)
+	if err != nil || gp != prefix || gh != hash {
+		t.Fatalf("a token from NewToken is refused or differs: %q %q %v", gp, gh, err)
+	}
+	hex48 := strings.Repeat("ab12", 12)
+	if _, _, err := ParseToken("apk_01234567_" + hex48); err != nil {
+		t.Fatalf("a well-formed token is refused: %v", err)
+	}
+	for name, bad := range map[string]string{
+		"empty":          "",
+		"no prefix":      "01234567_" + hex48,
+		"wrong tag":      "xyz_01234567_" + hex48,
+		"short prefix":   "apk_0123456_" + hex48,
+		"short secret":   "apk_01234567_" + hex48[1:],
+		"long secret":    "apk_01234567_" + hex48 + "a",
+		"upper case":     "apk_01234567_" + strings.ToUpper(hex48),
+		"not hex":        "apk_01234567_" + strings.Repeat("g", 48),
+		"prefix not hex": "apk_0123456z_" + hex48,
+		"trailing line":  "apk_01234567_" + hex48 + "\n",
+		"extra part":     "apk_01234567_" + hex48 + "_x",
+	} {
+		if _, _, err := ParseToken(bad); !errors.Is(err, ErrBadToken) {
+			t.Errorf("%s: err = %v, want ErrBadToken", name, err)
+		}
 	}
 }
