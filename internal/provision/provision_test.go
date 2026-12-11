@@ -143,24 +143,6 @@ func TestBootstrapPasswordWinsOnlyIfNoAdminExists(t *testing.T) {
 	}
 }
 
-func TestBootstrapLegacyEnvPasswordStillWorksAndWarns(t *testing.T) {
-	e := newEnv(t)
-	if err := e.run(Options{Bootstrap: Bootstrap{User: "root", Password: adminPW}}); err != nil {
-		t.Fatal(err)
-	}
-	u, err := e.st.UserByName(t.Context(), "root")
-	if err != nil || !auth.CheckPassword(u.PasswordHash, adminPW) {
-		t.Fatalf("%v", err)
-	}
-	log := e.log.String()
-	if !strings.Contains(log, "level=WARN") || !strings.Contains(log, "APPROK_BOOTSTRAP_PASSWORD holds the password in the environment") {
-		t.Errorf("no warning about the plain variable: %s", log)
-	}
-	if strings.Contains(log, adminPW) {
-		t.Error("the log has the password")
-	}
-}
-
 func TestBootstrapRefusals(t *testing.T) {
 	tests := []struct {
 		name string
@@ -172,7 +154,6 @@ func TestBootstrapRefusals(t *testing.T) {
 		{"two lines", func(e *env) Bootstrap { return Bootstrap{User: "root", SecretFile: e.file("pw", adminPW+"\nmore\n")} }, "one line"},
 		{"missing file", func(e *env) Bootstrap { return Bootstrap{User: "root", SecretFile: filepath.Join(e.dir, "gone")} }, "no such file"},
 		{"bad user name", func(e *env) Bootstrap { return Bootstrap{User: "ro ot", SecretFile: e.file("pw", adminPW)} }, "APPROK_BOOTSTRAP_USER"},
-		{"short plain password", func(*env) Bootstrap { return Bootstrap{User: "root", Password: "short"} }, "at least"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -485,9 +466,6 @@ func TestSecretsNeverLeak(t *testing.T) {
 				Users:     []User{{Name: "t", Role: auth.RoleViewer, SecretFile: e.file("t", otherPW)}},
 				Clients:   []Client{{Name: "c", TokenFile: e.file("c", tokenA)}},
 			}
-		},
-		"plain env password": func(*env) Options {
-			return Options{Bootstrap: Bootstrap{User: "root", Password: adminPW}}
 		},
 		"bad contents": func(e *env) Options {
 			return Options{

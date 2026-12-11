@@ -269,6 +269,9 @@ func (a *app) doctor(args []string) error {
 	if err := a.noArgs("doctor", args); err != nil {
 		return err
 	}
+	if err := removedBootstrapPassword(os.LookupEnv); err != nil {
+		return err
+	}
 	cfg, err := a.config()
 	if err != nil {
 		return err

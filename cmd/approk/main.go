@@ -279,7 +279,6 @@ func provisionOptions(cfg *config.Config, so executor.SandboxOptions, getenv fun
 	opts := provision.Options{
 		Bootstrap: provision.Bootstrap{
 			User:       getenv("APPROK_BOOTSTRAP_USER"),
-			Password:   getenv("APPROK_BOOTSTRAP_PASSWORD"),
 			SecretFile: absPath(getenv("APPROK_BOOTSTRAP_PASSWORD_FILE")),
 		},
 		Script: provision.ScriptUser{UID: so.RunAs.UID, GID: so.RunAs.GID, Set: so.RunAs.Set},
@@ -341,6 +340,9 @@ func (a *app) serve(ctx context.Context, args []string) error {
 		a.log.Warn("cannot make the approk process non-dumpable", "error", err)
 	}
 	if err := a.noArgs("serve", args); err != nil {
+		return err
+	}
+	if err := removedBootstrapPassword(os.LookupEnv); err != nil {
 		return err
 	}
 	for _, w := range removedEnvWarnings(os.Getenv) {
@@ -518,6 +520,9 @@ func pruneDocuments(ctx context.Context, h documentPruner, log *slog.Logger) {
 }
 
 func (a *app) validate(ctx context.Context) error {
+	if err := removedBootstrapPassword(os.LookupEnv); err != nil {
+		return err
+	}
 	cfg, err := a.config()
 	if err != nil {
 		return err
@@ -791,4 +796,14 @@ func unknownClientsWarning(n int) string {
 		return "callbacks.clients names a client that is no API client; its settings are not used"
 	}
 	return "callbacks.clients names clients that are no API clients; their settings are not used"
+}
+
+// removedBootstrapPassword reports an error when the removed plain variable
+// APPROK_BOOTSTRAP_PASSWORD is still set (also when it is empty), so that a
+// leftover setting is not silently ignored. The value is never shown.
+func removedBootstrapPassword(lookup func(string) (string, bool)) error {
+	if _, ok := lookup("APPROK_BOOTSTRAP_PASSWORD"); ok {
+		return errors.New("APPROK_BOOTSTRAP_PASSWORD is no longer supported: put the password in a file, set APPROK_BOOTSTRAP_PASSWORD_FILE to its path and remove APPROK_BOOTSTRAP_PASSWORD from the environment")
+	}
+	return nil
 }

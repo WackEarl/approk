@@ -105,7 +105,11 @@ func TestServeBootstrapAndShutdown(t *testing.T) {
 	addr := freePort(t)
 	cfg, _ := writeConfig(t, addr)
 	t.Setenv("APPROK_BOOTSTRAP_USER", "boot")
-	t.Setenv("APPROK_BOOTSTRAP_PASSWORD", "bootstrap password 1")
+	bootFile := filepath.Join(t.TempDir(), "bootstrap.password")
+	if err := os.WriteFile(bootFile, []byte("bootstrap password 1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("APPROK_BOOTSTRAP_PASSWORD_FILE", bootFile)
 	done := make(chan int, 1)
 	var errb bytes.Buffer
 	go func() {

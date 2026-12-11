@@ -48,7 +48,6 @@ func provisionSetup(t *testing.T, addr string) (cfg, dir string) {
 		t.Fatal(err)
 	}
 	t.Setenv("APPROK_BOOTSTRAP_USER", "root")
-	t.Setenv("APPROK_BOOTSTRAP_PASSWORD", "")
 	t.Setenv("APPROK_BOOTSTRAP_PASSWORD_FILE", secrets+"/admin")
 	return cfg, dir
 }
