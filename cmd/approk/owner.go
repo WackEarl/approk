@@ -28,11 +28,11 @@ func checkDataOwnerAs(cfg *config.Config, so executor.SandboxOptions, euid int) 
 		if !ok {
 			continue
 		}
-		owner := int(st.Uid)
+		owner := int64(st.Uid)
 		switch {
-		case so.RunAs.Set && owner == int(so.RunAs.UID):
+		case so.RunAs.Set && owner == int64(so.RunAs.UID):
 			return fmt.Errorf("data directory %s belongs to the script user (uid %d): scripts could read approk's database and keys; give it to the user approk runs as, for example: chown -R %d %s", dir, owner, euid, dir)
-		case owner != euid:
+		case owner != int64(euid):
 			return fmt.Errorf("data directory %s belongs to uid %d, but approk runs as uid %d: approk cannot keep it private; give it to approk's user, for example: chown -R %d %s (in the container image that is 65532:65532)", dir, owner, euid, euid, dir)
 		}
 	}
