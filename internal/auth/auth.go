@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"golang.org/x/crypto/argon2"
@@ -52,6 +53,26 @@ func ValidatePassword(pw string) error {
 	return nil
 }
 
+// testArgonMemory and testArgonTime are the argon2id parameters of test
+// binaries. Password hashing dominates the runtime of the tests with the
+// race detector, and test binaries never guard real passwords. Verification
+// reads the parameters from the stored hash, so hashes of either kind work.
+const (
+	testArgonMemory = 8 * 1024
+	testArgonTime   = 1
+)
+
+// hashParams returns the argon2id parameters for new hashes and for the
+// dummy check: the production defaults, or cheaper ones in test binaries. A
+// production binary never uses the cheaper ones, and no environment
+// variable or configuration lowers them.
+func hashParams() (memory, iterations uint32) {
+	if testing.Testing() {
+		return testArgonMemory, testArgonTime
+	}
+	return argonMemory, argonTime
+}
+
 // HashPassword returns an argon2id hash in PHC format.
 func HashPassword(pw string) (string, error) {
 	if err := ValidatePassword(pw); err != nil {
@@ -61,11 +82,12 @@ func HashPassword(pw string) (string, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return "", err
 	}
+	memory, iterations := hashParams()
 	acquirePasswordSlot()
-	key := argon2.IDKey([]byte(pw), salt, argonTime, argonMemory, argonThreads, argonKeyLen)
+	key := argon2.IDKey([]byte(pw), salt, iterations, memory, argonThreads, argonKeyLen)
 	releasePasswordSlot()
 	b := base64.RawStdEncoding
-	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, argonMemory, argonTime, argonThreads,
+	return fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s", argon2.Version, memory, iterations, argonThreads,
 		b.EncodeToString(salt), b.EncodeToString(key)), nil
 }
 
@@ -108,9 +130,10 @@ func releasePasswordSlot() { <-passwordSem }
 
 // DummyCheck spends the same time as a real check (unknown users).
 func DummyCheck(pw string) {
+	memory, iterations := hashParams()
 	acquirePasswordSlot()
 	defer releasePasswordSlot()
-	argon2.IDKey([]byte(pw), make([]byte, 16), argonTime, argonMemory, argonThreads, argonKeyLen)
+	argon2.IDKey([]byte(pw), make([]byte, 16), iterations, memory, argonThreads, argonKeyLen)
 }
 
 func randomHex(n int) string {

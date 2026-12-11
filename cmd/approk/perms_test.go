@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"io"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -70,11 +69,8 @@ func TestServeRestrictsOpenDataDirectory(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("APPROK_BOOTSTRAP_PASSWORD_FILE", bootFile)
-	done := make(chan int, 1)
 	var errb bytes.Buffer
-	go func() {
-		done <- run(t.Context(), []string{"-config", cfg, "serve"}, strings.NewReader(""), io.Discard, &errb)
-	}()
+	done, _ := startServe(t, &errb, "-config", cfg)
 	waitReady(t, "http://"+addr, &errb)
 	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 		t.Fatal(err)

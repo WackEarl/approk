@@ -10,8 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -42,12 +40,12 @@ parts:
 
 // metricsEnv is a running `approk serve` for the metrics tests.
 type metricsEnv struct {
-	t    *testing.T
-	base string
-	addr string
-	log  *bytes.Buffer
-	done chan int
-	stop atomic.Bool
+	t         *testing.T
+	base      string
+	addr      string
+	log       *bytes.Buffer
+	done      <-chan int
+	stopServe func()
 }
 
 // startMetricsServe creates an admin with the command line, writes an action
@@ -68,28 +66,15 @@ func startMetricsServe(t *testing.T, env map[string]string) *metricsEnv {
 	for k, v := range env {
 		t.Setenv(k, v)
 	}
-	m := &metricsEnv{t: t, base: "http://" + addr, addr: addr, log: &bytes.Buffer{}, done: make(chan int, 1)}
-	go func() {
-		m.done <- run(t.Context(), []string{"-config", cfg, "serve"}, strings.NewReader(""), io.Discard, m.log)
-	}()
-	t.Cleanup(func() {
-		if !m.stop.Load() {
-			m.halt()
-		}
-	})
+	m := &metricsEnv{t: t, base: "http://" + addr, addr: addr, log: &bytes.Buffer{}}
+	m.done, m.stopServe = startServe(t, m.log, "-config", cfg)
 	waitReady(t, m.base, m.log)
 	return m
 }
 
 func (m *metricsEnv) halt() string {
 	m.t.Helper()
-	m.stop.Store(true)
-	_ = syscall.Kill(os.Getpid(), syscall.SIGTERM)
-	select {
-	case <-m.done:
-	case <-time.After(20 * time.Second):
-		m.t.Fatal("no graceful shutdown")
-	}
+	m.stopServe()
 	return m.log.String()
 }
 

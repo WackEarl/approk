@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -85,11 +84,8 @@ func TestBootstrapPasswordFileOnlyWorks(t *testing.T) {
 			t.Fatalf("%s: %d %s %s", cmd, code, out, errb)
 		}
 	}
-	done := make(chan int, 1)
 	var errb bytes.Buffer
-	go func() {
-		done <- run(t.Context(), []string{"-config", cfg, "serve"}, strings.NewReader(""), io.Discard, &errb)
-	}()
+	done, _ := startServe(t, &errb, "-config", cfg)
 	waitReady(t, "http://"+addr, &errb)
 	resp, err := http.Post("http://"+addr+"/api/v1/auth/login", "application/json",
 		strings.NewReader(`{"username":"boot","password":"bootstrap password 1"}`))

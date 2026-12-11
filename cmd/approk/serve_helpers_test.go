@@ -6,9 +6,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
 	"strings"
-	"syscall"
+	"sync"
 	"testing"
 	"time"
 )
@@ -17,11 +16,8 @@ import (
 // the address and a stop function that ends it and returns the log.
 func serveFor(t *testing.T, cfg, addr string, args ...string) func() string {
 	t.Helper()
-	done := make(chan int, 1)
 	var errb bytes.Buffer
-	go func() {
-		done <- run(t.Context(), append([]string{"-config", cfg, "serve"}, args...), strings.NewReader(""), io.Discard, &errb)
-	}()
+	done, stop := startServe(t, &errb, append([]string{"-config", cfg}, args...)...)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for {
@@ -39,12 +35,7 @@ func serveFor(t *testing.T, cfg, addr string, args ...string) func() string {
 		}
 	}
 	return func() string {
-		syscall.Kill(os.Getpid(), syscall.SIGTERM)
-		select {
-		case <-done:
-		case <-time.After(20 * time.Second):
-			t.Fatal("no graceful shutdown")
-		}
+		stop()
 		return errb.String()
 	}
 }
@@ -59,4 +50,43 @@ func getJSON(t *testing.T, url string) (int, map[string]any) {
 	var m map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&m)
 	return resp.StatusCode, m
+}
+
+// startServe runs `approk serve` in the background and returns a channel that
+// receives its exit code and a stop function. The service runs on a context
+// of its own, not on t.Context(): t.Context() is canceled just before the
+// cleanup functions run, and once serve has returned it has restored the
+// default handling of SIGTERM. A cleanup that then sends SIGTERM to stop the
+// service kills the whole test process with "signal: terminated", and go
+// test fails without a test result. The stop function ends the service by
+// canceling its context, which serve handles like SIGTERM, and waits for it.
+// It is safe to call more than once and runs as a cleanup, so a service that
+// the test does not stop ends with the test. Tests of the SIGTERM handling
+// itself still send SIGTERM while the service runs.
+func startServe(t *testing.T, errb io.Writer, args ...string) (<-chan int, func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan int, 1)
+	go func() {
+		done <- run(ctx, append(append([]string{}, args...), "serve"), strings.NewReader(""), io.Discard, errb)
+	}()
+	exited := make(chan struct{})
+	go func() {
+		code := <-done
+		done <- code // leave it for a test that reads the exit code
+		close(exited)
+	}()
+	var once sync.Once
+	stop := func() {
+		once.Do(func() {
+			cancel()
+			select {
+			case <-exited:
+			case <-time.After(20 * time.Second):
+				t.Error("serve did not stop within 20 s")
+			}
+		})
+	}
+	t.Cleanup(stop)
+	return done, stop
 }
