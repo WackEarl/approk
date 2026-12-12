@@ -2,6 +2,8 @@
 // come from the network and are never stored. It also shows Web Push
 // notifications and opens the page they name.
 const CACHE = "approk-ui-v22";
+// Small state of the push handler (see withdraw); it is not part of the UI cache.
+const PUSH_STATE = "approk-push-state";
 const OFFLINE = "/static/offline.html";
 const SHELL = [
   "/static/style.css", "/static/theme.js", "/static/app.js", "/static/pwa.js", "/static/push.js", "/static/offline.js",
@@ -24,7 +26,7 @@ self.addEventListener("message", (e) => {
 });
 
 self.addEventListener("activate", (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))));
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== PUSH_STATE).map((k) => caches.delete(k)))));
   self.clients.claim();
 });
 
@@ -46,8 +48,9 @@ self.addEventListener("fetch", (e) => {
 });
 
 // ---- Web Push ----
-// The payload is JSON: { title, body (the action name), url (a local path), tag }.
-// It never carries parameters or secrets. The handlers below only show a
+// The payload is JSON: { title, body (the action name), url (a local path), tag,
+// kind, close }. It never carries parameters or secrets. A payload with close
+// set withdraws the notification with that tag (see withdraw). The handlers below only show a
 // notification and open a page; nothing is fetched and nothing is approved
 // from here. The person has to open the page and be signed in.
 
@@ -66,6 +69,66 @@ function localPath(u) {
 
 const clip = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
 
+// Browsers insist that a push shows something (the subscription is created
+// with userVisibleOnly): Chrome spends a small budget for every push that
+// shows nothing, then shows a generic "updated in the background" notification;
+// Firefox has a quota; Safari removes the subscription after three such pushes
+// and never gives the count back. A message that only withdraws a notification
+// is therefore silent only while that is safe: the number of silent pushes in a
+// row is kept (a push that shows a notification resets it) and stays below
+// MAX_SILENT, and Safari, whose limit is final, never gets a silent one. Past
+// that, the notification is replaced by a quiet one ("closed", no sound or
+// vibration) instead of removed, which counts as shown everywhere.
+const MAX_SILENT = 2;
+const STREAK = "/silent-streak";
+const ua = (self.navigator && self.navigator.userAgent) || "";
+const strictBrowser = /Safari\//.test(ua) && !/(Chrome|Chromium|CriOS|Edg|EdgA|OPR|FxiOS|Firefox)\//.test(ua);
+
+async function silentStreak() {
+  try {
+    const hit = await (await caches.open(PUSH_STATE)).match(STREAK);
+    const n = hit ? parseInt(await hit.text(), 10) : 0;
+    return Number.isInteger(n) && n > 0 ? n : 0;
+  } catch (err) {
+    return MAX_SILENT; // unknown: do not risk another silent push
+  }
+}
+
+async function setSilentStreak(n) {
+  try {
+    await (await caches.open(PUSH_STATE)).put(STREAK, new Response(String(n)));
+  } catch (err) {
+    // The counter is a safeguard; losing it must not lose the notification.
+  }
+}
+
+// withdraw closes the notifications with the tag, because the approval or the
+// review they announce is decided. It shows nothing unless the browser needs
+// one (see above); the replacement keeps the tag, so it takes the place of the
+// notification that was there.
+async function withdraw(tag, m) {
+  try {
+    for (const n of await self.registration.getNotifications({ tag })) {
+      n.close();
+    }
+  } catch (err) {
+    // Closing is best effort; a notification that stays is what happened before.
+  }
+  const streak = await silentStreak();
+  if (!strictBrowser && streak < MAX_SILENT) {
+    await setSilentStreak(streak + 1);
+    return;
+  }
+  await self.registration.showNotification(clip(m.title, 100) || "approk", {
+    body: clip(m.body, 200),
+    icon: "/static/icon-192.png",
+    tag,
+    silent: true,
+    data: { url: localPath(m.url) },
+  });
+  await setSilentStreak(0);
+}
+
 self.addEventListener("push", (e) => {
   let m = {};
   try {
@@ -77,6 +140,10 @@ self.addEventListener("push", (e) => {
     m = {};
   }
   const tag = clip(m.tag, 100);
+  if (m.close === true && tag) {
+    e.waitUntil(withdraw(tag, m));
+    return;
+  }
   const options = {
     body: clip(m.body, 200),
     icon: "/static/icon-192.png",
@@ -84,11 +151,16 @@ self.addEventListener("push", (e) => {
   };
   if (tag) {
     options.tag = tag;
-    options.renotify = true;
+    // The tag of an approval, a review or a run belongs to that one item, so a
+    // second message with it is a retry or a duplicate and must not alert again.
+    // Only the test notification shares its tag and should alert every time.
+    if (m.kind === "test") {
+      options.renotify = true;
+    }
   }
   // Browsers (and iOS in particular) require every push to show a notification:
   // even an empty or unreadable payload gets one, or the subscription is revoked.
-  e.waitUntil(self.registration.showNotification(clip(m.title, 100) || "approk", options));
+  e.waitUntil(self.registration.showNotification(clip(m.title, 100) || "approk", options).then(() => setSilentStreak(0)));
 });
 
 self.addEventListener("notificationclick", (e) => {

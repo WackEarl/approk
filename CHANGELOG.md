@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Push notifications for an approval or an action review no longer stay on the screen after the decision. When an approval is approved, denied, expires, is cancelled by its requester or becomes stale, approk sends a close message with the same tag to the approvers' devices and the service worker closes the notification. A decision made in the browser, through the API or on another device therefore clears the notification everywhere. Browsers require every push to show something, so the close message is silent at most twice in a row (and never on Safari, which removes the subscription after three silent pushes); after that the worker replaces the notification with a quiet "Approval closed" one without sound or vibration.
+- An approval or a review is announced only while it is still open: this is checked before every delivery attempt, including the retries, so an approval that is decided while a retry waits is no longer announced afterwards.
+- Push messages carry a `Topic` header (RFC 8030) per approval, review and run. A push service that has not delivered the notification yet (the device is offline) replaces it with the close message instead of delivering both, so an offline approver does not get a notification for a decision that is already made.
+- A second push message with the tag of a notification that is on screen, for example a retry, no longer alerts again with sound or vibration; only the test notification does.
+
 ## [1.0.1] - 2026-12-12
 
 Bugfix release after 1.0.0: approval links opened from another site keep the session, and the web UI is compact on phones and no longer breaks words in the middle on wide screens.

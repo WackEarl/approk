@@ -429,10 +429,19 @@ func TestDeviceLabel(t *testing.T) {
 	}
 }
 
-// The whole way: a pending approval becomes an encrypted notification at the
-// push service of the approver's browser; its link opens the approval page
-// (behind the login), and nothing is approved by the notification.
-func TestPushEndToEndFromApprovalToPage(t *testing.T) {
+// pushRig is a server whose approver has registered a browser at a fake push
+// service.
+type pushRig struct {
+	en    *env
+	fake  *pushtest.Server
+	keys  *push.Keys
+	svc   *push.Service
+	alice *caller
+	ep    string
+}
+
+func newPushRig(t *testing.T) *pushRig {
+	t.Helper()
 	fake := pushtest.NewServer(t)
 	keys, _, err := push.LoadOrCreateKey(filepath.Join(t.TempDir(), "vapid.pem"))
 	if err != nil {
@@ -460,6 +469,15 @@ func TestPushEndToEndFromApprovalToPage(t *testing.T) {
 		"keys": map[string]string{"p256dh": dev.P256dh(), "auth": dev.Auth()}}, nil); code != 201 {
 		t.Fatalf("subscribe: %d", code)
 	}
+	return &pushRig{en: en, fake: fake, keys: keys, svc: svc, alice: alice, ep: ep}
+}
+
+// The whole way: a pending approval becomes an encrypted notification at the
+// push service of the approver's browser; its link opens the approval page
+// (behind the login), and nothing is approved by the notification.
+func TestPushEndToEndFromApprovalToPage(t *testing.T) {
+	rig := newPushRig(t)
+	fake, keys, en, alice, ep := rig.fake, rig.keys, rig.en, rig.alice, rig.ep
 	var tst struct{ Queued int }
 	if code := alice.do("POST", "/api/v1/me/push/test", map[string]string{"endpoint": ep}, &tst); code != 202 || tst.Queued != 1 {
 		t.Fatalf("test notification: %d %+v", code, tst)
@@ -502,6 +520,53 @@ func TestPushEndToEndFromApprovalToPage(t *testing.T) {
 	}
 	if run, _ := en.st.GetRun(t.Context(), rr.RunID); run.State != store.StatePendingApproval {
 		t.Fatalf("the notification must not approve anything: %s", run.State)
+	}
+}
+
+// A decision made anywhere (the web page, the API, a cancel by the requester)
+// withdraws the notification of the approver's browser: a close message with
+// the tag and the Topic of the announcement arrives at the push service.
+func TestPushDecisionWithdrawsTheNotification(t *testing.T) {
+	for _, how := range []string{"deny", "approve", "cancel"} {
+		t.Run(how, func(t *testing.T) {
+			rig := newPushRig(t)
+			bot := rig.en.bearer(rig.en.client("bot", store.Permissions{Actions: []string{"*"}, Cancel: true}))
+			var rr runResponse
+			if code := bot.do("POST", "/api/v1/actions/mixed/runs", map[string]any{"reason": "rotate keys"}, &rr); code != 201 {
+				t.Fatalf("request: %d", code)
+			}
+			var shown push.Message
+			r := rig.fake.Wait(t)
+			if err := json.Unmarshal(r.Raw, &shown); err != nil || shown.Close || shown.Kind != "approval" {
+				t.Fatalf("announcement %s (%v)", r.Raw, err)
+			}
+			apID := approvalID(t, rr.ApprovalURL)
+			switch how {
+			case "deny":
+				if code := rig.alice.do("POST", "/api/v1/approvals/"+apID+"/deny", map[string]any{"reason": "no"}, nil); code != 200 {
+					t.Fatalf("deny: %d", code)
+				}
+			case "approve":
+				if code := rig.alice.do("POST", "/api/v1/approvals/"+apID+"/approve", map[string]any{"double_confirm": true}, nil); code != 200 {
+					t.Fatalf("approve: %d", code)
+				}
+			case "cancel":
+				if code := bot.do("POST", "/api/v1/runs/"+rr.RunID+"/cancel", nil, nil); code != 202 {
+					t.Fatalf("cancel: %d", code)
+				}
+			}
+			var closed push.Message
+			c := rig.fake.Wait(t)
+			if err := json.Unmarshal(c.Raw, &closed); err != nil {
+				t.Fatal(err)
+			}
+			if !closed.Close || closed.Tag != shown.Tag || closed.URL != shown.URL {
+				t.Fatalf("close message %s, announcement %s", c.Raw, r.Raw)
+			}
+			if topic := c.Header.Get("Topic"); topic == "" || topic != r.Header.Get("Topic") {
+				t.Fatalf("Topic %q, announcement %q", topic, r.Header.Get("Topic"))
+			}
+		})
 	}
 }
 

@@ -4,10 +4,19 @@
 // the page. The payload is a title, the action name and a path to open; it
 // never contains parameters, code or secrets, and approving always happens
 // on the approval page behind the login.
+//
+// A notification about an open approval or review is withdrawn once it is
+// decided: the service sends a close message with the same tag and the same
+// Topic header, which replaces a message the push service has not delivered
+// yet, and the service worker closes the notification that is on screen. An
+// approval is also checked again before every delivery attempt, so a retry or
+// a late delivery never announces something that is already decided.
 package push
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -59,12 +68,13 @@ const (
 // content of a notification.
 type Message struct {
 	Title string `json:"title"`
-	Body  string `json:"body"`           // the action name
-	URL   string `json:"url"`            // local path, opened on click
-	Tag   string `json:"tag"`            // a newer notification with the same tag replaces the older one
-	Kind  string `json:"kind"`           // see the Kind constants
-	TS    int64  `json:"ts,omitempty"`   // Unix seconds
-	Lang  string `json:"lang,omitempty"` // reserved
+	Body  string `json:"body"`            // the action name
+	URL   string `json:"url"`             // local path, opened on click
+	Tag   string `json:"tag"`             // a newer notification with the same tag replaces the older one
+	Kind  string `json:"kind"`            // see the Kind constants
+	Close bool   `json:"close,omitempty"` // withdraw the notification with this tag instead of announcing something
+	TS    int64  `json:"ts,omitempty"`    // Unix seconds
+	Lang  string `json:"lang,omitempty"`  // reserved
 }
 
 // Options configure a Service.
@@ -99,6 +109,7 @@ type Service struct {
 	lastTest map[string]time.Time
 	global   chan struct{} // slots for requests in flight
 	hosts    map[string]*hostSlots
+	topics   map[string]*topicLock
 	pending  int
 
 	// Sleep waits between attempts and Now tells the time; tests replace them.
@@ -132,7 +143,7 @@ func New(st *store.Store, log *slog.Logger, o Options) (*Service, error) {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Service{st: st, log: log, o: o,
 		queue: make(chan func(), 1000), ctx: ctx, stop: cancel,
-		lastTest: map[string]time.Time{}, global: make(chan struct{}, maxInFlight), hosts: map[string]*hostSlots{},
+		lastTest: map[string]time.Time{}, global: make(chan struct{}, maxInFlight), hosts: map[string]*hostSlots{}, topics: map[string]*topicLock{},
 		Now: time.Now,
 		Sleep: func(ctx context.Context, d time.Duration) error {
 			t := time.NewTimer(d)
@@ -194,7 +205,9 @@ func (s *Service) enqueue(f func()) bool {
 // events that do not concern approvers are ignored.
 func (s *Service) Notify(ev engine.Event) {
 	switch ev.Name {
-	case engine.EventApprovalRequested, engine.EventSubmissionRequested, engine.EventRunFinished:
+	case engine.EventApprovalRequested, engine.EventSubmissionRequested, engine.EventRunFinished,
+		engine.EventApproved, engine.EventDenied, engine.EventExpired,
+		engine.EventSubmissionApproved, engine.EventSubmissionDenied, engine.EventSubmissionExpired:
 	default:
 		return
 	}
@@ -210,33 +223,93 @@ func clip(s string) string {
 	return string([]rune(s)[:maxActionRunes-1]) + "…"
 }
 
+// outgoing is a message with the way it is delivered.
+type outgoing struct {
+	msg     *Message
+	ttl     time.Duration
+	urgency webpush.Urgency
+	// topic is the Topic header (RFC 8030, section 5.4): a message with the
+	// same topic replaces one that the push service still holds for the
+	// device. It is empty for messages that must not replace each other.
+	topic string
+	// current, when set, is asked before every delivery attempt, the first
+	// one and each retry; a message that is no longer current is dropped.
+	current func(context.Context) bool
+}
+
+// topicFor is the Topic header for a tag: the first 24 bytes of its SHA-256
+// in unpadded URL-safe base64, which are the 32 characters that RFC 8030
+// allows at most. The tag of a notification and of the message that closes it
+// are the same, so are their topics.
+func topicFor(tag string) string {
+	sum := sha256.Sum256([]byte(tag))
+	return base64.RawURLEncoding.EncodeToString(sum[:24])
+}
+
+// errSuperseded ends a delivery whose message is no longer current.
+var errSuperseded = errors.New("message is no longer current")
+
+// approvalPending reports whether the approval still waits for a decision. A
+// failed lookup counts as pending: a notification that may be needed is
+// better delivered than lost.
+func (s *Service) approvalPending(id string) func(context.Context) bool {
+	return func(ctx context.Context) bool {
+		ap, err := s.st.GetApproval(ctx, id)
+		switch {
+		case err == nil:
+			return ap.State == "pending"
+		case errors.Is(err, store.ErrNotFound):
+			return false
+		}
+		s.log.Warn("push: check approval", "approval", id, "error", err)
+		return true
+	}
+}
+
+// reviewPending is approvalPending for a submitted action version.
+func (s *Service) reviewPending(id string) func(context.Context) bool {
+	return func(ctx context.Context) bool {
+		v, err := s.st.SavedVersionByID(ctx, id)
+		switch {
+		case err == nil:
+			return v.State == store.VersionPending
+		case errors.Is(err, store.ErrNotFound):
+			return false
+		}
+		s.log.Warn("push: check review", "submission", id, "error", err)
+		return true
+	}
+}
+
 // message turns an event into a notification, or nil when nobody needs to
 // hear about it (already decided, or a run that ended well).
-func (s *Service) message(ctx context.Context, ev engine.Event) (*Message, time.Duration) {
+func (s *Service) message(ctx context.Context, ev engine.Event) *outgoing {
 	ts := s.Now().Unix()
 	switch ev.Name {
 	case engine.EventSubmissionRequested:
 		v, err := s.st.SavedVersionByID(ctx, ev.SubmissionID)
 		if err != nil || v.State != store.VersionPending {
-			return nil, 0
+			return nil
 		}
-		return &Message{Title: "Action review needed", Body: clip(v.ActionID), URL: "/submissions/" + v.ID,
-			Tag: KindReview + ":" + v.ID, Kind: KindReview, TS: ts}, s.o.ApprovalTTL
+		m := &Message{Title: "Action review needed", Body: clip(v.ActionID), URL: "/submissions/" + v.ID,
+			Tag: KindReview + ":" + v.ID, Kind: KindReview, TS: ts}
+		return &outgoing{msg: m, ttl: s.o.ApprovalTTL, urgency: webpush.UrgencyHigh, topic: topicFor(m.Tag), current: s.reviewPending(v.ID)}
 	case engine.EventApprovalRequested:
 		r, err := s.st.GetRun(ctx, ev.RunID)
 		if err != nil {
-			return nil, 0
+			return nil
 		}
 		ap, err := s.st.ApprovalByRun(ctx, r.ID)
 		if err != nil || ap.State != "pending" {
-			return nil, 0
+			return nil
 		}
-		return &Message{Title: "Approval needed", Body: clip(r.ActionID), URL: "/approvals/" + ap.ID,
-			Tag: KindApproval + ":" + ap.ID, Kind: KindApproval, TS: ts}, s.o.ApprovalTTL
+		m := &Message{Title: "Approval needed", Body: clip(r.ActionID), URL: "/approvals/" + ap.ID,
+			Tag: KindApproval + ":" + ap.ID, Kind: KindApproval, TS: ts}
+		return &outgoing{msg: m, ttl: s.o.ApprovalTTL, urgency: webpush.UrgencyHigh, topic: topicFor(m.Tag), current: s.approvalPending(ap.ID)}
 	case engine.EventRunFinished:
 		r, err := s.st.GetRun(ctx, ev.RunID)
 		if err != nil {
-			return nil, 0
+			return nil
 		}
 		kind, title := "", ""
 		switch r.State {
@@ -247,12 +320,56 @@ func (s *Service) message(ctx context.Context, ev engine.Event) (*Message, time.
 		case store.StateReverted, store.StateInterrupted, store.StateQueuedTimeout:
 			kind, title = KindFailed, "Run failed"
 		default:
-			return nil, 0
+			return nil
 		}
-		return &Message{Title: title, Body: clip(r.ActionID), URL: "/runs/" + r.ID,
-			Tag: kind + ":" + r.ID, Kind: kind, TS: ts}, runEventTTL
+		m := &Message{Title: title, Body: clip(r.ActionID), URL: "/runs/" + r.ID,
+			Tag: kind + ":" + r.ID, Kind: kind, TS: ts}
+		return &outgoing{msg: m, ttl: runEventTTL, urgency: webpush.UrgencyHigh, topic: topicFor(m.Tag)}
 	}
-	return nil, 0
+	return nil
+}
+
+// closing returns the message that withdraws the notification of an approval
+// or a review that is not open anymore, or nil when the event is no decision
+// or the item is still open. It is sent for every way a notification can
+// become obsolete: approved, denied, expired, cancelled and stale (the
+// run_finished event of a cancelled or stale run), for reviews approved,
+// denied and expired.
+func (s *Service) closing(ctx context.Context, ev engine.Event) *outgoing {
+	ts := s.Now().Unix()
+	var m *Message
+	switch ev.Name {
+	case engine.EventApproved, engine.EventDenied, engine.EventExpired, engine.EventRunFinished:
+		r, err := s.st.GetRun(ctx, ev.RunID)
+		if err != nil {
+			return nil
+		}
+		ap, err := s.st.ApprovalByRun(ctx, r.ID)
+		if err != nil || ap.State == "pending" {
+			return nil
+		}
+		// A finished run only withdraws a notification that nothing else
+		// has withdrawn: approvals that were approved, denied or expired
+		// did that with their own event.
+		if ev.Name == engine.EventRunFinished && ap.State != store.StateDenied && ap.State != store.StateStale {
+			return nil
+		}
+		m = &Message{Title: "Approval closed", Body: clip(r.ActionID), URL: "/approvals/" + ap.ID,
+			Tag: KindApproval + ":" + ap.ID, Kind: KindApproval, TS: ts, Close: true}
+	case engine.EventSubmissionApproved, engine.EventSubmissionDenied, engine.EventSubmissionExpired:
+		v, err := s.st.SavedVersionByID(ctx, ev.SubmissionID)
+		if err != nil || v.State == store.VersionPending {
+			return nil
+		}
+		m = &Message{Title: "Action review closed", Body: clip(v.ActionID), URL: "/submissions/" + v.ID,
+			Tag: KindReview + ":" + v.ID, Kind: KindReview, TS: ts, Close: true}
+	default:
+		return nil
+	}
+	// The same TTL as the notification it withdraws, so that it outlives a
+	// message the device has not received yet. It is not urgent: a device
+	// that is asleep does not need to wake up to remove a notification.
+	return &outgoing{msg: m, ttl: s.o.ApprovalTTL, urgency: webpush.UrgencyNormal, topic: topicFor(m.Tag)}
 }
 
 // wants reports whether a user with these choices gets a notification of
@@ -268,8 +385,13 @@ func wants(kind string, p store.PushPrefs) bool {
 }
 
 func (s *Service) handle(ctx context.Context, ev engine.Event) {
-	msg, ttl := s.message(ctx, ev)
-	if msg == nil {
+	var list []*outgoing
+	for _, o := range []*outgoing{s.closing(ctx, ev), s.message(ctx, ev)} {
+		if o != nil {
+			list = append(list, o)
+		}
+	}
+	if len(list) == 0 {
 		return
 	}
 	targets, err := s.st.PushTargets(ctx)
@@ -277,9 +399,11 @@ func (s *Service) handle(ctx context.Context, ev engine.Event) {
 		s.log.Error("push: list devices", "error", err)
 		return
 	}
-	for _, t := range targets {
-		if wants(msg.Kind, t.Prefs) {
-			s.dispatch(t.Sub, msg, ttl, webpush.UrgencyHigh)
+	for _, o := range list {
+		for _, t := range targets {
+			if wants(o.msg.Kind, t.Prefs) {
+				s.dispatch(t.Sub, o)
+			}
 		}
 	}
 }
@@ -287,8 +411,8 @@ func (s *Service) handle(ctx context.Context, ev engine.Event) {
 // dispatch starts one delivery. It never waits: the delivery waits for its
 // own slot, so a push service that hangs holds up only its own devices and
 // never the delivery loop or the events behind it.
-func (s *Service) dispatch(sub *store.PushSubscription, msg *Message, ttl time.Duration, urgency webpush.Urgency) {
-	body, err := json.Marshal(msg)
+func (s *Service) dispatch(sub *store.PushSubscription, o *outgoing) {
+	body, err := json.Marshal(o.msg)
 	if err != nil {
 		s.log.Error("push: encode message", "error", err)
 		return
@@ -307,7 +431,7 @@ func (s *Service) dispatch(sub *store.PushSubscription, msg *Message, ttl time.D
 			s.pending--
 			s.mu.Unlock()
 		}()
-		s.deliver(s.detached(), sub, body, ttl, urgency)
+		s.deliver(s.detached(), sub, o, body)
 	})
 }
 
@@ -391,7 +515,7 @@ func (s *Service) SendTest(ctx context.Context, userID, endpoint string) (int, e
 		Tag: KindTest, Kind: KindTest, TS: now.Unix()}
 	if !s.enqueue(func() {
 		for _, sub := range subs {
-			s.dispatch(sub, msg, testTTL, webpush.UrgencyHigh)
+			s.dispatch(sub, &outgoing{msg: msg, ttl: testTTL, urgency: webpush.UrgencyHigh})
 		}
 	}) {
 		return 0, ErrBusy
@@ -402,13 +526,16 @@ func (s *Service) SendTest(ctx context.Context, userID, endpoint string) (int, e
 // deliver sends one notification with retries on server errors, timeouts
 // and rate limiting, and removes the device when the push service says the
 // subscription is gone.
-func (s *Service) deliver(ctx context.Context, sub *store.PushSubscription, body []byte, ttl time.Duration, urgency webpush.Urgency) {
+func (s *Service) deliver(ctx context.Context, sub *store.PushSubscription, o *outgoing, body []byte) {
 	host := EndpointHost(sub.Endpoint)
 	delay := s.o.Backoff
 	var last string
 	for attempt := 1; attempt <= s.o.Attempts; attempt++ {
-		status, retryAfter, err := s.attempt(sub, body, ttl, urgency, host)
+		status, retryAfter, err := s.attempt(ctx, sub, o, body, host)
 		switch {
+		case errors.Is(err, errSuperseded):
+			s.log.Debug("push: dropped, no longer current", "device", sub.ID, "kind", o.msg.Kind, "attempt", attempt)
+			return
 		case err != nil:
 			last = err.Error()
 		case status >= 200 && status < 300:
@@ -445,20 +572,58 @@ func (s *Service) deliver(ctx context.Context, sub *store.PushSubscription, body
 }
 
 // attempt makes one request while it holds the slots of its push service.
-func (s *Service) attempt(sub *store.PushSubscription, body []byte, ttl time.Duration, urgency webpush.Urgency, host string) (int, time.Duration, error) {
+// Before it, it asks whether the message is still current. Messages with the
+// same topic for a device go one after the other and the check belongs to the
+// turn: a close message therefore never overtakes an attempt that is on its
+// way, and an announcement that comes after a close message sees the decision
+// and is dropped (errSuperseded).
+func (s *Service) attempt(ctx context.Context, sub *store.PushSubscription, o *outgoing, body []byte, host string) (int, time.Duration, error) {
+	if o.topic != "" {
+		defer s.lockTopic(sub.ID + "\x00" + o.topic)()
+	}
+	if o.current != nil && !o.current(ctx) {
+		return 0, 0, errSuperseded
+	}
 	release, err := s.acquire(host)
 	if err != nil {
 		return 0, 0, err
 	}
 	defer release()
-	return s.send(sub, body, ttl, urgency)
+	return s.send(sub, o, body)
+}
+
+// topicLock orders the attempts for one device and topic.
+type topicLock struct {
+	mu   sync.Mutex
+	refs int
+}
+
+// lockTopic waits for its turn and returns the function that ends it.
+func (s *Service) lockTopic(key string) func() {
+	s.mu.Lock()
+	l := s.topics[key]
+	if l == nil {
+		l = &topicLock{}
+		s.topics[key] = l
+	}
+	l.refs++
+	s.mu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		s.mu.Lock()
+		if l.refs--; l.refs == 0 {
+			delete(s.topics, key)
+		}
+		s.mu.Unlock()
+	}
 }
 
 func retryable(status int) bool {
 	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
 }
 
-func (s *Service) send(sub *store.PushSubscription, body []byte, ttl time.Duration, urgency webpush.Urgency) (int, time.Duration, error) {
+func (s *Service) send(sub *store.PushSubscription, o *outgoing, body []byte) (int, time.Duration, error) {
 	ctx, cancel := context.WithTimeout(s.ctx, s.o.Timeout)
 	defer cancel()
 	subject := strings.TrimPrefix(s.o.Subject, "mailto:") // the library adds the scheme itself
@@ -468,7 +633,7 @@ func (s *Service) send(sub *store.PushSubscription, body []byte, ttl time.Durati
 	resp, err := webpush.SendNotificationWithContext(ctx, body,
 		&webpush.Subscription{Endpoint: sub.Endpoint, Keys: webpush.Keys{P256dh: sub.P256dh, Auth: sub.Auth}},
 		&webpush.Options{
-			HTTPClient: s.o.Client, Subscriber: subject, TTL: int(ttl.Seconds()), Urgency: urgency,
+			HTTPClient: s.o.Client, Subscriber: subject, TTL: int(o.ttl.Seconds()), Urgency: o.urgency, Topic: o.topic,
 			VAPIDPublicKey: s.o.Keys.public, VAPIDPrivateKey: s.o.Keys.private,
 		})
 	if err != nil {
