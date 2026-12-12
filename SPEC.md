@@ -425,7 +425,7 @@ The plan is **reported by the script**: approk does not verify that a dry run ch
 ### 9.3 Login and clients
 
 **Users (web UI):**
-- Local users with passwords (argon2id), session cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), CSRF protection.
+- Local users with passwords (argon2id), session cookie (`HttpOnly`, `Secure`, `SameSite=Lax`), CSRF protection.
 - **TOTP** as an optional second factor with single-use recovery codes.
 - Brute-force protection: delay and lockout after failed attempts.
 - The first user is created on the command line (`approk user add`), through the bootstrap environment variables or through provisioning from files; there is no default password. A password is reset only on the command line (`approk user reset-password`); the recovery codes are only for TOTP.
@@ -862,7 +862,7 @@ A callback failure never changes the result of the run. Retries with backoff (`c
 - **Bots cannot approve,** cannot change the category and cannot confirm their own approval. Double confirmation is done by a human.
 - **No shell strings from parameters:** parameters only as environment variables, validated by type.
 - **Tokens** stored only as hashes, revocable one by one, with minimal permissions per client. Passwords with argon2id. TOTP and callback secrets stored encrypted.
-- **Web:** `HttpOnly`, `Secure`, `SameSite=Strict`, CSRF protection, strict Content Security Policy, login rate limit.
+- **Web:** `HttpOnly`, `Secure`, `SameSite=Lax`, CSRF protection, strict Content Security Policy, login rate limit.
 - **Local scripts:** the `script` executor runs scripts as a separate user and, when the kernel offers it, under Landlock (10.4), so a script cannot read approk's database, secret key, SSH keys or process environment. Without Landlock only the separate user protects these files, and `approk doctor` says so.
 - **SSH:** host key verification mandatory, forced-command wrapper with name check, symlink block and time limit, keys read-only in the container.
 - **Protected paths:** whether bots may read or write certain drives or paths is up to the operator. approk does not enforce this technically (a script with the executor's rights could read them). The control is the approval: the human sees every path in the code. There is a general, configurable list of path patterns (`ui.warn_paths`), empty by default. A match produces a warning in the approval view and an audit entry, not a block.

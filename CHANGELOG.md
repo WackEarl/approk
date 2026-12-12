@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The session cookie `approk_session` is `SameSite=Lax` instead of `SameSite=Strict`. With `Strict`, a browser did not send the cookie when an approval link was opened from another site, for example a chat app, so a signed-in approver had to sign in again for every link. `Lax` sends the cookie on such top-level links. `HttpOnly` and `Secure` are unchanged, and every state-changing request still needs the CSRF token; browsers do not send `Lax` cookies on cross-site POST requests.
+
 ## [1.0.0] - 2026-12-12
 
 First stable release. Compared with rc9: `approk validate`, `approk doctor` and the start log warn when `server.base_url` points at the approk host itself, and the "New user" form tells password managers that it creates an account.

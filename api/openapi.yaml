@@ -212,7 +212,7 @@ paths:
           description: Signed in. The session cookie is set.
           headers:
             Set-Cookie:
-              description: The session cookie `approk_session` (HttpOnly, SameSite=Strict).
+              description: The session cookie `approk_session` (HttpOnly, SameSite=Lax).
               schema:
                 type: string
           content:
