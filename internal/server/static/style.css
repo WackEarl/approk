@@ -118,16 +118,24 @@ pre { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; ba
 pre.log { max-height: 70vh; overflow: auto; border-radius: var(--radius-lg); }
 code { font-family: var(--font-mono); font-size: .9em; overflow-wrap: anywhere; }
 :not(pre) > code { background: var(--surface-2); padding: .05em .35em; border-radius: var(--radius-sm); }
-dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; margin: .5rem 0; }
-dl.kv dt { color: var(--muted); }
-dl.kv dd { margin: 0; min-width: 0; }
+/* Key/value lists stay two columns (name left, value right) on every width,
+   also on phones, so short values do not cost a second line each. */
+dl.kv { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: .2rem 1rem; margin: .5rem 0; }
+dl.kv dt { color: var(--muted); overflow-wrap: anywhere; }
+dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* Parameter values keep their line breaks (a multi-line "arguments" value);
+   very long values scroll inside the cell instead of stretching the page. */
+dl.kv dd > code.param-value { display: inline-block; max-width: 100%; vertical-align: top; white-space: pre-wrap; max-height: 16rem; overflow: auto; }
 label { display: block; margin: .6rem 0; }
-label.check { display: flex; gap: .5rem; align-items: center; }
+label.check { display: flex; gap: .5rem; align-items: flex-start; }
 input, select, button, .button { font: inherit; }
 /* Form fields: a border of at least 3:1 against the card and the page (SC 1.4.11). */
 input:not([type=checkbox]), select { display: block; width: 100%; min-height: 2.5rem; padding: .5rem .7rem; border: 1px solid var(--control); border-radius: var(--radius); background: var(--card); color: var(--fg); margin-top: .2rem; }
 input:not([type=checkbox]):hover, select:hover { border-color: var(--muted); }
-input[type=checkbox] { width: 1.3rem; height: 1.3rem; accent-color: var(--accent); }
+/* Every checkbox has the same fixed size; in a flex row a long, wrapping
+   label must not shrink it. It sits on the first line of its label. */
+input[type=checkbox] { flex: none; width: 1.3rem; height: 1.3rem; margin: .1rem 0 0; accent-color: var(--accent); }
+label:not(.check) > input[type=checkbox] { display: block; }
 /* Buttons: neutral (grey, border >= 3:1), primary (green) and danger (red). Same radius as the fields. */
 button, .button { display: inline-block; padding: .55rem 1rem; border-radius: var(--radius); border: 1px solid var(--control); background: var(--card); color: var(--fg); font-weight: 600; text-align: center; cursor: pointer; transition: background-color .12s, border-color .12s; }
 button:hover, .button:hover { background: var(--surface-2); }
@@ -150,14 +158,52 @@ form.inline { display: inline; }
 .warn { background: var(--warn-bg); border-left: 4px solid var(--warn); padding: .6rem .8rem; border-radius: var(--radius-lg); margin: .75rem 0; }
 /* Tables: every row is a soft card with the radius of a section. */
 table { width: 100%; border-collapse: separate; border-spacing: 0 .4rem; margin: .25rem 0; font-size: .92rem; }
-th { text-align: left; padding: .2rem .7rem; color: var(--muted); font-size: .8rem; font-weight: 600; vertical-align: bottom; overflow-wrap: anywhere; }
-td { text-align: left; padding: .6rem .7rem; background: var(--card); border: solid var(--line); border-width: 1px 0; vertical-align: top; overflow-wrap: anywhere; }
+th { text-align: left; padding: .2rem .7rem; color: var(--muted); font-size: .8rem; font-weight: 600; vertical-align: bottom; overflow-wrap: break-word; }
+td { text-align: left; padding: .6rem .7rem; background: var(--card); border: solid var(--line); border-width: 1px 0; vertical-align: top; overflow-wrap: break-word; }
 td:first-child { border-left-width: 1px; border-radius: var(--radius-lg) 0 0 var(--radius-lg); }
 td:last-child { border-right-width: 1px; border-radius: 0 var(--radius-lg) var(--radius-lg) 0; }
 tbody tr:hover td { background: var(--surface-2); }
 table.users td { vertical-align: middle; }
 details summary { cursor: pointer; }
-@media (max-width: 40rem) { dl.kv { grid-template-columns: 1fr; } dl.kv dt { margin-top: .4rem; } table.audit td:nth-child(5) { font-size: .8rem; } }
+/* The first audit cell also carries actor and event for the narrow card
+   layout; on wide screens the table has its own columns for them. */
+td.audit-head .audit-actor, td.audit-head .audit-event { display: none; }
+/* Wide screens: time, actor and event stay on one line, the run / action
+   stays on one line, and the details take the remaining width. Long
+   strings without spaces (hashes, IDs) still break when they do not fit. */
+@media (min-width: 60.01rem) {
+  table.audit td.audit-head, table.audit td.audit-col, table.audit td.audit-ref { white-space: nowrap; }
+  table.audit td.audit-details { width: 100%; overflow-wrap: anywhere; }
+}
+
+/* Audit: below 60rem every entry is a compact card. Time, actor and
+   event share the top line, the run / action follows, the details are below.
+   Words wrap at spaces; only strings that do not fit a line break elsewhere.
+   Below 60rem the table would squeeze the details column until even short
+   values break inside, so the cards are used up to 60rem. */
+@media (max-width: 60rem) {
+  table.audit, table.audit tbody { display: block; }
+  table.audit tr:first-child { display: none; }
+  table.audit tr { display: grid; grid-template-columns: minmax(0, 1fr); gap: .1rem; padding: .6rem .85rem; margin: 0 0 .5rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+  table.audit td { display: block; padding: 0; border: 0; border-radius: 0; background: transparent; overflow-wrap: break-word; }
+  table.audit td.audit-col { display: none; }
+  table.audit td.audit-head .audit-actor, table.audit td.audit-head .audit-event { display: inline; }
+  table.audit td.audit-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .6rem; }
+  table.audit .audit-time { color: var(--muted); font-size: .85rem; white-space: nowrap; }
+  table.audit .audit-actor { font-weight: 600; }
+  table.audit .audit-event { font-family: var(--font-mono); font-size: .85rem; }
+  table.audit td.audit-ref, table.audit td.audit-details { font-size: .85rem; }
+  table.audit td.is-empty { display: none; }
+  table.audit td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-family: var(--font-body); }
+}
+@media (max-width: 40rem) {
+  /* Filters: two columns, the search and the button use the full width. */
+  form.audit-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; align-items: end; }
+  form.audit-filters > * { min-width: 0; margin: 0; }
+  form.audit-filters input { width: 100%; min-width: 0; }
+  form.audit-filters > input[name="q"], form.audit-filters > input[name="action"], form.audit-filters > button { grid-column: 1 / -1; }
+  form.audit-filters label { font-size: .9rem; color: var(--muted); }
+}
 .doc { overflow-wrap: anywhere; }
 .doc img, .doc-image { max-width: 100%; height: auto; }
 .doc table { display: block; overflow-x: auto; border-collapse: collapse; border-spacing: 0; }
@@ -305,6 +351,17 @@ details.code pre.code { margin: .3rem 0; max-height: 28rem; overflow: auto; }
 .push-device-name, .push-devices .muted { overflow-wrap: anywhere; }
 .push-prefs { display: grid; gap: .5rem; justify-items: start; }
 
+/* Clients on the admin page, wide screens: names, token prefixes and the
+   last-used time stay on one line; the rights and the callback field share
+   the remaining width. */
+@media (min-width: 40.01rem) {
+  table.clients td.user-name, table.clients td[data-label="Token"], table.clients td[data-label="Last used"] { white-space: nowrap; }
+  table.clients td.wide { width: 50%; }
+  /* The callback field gives way when the table is short of space. */
+  table.clients form.callback { display: block; }
+  table.clients form.callback input { width: 100%; max-width: 14em; min-width: 0; }
+}
+
 /* Users on the admin page. The action buttons keep their label on one line.
    Narrow screens: every user is a block with labelled lines, and the actions
    sit in a row below, so Disable and Delete stay reachable at 390 px. */
@@ -324,4 +381,20 @@ a.button { text-decoration: none; }
   table:is(.users, .clients) td.row-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .35rem; }
   table:is(.users, .clients) td.row-actions > * + * { margin-left: 0; }
   table:is(.users, .clients) td.row-actions button, table:is(.users, .clients) td.row-actions .button { min-height: 2.75rem; }
+}
+
+/* The clients table needs about 856 px for names, token prefixes, the
+   last-used time and its buttons on one line each. Below 56rem it uses the
+   same blocks as on phones, so the page does not scroll sideways. */
+@media (max-width: 56rem) {
+  table.clients, table.clients tbody { display: block; }
+  table.clients tr:first-child { display: none; }
+  table.clients tr { display: grid; grid-template-columns: 1fr 1fr; gap: .15rem .75rem; padding: .75rem 1rem; margin: 0 0 .6rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+  table.clients td { display: block; border: 0; border-radius: 0; background: transparent; padding: .1rem 0; }
+  table.clients td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+  table.clients td.user-name, table.clients td.wide { grid-column: 1 / -1; }
+  table.clients td.user-name { font-weight: 600; }
+  table.clients td.row-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .35rem; }
+  table.clients td.row-actions > * + * { margin-left: 0; }
+  table.clients td.row-actions button, table.clients td.row-actions .button { min-height: 2.75rem; }
 }
