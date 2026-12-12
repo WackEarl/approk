@@ -76,13 +76,13 @@ submitted, so nothing can be swapped in afterwards.
 ## 🔁 How it works
 
 ```mermaid
-flowchart LR
-    B["🤖 Bot or script<br/>submits action<br/>(MCP / REST)"] --> A["approk<br/>validates and queues<br/>the approval"]
-    A --> H{"👤 Human<br/>reviews full code"}
-    H -- "approve" --> E["⚙️ Executor<br/>runs parts + tests"]
+flowchart TD
+    B["Bot or script submits an action over MCP or REST"] --> A["approk validates it and queues the approval"]
+    A --> H{"Human reviews the full code"}
+    H -- "approve" --> E["Executor runs the parts and their tests"]
     H -- "deny" --> D["Denied"]
-    E -- "part failed" --> R["Revert / halted"]
-    E --> C["📨 Signed callback<br/>to the client"]
+    E -- "part failed" --> R["Revert, or halted"]
+    E -- "all parts ok" --> C["Signed callback to the client"]
     D --> C
     R --> C
 ```
