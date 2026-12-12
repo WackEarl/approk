@@ -328,7 +328,6 @@ func TestNoNotificationForAnApprovalThatIsAlreadyDecided(t *testing.T) {
 	}
 	en.svc.Notify(engine.Event{Name: engine.EventApprovalRequested, RunID: "r1"})
 	en.svc.Notify(engine.Event{Name: engine.EventApprovalRequested, RunID: "missing"})
-	en.svc.Notify(engine.Event{Name: engine.EventApproved, RunID: "r1"}) // not a push event
 	en.fake.ExpectNone(t)
 }
 

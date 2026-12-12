@@ -6,7 +6,12 @@ const assert = require("node:assert/strict");
 
 const src = fs.readFileSync(process.argv[2], "utf8");
 
-function scope(fetchImpl, pushManager) {
+const CHROME = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
+const FIREFOX = "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0";
+const SAFARI = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Mobile/15E148 Safari/604.1";
+
+// opts.notes: the notifications that are on screen; opts.ua: the user agent; opts.brokenState: the state cache fails.
+function scope(fetchImpl, pushManager, opts = {}) {
   const handlers = {};
   const stores = new Map(); // cache name -> Map(path -> response)
   const log = { put: 0, skipWaiting: 0, claim: 0, deleted: [], opened: [], added: [], shown: [], openWindow: [], fetches: 0 };
@@ -16,9 +21,11 @@ function scope(fetchImpl, pushManager) {
       log.opened.push(name);
       if (!stores.has(name)) stores.set(name, new Map());
       const m = stores.get(name);
+      if (opts.brokenState && name === "approk-push-state") throw new Error("storage unavailable");
       return {
         async addAll(paths) { log.added.push(...paths); paths.forEach((p) => m.set(p, "cached:" + p)); },
-        async put() { log.put++; },
+        async put(key, res) { log.put++; m.set(key, await res.text()); },
+        async match(key) { return m.has(key) ? new Response(m.get(key)) : undefined; },
       };
     },
     async keys() { return [...stores.keys()]; },
@@ -29,8 +36,10 @@ function scope(fetchImpl, pushManager) {
       return undefined;
     },
   };
+  const notes = opts.notes || [];
   const self = {
     location: { origin: "https://approk.example" },
+    navigator: { userAgent: opts.ua || CHROME },
     addEventListener(type, fn) { handlers[type] = fn; },
     skipWaiting() { log.skipWaiting++; },
     clients: {
@@ -38,10 +47,14 @@ function scope(fetchImpl, pushManager) {
       async matchAll(o) { log.matchAll = o; return windows; },
       async openWindow(u) { log.openWindow.push(u); },
     },
-    registration: { async showNotification(title, options) { log.shown.push({ title, options }); }, pushManager },
+    registration: {
+      async showNotification(title, options) { log.shown.push({ title, options }); },
+      async getNotifications(filter) { return notes.filter((n) => !filter || !filter.tag || n.tag === filter.tag); },
+      pushManager,
+    },
   };
   const counted = async (...a) => { log.fetches++; return fetchImpl(...a); };
-  const ctx = vm.createContext({ self, caches, fetch: counted, URL, Promise, atob, Uint8Array });
+  const ctx = vm.createContext({ self, caches, fetch: counted, URL, Promise, atob, Uint8Array, Response });
   vm.runInContext(src, ctx);
   return { handlers, stores, log, ctx, windows };
 }
@@ -74,11 +87,16 @@ async function pushTests() {
   assert.equal(shown[0].title, "Approval needed");
   assert.equal(shown[0].options.body, "deploy-app");
   assert.equal(shown[0].options.tag, "approval:ap1");
-  assert.equal(shown[0].options.renotify, true, "a newer notification with the same tag alerts again");
+  assert.equal(shown[0].options.renotify, undefined, "a repeated message for the same approval (a retry) must not alert again");
   assert.equal(shown[0].options.data.url, "/approvals/ap1");
   assert.equal(shown[0].options.icon, "/static/icon-192.png");
   assert.equal(shown[0].options.actions, undefined, "no action buttons: nothing is approved from a notification");
   assert.equal(s.log.fetches, 0, "a push must not fetch anything");
+
+  // Only the test notification, whose tag is always the same, alerts again.
+  s = scope(offline);
+  shown = await notified(s, pushEvent(JSON.stringify({ title: "Test notification", body: "b", url: "/account", tag: "test", kind: "test" })));
+  assert.equal(shown[0].options.renotify, true);
 
   // A push without tag does not set renotify (the browser rejects renotify without a tag).
   s = scope(offline);
@@ -153,7 +171,90 @@ async function pushTests() {
   s = scope(offline);
   await dispatch(s.handlers, "notificationclick", { notification: { close() {}, data: null } });
   assert.deepEqual(s.log.openWindow, ["https://approk.example/"]);
+  await withdrawTests();
   await subscriptionChangeTests();
+}
+
+// ---- Withdrawing a notification once the approval is decided ----
+async function withdrawTests() {
+  const pushEvent = (o) => ({ data: { json: () => o } });
+  const closeMsg = (extra = {}) => pushEvent({ title: "Approval closed", body: "deploy-app", url: "/approvals/ap1", tag: "approval:ap1", kind: "approval", close: true, ...extra });
+  const note = (tag) => { const n = { tag, closed: 0, close() { n.closed++; } }; return n; };
+  // Delivers a message and returns the notifications it showed.
+  const push = async (s, ev) => { const before = s.log.shown.length; const w = await dispatch(s.handlers, "push", ev); await w; return s.log.shown.slice(before); };
+
+  // The notification with the tag is closed, the others stay, and nothing is shown or fetched.
+  const a = note("approval:ap1"), a2 = note("approval:ap1"), b = note("approval:ap2");
+  let s = scope(offline, undefined, { notes: [a, a2, b] });
+  assert.deepEqual(await push(s, closeMsg()), []);
+  assert.deepEqual([a.closed, a2.closed, b.closed], [1, 1, 0]);
+  assert.equal(s.log.fetches, 0, "a close message must not fetch anything");
+
+  // Nothing to close is fine as well.
+  s = scope(offline);
+  assert.deepEqual(await push(s, closeMsg()), []);
+
+  // Silent pushes are limited: after two in a row the notification is replaced by a quiet one that
+  // keeps the tag (so it takes the place of the one on screen), then the count starts again.
+  const open = note("approval:ap1");
+  s = scope(offline, undefined, { notes: [open] });
+  assert.deepEqual(await push(s, closeMsg()), []);
+  assert.deepEqual(await push(s, closeMsg()), []);
+  let shown = await push(s, closeMsg());
+  assert.equal(shown.length, 1, "the third close in a row shows a notification");
+  assert.equal(shown[0].title, "Approval closed");
+  assert.equal(shown[0].options.tag, "approval:ap1");
+  assert.equal(shown[0].options.silent, true, "no sound or vibration");
+  assert.equal(shown[0].options.renotify, undefined);
+  assert.equal(shown[0].options.body, "deploy-app");
+  assert.equal(shown[0].options.data.url, "/approvals/ap1");
+  assert.deepEqual(await push(s, closeMsg()), []);
+  assert.deepEqual(await push(s, closeMsg()), []);
+  assert.equal((await push(s, closeMsg())).length, 1);
+
+  // A push that shows a notification gives the silent pushes back.
+  s = scope(offline);
+  assert.deepEqual(await push(s, closeMsg()), []);
+  assert.deepEqual(await push(s, closeMsg()), []);
+  assert.equal((await push(s, pushEvent({ title: "Approval needed", body: "x", url: "/approvals/ap2", tag: "approval:ap2", kind: "approval" }))).length, 1);
+  assert.deepEqual(await push(s, closeMsg()), []);
+  assert.deepEqual(await push(s, closeMsg()), []);
+  assert.equal((await push(s, closeMsg())).length, 1);
+
+  // Safari never keeps a silent push: its limit is final and removes the subscription.
+  s = scope(offline, undefined, { ua: SAFARI, notes: [note("approval:ap1")] });
+  for (let i = 0; i < 4; i++) {
+    shown = await push(s, closeMsg());
+    assert.equal(shown.length, 1, "close " + i + " on Safari shows a notification");
+    assert.equal(shown[0].options.tag, "approval:ap1");
+  }
+  // Chrome's user agent also says Safari, and Firefox has neither: both may be silent.
+  for (const ua of [CHROME, FIREFOX]) {
+    s = scope(offline, undefined, { ua });
+    assert.deepEqual(await push(s, closeMsg()), [], ua);
+  }
+
+  // Without a working counter the worker does not risk a silent push.
+  s = scope(offline, undefined, { brokenState: true, notes: [note("approval:ap1")] });
+  assert.equal((await push(s, closeMsg())).length, 1);
+  // ...and a failing counter never keeps an announcement from being shown.
+  s = scope(offline, undefined, { brokenState: true });
+  assert.equal((await push(s, pushEvent({ title: "Approval needed", tag: "approval:ap3", kind: "approval" }))).length, 1);
+
+  // A close message that cannot name a notification, or is not exactly close: true, is shown like any push.
+  for (const extra of [{ tag: "" }, { close: "yes" }, { close: 1 }]) {
+    s = scope(offline);
+    shown = await push(s, closeMsg(extra));
+    assert.equal(shown.length, 1, JSON.stringify(extra));
+  }
+
+  // The state cache survives an update of the worker.
+  s = scope(offline);
+  await push(s, closeMsg());
+  await s.ctx.caches.open("approk-ui-v13");
+  await dispatch(s.handlers, "activate", {});
+  assert.deepEqual(s.log.deleted, ["approk-ui-v13"]);
+  assert.ok(s.stores.has("approk-push-state"));
 }
 
 // ---- pushsubscriptionchange ----
@@ -283,8 +384,9 @@ async function subscriptionChangeTests() {
   await s.ctx.caches.open("approk-ui-v13");
   await s.ctx.caches.open("approk-ui-v14");
   await s.ctx.caches.open("approk-ui-v22");
+  await s.ctx.caches.open("approk-push-state");
   await dispatch(s.handlers, "activate", {});
-  assert.deepEqual(s.log.deleted, ["approk-ui-v13", "approk-ui-v14"]);
+  assert.deepEqual(s.log.deleted, ["approk-ui-v13", "approk-ui-v14"], "the push state is kept");
   assert.equal(s.log.claim, 1);
 
   // A navigation without a network shows the offline page.
@@ -323,9 +425,11 @@ async function subscriptionChangeTests() {
   r = await fetchEvent(s.handlers, req("/static/style.css"));
   assert.equal(r.result.from, "network");
 
-  // Nothing but the install step writes to the cache: pages are never stored.
+  // Nothing but the install step writes to the UI cache: pages are never stored. The one other
+  // write is the small counter of the push handler, in a cache of its own.
   assert.equal(s.log.put, 0);
-  assert.doesNotMatch(src, /cache\.put|\.put\(/);
+  assert.deepEqual([...src.matchAll(/\.put\(([^,]*),/g)].map((m) => m[1]), ["STREAK"]);
+  assert.doesNotMatch(src, /cache\.put/);
   await pushTests();
   console.log("sw ok");
 })().catch((e) => { console.error(e); process.exit(1); });
