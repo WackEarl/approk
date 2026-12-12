@@ -34,12 +34,22 @@ func TestRequestApprovalTTLOverAPI(t *testing.T) {
 		t.Errorf("approval expires in %v, want about 24h (approvals.ttl)", got)
 	}
 
-	// Refused: not a duration, shorter than a minute, longer than approvals.ttl.
-	for _, ttl := range []string{"soon", "10s", "48h"} {
+	// Refused: not a duration, shorter than a minute.
+	for _, ttl := range []string{"soon", "10s"} {
 		var e map[string]any
 		if st := bot.do("POST", "/api/v1/actions/hello/runs", map[string]any{"reason": "x", "params": map[string]any{"who": "moon"}, "approval_ttl": ttl}, &e); st != 400 && st != 422 {
 			t.Errorf("approval_ttl %q: status %d, want a validation error (%v)", ttl, st, e)
 		}
+	}
+
+	// Longer than approvals.ttl: capped, not refused.
+	en2 := newEnv(t, hello())
+	bot2 := en2.bearer(en2.client("bot", store.Permissions{Actions: []string{"*"}}))
+	var long map[string]any
+	if st := bot2.do("POST", "/api/v1/actions/hello/runs", map[string]any{"reason": "long", "approval_ttl": "48h"}, &long); st != 201 {
+		t.Fatalf("approval_ttl 48h: status %d, want 201 (capped): %+v", st, long)
+	} else if got := approvalExpiresIn(t, en2, long["run_id"].(string)); got < 23*time.Hour || got > 24*time.Hour {
+		t.Errorf("approval_ttl 48h: expires in %v, want about 24h (approvals.ttl)", got)
 	}
 
 	// The same for an ad-hoc script.

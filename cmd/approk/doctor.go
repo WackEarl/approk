@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -202,6 +203,30 @@ func dockerWarnings(cfg *config.Config) []string {
 	return w
 }
 
+// baseURLWarning flags a server.base_url that points at this machine: the
+// default http://localhost:8080, localhost, a loopback or an unspecified
+// address. approk puts it into every approval, run and document link it hands
+// out (also to clients and in callbacks), so those links would only open on
+// the approk host itself. It is a warning, not an error: a local trial on one
+// machine is a normal setup.
+func baseURLWarning(cfg *config.Config) string {
+	u, err := url.Parse(cfg.Server.BaseURL)
+	if err != nil || !thisMachine(u.Hostname()) {
+		return ""
+	}
+	return fmt.Sprintf("server.base_url %s points at this machine, so approval and run links (also those handed to clients and sent in callbacks) only open on the approk host; set it to the address that approvers open (docs/deployment.md)", cfg.Server.BaseURL)
+}
+
+// thisMachine reports whether host names the local machine.
+func thisMachine(host string) bool {
+	h := strings.ToLower(host)
+	if h == "localhost" || strings.HasSuffix(h, ".localhost") {
+		return true
+	}
+	ip := net.ParseIP(h)
+	return ip != nil && (ip.IsLoopback() || ip.IsUnspecified())
+}
+
 // plaintextWarnings flags http executors whose base_url and mcp executors whose
 // url is unencrypted (http://): requests, parameters and secret headers
 // cross the network in clear text. Such targets stay allowed, like
@@ -317,6 +342,9 @@ func (a *app) doctor(args []string) error {
 	}
 	w := append(sandboxWarnings(cfg, so, abi), dockerWarnings(cfg)...)
 	w = append(w, plaintextWarnings(cfg)...)
+	if bw := baseURLWarning(cfg); bw != "" {
+		w = append(w, bw)
+	}
 	w = append(w, removedEnvWarnings(os.Getenv)...)
 	mw, merr := metricsSettingsWarnings(cfg, so)
 	w = append(w, mw...)

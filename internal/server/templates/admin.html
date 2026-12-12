@@ -11,7 +11,7 @@
 <form method="post" action="/admin/users" class="card">
   <h3>New user</h3>
   <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <label>Username <input name="username" required></label>
+  <label>Username <input name="username" autocomplete="username" required></label>
   <label>Password <input name="password" type="password" autocomplete="new-password" required></label>
   <label>Role <select name="role"><option>viewer</option><option>approver</option><option>admin</option></select></label>
   <button class="primary">Create user</button>

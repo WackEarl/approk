@@ -60,7 +60,7 @@ func str(desc string) obj { return obj{"type": "string", "description": desc} }
 var waitProp = obj{"type": "integer", "minimum": 0, "maximum": maxWait,
 	"description": fmt.Sprintf("wait up to this many seconds (max %d) for the run to finish; 0 answers at once", maxWait)}
 
-var ttlProp = str("optional shorter time to live of the approval, a duration such as 15m or 2h (at least 1m, at most approvals.ttl)")
+var ttlProp = str("optional shorter time to live of the approval, a duration such as 15m or 2h (at least 1m; longer than approvals.ttl is capped to it)")
 
 // toolResult turns a value or an error into an MCP result. Errors are tool
 // errors so the model can read and correct them.

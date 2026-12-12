@@ -403,6 +403,9 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	for _, w := range plaintextWarnings(cfg) {
 		a.log.Warn("plaintext: " + w)
 	}
+	if w := baseURLWarning(cfg); w != "" {
+		a.log.Warn(w)
+	}
 	if err := provision.Run(ctx, a.log, st, provisionOptions(cfg, so, os.Getenv)); err != nil {
 		return fmt.Errorf("provisioning: %w", err)
 	}
@@ -618,6 +621,9 @@ func (a *app) validate(ctx context.Context) error {
 				fmt.Fprintf(a.out, "warning: %s\n", noneUnconfinedWarning(alias))
 			}
 		}
+	}
+	if w := baseURLWarning(cfg); w != "" {
+		fmt.Fprintf(a.out, "warning: %s\n", w)
 	}
 	provisioning := 0
 	if so, err := sandboxOptions(cfg); err == nil {

@@ -66,16 +66,18 @@ func ParseApprovalTTL(s string) (time.Duration, error) {
 }
 
 // approvalTTL is the time to live of the approval of a request: the one it
-// asked for, which can only be shorter than approvals.ttl, or approvals.ttl.
+// asked for, capped to approvals.ttl, or approvals.ttl. A client that knows
+// its own deadline (for example a gateway whose request expires) can send it
+// without knowing approk's configuration; it can never lengthen an approval.
 func (e *Engine) approvalTTL(req Requester) (time.Duration, error) {
 	limit := e.cfg.Approvals.TTL.D()
 	if req.ApprovalTTL == 0 {
 		return limit, nil
 	}
-	if req.ApprovalTTL < MinApprovalTTL || req.ApprovalTTL > limit {
-		return 0, &action.ValidationError{Problems: []string{fmt.Sprintf("approval_ttl must be between %s and approvals.ttl (%s)", MinApprovalTTL, limit)}}
+	if req.ApprovalTTL < MinApprovalTTL {
+		return 0, &action.ValidationError{Problems: []string{fmt.Sprintf("approval_ttl must be at least %s", MinApprovalTTL)}}
 	}
-	return req.ApprovalTTL, nil
+	return min(req.ApprovalTTL, limit), nil
 }
 
 // Catalog is the current set of fixed actions from both sources.
