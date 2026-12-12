@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-12-12
+
+First stable release. Compared with rc9: `approk validate`, `approk doctor` and the start log warn when `server.base_url` points at the approk host itself, and the "New user" form tells password managers that it creates an account.
+
+> **Upgrading from rc9:** nothing to change; there are no database migrations and no configuration changes. If `approk validate` now warns about `server.base_url`, set it to the address that approvers open, otherwise approval links point at the approk host.
+
+### Added
+
+- `approk validate`, `approk doctor` and `approk serve` (start log) warn when `server.base_url` is left at the default `http://localhost:8080` or points at `localhost`, a loopback or an unspecified address. approk puts this address into every approval, run and document link, also those handed to clients and sent in callbacks, so such links only open on the approk host.
+
+### Fixed
+
+- The "New user" form on `/admin` marks the username field with `autocomplete="username"` (the password field already had `new-password`), so password managers offer to save the new account instead of filling in the signed-in user.
+
 ## [1.0.0-rc9] - 2026-12-12
 
 Ninth release candidate: Prometheus metrics, provisioning of users and API clients from files, and the removal of test mode and of the plain bootstrap password variable.
@@ -350,7 +364,8 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
-[Unreleased]: https://github.com/WackEarl/approk/compare/v1.0.0-rc9...HEAD
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.0.0...HEAD
+[1.0.0]: https://github.com/WackEarl/approk/compare/v1.0.0-rc9...v1.0.0
 [1.0.0-rc9]: https://github.com/WackEarl/approk/compare/v1.0.0-rc8...v1.0.0-rc9
 [1.0.0-rc8]: https://github.com/WackEarl/approk/compare/v1.0.0-rc7...v1.0.0-rc8
 [1.0.0-rc7]: https://github.com/WackEarl/approk/compare/v1.0.0-rc6...v1.0.0-rc7

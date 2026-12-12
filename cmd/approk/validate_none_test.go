@@ -31,7 +31,7 @@ func TestValidateWarnsAboutSandboxNoneWithoutASeparateUser(t *testing.T) {
 	if err := os.WriteFile(cfg, b, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if code, out, e := cli(t, "", "-config", cfg, "validate"); code != 0 || strings.Contains(out, "warning") {
-		t.Errorf("validate with allow_unconfined: exit %d, stdout %q, stderr %q; want no warning", code, out, e)
+	if code, out, e := cli(t, "", "-config", cfg, "validate"); code != 0 || strings.Contains(out, "sandbox none") {
+		t.Errorf("validate with allow_unconfined: exit %d, stdout %q, stderr %q; want no sandbox none warning", code, out, e)
 	}
 }

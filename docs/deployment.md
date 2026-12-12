@@ -3,7 +3,10 @@
 approk is a single static binary. It speaks plain HTTP and is meant to run
 behind a reverse proxy that terminates TLS. Set `server.base_url` to the
 public `https://` URL so approval links are correct and cookies are marked
-`Secure`.
+`Secure`. `approk validate`, `approk doctor` and the start log warn when it
+points at the approk host itself (the default `http://localhost:8080`,
+`localhost` or a loopback address), because approval links would then only
+open there.
 
 ## Container
 

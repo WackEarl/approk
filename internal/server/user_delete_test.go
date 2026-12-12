@@ -40,6 +40,24 @@ func TestAdminPageOffersDeleteUser(t *testing.T) {
 	}
 }
 
+// The "New user" form on /admin tells password managers that it creates an
+// account: the username field is a username and the password a new one.
+func TestAdminNewUserFormAutocomplete(t *testing.T) {
+	en := newEnv(t)
+	st, body := getBody(t, en.session("admin"), "/admin")
+	if st != 200 {
+		t.Fatalf("GET /admin = %d", st)
+	}
+	for _, want := range []string{
+		`<input name="username" autocomplete="username" required>`,
+		`<input name="password" type="password" autocomplete="new-password" required>`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("GET /admin: New user form lacks %s", want)
+		}
+	}
+}
+
 // TestDeleteUserWeb: an admin deletes a user after the confirmation page; the
 // user's session ends, the user is gone from the list, and the audit log has
 // user_deleted.
