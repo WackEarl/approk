@@ -119,7 +119,7 @@ permissions; they do not skip approvals. Runs still need an approval by a
 person, unless the action is configured with `approval: none`.
 
 **Where to run it.** In a container, run the command inside it, for example
-`docker exec -it <container> approk client add my-bot --submit-adhoc`. The
+`docker exec <container> approk client add my-bot --submit-adhoc`. The
 token is printed to that terminal once and is not written to the container
 log. The admin page (`/admin`, **Clients**, **New client**) has the same
 settings as checkboxes, but it shows the new token in the browser. If the
