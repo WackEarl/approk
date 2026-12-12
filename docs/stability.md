@@ -1,6 +1,6 @@
 # Stability and versioning
 
-approk follows [Semantic Versioning](https://semver.org/). This page says what that means for the parts you depend on. The current line is `1.0.0-rc…`; a release candidate may still change in the ways listed under "Before 1.0.0".
+approk follows [Semantic Versioning](https://semver.org/). This page says what that means for the parts you depend on. The current line is `1.x`.
 
 ## What is stable
 
