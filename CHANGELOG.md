@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-12
+
+Bugfix release after 1.0.0: approval links opened from another site keep the session, and the web UI is compact on phones and no longer breaks words in the middle on wide screens.
+
+> **Upgrading from 1.0.0:** nothing to change; there are no database migrations and no configuration changes.
+
 ### Fixed
 
 - Narrow screens (phones): key/value lists such as Parameters, Target status and the run summary keep the name and the value side by side instead of putting every value on a line of its own. Parameter values keep their line breaks, wrap long lines and scroll inside the cell when they are very long.
@@ -376,7 +382,8 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
-[Unreleased]: https://github.com/WackEarl/approk/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/WackEarl/approk/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/WackEarl/approk/compare/v1.0.0-rc9...v1.0.0
 [1.0.0-rc9]: https://github.com/WackEarl/approk/compare/v1.0.0-rc8...v1.0.0-rc9
 [1.0.0-rc8]: https://github.com/WackEarl/approk/compare/v1.0.0-rc7...v1.0.0-rc8

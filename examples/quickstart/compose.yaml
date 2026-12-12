@@ -1,7 +1,7 @@
 # Quick start: see README.md in this directory.
 services:
   approk:
-    image: ghcr.io/wackearl/approk:${APPROK_VERSION:?set APPROK_VERSION to a release tag, for example 1.0.0-rc8}
+    image: ghcr.io/wackearl/approk:${APPROK_VERSION:?set APPROK_VERSION to a release tag, for example 1.0.1}
     restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"   # a reverse proxy with HTTPS goes in front
