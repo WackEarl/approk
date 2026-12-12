@@ -403,7 +403,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 		return nil, "", err
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", Expires: exp, //nolint:gosec // G124: Secure follows the configured base URL so plain-HTTP LAN setups keep working
-		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteStrictMode})
+		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteLaxMode})
 	s.audit(r.Context(), "user:"+u.Username, "login", "", "", client)
 	s.loginResult("succeeded")
 	return u, csrf, nil
@@ -428,7 +428,7 @@ func (s *Server) logout(ctx context.Context, w http.ResponseWriter, p *principal
 		s.audit(ctx, p.actor(), "logout", "", "", "")
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, //nolint:gosec // G124: Secure follows the configured base URL so plain-HTTP LAN setups keep working
-		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteStrictMode})
+		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteLaxMode})
 }
 
 var (

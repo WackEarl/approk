@@ -16,7 +16,7 @@ approk lets automated clients (bots, agents, scripts) ask for actions and lets a
 | A request is mislabelled as harmless | The client only proposes the category per part. The approver confirms or changes it, and the approval view marks conspicuous patterns in parts labelled `safe`. approk does not check that a `safe` part really changes nothing. |
 | Shell injection through parameters | Parameters are typed, validated and passed as environment variables, never spliced into code. |
 | Stolen database or archive | Tokens are stored as hashes, passwords with argon2id, TOTP and callback secrets encrypted. Secrets are masked in logs. |
-| Browser attacks on the approval UI | `HttpOnly`, `Secure`, `SameSite=Strict` cookies, CSRF tokens, a strict Content Security Policy, login rate limit, sanitized document view. |
+| Browser attacks on the approval UI | `HttpOnly`, `Secure`, `SameSite=Lax` cookies (sent when an approval link is opened from another site, but not on requests that another site starts with POST), CSRF tokens, a strict Content Security Policy, login rate limit, sanitized document view. |
 | A script reads approk's own data | See the sandbox below. |
 | Flooding | Rate limits, a limit of open approvals per client, size limits for code, parts and logs. |
 | Silent changes | Every request, decision and state change is written to an audit log. |
