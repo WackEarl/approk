@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +26,13 @@ func signInEnv(user string) []string {
 // accessibility check (npm ci in internal/server/a11y).
 func uiBrowser(t *testing.T, suite string) {
 	t.Helper()
+	uiBrowserWith(t, suite, nil)
+}
+
+// uiBrowserWith is uiBrowser for a suite that needs data: setup runs once the
+// instance is up and returns the paths the suite opens.
+func uiBrowserWith(t *testing.T, suite string, setup func(en *env) []string) {
+	t.Helper()
 	dir, err := filepath.Abs("a11y")
 	if err != nil {
 		t.Fatal(err)
@@ -43,14 +51,18 @@ func uiBrowser(t *testing.T, suite string) {
 	if _, err := os.Stat(filepath.Join(dir, "node_modules", "playwright")); err != nil {
 		skip("run `npm ci` in internal/server/a11y first")
 	}
-	en := newEnv(t, mixedAction(), hello())
+	en := newEnv(t, mixedAction(), hello(), argsAction())
 	// newEnv already has the users admin, alice and victor.
 	if _, err := admin.CreateUser(t.Context(), en.st, "test", "carol", password, auth.RoleAdmin); err != nil {
 		t.Fatal(err)
 	}
+	args := []string{"ui.mjs", en.srv.URL, suite}
+	if setup != nil {
+		args = append(args, setup(en)...)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, node, "ui.mjs", en.srv.URL, suite)
+	cmd := exec.CommandContext(ctx, node, args...)
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), signInEnv("admin")...)
 	out, err := cmd.CombinedOutput()
@@ -70,3 +82,16 @@ func TestThemeToggleBrowser(t *testing.T) { uiBrowser(t, "theme") }
 // that is visible and on one line, on desktop and at 390 px, and it opens a
 // confirmation page.
 func TestUsersTableMobile(t *testing.T) { uiBrowser(t, "users") }
+
+// TestArgumentsViewBrowser: the arguments of a call with long scripts are
+// readable on a phone and on a desktop: parts as cards, long code folded and
+// opened by a click or the keyboard, the raw text behind "Show raw", markup
+// shown as text, no sideways scrolling, and Approve and Deny in reach.
+func TestArgumentsViewBrowser(t *testing.T) {
+	uiBrowserWith(t, "args", func(en *env) []string {
+		evil := "<img src=x onerror=\"window.__xss=1\">"
+		codes := []string{longScript(60) + "\n" + evil, longScript(45), "echo " + strings.Repeat("x", 300)}
+		_, apID := requestCall(t, en, map[string]any{"server": "box", "tool": "exec", "arguments": callArguments(codes...)})
+		return []string{"/approvals/" + apID}
+	})
+}

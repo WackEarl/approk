@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The "arguments" parameter of an approval and of a run is shown as a structure instead of one JSON line with escaped line breaks. A summary at the top gives server, tool, the number of parts and the size. Every key has its own row; a text with line breaks is a code block with real lines; every entry of a `parts` list is a card with its category badge and its code; nested objects and lists are indented. Long values show their first ten lines and fold the rest behind "Show all (N lines)", a native `details` element that works with touch and keyboard, so Approve and Deny are reached after a short scroll and nothing is left out. The original JSON text stays available under "Show raw". Everything is escaped, and arguments that are not a JSON object are shown as before.
+
+### Removed
+
+- `approk validate`, the action loader and the submission check no longer warn that the code of a script part has no block heading (`# --- heading ---`). Headings stay a recommendation for readability, described in `docs/actions.md`, but validation does not look for them.
+
 ## [1.0.2] - 2026-12-12
 
 Bugfix release after 1.0.1: a push notification for an approval or a review is closed on all devices once the decision is made, and an approval that is already decided is no longer announced.

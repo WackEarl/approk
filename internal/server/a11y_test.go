@@ -34,9 +34,11 @@ func TestAccessibilityAxe(t *testing.T) {
 		skip("run `npm ci` in internal/server/a11y first")
 	}
 
-	en := newEnv(t, mixedAction(), hello())
+	en := newEnv(t, mixedAction(), hello(), argsAction())
 	runID, apID := requestMixed(t, en)
-	pages := []string{"/", "/actions", "/actions/mixed", "/approvals/" + apID, "/runs", "/runs/" + runID, "/audit", "/documents", "/account", "/admin"}
+	// An approval and a run with long script arguments, shown as a structure.
+	callRun, callApproval := requestCall(t, en, map[string]any{"server": "box", "tool": "exec", "arguments": callArguments(longScript(40), "echo second")})
+	pages := []string{"/", "/actions", "/actions/mixed", "/approvals/" + apID, "/approvals/" + callApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin"}
 
 	// run checks the pages as the user with the given environment
 	// (APPROK_UI_USER and APPROK_UI_PASSWORD), or signed out without one.
