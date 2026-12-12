@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-12
+
+Bugfix release after 1.0.1: a push notification for an approval or a review is closed on all devices once the decision is made, and an approval that is already decided is no longer announced.
+
+> **Upgrading from 1.0.1:** nothing to change; there are no database migrations and no configuration changes.
+
 ### Fixed
 
 - Push notifications for an approval or an action review no longer stay on the screen after the decision. When an approval is approved, denied, expires, is cancelled by its requester or becomes stale, approk sends a close message with the same tag to the approvers' devices and the service worker closes the notification. A decision made in the browser, through the API or on another device therefore clears the notification everywhere. Browsers require every push to show something, so the close message is silent at most twice in a row (and never on Safari, which removes the subscription after three silent pushes); after that the worker replaces the notification with a quiet "Approval closed" one without sound or vibration.
@@ -389,7 +395,8 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
-[Unreleased]: https://github.com/WackEarl/approk/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/WackEarl/approk/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/WackEarl/approk/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/WackEarl/approk/compare/v1.0.0-rc9...v1.0.0
 [1.0.0-rc9]: https://github.com/WackEarl/approk/compare/v1.0.0-rc8...v1.0.0-rc9
