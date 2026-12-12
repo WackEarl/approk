@@ -12,7 +12,7 @@
 <table class="audit">
 <tr><th scope="col">Time</th><th scope="col">Actor</th><th scope="col">Event</th><th scope="col">Run / action</th><th scope="col">Details</th></tr>
 {{range .Data.Entries}}
-<tr><td class="audit-head"><span class="audit-time">{{when .At}}</span> <span class="audit-actor">{{.Actor}}</span> <span class="audit-event">{{.Event}}</span></td><td class="audit-col">{{.Actor}}</td><td class="audit-col">{{.Event}}</td><td class="audit-ref{{if and (not .RunID) (not .ActionID)}} is-empty{{end}}"{{if or .RunID .ActionID}} data-label="Run / action"{{end}}>{{with .RunID}}<a href="/runs/{{.}}">{{short .}}</a>{{end}}{{if and .RunID .ActionID}} · {{end}}{{.ActionID}}</td><td class="audit-details{{if not .Details}} is-empty{{end}}"{{with .Details}} data-label="Details"{{end}}>{{.Details}}</td></tr>
+<tr><td class="audit-head"><span class="audit-time">{{when .At}}</span> <span class="audit-actor">{{.Actor}}</span> <span class="audit-event">{{.Event}}</span></td><td class="audit-col">{{.Actor}}</td><td class="audit-col">{{.Event}}</td><td class="audit-ref{{if and (not .RunID) (not .ActionID)}} is-empty{{end}}"{{if or .RunID .ActionID}} data-label="Run / action"{{end}}>{{with .RunID}}<a href="/runs/{{.}}">{{short .}}</a>{{end}}{{if and .RunID .ActionID}} · {{end}}{{.ActionID}}</td><td class="audit-details{{if not .Details}} is-empty{{end}}"{{with .Details}} data-label="Details"{{end}}>{{breaks .Details}}</td></tr>
 {{else}}<tr><td colspan="5" class="muted">No entries.</td></tr>{{end}}
 </table>
 {{end}}

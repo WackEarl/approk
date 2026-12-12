@@ -44,6 +44,19 @@ var funcs = template.FuncMap{
 		return s
 	},
 	"join": strings.Join,
+	// breaks escapes s and adds a line break opportunity (<wbr>) after each
+	// ":", "_", "-" and "=", so identifiers wrap at these boundaries
+	// instead of inside a word. A <wbr> is ignored when the text is copied.
+	"breaks": func(s string) template.HTML {
+		var b strings.Builder
+		for _, r := range s {
+			b.WriteString(template.HTMLEscapeString(string(r)))
+			if r == ':' || r == '_' || r == '-' || r == '=' {
+				b.WriteString("<wbr>")
+			}
+		}
+		return template.HTML(b.String()) //nolint:gosec // G203: every part is escaped above; only <wbr> is added
+	},
 	// dataURL marks a generated PNG data URL (TOTP QR code) as safe.
 	"dataURL": func(s string) template.URL {
 		if strings.HasPrefix(s, "data:image/png;base64,") {

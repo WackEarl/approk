@@ -1,6 +1,7 @@
 package server
 
 import (
+	"html/template"
 	"regexp"
 	"strings"
 	"testing"
@@ -90,5 +91,71 @@ func TestAuditRowsCarryCardHeader(t *testing.T) {
 		if !cssHas(t, css, want) {
 			t.Errorf("style.css lacks %q", want)
 		}
+	}
+}
+
+// Wide screens: table cells break long strings only when they do not fit,
+// so columns keep the width of their words instead of collapsing and
+// breaking words in the middle ("user:demo-" / "admin").
+func TestTableCellsDoNotBreakWordsAnywhere(t *testing.T) {
+	css := readStyle(t)
+	norm := regexp.MustCompile(`\s+`).ReplaceAllString(css, " ")
+	for _, sel := range []string{"th {", "td {"} {
+		i := strings.Index(norm, " "+sel)
+		if i < 0 {
+			t.Fatalf("style.css lacks %s", sel)
+		}
+		rule := norm[i : i+strings.Index(norm[i:], "}")]
+		if strings.Contains(rule, "overflow-wrap: anywhere") {
+			t.Errorf("style.css: %s uses overflow-wrap: anywhere, which lets columns shrink below word width: %s", sel, rule)
+		}
+		if !strings.Contains(rule, "overflow-wrap: break-word") {
+			t.Errorf("style.css: %s lacks overflow-wrap: break-word: %s", sel, rule)
+		}
+	}
+}
+
+// Wide audit tables keep time, actor, event and run / action on one line and
+// give the remaining width to the details.
+func TestAuditTableColumnsOnWideScreens(t *testing.T) {
+	css := readStyle(t)
+	for _, want := range []string{
+		"table.audit td.audit-head, table.audit td.audit-col, table.audit td.audit-ref { white-space: nowrap; }",
+		"table.audit td.audit-details { width: 100%; overflow-wrap: anywhere; }",
+		"@media (max-width: 60rem) {",
+	} {
+		if !cssHas(t, css, want) {
+			t.Errorf("style.css lacks %q", want)
+		}
+	}
+}
+
+func TestBreaksAddsBreakOpportunitiesAfterSeparators(t *testing.T) {
+	fn, ok := funcs["breaks"].(func(string) template.HTML)
+	if !ok {
+		t.Fatal("template function breaks is missing")
+	}
+	for _, tc := range []struct{ in, want string }{
+		{"state=pending_approval", "state=<wbr>pending_<wbr>approval"},
+		{"user:demo-admin", "user:<wbr>demo-<wbr>admin"},
+		{`<b>"x"&</b>`, "&lt;b&gt;&#34;x&#34;&amp;&lt;/b&gt;"},
+		{"", ""},
+	} {
+		if got := string(fn(tc.in)); got != tc.want {
+			t.Errorf("breaks(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestAuditDetailsWrapAtSeparators(t *testing.T) {
+	en := newEnv(t, hello())
+	alice := webLogin(t, en, "alice")
+	st, body := alice.page("/audit")
+	if st != 200 {
+		t.Fatal(st)
+	}
+	if !strings.Contains(body, `<td class="audit-details" data-label="Details">client=<wbr>`) {
+		i := strings.Index(body, "audit-details")
+		t.Errorf("audit details lack <wbr> after separators: %s", body[max(i-50, 0):min(i+200, len(body))])
 	}
 }
