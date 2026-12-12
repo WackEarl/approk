@@ -111,9 +111,10 @@ A pending approval expires after `approvals.ttl` (24 h by default). A request
 for a risky run can ask for less with `approval_ttl`, a duration such as
 `"15m"` or `"2h"`, in `POST /actions/{id}/runs`, in an ad-hoc submission
 (`POST /runs`) and over MCP (`action_<id>`, `approk_run_action`,
-`approk_submit_script`). It can only shorten: at least one minute and at most
-`approvals.ttl`, otherwise the request is refused as a validation error. The
-approval's `expires_at` shows the result. An identical request that is already
+`approk_submit_script`). It can only shorten: at least one minute (less is
+refused as a validation error), and a longer value is capped to
+`approvals.ttl`, so a client can send its own deadline without knowing the
+configuration. The approval's `expires_at` shows the result. An identical request that is already
 open is returned unchanged (`deduped: true`), with the deadline it has.
 
 ## Live log

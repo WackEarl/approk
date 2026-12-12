@@ -49,12 +49,26 @@ func TestRequestWithoutTTLUsesTheConfiguredOne(t *testing.T) {
 	}
 }
 
+// A longer approval_ttl is capped to approvals.ttl instead of refused, so a
+// client can send its own deadline without knowing approk's configuration.
+func TestLongerApprovalTTLIsCappedToTheConfiguredOne(t *testing.T) {
+	en := ttlEnv(t)
+	req := bot
+	req.ApprovalTTL = 25 * time.Hour
+	c, err := en.e.RequestFixed(t.Context(), req, "act", nil, "because", "", false)
+	if err != nil {
+		t.Fatalf("RequestFixed(ttl 25h) error = %v, want the run with approvals.ttl", err)
+	}
+	if got := expiresIn(t, en, c.Run.ID); got < 23*time.Hour+59*time.Minute || got > 24*time.Hour {
+		t.Errorf("approval expires in %v, want about 24h (capped to approvals.ttl)", got)
+	}
+}
+
 func TestApprovalTTLMustFit(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		ttl  time.Duration
 	}{
-		{"longer than approvals.ttl", 25 * time.Hour},
 		{"below the minimum", 30 * time.Second},
 		{"negative", -time.Minute},
 	} {

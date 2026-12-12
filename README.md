@@ -209,6 +209,8 @@ executors:
     allow_adhoc: true
 ```
 
+`server.base_url` is the address in every approval and run link that approk hands to clients and sends in callbacks. Set it to the address that approvers open; while it points at `localhost`, `127.0.0.1` or `::1`, those links only open on the approk host, and `approk validate`, `approk doctor` and `approk serve` warn about it.
+
 Add a first fixed action, `actions/hello.yaml`:
 
 ```yaml

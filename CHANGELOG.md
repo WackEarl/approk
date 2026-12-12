@@ -17,6 +17,10 @@ First stable release. Compared with rc9: `approk validate`, `approk doctor` and 
 
 - `approk validate`, `approk doctor` and `approk serve` (start log) warn when `server.base_url` is left at the default `http://localhost:8080` or points at `localhost`, a loopback or an unspecified address. approk puts this address into every approval, run and document link, also those handed to clients and sent in callbacks, so such links only open on the approk host.
 
+### Changed
+
+- `approval_ttl` longer than `approvals.ttl` is now capped to `approvals.ttl` instead of refused, so a client can send its own deadline without knowing approk's configuration. Less than a minute is still refused.
+
 ### Fixed
 
 - The "New user" form on `/admin` marks the username field with `autocomplete="username"` (the password field already had `new-password`), so password managers offer to save the new account instead of filling in the signed-in user.
