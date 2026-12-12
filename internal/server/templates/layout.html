@@ -72,7 +72,7 @@
 {{/* Live status of one probe. The server renders the last result; static/app.js fills in the current one. Always text, never colour alone. */}}
 {{define "probe"}}<span class="probe" data-probe="{{.Key}}" data-state="{{.State}}"><span class="probe-label">{{.Label}}</span> <span class="probe-state {{.State}}"><span class="probe-mark" aria-hidden="true"></span><span class="probe-text">{{.Text}}</span></span></span>{{end}}
 {{define "files"}}{{with .}}<h3>Files</h3><ul>{{range .}}<li><code>{{.Name}}</code></li>{{end}}</ul>{{end}}{{end}}
-{{define "params"}}{{with .}}<h3>Parameters</h3><dl class="kv">{{range $k, $v := .}}<dt>{{$k}}</dt><dd><code>{{$v}}</code></dd>{{end}}</dl>{{end}}{{end}}
+{{define "params"}}{{with .}}<h3>Parameters</h3><dl class="kv params">{{range $k, $v := .}}<dt>{{$k}}</dt><dd><code class="param-value">{{$v}}</code></dd>{{end}}</dl>{{end}}{{end}}
 {{define "warnings"}}{{with .}}<div class="warn"><strong>Warnings</strong><ul>{{range .}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
 
 {{/* One script of a part. The full code is always one click away and, on pages where a decision is made, open. Plan (optional) lists what declarative code (docker) does, resolved from the executor configuration; it is always visible. */}}

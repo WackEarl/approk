@@ -118,16 +118,24 @@ pre { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; ba
 pre.log { max-height: 70vh; overflow: auto; border-radius: var(--radius-lg); }
 code { font-family: var(--font-mono); font-size: .9em; overflow-wrap: anywhere; }
 :not(pre) > code { background: var(--surface-2); padding: .05em .35em; border-radius: var(--radius-sm); }
-dl.kv { display: grid; grid-template-columns: max-content 1fr; gap: .2rem 1rem; margin: .5rem 0; }
-dl.kv dt { color: var(--muted); }
-dl.kv dd { margin: 0; min-width: 0; }
+/* Key/value lists stay two columns (name left, value right) on every width,
+   also on phones, so short values do not cost a second line each. */
+dl.kv { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: .2rem 1rem; margin: .5rem 0; }
+dl.kv dt { color: var(--muted); overflow-wrap: anywhere; }
+dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+/* Parameter values keep their line breaks (a multi-line "arguments" value);
+   very long values scroll inside the cell instead of stretching the page. */
+dl.kv dd > code.param-value { display: inline-block; max-width: 100%; vertical-align: top; white-space: pre-wrap; max-height: 16rem; overflow: auto; }
 label { display: block; margin: .6rem 0; }
-label.check { display: flex; gap: .5rem; align-items: center; }
+label.check { display: flex; gap: .5rem; align-items: flex-start; }
 input, select, button, .button { font: inherit; }
 /* Form fields: a border of at least 3:1 against the card and the page (SC 1.4.11). */
 input:not([type=checkbox]), select { display: block; width: 100%; min-height: 2.5rem; padding: .5rem .7rem; border: 1px solid var(--control); border-radius: var(--radius); background: var(--card); color: var(--fg); margin-top: .2rem; }
 input:not([type=checkbox]):hover, select:hover { border-color: var(--muted); }
-input[type=checkbox] { width: 1.3rem; height: 1.3rem; accent-color: var(--accent); }
+/* Every checkbox has the same fixed size; in a flex row a long, wrapping
+   label must not shrink it. It sits on the first line of its label. */
+input[type=checkbox] { flex: none; width: 1.3rem; height: 1.3rem; margin: .1rem 0 0; accent-color: var(--accent); }
+label:not(.check) > input[type=checkbox] { display: block; }
 /* Buttons: neutral (grey, border >= 3:1), primary (green) and danger (red). Same radius as the fields. */
 button, .button { display: inline-block; padding: .55rem 1rem; border-radius: var(--radius); border: 1px solid var(--control); background: var(--card); color: var(--fg); font-weight: 600; text-align: center; cursor: pointer; transition: background-color .12s, border-color .12s; }
 button:hover, .button:hover { background: var(--surface-2); }
@@ -157,7 +165,34 @@ td:last-child { border-right-width: 1px; border-radius: 0 var(--radius-lg) var(-
 tbody tr:hover td { background: var(--surface-2); }
 table.users td { vertical-align: middle; }
 details summary { cursor: pointer; }
-@media (max-width: 40rem) { dl.kv { grid-template-columns: 1fr; } dl.kv dt { margin-top: .4rem; } table.audit td:nth-child(5) { font-size: .8rem; } }
+/* The first audit cell also carries actor and event for the narrow card
+   layout; on wide screens the table has its own columns for them. */
+td.audit-head .audit-actor, td.audit-head .audit-event { display: none; }
+
+/* Audit: on narrow screens every entry is a compact card. Time, actor and
+   event share the top line, the run / action follows, the details are below.
+   Words wrap at spaces; only strings that do not fit a line break elsewhere. */
+@media (max-width: 40rem) {
+  table.audit, table.audit tbody { display: block; }
+  table.audit tr:first-child { display: none; }
+  table.audit tr { display: grid; grid-template-columns: minmax(0, 1fr); gap: .1rem; padding: .6rem .85rem; margin: 0 0 .5rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+  table.audit td { display: block; padding: 0; border: 0; border-radius: 0; background: transparent; overflow-wrap: break-word; }
+  table.audit td.audit-col { display: none; }
+  table.audit td.audit-head .audit-actor, table.audit td.audit-head .audit-event { display: inline; }
+  table.audit td.audit-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .6rem; }
+  table.audit .audit-time { color: var(--muted); font-size: .85rem; white-space: nowrap; }
+  table.audit .audit-actor { font-weight: 600; }
+  table.audit .audit-event { font-family: var(--font-mono); font-size: .85rem; }
+  table.audit td.audit-ref, table.audit td.audit-details { font-size: .85rem; }
+  table.audit td.is-empty { display: none; }
+  table.audit td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); font-family: var(--font-body); }
+  /* Filters: two columns, the search and the button use the full width. */
+  form.audit-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .5rem; align-items: end; }
+  form.audit-filters > * { min-width: 0; margin: 0; }
+  form.audit-filters input { width: 100%; min-width: 0; }
+  form.audit-filters > input[name="q"], form.audit-filters > input[name="action"], form.audit-filters > button { grid-column: 1 / -1; }
+  form.audit-filters label { font-size: .9rem; color: var(--muted); }
+}
 .doc { overflow-wrap: anywhere; }
 .doc img, .doc-image { max-width: 100%; height: auto; }
 .doc table { display: block; overflow-x: auto; border-collapse: collapse; border-spacing: 0; }

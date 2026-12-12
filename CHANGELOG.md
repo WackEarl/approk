@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Narrow screens (phones): key/value lists such as Parameters, Target status and the run summary keep the name and the value side by side instead of putting every value on a line of its own. Parameter values keep their line breaks, wrap long lines and scroll inside the cell when they are very long.
+- Narrow screens (phones): the audit log shows every entry as a compact card, with time, actor and event on the first line, the run or action below and the details after it. Words in the details wrap at spaces. The audit filters use a two-column grid, with the search field and the Search button across the full width. Wide screens keep the table.
+- Checkboxes keep the same size everywhere, also next to a label that wraps over several lines, and are aligned with the first line of their label.
 - The session cookie `approk_session` is `SameSite=Lax` instead of `SameSite=Strict`. With `Strict`, a browser did not send the cookie when an approval link was opened from another site, for example a chat app, so a signed-in approver had to sign in again for every link. `Lax` sends the cookie on such top-level links. `HttpOnly` and `Secure` are unchanged, and every state-changing request still needs the CSRF token; browsers do not send `Lax` cookies on cross-site POST requests.
 
 ## [1.0.0] - 2026-12-12
