@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.4] - 2026-12-13
+
+Bugfix release after 1.0.3: a decided approval shows its status without repeating the word approval, long values of the arguments are open by default, and arguments that a call carries as JSON text are shown as a structure.
+
+> **Upgrading from 1.0.3:** nothing to change; there are no database migrations and no configuration changes.
+
 ### Changed
 
 - The status of a decided approval on the approval page reads "approved", "denied" or "expired" instead of "approval approved" and so on.
@@ -415,7 +421,8 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
-[Unreleased]: https://github.com/WackEarl/approk/compare/v1.0.3...HEAD
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.0.4...HEAD
+[1.0.4]: https://github.com/WackEarl/approk/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/WackEarl/approk/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/WackEarl/approk/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/WackEarl/approk/compare/v1.0.0...v1.0.1
