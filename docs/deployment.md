@@ -546,7 +546,7 @@ Every page of the web interface shows the running version in its footer, linked 
 
 It shows no paths, no configuration and no secrets.
 
-The update hint is on by default. approk asks the public GitHub releases API (`api.github.com`, no token) for the latest stable release, at most every 6 hours (every 30 minutes after a failure), from the background: a page shows what is cached and never waits for the network. A development build or a release candidate is not compared. Set `ui.update_check: false` to switch it off, for example on an instance that has no access to the internet or must not make outgoing requests.
+The update hint is on by default. approk asks the public GitHub releases API (`api.github.com`, no token) for the latest stable release, at most every 6 hours (every 30 minutes after a failure), from the background: a page shows what is cached and never waits for the network. GitHub sees the IP address of the server and the user agent `approk-update-check`; no token and no version of this installation are sent. A development build or a release candidate is not compared. Set `ui.update_check: false` (also `0`, `no` or `off`, quoted or not, in any letter case) to switch it off, for example on an instance that has no access to the internet or must not make outgoing requests.
 
 The binaries of a release and the image carry the commit and its date. A build with `go build` inside a Git checkout takes them from the Go build information; otherwise the page shows "unknown".
 

@@ -185,6 +185,18 @@ func TestUpdateCheckDefaultAndParsing(t *testing.T) {
 		{"ui without the key", "ui:\n  warn_paths: [\"/etc/\"]\n", true},
 		{"explicit true", "ui:\n  update_check: true\n", true},
 		{"explicit false", "ui:\n  update_check: false\n", false},
+		{"quoted false", "ui:\n  update_check: \"false\"\n", false},
+		{"quoted False", "ui:\n  update_check: 'False'\n", false},
+		{"zero", "ui:\n  update_check: 0\n", false},
+		{"quoted zero", "ui:\n  update_check: \"0\"\n", false},
+		{"off", "ui:\n  update_check: off\n", false},
+		{"no", "ui:\n  update_check: no\n", false},
+		{"FALSE", "ui:\n  update_check: FALSE\n", false},
+		{"yes", "ui:\n  update_check: yes\n", true},
+		{"on", "ui:\n  update_check: on\n", true},
+		{"one", "ui:\n  update_check: 1\n", true},
+		{"quoted true", "ui:\n  update_check: \"true\"\n", true},
+		{"null", "ui:\n  update_check:\n", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := parseUI(t, tc.ui).UpdateCheckEnabled(); got != tc.want {
@@ -192,8 +204,11 @@ func TestUpdateCheckDefaultAndParsing(t *testing.T) {
 			}
 		})
 	}
-	if _, err := config.Parse([]byte("server: { base_url: \"https://approk.example\" }\nui:\n  update_check: maybe\n")); err == nil {
-		t.Error("ui.update_check: maybe was accepted, want an error")
+	for _, bad := range []string{"maybe", "2"} {
+		_, err := config.Parse([]byte("server: { base_url: \"https://approk.example\" }\nui:\n  update_check: " + bad + "\n"))
+		if err == nil || !strings.Contains(err.Error(), "ui.update_check must be true or false") {
+			t.Errorf("ui.update_check: %s: error = %v, want one that says what is allowed", bad, err)
+		}
 	}
 }
 

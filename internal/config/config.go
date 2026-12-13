@@ -72,7 +72,7 @@ type Config struct {
 		// UpdateCheck lets the status page ask GitHub, now and then, for the
 		// latest release. It is on unless it is set to false; a pointer tells
 		// an unset value from an explicit false.
-		UpdateCheck *bool `yaml:"update_check"`
+		UpdateCheck *UpdateFlag `yaml:"update_check"`
 	} `yaml:"ui"`
 	Lint struct {
 		Shellcheck *bool `yaml:"shellcheck"`
@@ -740,5 +740,5 @@ func (c *Config) PushSubject() string {
 // UpdateCheckEnabled reports whether the status page asks GitHub for the
 // latest release: on unless ui.update_check is set to false.
 func (c *Config) UpdateCheckEnabled() bool {
-	return c.UI.UpdateCheck == nil || *c.UI.UpdateCheck
+	return c.UI.UpdateCheck == nil || bool(*c.UI.UpdateCheck)
 }
