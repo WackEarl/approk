@@ -42,6 +42,10 @@ type argNode struct {
 	// away behind MoreLabel; Preview+Rest is the whole text.
 	Preview, Rest, MoreLabel string
 	Children                 []argNode
+	// Nested is set when the value is a JSON document that was carried as a
+	// string; JSON is that text, shown separately.
+	Nested bool
+	JSON   string
 	// Position of an entry of a "parts" list, and its category when it is one
 	// of the known ones (Cat) or any other text (CatText).
 	N, Total     int
@@ -159,6 +163,9 @@ func parseArgNode(key string, raw json.RawMessage, depth int) argNode {
 		if s == "" {
 			return scalarNode(key, "\"\"", "empty")
 		}
+		if inner, ok := nestedJSON(s, depth); ok {
+			return inner.withKey(key)
+		}
 		if strings.Contains(s, "\n") || len(s) > argInlineBytes {
 			return textNode(key, s)
 		}
@@ -196,9 +203,7 @@ func objectNode(key string, raw json.RawMessage, depth int) argNode {
 	if len(n.Children) == 0 {
 		return scalarNode(key, "{}", "empty")
 	}
-	if depth == 0 {
-		markParts(&n)
-	}
+	markParts(&n)
 	return n
 }
 
@@ -217,7 +222,31 @@ func arrayNode(key string, raw json.RawMessage, depth int) argNode {
 	return n
 }
 
-// markParts turns the top-level "parts" list into cards when every entry is
+// nestedJSON reads a string value that is itself a JSON object or array, as
+// when a call carries the arguments of another tool as JSON text, and
+// returns its structure. It reports false when the string is not such a
+// document or the depth limit is reached; the string is then shown as text.
+func nestedJSON(s string, depth int) (argNode, bool) {
+	t := strings.TrimSpace(s)
+	if depth+1 >= argMaxDepth || t == "" || (t[0] != '{' && t[0] != '[') || !json.Valid([]byte(t)) {
+		return argNode{}, false
+	}
+	n := parseArgNode("", json.RawMessage(t), depth+1)
+	if n.Kind != "object" && n.Kind != "array" && n.Kind != "parts" {
+		return argNode{}, false
+	}
+	n.Nested = true
+	n.JSON = s
+	return n, true
+}
+
+// withKey returns n with the given key.
+func (n argNode) withKey(key string) argNode {
+	n.Key = key
+	return n
+}
+
+// markParts turns a "parts" list of an object into cards when every entry is
 // an object.
 func markParts(root *argNode) {
 	for i := range root.Children {

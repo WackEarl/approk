@@ -142,7 +142,11 @@ ol.arg-parts { margin: 0; padding: 0; }
 .arg-scalar { white-space: pre-wrap; overflow-wrap: anywhere; }
 .arg-text pre.code { margin: .25rem 0; }
 details.arg-more, details.arg-raw { margin: .25rem 0; }
-details.arg-more > summary, details.arg-raw > summary { color: var(--muted); font-size: .9rem; }
+details.arg-more > summary, details.arg-raw > summary, details.arg-json > summary { color: var(--muted); font-size: .9rem; }
+/* Long values are open by default; the toggle folds them. */
+details.arg-more > summary .more-open, details.arg-more[open] > summary .more-closed { display: none; }
+details.arg-more[open] > summary .more-open { display: inline; }
+details.arg-json { margin: .25rem 0; }
 label { display: block; margin: .6rem 0; }
 label.check { display: flex; gap: .5rem; align-items: flex-start; }
 input, select, button, .button { font: inherit; }

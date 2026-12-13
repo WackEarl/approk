@@ -92,7 +92,7 @@ func TestArgumentsAreStructuredOnApprovalAndRunPages(t *testing.T) {
 			`<span class="chip reversible">`, `<span class="chip safe">`,
 			// Real line breaks, not the escaped ones of the JSON text.
 			"<pre class=\"code\">set -euo pipefail\numask 077\necho step 3\n",
-			`<details class="arg-more"><summary>Show all (40 lines)</summary>`,
+			`<details class="arg-more" open><summary><span class="more-closed">Show all (40 lines)</span><span class="more-open">Show less</span></summary>`,
 			`<details class="arg-raw"><summary>Show raw</summary>`,
 		} {
 			if !strings.Contains(sec, want) {
@@ -106,7 +106,7 @@ func TestArgumentsAreStructuredOnApprovalAndRunPages(t *testing.T) {
 			}
 		}
 		// Only the second script is short enough to stay unfolded.
-		if strings.Count(sec, "<details class=\"arg-more\">") != 1 {
+		if strings.Count(sec, "<details class=\"arg-more\"") != 1 {
 			t.Errorf("%s: want exactly one folded value", p)
 		}
 		// The parameters without structure stay plain rows, and the arguments
