@@ -1,8 +1,9 @@
 // Browser checks of the web UI in a real browser: the sun/moon theme toggle,
 // the users table on the admin page (desktop and 390 px) and the structured
-// arguments of an approval. Called by TestThemeToggleBrowser,
-// TestUsersTableMobile and TestArgumentsViewBrowser:
-//   node ui.mjs <base url> <theme|users|args> [path]
+// arguments of an approval, and the version footer with the status page.
+// Called by TestThemeToggleBrowser, TestUsersTableMobile,
+// TestArgumentsViewBrowser and TestStatusPageBrowser:
+//   node ui.mjs <base url> <theme|users|args|status> [path]
 // Needs APPROK_UI_USER and APPROK_UI_PASSWORD: an admin to sign in as.
 // Exit code 1 when a check fails. Screenshots go to APPROK_UI_SHOTS when set.
 import { chromium } from "playwright";
@@ -11,8 +12,8 @@ import { join } from "node:path";
 import { newContext } from "./signin.mjs";
 
 const [base, suite, suitePath, nestedPath, decidedPath] = process.argv.slice(2);
-if (!base || !["theme", "users", "args"].includes(suite) || (suite === "args" && (!suitePath || !nestedPath || !decidedPath))) {
-  console.error("usage: node ui.mjs <base url> <theme|users|args [approval path]>");
+if (!base || !["theme", "users", "args", "status"].includes(suite) || (suite === "args" && (!suitePath || !nestedPath || !decidedPath))) {
+  console.error("usage: node ui.mjs <base url> <theme|users|args [approval path]|status>");
   process.exit(2);
 }
 if (!process.env.APPROK_UI_USER) {
@@ -369,7 +370,55 @@ async function nestedSuite() {
   }
 }
 
+// The footer shows the version on every page and leads to the status page,
+// which lists the build, the checks and the update hint. Checked on a phone
+// and on a desktop.
+async function statusSuite() {
+  for (const width of [1280, 390]) {
+    const tag = `[${width}px]`;
+    const ctx = await newContext(browser, base, { viewport: { width, height: width < 500 ? 844 : 800 } });
+    const page = await ctx.newPage();
+    for (const path of ["/", "/actions", "/status"]) {
+      await page.goto(base + path, { waitUntil: "load" });
+      const f = await page.evaluate(() => {
+        const a = document.querySelector("footer.site-footer a");
+        if (!a) return null;
+        const r = a.getBoundingClientRect();
+        return { text: a.textContent.trim(), href: a.getAttribute("href"), size: parseFloat(getComputedStyle(a).fontSize), left: r.left, right: r.right, height: r.height, scrollWidth: document.documentElement.scrollWidth, innerWidth };
+      });
+      check(!!f, `${tag} ${path}: the footer has a link`);
+      if (!f) continue;
+      check(f.text === "approk v9.8.7" && f.href === "/status", `${tag} ${path}: footer link "${f.text}" -> ${f.href}`);
+      check(f.size <= 14, `${tag} ${path}: the footer text is small (${f.size}px)`);
+      check(f.left >= 0 && f.right <= f.innerWidth && f.height >= 24, `${tag} ${path}: the footer link is inside the viewport and big enough to tap (${Math.round(f.height)}px)`);
+      check(f.scrollWidth <= f.innerWidth, `${tag} ${path}: no horizontal page scroll (${f.scrollWidth} > ${f.innerWidth})`);
+    }
+    await page.goto(base + "/", { waitUntil: "load" });
+    await page.click("footer.site-footer a");
+    await page.waitForURL("**/status");
+    const info = await page.evaluate(() => {
+      const kv = Object.fromEntries([...document.querySelectorAll("dl.kv dt")].map((dt) => [dt.textContent.trim(), dt.nextElementSibling.innerText.replace(/\s+/g, " ").trim()]));
+      const lights = Object.fromEntries([...document.querySelectorAll(".light-list li")].map((li) => [li.querySelector(".light-label").textContent.trim(), li.querySelector(".light").innerText.replace(/\s+/g, " ").trim()]));
+      const upd = document.getElementById("status-updates");
+      return { h1: document.querySelector("h1")?.textContent.trim(), kv, lights, update: upd ? upd.parentElement.innerText.replace(/\s+/g, " ").trim() : "", updateLink: upd ? upd.parentElement.querySelector("a")?.getAttribute("href") : "", scrollWidth: document.documentElement.scrollWidth, innerWidth, text: document.body.innerText };
+    });
+    check(info.h1 === "Status", `${tag} the footer link opens the status page`);
+    check(info.kv.Version === "v9.8.7", `${tag} version ${info.kv.Version}`);
+    check(info.kv.Commit === "0123456789ab", `${tag} commit ${info.kv.Commit}`);
+    check(info.kv.Built === "2026-12-13 10:20 UTC", `${tag} built ${info.kv.Built}`);
+    check(/^\d+ (s|min \d+ s) \(since \d{4}-\d\d-\d\d \d\d:\d\d:\d\d UTC\)$/.test(info.kv["Running for"] || ""), `${tag} uptime "${info.kv["Running for"]}"`);
+    check(/ok$/.test(info.lights.Database || ""), `${tag} database light "${info.lights.Database}"`);
+    check(/off$/.test(info.lights["Web Push"] || ""), `${tag} push light "${info.lights["Web Push"]}"`);
+    check(/newer version is available: v99\.0\.0/.test(info.update) && info.updateLink === "https://github.com/WackEarl/approk/releases/tag/v99.0.0", `${tag} update hint "${info.update}"`);
+    check(info.scrollWidth <= info.innerWidth, `${tag} no horizontal page scroll (${info.scrollWidth} > ${info.innerWidth})`);
+    check(!/\/data|\/archive|token|secret|password/i.test(info.text.replace(/^[\s\S]*?Status/, "")), `${tag} no paths or secrets on the page`);
+    await shot(page, `status-${width}`);
+    await ctx.close();
+  }
+}
+
 if (suite === "theme") await themeSuite();
+else if (suite === "status") await statusSuite();
 else if (suite === "args") {
   await argsSuite();
   await nestedSuite();

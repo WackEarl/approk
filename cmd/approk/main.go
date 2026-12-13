@@ -37,6 +37,12 @@ import (
 // version is set at build time with -ldflags "-X main.version=...".
 var version = "dev"
 
+// commit and date are the commit hash and its time (RFC 3339), set the same way.
+var (
+	commit string
+	date   string
+)
+
 const usage = `approk – action service with human approval
 
 Usage:
@@ -451,6 +457,8 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	h.SetBuild(server.NewBuild(version, commit, date))
+	h.SetUpdateCheck(cfg.UI.UpdateCheck)
 	if pushSvc != nil { // a nil *Service must not become a non-nil Pusher
 		h.SetPusher(pushSvc)
 	}

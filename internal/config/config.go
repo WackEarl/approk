@@ -69,6 +69,9 @@ type Config struct {
 	UI struct {
 		WarnPaths    []string `yaml:"warn_paths"`
 		SafePatterns []string `yaml:"safe_patterns"`
+		// UpdateCheck lets the status page ask GitHub, now and then, for the
+		// latest release. Off by default.
+		UpdateCheck bool `yaml:"update_check"`
 	} `yaml:"ui"`
 	Lint struct {
 		Shellcheck *bool `yaml:"shellcheck"`

@@ -704,13 +704,9 @@ const readyTimeout = 2 * time.Second
 // database answers a ping in time, otherwise 503 without details.
 func (s *Server) readyz(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if s.e.Started() {
-		ctx, cancel := context.WithTimeout(r.Context(), readyTimeout)
-		defer cancel()
-		if err := s.st.Ping(ctx); err == nil {
-			writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
-			return
-		}
+	if s.databaseReady(r.Context()) {
+		writeJSON(w, http.StatusOK, map[string]any{"status": "ok"})
+		return
 	}
 	writeJSON(w, http.StatusServiceUnavailable, map[string]any{"status": "not ready"})
 }

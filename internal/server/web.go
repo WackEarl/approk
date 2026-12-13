@@ -170,6 +170,8 @@ type view struct {
 	Flash   string
 	Error   string
 	Data    any
+	// Version is the running version, shown in the footer of every page.
+	Version string
 	// Section is the part of the site the page belongs to ("inbox", "runs",
 	// ...); the header marks its link with aria-current.
 	Section string
@@ -190,7 +192,7 @@ func navSection(path string) string {
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, p *principal, status int, page, title string, data any) {
-	v := view{Title: title, Data: data, Flash: r.URL.Query().Get("msg"), Section: navSection(r.URL.Path)}
+	v := view{Title: title, Data: data, Flash: r.URL.Query().Get("msg"), Section: navSection(r.URL.Path), Version: s.build.Version}
 	if p != nil && p.user != nil {
 		v.User, v.CSRF, v.Admin, v.Approve = p.user, p.session.CSRF, p.isAdmin(), p.canApprove()
 		if items, err := s.inbox(r.Context()); err == nil {

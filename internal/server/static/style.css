@@ -345,6 +345,8 @@ details.code pre.code { margin: .3rem 0; max-height: 28rem; overflow: auto; }
 .probe-state.ok .probe-mark::before { content: "✓"; }
 .probe-state.failed { color: var(--cat-irreversible); }
 .probe-state.failed .probe-mark::before { content: "✗"; }
+.probe-state.off { color: var(--muted); }
+.probe-state.off .probe-mark::before { content: "–"; }
 .probe-state.unknown { color: var(--cat-reversible); }
 .probe-state.unknown .probe-mark::before { content: "?"; }
 .status .probe-list { list-style: none; margin: 0; padding: 0; }
@@ -419,3 +421,12 @@ a.button { text-decoration: none; }
   table.clients td.row-actions > * + * { margin-left: 0; }
   table.clients td.row-actions button, table.clients td.row-actions .button { min-height: 2.75rem; }
 }
+
+.site-footer { max-width: 60rem; margin: 0 auto; padding: 0 1rem 1.5rem; text-align: center; font-size: .8rem; }
+.site-footer a { display: inline-block; padding: .5rem .75rem; color: var(--muted); }
+.light-list { list-style: none; margin: 0; padding: 0; }
+.light-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1rem; padding: .4rem 0; border-top: 1px solid var(--line); }
+.light-list li:first-child { border-top: 0; }
+.light-label { min-width: 7rem; color: var(--muted); }
+.light.ok .probe-mark, .light.failed .probe-mark, .light.off .probe-mark { display: inline-flex; align-items: center; justify-content: center; width: 1.4rem; height: 1.4rem; border-radius: var(--radius-sm); border: 2px solid currentColor; font-size: .85rem; }
+#status-updates ~ p a { text-decoration: underline; text-underline-offset: .2em; }

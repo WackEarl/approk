@@ -83,6 +83,7 @@ func (s *Server) routesStage1b() {
 	m.HandleFunc("GET /documents/{id}/raw", s.web(userOnly, s.webDocumentRaw))
 	m.HandleFunc("GET /documents/{id}/files/{name}", s.web(userOnly, s.webDocumentFile))
 
+	m.HandleFunc("GET /status", s.web(userOnly, s.webStatus))
 	m.HandleFunc("GET /account", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		return s.renderAccount(w, r, p, nil)
 	}))

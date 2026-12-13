@@ -45,6 +45,9 @@ type Server struct {
 	loginMu   sync.Mutex    // makes the throttle check and count of a login one step
 	xffWarn   sync.Once     // X-Forwarded-For seen without trusted proxies
 	version   string
+	build     Build
+	started   time.Time
+	update    *updateChecker // nil: the update hint is off
 	box       *secretbox.Box
 	docs      *docs.Store
 	pusher    Pusher // nil: Web Push is off
@@ -75,6 +78,7 @@ type Server struct {
 func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
 	s := &Server{
 		e: e, st: e.Store(), cfg: e.Config(), log: log, version: version,
+		build: Build{Version: version}, started: time.Now(),
 		limiter:   auth.NewLimiter(5, 15*time.Minute),
 		userLimit: auth.NewLimiter(50, 15*time.Minute),
 		ipLimit:   auth.NewLimiter(50, 15*time.Minute),

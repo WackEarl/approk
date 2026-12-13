@@ -536,6 +536,20 @@ is not `https://`.
 
 None of them needs a sign-in, and none reveals details (no paths, no error text). A database that is locked, full or corrupt shows up in `/readyz`, not in `/livez`.
 
+## Status page
+
+Every page of the web interface shows the running version in its footer, linked to the status page at `/status`. The page needs a sign-in (any role) and shows:
+
+- the version, the commit and the build date of the binary, and how long approk has been running;
+- a traffic light for the database, which is the check behind `/readyz`, and for Web Push (on, or off when it is not configured);
+- optionally an update hint.
+
+It shows no paths, no configuration and no secrets.
+
+The update hint is off by default. With `ui.update_check: true` approk asks the public GitHub API (`api.github.com`, no token) for the latest stable release, at most every six hours (every 30 minutes after a failure), from the background: a page shows what is cached and never waits for the network. A development build or a release candidate is not compared. Leave it off on an instance that has no access to the internet.
+
+The binaries of a release and the image carry the commit and its date. A build with `go build` inside a Git checkout takes them from the Go build information; otherwise the page shows "unknown".
+
 ## Metrics
 
 `/metrics` (Prometheus text format) is off until you set one of:
