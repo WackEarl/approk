@@ -4,7 +4,8 @@
 // The pages are checked signed in as APPROK_UI_USER (password in
 // APPROK_UI_PASSWORD), or signed out when APPROK_UI_USER is not set.
 // Exit code 1 when a page has a serious or critical violation (WCAG 2.0/2.1 A
-// and AA plus axe's best practices), or when keyboard focus is not visible.
+// and AA plus axe's best practices), a heading-order violation, or when
+// keyboard focus is not visible.
 import { chromium } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
 import { newContext } from "./signin.mjs";
@@ -26,7 +27,8 @@ for (const scheme of ["light", "dark"]) {
     const results = await new AxeBuilder({ page })
       .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"])
       .analyze();
-    const bad = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical");
+    // heading-order is only "moderate", but a skipped level is a failure here.
+    const bad = results.violations.filter((v) => v.impact === "serious" || v.impact === "critical" || v.id === "heading-order");
     for (const v of results.violations) {
       const level = bad.includes(v) ? "FAIL" : "note";
       console.log(`${level} [${scheme}] ${path}: ${v.id} (${v.impact}): ${v.help}`);

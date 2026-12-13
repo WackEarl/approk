@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/WackEarl/approk/internal/action"
@@ -29,6 +30,11 @@ const (
 	// argMaxDepth is the nesting that is drawn as a structure; deeper values
 	// are shown as JSON text.
 	argMaxDepth = 6
+	// argMaxNodes is how many values the structured view draws at most. A
+	// document with more values, such as a flat list of tens of thousands of
+	// numbers, would make a page with tens of thousands of elements; from the
+	// limit on, the rest of a list or object is shown as JSON text.
+	argMaxNodes = 2000
 )
 
 // argNode is one value of the arguments, ready to render.
@@ -94,7 +100,7 @@ func paramView(params map[string]string) *paramsView {
 				continue
 			}
 		}
-		v.Rows = append(v.Rows, paramRow{Key: k, Value: params[k]})
+		v.Rows = append(v.Rows, paramRow{Key: visibleControls(k), Value: visibleControls(params[k])})
 	}
 	return v
 }
@@ -113,10 +119,10 @@ func newArgView(params map[string]string) *argView {
 	}
 	v := &argView{Root: root, Raw: raw}
 	if s := params["server"]; s != "" {
-		v.Summary = append(v.Summary, argFact{"Server", s})
+		v.Summary = append(v.Summary, argFact{"Server", visibleControls(s)})
 	}
 	if t := params["tool"]; t != "" {
-		v.Summary = append(v.Summary, argFact{"Tool", t})
+		v.Summary = append(v.Summary, argFact{"Tool", visibleControls(t)})
 	}
 	for i := range root.Children {
 		if c := root.Children[i]; c.Key == "parts" && c.Kind == "parts" {
@@ -139,9 +145,34 @@ func byteSize(n int) string {
 	return fmt.Sprintf("%.1f MiB", float64(n)/(1024*1024))
 }
 
-// parseArgNode builds the node for one valid JSON value. Keys stay in
-// document order and repeated keys are all kept.
+// argBudget counts the nodes of one view and remembers when the limit was
+// reached.
+type argBudget struct {
+	left int
+}
+
+// take reports whether one more node may be drawn.
+func (b *argBudget) take() bool {
+	if b.left <= 0 {
+		return false
+	}
+	b.left--
+	return true
+}
+
+// parseArgNode builds the node for one valid JSON value, within a fresh
+// node budget.
 func parseArgNode(key string, raw json.RawMessage, depth int) argNode {
+	return parseArgNodeIn(key, raw, depth, &argBudget{left: argMaxNodes})
+}
+
+// parseArgNodeIn builds the node for one valid JSON value. Keys stay in
+// document order and repeated keys are all kept.
+func parseArgNodeIn(key string, raw json.RawMessage, depth int, b *argBudget) argNode {
+	key = visibleControls(key)
+	if !b.take() {
+		return textNode(key, visibleControls(string(raw)))
+	}
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
 		return scalarNode(key, "", "empty")
@@ -149,21 +180,22 @@ func parseArgNode(key string, raw json.RawMessage, depth int) argNode {
 	switch raw[0] {
 	case '{', '[':
 		if depth >= argMaxDepth {
-			return textNode(key, string(raw))
+			return textNode(key, visibleControls(string(raw)))
 		}
 		if raw[0] == '{' {
-			return objectNode(key, raw, depth)
+			return objectNode(key, raw, depth, b)
 		}
-		return arrayNode(key, raw, depth)
+		return arrayNode(key, raw, depth, b)
 	case '"':
 		var s string
 		if err := json.Unmarshal(raw, &s); err != nil {
-			return textNode(key, string(raw))
+			return textNode(key, visibleControls(string(raw)))
 		}
+		s = visibleControls(s)
 		if s == "" {
 			return scalarNode(key, "\"\"", "empty")
 		}
-		if inner, ok := nestedJSON(s, depth); ok {
+		if inner, ok := nestedJSON(s, depth, b); ok {
 			return inner.withKey(key)
 		}
 		if strings.Contains(s, "\n") || len(s) > argInlineBytes {
@@ -179,26 +211,35 @@ func parseArgNode(key string, raw json.RawMessage, depth int) argNode {
 }
 
 func scalarNode(key, text, class string) argNode {
-	return argNode{Key: key, Kind: "scalar", Text: text, Class: class}
+	return argNode{Key: key, Kind: "scalar", Text: visibleControls(text), Class: class}
 }
 
-func objectNode(key string, raw json.RawMessage, depth int) argNode {
+func objectNode(key string, raw json.RawMessage, depth int, b *argBudget) argNode {
 	n := argNode{Key: key, Kind: "object"}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	if _, err := dec.Token(); err != nil {
-		return textNode(key, string(raw))
+		return textNode(key, visibleControls(string(raw)))
 	}
 	for dec.More() {
 		kt, err := dec.Token()
 		if err != nil {
-			return textNode(key, string(raw))
+			return textNode(key, visibleControls(string(raw)))
 		}
 		k, _ := kt.(string)
 		var v json.RawMessage
 		if err := dec.Decode(&v); err != nil {
-			return textNode(key, string(raw))
+			return textNode(key, visibleControls(string(raw)))
 		}
-		n.Children = append(n.Children, parseArgNode(k, v, depth+1))
+		if b.left <= 0 {
+			// The node limit is reached: this entry and the rest stay JSON text.
+			rest, err := restOfObject(k, v, dec)
+			if err != nil {
+				return textNode(key, visibleControls(string(raw)))
+			}
+			n.Children = append(n.Children, cappedNode(rest))
+			break
+		}
+		n.Children = append(n.Children, parseArgNodeIn(k, v, depth+1, b))
 	}
 	if len(n.Children) == 0 {
 		return scalarNode(key, "{}", "empty")
@@ -207,31 +248,81 @@ func objectNode(key string, raw json.RawMessage, depth int) argNode {
 	return n
 }
 
-func arrayNode(key string, raw json.RawMessage, depth int) argNode {
+func arrayNode(key string, raw json.RawMessage, depth int, b *argBudget) argNode {
 	var items []json.RawMessage
 	if err := json.Unmarshal(raw, &items); err != nil {
-		return textNode(key, string(raw))
+		return textNode(key, visibleControls(string(raw)))
 	}
 	if len(items) == 0 {
 		return scalarNode(key, "[]", "empty")
 	}
 	n := argNode{Key: key, Kind: "array"}
 	for i, it := range items {
-		n.Children = append(n.Children, parseArgNode(strconv.Itoa(i+1), it, depth+1))
+		if b.left <= 0 {
+			// The node limit is reached: this entry and the rest stay JSON text.
+			rest, err := json.Marshal(items[i:])
+			if err != nil {
+				return textNode(key, visibleControls(string(raw)))
+			}
+			n.Children = append(n.Children, textNode(strconv.Itoa(i+1)+"–"+strconv.Itoa(len(items)), visibleControls(string(rest))))
+			break
+		}
+		n.Children = append(n.Children, parseArgNodeIn(strconv.Itoa(i+1), it, depth+1, b))
 	}
 	return n
+}
+
+// cappedNode is the text node for the rest of an object that is not drawn
+// as a structure any more.
+func cappedNode(rest []byte) argNode {
+	return textNode("…", visibleControls(string(rest)))
+}
+
+// restOfObject returns the JSON object of the entry k: v and every entry
+// that dec has not read yet.
+func restOfObject(k string, v json.RawMessage, dec *json.Decoder) ([]byte, error) {
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	kb, err := json.Marshal(k)
+	if err != nil {
+		return nil, err
+	}
+	buf.Write(kb)
+	buf.WriteByte(':')
+	buf.Write(bytes.TrimSpace(v))
+	for dec.More() {
+		kt, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		kk, _ := kt.(string)
+		var vv json.RawMessage
+		if err := dec.Decode(&vv); err != nil {
+			return nil, err
+		}
+		kb, err := json.Marshal(kk)
+		if err != nil {
+			return nil, err
+		}
+		buf.WriteByte(',')
+		buf.Write(kb)
+		buf.WriteByte(':')
+		buf.Write(bytes.TrimSpace(vv))
+	}
+	buf.WriteByte('}')
+	return buf.Bytes(), nil
 }
 
 // nestedJSON reads a string value that is itself a JSON object or array, as
 // when a call carries the arguments of another tool as JSON text, and
 // returns its structure. It reports false when the string is not such a
 // document or the depth limit is reached; the string is then shown as text.
-func nestedJSON(s string, depth int) (argNode, bool) {
+func nestedJSON(s string, depth int, b *argBudget) (argNode, bool) {
 	t := strings.TrimSpace(s)
 	if depth+1 >= argMaxDepth || t == "" || (t[0] != '{' && t[0] != '[') || !json.Valid([]byte(t)) {
 		return argNode{}, false
 	}
-	n := parseArgNode("", json.RawMessage(t), depth+1)
+	n := parseArgNodeIn("", json.RawMessage(t), depth+1, b)
 	if n.Kind != "object" && n.Kind != "array" && n.Kind != "parts" {
 		return argNode{}, false
 	}
@@ -322,4 +413,40 @@ func previewCut(s string) int {
 		return len(s)
 	}
 	return cut
+}
+
+// visibleControls makes invisible and direction-changing characters visible:
+// every format character (category Cf, such as the bidi controls U+202A to
+// U+202E and U+2066 to U+2069, the zero-width characters and the byte order
+// mark) and every control character (category Cc) except the line break and
+// the tab is written as <U+XXXX>. A value can then not hide text or reverse
+// the order of what is shown, and what is approved is what is displayed.
+func visibleControls(s string) string {
+	clean := true
+	for _, r := range s {
+		if isHiddenControl(r) {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	for _, r := range s {
+		if isHiddenControl(r) {
+			fmt.Fprintf(&b, "<U+%04X>", r)
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+func isHiddenControl(r rune) bool {
+	if r == '\n' || r == '\t' {
+		return false
+	}
+	return unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Cc, r)
 }

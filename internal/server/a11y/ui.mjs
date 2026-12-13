@@ -233,7 +233,7 @@ async function argsSuite() {
       const parts = [...document.querySelectorAll(".args .arg-part")];
       const more = [...document.querySelectorAll(".args details.arg-more")];
       return {
-        title: document.querySelector(".args h4")?.textContent,
+        title: document.querySelector(".args h3")?.textContent,
         summary: document.querySelector(".args .args-summary")?.innerText.replace(/\s+/g, " ").trim(),
         parts: parts.length,
         chips: parts.map((p) => p.querySelector(".chip")?.textContent.trim()),
@@ -390,7 +390,7 @@ async function statusSuite() {
       if (!f) continue;
       check(f.text === "approk v9.8.7" && f.href === "/status", `${tag} ${path}: footer link "${f.text}" -> ${f.href}`);
       check(f.size <= 14, `${tag} ${path}: the footer text is small (${f.size}px)`);
-      check(f.left >= 0 && f.right <= f.innerWidth && f.height >= 24, `${tag} ${path}: the footer link is inside the viewport and big enough to tap (${Math.round(f.height)}px)`);
+      check(f.left >= 0 && f.right <= f.innerWidth && f.height >= 44, `${tag} ${path}: the footer link is inside the viewport and big enough to tap (${Math.round(f.height)}px)`);
       check(f.scrollWidth <= f.innerWidth, `${tag} ${path}: no horizontal page scroll (${f.scrollWidth} > ${f.innerWidth})`);
     }
     await page.goto(base + "/", { waitUntil: "load" });

@@ -72,17 +72,17 @@
 {{define "infoicon"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 7.2v4M8 4.6v.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>{{end}}
 {{/* Live status of one probe. The server renders the last result; static/app.js fills in the current one. Always text, never colour alone. */}}
 {{define "probe"}}<span class="probe" data-probe="{{.Key}}" data-state="{{.State}}"><span class="probe-label">{{.Label}}</span> <span class="probe-state {{.State}}"><span class="probe-mark" aria-hidden="true"></span><span class="probe-text">{{.Text}}</span></span></span>{{end}}
-{{define "files"}}{{with .}}<h3>Files</h3><ul>{{range .}}<li><code>{{.Name}}</code></li>{{end}}</ul>{{end}}{{end}}
-{{define "params"}}{{with paramview .}}<h3>Parameters</h3>{{with .Rows}}<dl class="kv params">{{range .}}<dt>{{.Key}}</dt><dd><code class="param-value">{{.Value}}</code></dd>{{end}}</dl>{{end}}{{with .Args}}{{template "argview" .}}{{end}}{{end}}{{end}}
+{{define "files"}}{{with .}}<h2 class="section">Files</h2><ul>{{range .}}<li><code>{{.Name}}</code></li>{{end}}</ul>{{end}}{{end}}
+{{define "params"}}{{with paramview .}}<h2 class="section">Parameters</h2>{{with .Rows}}<dl class="kv params">{{range .}}<dt>{{.Key}}</dt><dd><code class="param-value">{{.Value}}</code></dd>{{end}}</dl>{{end}}{{with .Args}}{{template "argview" .}}{{end}}{{end}}{{end}}
 {{/* The "arguments" parameter as a structure: summary, values, "Show raw". See argview.go. */}}
 {{define "argview"}}<section class="args" aria-labelledby="args-title">
-<h4 id="args-title">Arguments</h4>
+<h3 id="args-title">Arguments</h3>
 <dl class="kv args-summary">{{range .Summary}}<dt>{{.Label}}</dt><dd>{{.Value}}</dd>{{end}}</dl>
 {{template "argobject" .Root.Children}}
 <details class="arg-raw"><summary>Show raw</summary><pre class="code">{{.Raw}}</pre></details>
 </section>{{end}}
 {{define "argobject"}}<dl class="arg-obj">{{range .}}<div class="arg-row{{if .Block}} block{{end}}"><dt>{{.Key}}</dt><dd>{{template "argvalue" .}}</dd></div>{{end}}</dl>{{end}}
-{{define "argvalue"}}{{if .Nested}}<div class="arg-nested">{{template "argshape" .}}<details class="arg-json"><summary>JSON text</summary><pre class="code">{{.JSON}}</pre></details></div>{{else}}{{template "argshape" .}}{{end}}{{end}}
+{{define "argvalue"}}{{if .Nested}}<div class="arg-nested"><p class="arg-nested-note"><span class="chip">Passed as JSON text</span></p>{{template "argshape" .}}<details class="arg-json"><summary>JSON text</summary><pre class="code">{{.JSON}}</pre></details></div>{{else}}{{template "argshape" .}}{{end}}{{end}}
 {{define "argshape"}}{{if eq .Kind "object"}}{{template "argobject" .Children}}{{else if eq .Kind "array"}}<ol class="arg-list">{{range .Children}}<li>{{template "argvalue" .}}</li>{{end}}</ol>{{else if eq .Kind "parts"}}<ol class="arg-parts">{{range .Children}}<li class="card part arg-part{{with .Cat}} cat-{{.}}{{end}}"><header class="part-head"><span class="step muted">Part {{.N}} of {{.Total}}</span>{{if .Cat}}{{template "chip" .Cat}}{{else if .CatText}}<span class="chip">{{.CatText}}</span>{{end}}</header><div class="part-body">{{template "argobject" .Children}}</div></li>{{end}}</ol>{{else if eq .Kind "text"}}<div class="arg-text"><pre class="code">{{.Preview}}</pre>{{with .Rest}}<details class="arg-more" open><summary><span class="more-closed">{{$.MoreLabel}}</span><span class="more-open">Show less</span></summary><pre class="code">{{.}}</pre></details>{{end}}</div>{{else}}<code class="arg-scalar {{.Class}}">{{.Text}}</code>{{end}}{{end}}
 {{define "warnings"}}{{with .}}<div class="warn"><strong>Warnings</strong><ul>{{range .}}<li>{{.}}</li>{{end}}</ul></div>{{end}}{{end}}
 
