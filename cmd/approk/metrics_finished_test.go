@@ -9,6 +9,24 @@ import (
 	"time"
 )
 
+// scrapeUntil fetches /metrics until one scrape contains every wanted line
+// and returns that scrape. Counters are read one after the other, so a
+// scrape that overlaps a decision can show one counter of the decision but
+// not yet the other; the lines are only checked together in one scrape.
+func scrapeUntil(t *testing.T, base string, wait func(check func() bool) bool, want ...string) (body string, ok bool) {
+	t.Helper()
+	ok = wait(func() bool {
+		_, _, body = fetch(t, base+"/metrics", "Bearer "+testMetricsSecret)
+		for _, w := range want {
+			if !strings.Contains(body, w) {
+				return false
+			}
+		}
+		return true
+	})
+	return body, ok
+}
+
 // Runs that end as denied or expired must be counted in
 // approk_runs_finished_total, like every other final state.
 func TestMetricsCountDeniedRunsAsFinished(t *testing.T) {
@@ -16,16 +34,9 @@ func TestMetricsCountDeniedRunsAsFinished(t *testing.T) {
 	c, csrf, _ := m.login("metrics test password")
 	id := m.request(c, csrf)
 	postJSON(t, c, m.base+"/api/v1/approvals/"+id+"/deny", csrf, `{"reason":"no"}`, nil)
-	var body string
-	eventually(func() bool {
-		_, _, body = fetch(t, m.base+"/metrics", "Bearer "+testMetricsSecret)
-		return strings.Contains(body, `approk_runs_finished_total{state="denied"} 1`)
-	})
-	if !strings.Contains(body, `approk_runs_finished_total{state="denied"} 1`) {
-		t.Errorf("metrics lack approk_runs_finished_total{state=\"denied\"} 1:\n%s", body)
-	}
-	if !strings.Contains(body, `approk_approval_requests_decided_total{outcome="denied"} 1`) {
-		t.Errorf("metrics lack the denied decision:\n%s", body)
+	body, ok := scrapeUntil(t, m.base, eventually, `approk_runs_finished_total{state="denied"} 1`, `approk_approval_requests_decided_total{outcome="denied"} 1`)
+	if !ok {
+		t.Errorf("metrics lack the denied run and its decision:\n%s", body)
 	}
 }
 
@@ -34,16 +45,9 @@ func TestMetricsCountExpiredRunsAsFinished(t *testing.T) {
 	c, csrf, _ := m.login("metrics test password")
 	m.request(c, csrf)
 	// The sweep that expires approvals runs every 30 s.
-	var body string
-	ok := eventuallyLong(func() bool {
-		_, _, body = fetch(t, m.base+"/metrics", "Bearer "+testMetricsSecret)
-		return strings.Contains(body, `approk_runs_finished_total{state="expired"} 1`)
-	})
+	body, ok := scrapeUntil(t, m.base, eventuallyLong, `approk_runs_finished_total{state="expired"} 1`, `approk_approval_requests_decided_total{outcome="expired"} 1`)
 	if !ok {
-		t.Errorf("metrics lack approk_runs_finished_total{state=\"expired\"} 1:\n%s", body)
-	}
-	if !strings.Contains(body, `approk_approval_requests_decided_total{outcome="expired"} 1`) {
-		t.Errorf("metrics lack the expired decision:\n%s", body)
+		t.Errorf("metrics lack the expired run and its decision:\n%s", body)
 	}
 }
 
