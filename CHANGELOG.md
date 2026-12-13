@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-13
+
+Feature release after 1.0.2: the arguments of a call are shown as a readable structure on the approval and run pages, and validation no longer warns about a missing block heading.
+
+> **Upgrading from 1.0.2:** nothing to change; there are no database migrations and no configuration changes.
+
 ### Changed
 
 - The "arguments" parameter of an approval and of a run is shown as a structure instead of one JSON line with escaped line breaks. A summary at the top gives server, tool, the number of parts and the size. Every key has its own row; a text with line breaks is a code block with real lines; every entry of a `parts` list is a card with its category badge and its code; nested objects and lists are indented. Long values show their first ten lines and fold the rest behind "Show all (N lines)", a native `details` element that works with touch and keyboard, so Approve and Deny are reached after a short scroll and nothing is left out. The original JSON text stays available under "Show raw". Everything is escaped, and arguments that are not a JSON object are shown as before.
@@ -403,7 +409,8 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
-[Unreleased]: https://github.com/WackEarl/approk/compare/v1.0.2...HEAD
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.0.3...HEAD
+[1.0.3]: https://github.com/WackEarl/approk/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/WackEarl/approk/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/WackEarl/approk/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/WackEarl/approk/compare/v1.0.0-rc9...v1.0.0
