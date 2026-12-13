@@ -458,7 +458,7 @@ func (a *app) serve(ctx context.Context, args []string) error {
 		return err
 	}
 	h.SetBuild(server.NewBuild(version, commit, date))
-	h.SetUpdateCheck(cfg.UI.UpdateCheck)
+	h.SetUpdateCheck(cfg.UpdateCheckEnabled())
 	if pushSvc != nil { // a nil *Service must not become a non-nil Pusher
 		h.SetPusher(pushSvc)
 	}

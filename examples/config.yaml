@@ -29,7 +29,7 @@ retention:
   workdir: 168h    # 7 days
 ui:
   warn_paths: ["/etc/", "/boot/"]
-  update_check: false  # true: the status page asks GitHub (cached, in the background) for a newer release
+  update_check: true   # default; false: do not ask GitHub for a newer release (the status page asks at most every 6 h)
 lint:
   shellcheck: true
 auth:

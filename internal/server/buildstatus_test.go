@@ -166,14 +166,38 @@ func TestStatusPageUpdateHint(t *testing.T) {
 	}
 }
 
-func TestUpdateCheckIsOffByDefault(t *testing.T) {
-	cfg, err := config.Parse([]byte("server: { base_url: \"https://approk.example\" }\nexecutors:\n  local: { type: script, work_dir: /tmp/w }\n"))
+func parseUI(t *testing.T, ui string) *config.Config {
+	t.Helper()
+	cfg, err := config.Parse([]byte("server: { base_url: \"https://approk.example\" }\nexecutors:\n  local: { type: script, work_dir: /tmp/w }\n" + ui))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.UI.UpdateCheck {
-		t.Error("ui.update_check must default to false")
+	return cfg
+}
+
+// The update check is on unless ui.update_check is set to false.
+func TestUpdateCheckDefaultAndParsing(t *testing.T) {
+	for _, tc := range []struct {
+		name, ui string
+		want     bool
+	}{
+		{"unset", "", true},
+		{"ui without the key", "ui:\n  warn_paths: [\"/etc/\"]\n", true},
+		{"explicit true", "ui:\n  update_check: true\n", true},
+		{"explicit false", "ui:\n  update_check: false\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := parseUI(t, tc.ui).UpdateCheckEnabled(); got != tc.want {
+				t.Errorf("UpdateCheckEnabled() with %q = %v, want %v", tc.ui, got, tc.want)
+			}
+		})
 	}
+	if _, err := config.Parse([]byte("server: { base_url: \"https://approk.example\" }\nui:\n  update_check: maybe\n")); err == nil {
+		t.Error("ui.update_check: maybe was accepted, want an error")
+	}
+}
+
+func TestUpdateCheckSwitch(t *testing.T) {
 	en := newEnv(t, hello())
 	if en.s.update != nil {
 		t.Error("a server without SetUpdateCheck must not check for updates")
