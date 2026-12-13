@@ -1,0 +1,29 @@
+{{define "content"}}
+<h1>Status</h1>
+<section class="card" aria-labelledby="status-build">
+  <h2 id="status-build">Build</h2>
+  <dl class="kv">
+    <dt>Version</dt><dd>{{.Data.Version}}</dd>
+    <dt>Commit</dt><dd><code>{{.Data.Commit}}</code></dd>
+    <dt>Built</dt><dd>{{.Data.Built}}</dd>
+    <dt>Running for</dt><dd>{{.Data.Uptime}} <span class="muted">(since {{.Data.Started}})</span></dd>
+  </dl>
+</section>
+<section class="card" aria-labelledby="status-checks">
+  <h2 id="status-checks">Checks</h2>
+  <ul class="light-list">
+    {{range .Data.Checks}}<li><span class="light-label">{{.Label}}</span> <span class="probe-state light {{.State}}"><span class="probe-mark" aria-hidden="true"></span>{{.Text}}</span></li>
+    {{end}}
+  </ul>
+  <p class="muted">The database check is the one behind <code>/readyz</code>. Web Push shows as off when it is not configured.</p>
+</section>
+{{with .Data.Updates}}
+<section class="card" aria-labelledby="status-updates">
+  <h2 id="status-updates">Updates</h2>
+  {{if eq .State "newer"}}<p><strong>A newer version is available:</strong> <a href="{{.URL}}" rel="noopener noreferrer">{{.Latest}}</a></p>
+  {{else if eq .State "current"}}<p>This is the latest release ({{.Latest}}).</p>
+  {{else if .Latest}}<p>The latest release is <a href="{{.URL}}" rel="noopener noreferrer">{{.Latest}}</a>. This build is not a stable release, so the versions are not compared.</p>
+  {{else}}<p class="muted">The latest release is not known yet.</p>{{end}}
+</section>
+{{end}}
+{{end}}

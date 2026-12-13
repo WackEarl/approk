@@ -59,6 +59,7 @@
 {{with .Error}}<p class="error">{{.}}</p>{{end}}
 {{template "content" .}}
 </main>
+<footer class="site-footer"><a href="/status" aria-label="Status, approk {{.Version}}">approk {{.Version}}</a></footer>
 </body>
 </html>
 {{define "again"}}<div class="again">

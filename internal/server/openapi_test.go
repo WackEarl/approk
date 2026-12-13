@@ -69,6 +69,7 @@ var webUIRoutes = []string{
 	"GET /documents/{id}/raw",
 	"GET /documents/{id}/files/{name}",
 	"GET /account",
+	"GET /status",
 	"POST /account/totp",
 	"POST /account/totp/confirm",
 	"POST /account/totp/disable",

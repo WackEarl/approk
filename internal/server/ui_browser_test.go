@@ -83,6 +83,15 @@ func TestThemeToggleBrowser(t *testing.T) { uiBrowser(t, "theme") }
 // confirmation page.
 func TestUsersTableMobile(t *testing.T) { uiBrowser(t, "users") }
 
+// TestStatusPageBrowser: every page has the version in a small footer link to
+// the status page, which shows the build, the lights and the update hint,
+// on a phone and on a desktop, without sideways scrolling.
+func TestStatusPageBrowser(t *testing.T) {
+	rel := releaseServer(t, `{"tag_name":"v99.0.0"}`, 200)
+	withBuild(t, Build{Version: "v9.8.7", Commit: testCommit, Date: "2026-12-13T10:20:30Z"}, rel.URL)
+	uiBrowser(t, "status")
+}
+
 // TestArgumentsViewBrowser: the arguments of a call with long scripts are
 // readable on a phone and on a desktop: parts as cards, long code folded and
 // opened by a click or the keyboard, the raw text behind "Show raw", markup
