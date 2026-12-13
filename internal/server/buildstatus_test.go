@@ -166,14 +166,53 @@ func TestStatusPageUpdateHint(t *testing.T) {
 	}
 }
 
-func TestUpdateCheckIsOffByDefault(t *testing.T) {
-	cfg, err := config.Parse([]byte("server: { base_url: \"https://approk.example\" }\nexecutors:\n  local: { type: script, work_dir: /tmp/w }\n"))
+func parseUI(t *testing.T, ui string) *config.Config {
+	t.Helper()
+	cfg, err := config.Parse([]byte("server: { base_url: \"https://approk.example\" }\nexecutors:\n  local: { type: script, work_dir: /tmp/w }\n" + ui))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cfg.UI.UpdateCheck {
-		t.Error("ui.update_check must default to false")
+	return cfg
+}
+
+// The update check is on unless ui.update_check is set to false.
+func TestUpdateCheckDefaultAndParsing(t *testing.T) {
+	for _, tc := range []struct {
+		name, ui string
+		want     bool
+	}{
+		{"unset", "", true},
+		{"ui without the key", "ui:\n  warn_paths: [\"/etc/\"]\n", true},
+		{"explicit true", "ui:\n  update_check: true\n", true},
+		{"explicit false", "ui:\n  update_check: false\n", false},
+		{"quoted false", "ui:\n  update_check: \"false\"\n", false},
+		{"quoted False", "ui:\n  update_check: 'False'\n", false},
+		{"zero", "ui:\n  update_check: 0\n", false},
+		{"quoted zero", "ui:\n  update_check: \"0\"\n", false},
+		{"off", "ui:\n  update_check: off\n", false},
+		{"no", "ui:\n  update_check: no\n", false},
+		{"FALSE", "ui:\n  update_check: FALSE\n", false},
+		{"yes", "ui:\n  update_check: yes\n", true},
+		{"on", "ui:\n  update_check: on\n", true},
+		{"one", "ui:\n  update_check: 1\n", true},
+		{"quoted true", "ui:\n  update_check: \"true\"\n", true},
+		{"null", "ui:\n  update_check:\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := parseUI(t, tc.ui).UpdateCheckEnabled(); got != tc.want {
+				t.Errorf("UpdateCheckEnabled() with %q = %v, want %v", tc.ui, got, tc.want)
+			}
+		})
 	}
+	for _, bad := range []string{"maybe", "2"} {
+		_, err := config.Parse([]byte("server: { base_url: \"https://approk.example\" }\nui:\n  update_check: " + bad + "\n"))
+		if err == nil || !strings.Contains(err.Error(), "ui.update_check must be true or false") {
+			t.Errorf("ui.update_check: %s: error = %v, want one that says what is allowed", bad, err)
+		}
+	}
+}
+
+func TestUpdateCheckSwitch(t *testing.T) {
 	en := newEnv(t, hello())
 	if en.s.update != nil {
 		t.Error("a server without SetUpdateCheck must not check for updates")

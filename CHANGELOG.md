@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Every page of the web interface shows the running version in a small footer link to the new status page.
 - The status page (`/status`, behind the sign-in) shows the version, the commit, the build date and how long approk has been running, and a traffic light for the database (the same check as `/readyz`) and for Web Push (on, or off when it is not configured). It shows no paths and no secrets.
-- Optional update hint: with `ui.update_check: true` the status page tells when a newer stable release exists on GitHub. It is off by default. The latest release is looked up in the background and cached, so a page never waits for it; a failed lookup changes nothing.
+- Update hint: the status page tells when a newer stable release exists on GitHub. It is on by default. approk asks the GitHub releases API (`api.github.com`, no token) for the latest release at most every 6 hours, in the background and cached, so a page never waits for it; a failed lookup changes nothing. Set `ui.update_check: false` (also `0`, `no` or `off`, quoted or not) to switch it off; any other value stops the start with a message that names the setting.
 - The release binaries and the container image carry the commit and its date (linker flags `main.commit` and `main.date`); a build from a Git checkout without them uses the build information of the Go toolchain.
 
 ## [1.0.4] - 2026-12-13

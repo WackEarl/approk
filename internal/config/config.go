@@ -70,8 +70,9 @@ type Config struct {
 		WarnPaths    []string `yaml:"warn_paths"`
 		SafePatterns []string `yaml:"safe_patterns"`
 		// UpdateCheck lets the status page ask GitHub, now and then, for the
-		// latest release. Off by default.
-		UpdateCheck bool `yaml:"update_check"`
+		// latest release. It is on unless it is set to false; a pointer tells
+		// an unset value from an explicit false.
+		UpdateCheck *UpdateFlag `yaml:"update_check"`
 	} `yaml:"ui"`
 	Lint struct {
 		Shellcheck *bool `yaml:"shellcheck"`
@@ -734,4 +735,10 @@ func (c *Config) PushSubject() string {
 		return strings.TrimRight(c.Server.BaseURL, "/")
 	}
 	return ""
+}
+
+// UpdateCheckEnabled reports whether the status page asks GitHub for the
+// latest release: on unless ui.update_check is set to false.
+func (c *Config) UpdateCheckEnabled() bool {
+	return c.UI.UpdateCheck == nil || bool(*c.UI.UpdateCheck)
 }
