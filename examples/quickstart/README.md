@@ -9,7 +9,7 @@ mkdir secrets
  openssl rand -hex 32 > secrets/secret.key
  printf '%s' 'choose a long password' > secrets/bootstrap.password)
 sudo chown -R 65532:65532 secrets   # the image runs approk as user 65532
-export APPROK_VERSION=1.0.4     # a tag from https://github.com/WackEarl/approk/releases
+export APPROK_VERSION=1.0.5     # a tag from https://github.com/WackEarl/approk/releases
 docker compose up -d
 ```
 

@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.0.5] - 2026-12-13
+
+Feature release after 1.0.4: the running version in the footer, a status page with build information, checks and an update hint (on by default), and review fixes of the arguments view, the footer and the headings.
+
+> **Upgrading from 1.0.4:** nothing to change. The update hint on the status page is on by default and asks the GitHub releases API at most every 6 hours; set ui.update_check: false to switch it off. There are no database migrations.
+
 ### Added
 
 - Every page of the web interface shows the running version in a small footer link to the new status page.
@@ -436,7 +442,8 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
-[Unreleased]: https://github.com/WackEarl/approk/compare/v1.0.4...HEAD
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.0.5...HEAD
+[1.0.5]: https://github.com/WackEarl/approk/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/WackEarl/approk/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/WackEarl/approk/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/WackEarl/approk/compare/v1.0.1...v1.0.2
