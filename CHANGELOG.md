@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The status of a decided approval on the approval page reads "approved", "denied" or "expired" instead of "approval approved" and so on.
+- Long values in the structured arguments are expanded by default. The toggle stays, says "Show less" while the value is open and "Show all (N lines)" while it is folded, so a value can still be folded away.
+- A string value inside the arguments that is itself a JSON object or array, as when a call carries the arguments of another tool as JSON text, is shown with the same structure: every key on its own row, a `parts` list as cards with category badges, and code blocks for text with line breaks. The JSON text of such a value stays available under "JSON text". A string that is not a JSON object or array is shown as before. Everything is escaped.
+
 ## [1.0.3] - 2026-12-13
 
 Feature release after 1.0.2: the arguments of a call are shown as a readable structure on the approval and run pages, and validation no longer warns about a missing block heading.

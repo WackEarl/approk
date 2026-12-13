@@ -92,6 +92,16 @@ func TestArgumentsViewBrowser(t *testing.T) {
 		evil := "<img src=x onerror=\"window.__xss=1\">"
 		codes := []string{longScript(60) + "\n" + evil, longScript(45), "echo " + strings.Repeat("x", 300)}
 		_, apID := requestCall(t, en, map[string]any{"server": "box", "tool": "exec", "arguments": callArguments(codes...)})
-		return []string{"/approvals/" + apID}
+		// A call_tool call whose arguments carry the inner tool's arguments as
+		// a JSON string, with markup in the code.
+		inner := submitScriptArgs(longScript(30) + "\necho " + evil)
+		_, nestedID := requestCall(t, en, map[string]any{"server": "approk", "tool": "call_tool", "arguments": callToolArguments(inner)})
+		// A decided approval, for the status text.
+		_, decidedID := requestCall(t, en, map[string]any{"server": "box"})
+		alice := webLogin(t, en, "alice")
+		if st, _, _ := alice.form("/approvals/"+decidedID+"/approve", nil); st != 303 {
+			t.Fatalf("approve: %d", st)
+		}
+		return []string{"/approvals/" + apID, "/approvals/" + nestedID, "/approvals/" + decidedID}
 	})
 }

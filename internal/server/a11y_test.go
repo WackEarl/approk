@@ -38,7 +38,8 @@ func TestAccessibilityAxe(t *testing.T) {
 	runID, apID := requestMixed(t, en)
 	// An approval and a run with long script arguments, shown as a structure.
 	callRun, callApproval := requestCall(t, en, map[string]any{"server": "box", "tool": "exec", "arguments": callArguments(longScript(40), "echo second")})
-	pages := []string{"/", "/actions", "/actions/mixed", "/approvals/" + apID, "/approvals/" + callApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin"}
+	_, nestedApproval := requestCall(t, en, map[string]any{"server": "approk", "tool": "call_tool", "arguments": callToolArguments(submitScriptArgs(longScript(30)))})
+	pages := []string{"/", "/actions", "/actions/mixed", "/approvals/" + apID, "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin"}
 
 	// run checks the pages as the user with the given environment
 	// (APPROK_UI_USER and APPROK_UI_PASSWORD), or signed out without one.

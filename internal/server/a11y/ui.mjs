@@ -10,8 +10,8 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { newContext } from "./signin.mjs";
 
-const [base, suite, suitePath] = process.argv.slice(2);
-if (!base || !["theme", "users", "args"].includes(suite) || (suite === "args" && !suitePath)) {
+const [base, suite, suitePath, nestedPath, decidedPath] = process.argv.slice(2);
+if (!base || !["theme", "users", "args"].includes(suite) || (suite === "args" && (!suitePath || !nestedPath || !decidedPath))) {
   console.error("usage: node ui.mjs <base url> <theme|users|args [approval path]>");
   process.exit(2);
 }
@@ -238,7 +238,8 @@ async function argsSuite() {
         chips: parts.map((p) => p.querySelector(".chip")?.textContent.trim()),
         more: more.length,
         moreOpen: more.filter((d) => d.open).length,
-        labels: more.map((d) => d.querySelector("summary").textContent.trim()),
+        labels: more.map((d) => d.querySelector("summary .more-closed")?.textContent.trim()),
+        openLabels: more.map((d) => [...d.querySelector("summary").querySelectorAll("span")].filter((x) => getComputedStyle(x).display !== "none").map((x) => x.textContent.trim()).join("|")),
         raw: !!document.querySelector(".args details.arg-raw"),
         rawOpen: !!document.querySelector(".args details.arg-raw")?.open,
         // A real line break: the first block shows the script on several lines.
@@ -253,18 +254,21 @@ async function argsSuite() {
     check(info.title === "Arguments", `${tag} Arguments heading`);
     check(/Server box Tool exec Parts 3 Size [\d.]+ (bytes|KiB)/.test(info.summary || ""), `${tag} summary "${info.summary}"`);
     check(info.parts === 3 && info.chips.join() === "reversible,safe,irreversible", `${tag} three part cards with category badges (${info.chips})`);
-    check(info.more === 2 && info.moreOpen === 0, `${tag} the two long scripts are folded (${info.more} folded, ${info.moreOpen} open)`);
+    check(info.more === 2 && info.moreOpen === 2, `${tag} the two long scripts are expanded by default (${info.more} toggles, ${info.moreOpen} open)`);
+    check(info.openLabels.every((l) => l === "Show less"), `${tag} an open toggle says "Show less": ${info.openLabels}`);
     check(info.labels[0] === "Show all (61 lines)" && info.labels[1] === "Show all (45 lines)", `${tag} toggles say how many lines: ${info.labels}`);
     check(info.raw && !info.rawOpen, `${tag} "Show raw" is there and closed`);
     check(info.firstLines >= 10, `${tag} the code has real line breaks (${info.firstLines} lines)`);
     check(info.scrollWidth <= info.innerWidth, `${tag} no horizontal page scroll (${info.scrollWidth} > ${info.innerWidth})`);
     check(info.xss, `${tag} markup in the arguments is text, nothing ran`);
-    await shot(page, `args-${width}-folded`);
+    await shot(page, `args-${width}-expanded`);
 
-    // Folded: the folded text is not shown. On a phone the decision bar sticks
+    // Expanded: the whole script is shown, the last line included.
+    check(await visible(".args details.arg-more pre"), `${tag} the rest of a long value is shown by default`);
+    check(await page.evaluate(() => document.querySelector(".args details.arg-more").parentElement.innerText.includes("echo last-line-marker")), `${tag} the last line of the long script is shown`);
+    // On a phone the decision bar sticks
     // to the bottom, so the buttons are reachable without scrolling; on a wide
     // screen they sit at the end of the page, one scroll away.
-    check(!(await visible(".args details.arg-more pre")), `${tag} folded text is hidden`);
     if (width >= 500) await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     const bar = await page.evaluate(() => {
       const out = {};
@@ -282,27 +286,29 @@ async function argsSuite() {
       check(!!b && b.inView && b.hit, `${tag} ${name} is reachable${width < 500 ? " without scrolling" : " at the end of the page"}`);
     }
 
-    // Open the first fold with a click: all lines, nothing lost.
+    // A click on the toggle folds the value away, the next click opens it again.
     await page.evaluate(() => window.scrollTo(0, 0));
-    const before = info.scrollHeight;
+    const before = await page.evaluate(() => document.documentElement.scrollHeight);
     if (await click(page, ".args details.arg-more > summary", tag)) {
-      const opened = await page.evaluate(() => {
+      const folded = await page.evaluate(() => {
         const d = document.querySelector(".args details.arg-more");
-        const text = d.parentElement.innerText;
-        return { open: d.open, last: text.includes("echo last-line-marker"), step: text.includes("echo step 59"), scrollHeight: document.documentElement.scrollHeight };
+        return { open: d.open, rest: d.querySelector("pre").checkVisibility(), scrollHeight: document.documentElement.scrollHeight, label: [...d.querySelector("summary").querySelectorAll("span")].filter((x) => getComputedStyle(x).display !== "none").map((x) => x.textContent.trim()).join("|") };
       });
-      check(opened.open && opened.last && opened.step, `${tag} click opens the fold and shows the whole script`);
-      check(opened.scrollHeight > before, `${tag} the page grows when a fold opens (${before} -> ${opened.scrollHeight})`);
-      await shot(page, `args-${width}-open`);
+      check(!folded.open && !folded.rest, `${tag} click folds the value away`);
+      check(folded.label === "Show all (61 lines)", `${tag} a folded toggle says "${folded.label}"`);
+      check(folded.scrollHeight < before, `${tag} the page shrinks when a value is folded (${before} -> ${folded.scrollHeight})`);
+      await shot(page, `args-${width}-folded`);
+      await click(page, ".args details.arg-more > summary", tag);
+      check(await page.evaluate(() => document.querySelector(".args details.arg-more").open), `${tag} a second click opens it again`);
     }
 
     // Keyboard: focus the second toggle and open it with Enter, close with Space.
     const second = page.locator(".args details.arg-more").nth(1).locator("summary");
     await second.focus();
     await page.keyboard.press("Enter");
-    check(await page.evaluate(() => document.querySelectorAll(".args details.arg-more")[1].open), `${tag} Enter opens the second fold`);
+    check(await page.evaluate(() => !document.querySelectorAll(".args details.arg-more")[1].open), `${tag} Enter folds the second value`);
     await page.keyboard.press("Space");
-    check(await page.evaluate(() => !document.querySelectorAll(".args details.arg-more")[1].open), `${tag} Space closes it again`);
+    check(await page.evaluate(() => document.querySelectorAll(".args details.arg-more")[1].open), `${tag} Space opens it again`);
     const focus = await page.evaluate(() => { const st = getComputedStyle(document.activeElement); return st.outlineStyle !== "none" && parseFloat(st.outlineWidth) >= 2; });
     check(focus, `${tag} the toggle shows keyboard focus`);
     if (width < 500) {
@@ -320,8 +326,54 @@ async function argsSuite() {
   }
 }
 
+
+// nestedSuite: the arguments of a call_tool call, whose "arguments" value is
+// the JSON text of the inner tool's arguments, and the status of a decided
+// approval.
+async function nestedSuite() {
+  for (const width of [390, 1280]) {
+    const tag = `[nested ${width}px]`;
+    const ctx = await newContext(browser, base, { viewport: { width, height: width < 500 ? 844 : 800 } });
+    const page = await ctx.newPage();
+    await page.goto(new URL(nestedPath, base).href, { waitUntil: "load" });
+    const info = await page.evaluate(() => {
+      const nested = document.querySelector(".args .arg-nested");
+      const parts = nested ? [...nested.querySelectorAll(".arg-part")] : [];
+      const json = nested && nested.querySelector(":scope > details.arg-json");
+      return {
+        nested: !!nested,
+        parts: parts.length,
+        chip: parts[0]?.querySelector(".chip")?.textContent.trim(),
+        codeLines: parts[0]?.querySelector("pre.code")?.innerText.split("\n").length,
+        oneString: !!nested?.querySelector(".arg-text pre")?.innerText.startsWith('{"parts"'),
+        json: !!json,
+        jsonOpen: !!json?.open,
+        scrollWidth: document.documentElement.scrollWidth,
+        innerWidth,
+        xss: window.__xss === undefined && !document.querySelector(".args img") && !document.querySelector(".args script"),
+      };
+    });
+    check(info.nested, `${tag} the nested JSON string is shown as a structure`);
+    check(info.parts === 1 && info.chip === "reversible", `${tag} the inner tool's part is a card with its badge (${info.parts}, ${info.chip})`);
+    check(info.codeLines >= 10, `${tag} the inner code has real line breaks (${info.codeLines} lines)`);
+    check(!info.oneString, `${tag} the nested JSON is not shown as one string`);
+    check(info.json && !info.jsonOpen, `${tag} the JSON text of the nested document is available and closed`);
+    check(info.scrollWidth <= info.innerWidth, `${tag} no horizontal page scroll (${info.scrollWidth} > ${info.innerWidth})`);
+    check(info.xss, `${tag} markup inside the nested JSON string is text, nothing ran`);
+    await shot(page, `args-nested-${width}`);
+
+    await page.goto(new URL(decidedPath, base).href, { waitUntil: "load" });
+    const status = await page.evaluate(() => [...document.querySelectorAll("dl.kv dt")].find((d) => d.textContent.trim() === "Status")?.nextElementSibling?.innerText.replace(/\s+/g, " ").trim());
+    check(!!status && /· approved$/.test(status) && !status.includes("approval approved"), `${tag} decided approval status "${status}"`);
+    await ctx.close();
+  }
+}
+
 if (suite === "theme") await themeSuite();
-else if (suite === "args") await argsSuite();
+else if (suite === "args") {
+  await argsSuite();
+  await nestedSuite();
+}
 else await usersSuite();
 await browser.close();
 console.log(failed === 0 ? `${suite}: ok` : `${suite}: ${failed} problem(s)`);
