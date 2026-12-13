@@ -65,6 +65,8 @@ var funcs = template.FuncMap{
 		return ""
 	},
 	"str": func(v any) string { return fmt.Sprint(v) },
+	// paramview prepares the parameters of a run (argview.go).
+	"paramview": paramView,
 	"deref": func(v any) string {
 		switch x := v.(type) {
 		case *int:

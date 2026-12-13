@@ -78,6 +78,7 @@ jobs:
           done
           go test -run '^$' -fuzz '^FuzzVerifySignatureHeader$' -fuzztime 15s ./internal/callback
           go test -run '^$' -fuzz '^FuzzParseConfig$' -fuzztime 15s ./internal/config
+          go test -run '^$' -fuzz '^FuzzParamView$' -fuzztime 15s ./internal/server
       - name: govulncheck
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
@@ -255,4 +256,4 @@ jobs:
       - name: Accessibility check
         env:
           APPROK_REQUIRE_AXE: "1"
-        run: go test -count=1 -v -run '^(TestAccessibilityAxe|TestThemeToggleBrowser|TestUsersTableMobile)$' ./internal/server
+        run: go test -count=1 -v -run '^(TestAccessibilityAxe|TestThemeToggleBrowser|TestUsersTableMobile|TestArgumentsViewBrowser)$' ./internal/server

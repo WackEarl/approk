@@ -239,13 +239,34 @@ func TestWarnings(t *testing.T) {
 		t.Fatal(err)
 	}
 	joined := strings.Join(res.Warnings, "\n")
-	for _, want := range []string{"soft limit", "no block heading", "safe part contains", "protected path"} {
+	for _, want := range []string{"soft limit", "safe part contains", "protected path"} {
 		if !strings.Contains(joined, want) {
 			t.Errorf("missing warning %q in:\n%s", want, joined)
 		}
 	}
 	if len(res.PathHits) == 0 {
 		t.Error("path hit not reported")
+	}
+}
+
+// A script without a "# --- heading ---" comment is valid and gets no warning
+// about it; headings are only a readability tip.
+func TestNoWarningForMissingBlockHeading(t *testing.T) {
+	a := loadExample(t)
+	for i := range a.Parts {
+		if a.Parts[i].Executor == "local" || a.Parts[i].Language != "" {
+			a.Parts[i].Code = "echo no heading here\n"
+			break
+		}
+	}
+	res, err := Validate(a, opts())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range res.Warnings {
+		if strings.Contains(strings.ToLower(w), "heading") {
+			t.Errorf("unexpected warning about block headings: %s", w)
+		}
 	}
 }
 

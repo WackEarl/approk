@@ -275,7 +275,7 @@ Validation on load (section 11.3) checks among other things: 1 to `parts.max_cou
 
 - At most `parts.max_count` parts per action (server configuration, default 5). The service refuses more on load or submission. Short parts remain the goal, so that every part can be reviewed and tested on its own.
 - A part has one purpose, which may be broad. Every part works on its own.
-- Minimal comments; the code explains itself. Every block gets a short heading (`# --- Heading ---`). This is not enforced, only a hint in the validation.
+- Minimal comments; the code explains itself. A short heading (`# --- Heading ---`) above each block helps the approver read the script. It is a recommendation only; validation does not check for it.
 - Consistent code, linted where that is easy (6.5).
 
 ### 6.2 Every part is a process

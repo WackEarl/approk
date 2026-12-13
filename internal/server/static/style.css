@@ -126,6 +126,23 @@ dl.kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 /* Parameter values keep their line breaks (a multi-line "arguments" value);
    very long values scroll inside the cell instead of stretching the page. */
 dl.kv dd > code.param-value { display: inline-block; max-width: 100%; vertical-align: top; white-space: pre-wrap; max-height: 16rem; overflow: auto; }
+/* The "arguments" parameter as a structure (argview.go): short values sit
+   next to their key, long text, lists and nested objects take the full width
+   below it. */
+.args h4 { margin: .8rem 0 .3rem; }
+dl.arg-obj { margin: 0; }
+.arg-row { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: .1rem 1rem; padding: .25rem 0; }
+.arg-row.block { grid-template-columns: minmax(0, 1fr); }
+.arg-row > dt { color: var(--muted); overflow-wrap: anywhere; }
+.arg-row > dd { margin: 0; min-width: 0; }
+.arg-row.block > dd > dl.arg-obj, ol.arg-list { margin: .1rem 0; padding-left: .75rem; border-left: 2px solid var(--line); }
+ol.arg-list, ol.arg-parts { list-style: none; }
+ol.arg-parts { margin: 0; padding: 0; }
+.arg-part { margin: .5rem 0; }
+.arg-scalar { white-space: pre-wrap; overflow-wrap: anywhere; }
+.arg-text pre.code { margin: .25rem 0; }
+details.arg-more, details.arg-raw { margin: .25rem 0; }
+details.arg-more > summary, details.arg-raw > summary { color: var(--muted); font-size: .9rem; }
 label { display: block; margin: .6rem 0; }
 label.check { display: flex; gap: .5rem; align-items: flex-start; }
 input, select, button, .button { font: inherit; }

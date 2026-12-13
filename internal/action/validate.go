@@ -351,9 +351,6 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 		v.bad("%s: code is required", label)
 	}
 	v.script(label+": code", p.Language, p.Code)
-	if v.plan == nil && !hasHeading(p.Code) {
-		v.warn("%s: code has no block heading (# --- heading ---)", label)
-	}
 	if p.Precheck != "" {
 		v.script(label+": precheck", p.Language, p.Precheck)
 	}
@@ -547,15 +544,6 @@ func (v *validator) pathHits(label, text string) {
 			v.res.PathHits = append(v.res.PathHits, p)
 		}
 	}
-}
-
-func hasHeading(code string) bool {
-	for line := range strings.SplitSeq(code, "\n") {
-		if strings.HasPrefix(strings.TrimSpace(line), "# ---") {
-			return true
-		}
-	}
-	return false
 }
 
 // RequiredFieldsFor checks whether a part can run with the given (confirmed)
