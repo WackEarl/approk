@@ -147,6 +147,7 @@ details.arg-more > summary, details.arg-raw > summary, details.arg-json > summar
 details.arg-more > summary .more-open, details.arg-more[open] > summary .more-closed { display: none; }
 details.arg-more[open] > summary .more-open { display: inline; }
 details.arg-json { margin: .25rem 0; }
+.arg-nested-note { margin: 0 0 .3rem; }
 label { display: block; margin: .6rem 0; }
 label.check { display: flex; gap: .5rem; align-items: flex-start; }
 input, select, button, .button { font: inherit; }
@@ -423,7 +424,8 @@ a.button { text-decoration: none; }
 }
 
 .site-footer { max-width: 60rem; margin: 0 auto; padding: 0 1rem 1.5rem; text-align: center; font-size: .8rem; }
-.site-footer a { display: inline-block; padding: .5rem .75rem; color: var(--muted); }
+/* The link is at least 44 px high, so that it is easy to tap. */
+.site-footer a { display: inline-flex; align-items: center; min-height: 2.75rem; padding: .5rem .75rem; color: var(--muted); }
 .light-list { list-style: none; margin: 0; padding: 0; }
 .light-list li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem 1rem; padding: .4rem 0; border-top: 1px solid var(--line); }
 .light-list li:first-child { border-top: 0; }

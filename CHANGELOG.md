@@ -14,6 +14,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Update hint: the status page tells when a newer stable release exists on GitHub. It is on by default. approk asks the GitHub releases API (`api.github.com`, no token) for the latest release at most every 6 hours, in the background and cached, so a page never waits for it; a failed lookup changes nothing. Set `ui.update_check: false` (also `0`, `no` or `off`, quoted or not) to switch it off; any other value stops the start with a message that names the setting.
 - The release binaries and the container image carry the commit and its date (linker flags `main.commit` and `main.date`); a build from a Git checkout without them uses the build information of the Go toolchain.
 
+### Changed
+
+- The structured view of the arguments draws at most 2000 values; the rest of a long list or object is shown as JSON text.
+- A JSON document that a call passed as a string is marked "Passed as JSON text", so it can be told apart from an object.
+- Invisible and direction-changing characters in the parameters (bidi controls, zero-width characters, other control characters) are shown as <U+XXXX>.
+- The link in the footer is at least 44 px high.
+- The headings of the parameters and the arguments follow the page heading without skipping a level; the accessibility check treats a skipped level as a failure.
+
 ## [1.0.4] - 2026-12-13
 
 Bugfix release after 1.0.3: a decided approval shows its status without repeating the word approval, long values of the arguments are open by default, and arguments that a call carries as JSON text are shown as a structure.

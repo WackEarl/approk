@@ -83,7 +83,7 @@ func TestArgumentsAreStructuredOnApprovalAndRunPages(t *testing.T) {
 			t.Fatalf("%s: no arguments section", p)
 		}
 		for _, want := range []string{
-			`<h4 id="args-title">Arguments</h4>`,
+			`<h3 id="args-title">Arguments</h3>`,
 			`<dt>Server</dt><dd>box</dd>`,
 			`<dt>Tool</dt><dd>exec</dd>`,
 			`<dt>Parts</dt><dd>2</dd>`,
