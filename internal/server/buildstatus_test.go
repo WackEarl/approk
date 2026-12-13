@@ -31,7 +31,7 @@ func withBuild(t *testing.T, b Build, upd string) {
 // releaseServer answers like the GitHub API for the latest release.
 func releaseServer(t *testing.T, body string, status int) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(status)
 		fmt.Fprint(w, body)
 	}))
@@ -191,7 +191,7 @@ func TestUpdateCheckIsOffByDefault(t *testing.T) {
 func TestUpdateCheckNeverBlocksAndCaches(t *testing.T) {
 	var calls atomic.Int32
 	release := make(chan struct{})
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		calls.Add(1)
 		<-release
 		fmt.Fprint(w, `{"tag_name":"v2.0.0"}`)
@@ -232,7 +232,7 @@ func TestUpdateCheckNeverBlocksAndCaches(t *testing.T) {
 
 func TestUpdateCheckFailureKeepsLastValue(t *testing.T) {
 	var fail atomic.Bool
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if fail.Load() {
 			http.Error(w, "rate limited", http.StatusForbidden)
 			return
