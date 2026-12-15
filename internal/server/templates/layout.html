@@ -45,6 +45,7 @@
     <a href="/audit"{{if eq .Section "audit"}} aria-current="page"{{end}}>Audit</a>
     <a href="/account"{{if eq .Section "account"}} aria-current="page"{{end}}>Account</a>
     {{if .Admin}}<a href="/admin"{{if eq .Section "admin"}} aria-current="page"{{end}}>Admin</a>{{end}}
+    <a href="/status"{{if eq .Section "status"}} aria-current="page"{{end}}>Status</a>
     <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link">Sign out</button></form>
   </nav>
   {{end}}
@@ -59,7 +60,6 @@
 {{with .Error}}<p class="error">{{.}}</p>{{end}}
 {{template "content" .}}
 </main>
-<footer class="site-footer"><a href="/status" aria-label="Status, approk {{.Version}}">approk {{.Version}}</a></footer>
 </body>
 </html>
 {{define "again"}}<div class="again">
