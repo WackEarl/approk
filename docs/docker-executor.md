@@ -239,6 +239,13 @@ not run further steps of the part; whether the Docker daemon completes a
 request whose client has gone is Docker's behaviour. If that matters, use the
 `ssh` executor.
 
+The usual case is that approk is stopped by the restart before it can record
+anything (`docker restart` waits for the end of approk, and the container's
+shutdown timeout ends it). The run is then recognised at the next start as a
+run that restarted itself, and the audit entry `restarting` appears at that
+time. The `docker` executor has no outputs of its own: a later part cannot
+read what an earlier part wrote after the restart.
+
 ## Timeouts and cancellation
 
 The timeout of a script (part, test, revert, backup) bounds all of its

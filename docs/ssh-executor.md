@@ -74,8 +74,9 @@ executors:
 A part with `restarts_approk: true` (see
 [actions](actions.md#a-part-that-restarts-approk)) keeps running on the
 target when approk shuts down: the wrapper runs it detached, and approk does
-not kill it. After the restart approk reconnects and runs the test of the
-part. The output the script writes after the shutdown is not collected.
+not kill it. After the restart approk reconnects, waits until the script
+has ended on the target (within `limits.restart_wait`; the wrapper's status
+says whether it still runs) and then runs the test of the part. The output the script writes after the shutdown is not collected.
 
 ## When the target stops answering
 

@@ -577,15 +577,20 @@ func (rc *runCtx) runParts(ctx context.Context) (string, string) {
 			results[i].skipped = results[i].rp.State == PartSkipped
 		}
 	}
-	failedAt, forceHalt, haltNote := -1, false, ""
+	failedAt, forceHalt, haltNote, bindingBroken := -1, false, "", false
 	for i := first; i < len(rc.act.Parts); i++ {
 		p := rc.act.Parts[i]
 		if err := rc.verify(); err != nil {
 			rc.runLog.Write([]byte("[approk] approval no longer valid: " + err.Error() + "\n")) //nolint:errcheck // best-effort run log; the failure is also stored as the part message
 			failedAt, forceHalt, haltNote = i, true, "approval no longer valid: "+err.Error()
 			results[i].rp.Message = haltNote
-			if rc.resume != nil && i == rc.resume.at {
-				results[i].changed = true // its code ran: the revert has to undo it
+			if rc.resume != nil {
+				bindingBroken = true
+				if i == rc.resume.at {
+					// Its code ran, and how it ended is not known.
+					results[i].changed = true
+					results[i].rp.State, results[i].rp.ExitCode = PartFailed, new(-1)
+				}
 			}
 			break
 		}
@@ -616,6 +621,9 @@ func (rc *runCtx) runParts(ctx context.Context) (string, string) {
 		// unknown, the run keeps its locks and a person decides.
 		rc.note("approk shut down while the run was active; the run is interrupted and its locks are kept until a person releases them")
 		return store.StateInterrupted, "approk shut down while the run was active; locks kept until released"
+	}
+	if bindingBroken {
+		return rc.holdPath(ctx, failedAt, results, haltNote)
 	}
 	_, _ = rc.e.store.SetRunState(context.WithoutCancel(ctx), rc.run.ID, []string{store.StateRunning}, store.StateReverting, "")
 	state, msg := rc.revertPath(ctx, failedAt, results)
@@ -827,6 +835,33 @@ func (rc *runCtx) revertPath(ctx context.Context, failedAt int, results []*partR
 		return store.StateHalted, haltMsg + "; " + summary
 	}
 	return store.StateReverted, summary
+}
+
+// holdPath stops a run that continued after a restart of approk and whose
+// approval no longer matches the configuration. Nothing is reverted: the
+// archived revert scripts would run against the changed configuration, which
+// is what the approval no longer covers. The parts that changed something
+// stay as they are, reversible ones marked not_reverted so that the remaining
+// revert (which checks the binding itself) can offer them to a person.
+func (rc *runCtx) holdPath(ctx context.Context, failedAt int, results []*partResult, why string) (string, string) {
+	ctx = context.WithoutCancel(ctx)
+	var left []string
+	for i := failedAt; i >= 0; i-- {
+		p := rc.act.Parts[i]
+		res := results[i]
+		cat := rc.cats[p.ID]
+		if !res.changed || res.skipped || cat == action.Safe {
+			continue
+		}
+		if cat == action.Reversible {
+			res.rp.State = PartNotReverted
+			rc.setPart(ctx, res.rp)
+		}
+		left = append(left, p.ID)
+	}
+	sort.Strings(left)
+	rc.note("the run was held without a revert: the approval no longer matches the configuration")
+	return store.StateHalted, fmt.Sprintf("%s; the run continued after a restart of approk and nothing was run or reverted; changed and not reverted: %s", why, list(left))
 }
 
 func list(s []string) string {

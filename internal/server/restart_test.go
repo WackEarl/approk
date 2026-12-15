@@ -3,6 +3,7 @@ package server
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/config"
@@ -55,5 +56,43 @@ func TestApprovalShowsThatAPartRestartsApprok(t *testing.T) {
 	_, runs := alice.page("/runs")
 	if !strings.Contains(runs, "<option>restarting</option>") {
 		t.Errorf("the runs filter has no restarting state")
+	}
+}
+
+// A run that waits for approk to restart cannot be cancelled yet (there is
+// nothing running to cancel), so its page offers no Cancel button; once it
+// runs again the button is back.
+func TestRunPageHidesCancelWhileRestarting(t *testing.T) {
+	en := newEnv(t, action.Action{ID: "plain", Title: "t", Parts: []action.Part{{ID: "p", Title: "p", Purpose: "p", Category: action.Safe, Executor: "local",
+		Language: "bash", Code: "true", Timeout: action.Duration(time.Minute)}}})
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	var rr runResponse
+	if st := bot.do("POST", "/api/v1/actions/plain/runs", map[string]any{"reason": "x"}, &rr); st != 201 && st != 202 {
+		t.Fatalf("request: %d", st)
+	}
+	ctx := t.Context()
+	if ok, err := en.st.SetRunState(ctx, rr.RunID, []string{store.StatePendingApproval}, store.StateRunning, ""); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	alice := webLogin(t, en, "alice")
+	_, page := alice.page("/runs/" + rr.RunID)
+	if !strings.Contains(page, "/cancel") {
+		t.Fatalf("a running run has no Cancel button")
+	}
+	if ok, err := en.st.SetRestarting(ctx, rr.RunID, time.Now().Add(time.Minute), "waiting"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	_, page = alice.page("/runs/" + rr.RunID)
+	if strings.Contains(page, "/cancel") {
+		t.Errorf("a restarting run offers Cancel")
+	}
+	if !strings.Contains(page, "can be cancelled after it has continued") {
+		t.Errorf("the page does not say why there is no Cancel button")
+	}
+	if ok, err := en.st.ResumeRun(ctx, rr.RunID); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if _, page = alice.page("/runs/" + rr.RunID); !strings.Contains(page, "/cancel") {
+		t.Errorf("a resumed run has no Cancel button")
 	}
 }

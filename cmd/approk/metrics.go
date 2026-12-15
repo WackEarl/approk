@@ -82,7 +82,7 @@ func newApprokMetrics(version string, st *store.Store) *approkMetrics {
 			}
 			return []metrics.Sample{{Value: float64(len(list))}}
 		})
-	reg.NewGaugeFunc("approk_runs_active", "Runs that are queued, running or reverting now.",
+	reg.NewGaugeFunc("approk_runs_active", "Runs that are queued, running, reverting or waiting for approk to restart now.",
 		nil, func() []metrics.Sample {
 			ctx, cancel := context.WithTimeout(context.Background(), scrapeTimeout)
 			defer cancel()

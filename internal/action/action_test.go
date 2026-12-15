@@ -492,3 +492,17 @@ func TestBindingHashCoversRestartsApprok(t *testing.T) {
 		t.Errorf("a part that does not restart approk marshals as %s", b)
 	}
 }
+
+// The binding hash of an action that does not restart approk is the one that
+// version 1.0.5 computed. Approvals and archived runs carry such hashes, so a
+// change to the hashed fields or their order must show up here.
+func TestBindingHashIsStableForExistingActions(t *testing.T) {
+	a := loadExample(t)
+	if _, err := Validate(a, opts()); err != nil {
+		t.Fatal(err)
+	}
+	const want = "4494aeef095b02d8def6bc86d8e14789cfc78356f9ff413868802dc231550ed1"
+	if got := BindingHash("code", a, nil, map[string][]string{}, map[string]string{}, Decision{}); got != want {
+		t.Errorf("BindingHash() = %s, want the hash of 1.0.5 (%s)", got, want)
+	}
+}

@@ -329,8 +329,25 @@ func TestResumeChecksTheBinding(t *testing.T) {
 	if got.State != store.StateHalted || !strings.Contains(got.Message, "approval no longer valid") {
 		t.Fatalf("run is %q (%s), want halted", got.State, got.Message)
 	}
-	if calls := en.fake.Calls(); slices.Contains(calls, "c.run") || slices.Contains(calls, "r.test") {
+	calls := en.fake.Calls()
+	if slices.Contains(calls, "c.run") || slices.Contains(calls, "r.test") {
 		t.Errorf("parts ran although the binding no longer held: %v", calls)
+	}
+	// Nothing is reverted either: the archived revert scripts would run
+	// against a configuration that was not approved. A person decides.
+	if slices.ContainsFunc(calls, func(c string) bool { return strings.Contains(c, "revert") }) {
+		t.Errorf("a revert ran although the binding no longer held: %v", calls)
+	}
+	for _, want := range []string{"a=" + PartNotReverted, "r=" + PartNotReverted, "c=pending"} {
+		if !slices.Contains(partStates(got), want) {
+			t.Errorf("parts %v, want %s", partStates(got), want)
+		}
+	}
+	if !strings.Contains(got.Message, "nothing was run or reverted") {
+		t.Errorf("message %q does not say that nothing was reverted", got.Message)
+	}
+	if plan := en.e.RemainingRevert(got); !slices.Equal(plan.Parts, []string{"r", "a"}) {
+		t.Errorf("remaining revert offers %v, want the parts for a person to decide on", plan.Parts)
 	}
 }
 
@@ -375,5 +392,171 @@ func TestRestartsApprokIsPartOfTheBinding(t *testing.T) {
 	}
 	if h(plain) == h(flagged) {
 		t.Error("restarts_approk does not change the binding hash")
+	}
+}
+
+// fastReconnect shortens the pause between attempts to ask the target.
+func fastReconnect(t *testing.T) {
+	t.Helper()
+	old := restartReconnectEvery
+	restartReconnectEvery = 20 * time.Millisecond
+	t.Cleanup(func() { restartReconnectEvery = old })
+}
+
+// The code of the restarting part may still run on the target (ssh leaves it
+// running): the test, the parts after it and the removal of the work
+// directory wait until it has ended.
+func TestResumeWaitsForTheRestartCodeToEnd(t *testing.T) {
+	fastReconnect(t)
+	en := newEnv(t, nil)
+	en.addAction(restartingAction())
+	r := en.startedRestarting("selfrestart")
+	en.fake.mu.Lock()
+	en.fake.running[r.ID] = true
+	en.fake.mu.Unlock()
+	en.reopen()
+	time.Sleep(200 * time.Millisecond)
+	if calls := en.fake.Calls(); slices.Contains(calls, "r.test") || slices.Contains(calls, "c.run") {
+		t.Fatalf("the test or a later part ran while the restart code still ran: %v", calls)
+	}
+	if got, _ := en.st.GetRun(t.Context(), r.ID); store.Final(got.State) {
+		t.Fatalf("run ended while the restart code still ran: %s", got.State)
+	}
+	en.fake.mu.Lock()
+	delete(en.fake.running, r.ID)
+	en.fake.mu.Unlock()
+	if got := en.waitFinal(r.ID); got.State != store.StateSucceeded {
+		t.Fatalf("run is %q (%s), parts %v", got.State, got.Message, partStates(got))
+	}
+}
+
+// Restart code that is still running when limits.restart_wait ends leaves the
+// run interrupted, with its locks, and no test or later part runs.
+func TestResumeGivesUpWhenTheRestartCodeNeverEnds(t *testing.T) {
+	fastReconnect(t)
+	en := newEnv(t, func(c *config.Config) { c.Limits.RestartWait = action.Duration(300 * time.Millisecond) })
+	a := restartingAction()
+	a.Parts[1].Targets = []string{"container:web"}
+	en.addAction(a)
+	r := en.startedRestarting("selfrestart")
+	en.fake.mu.Lock()
+	en.fake.running[r.ID] = true
+	en.fake.mu.Unlock()
+	en.reopen()
+	got := en.waitFinal(r.ID)
+	if got.State != store.StateInterrupted {
+		t.Fatalf("run is %q (%s), parts %v", got.State, got.Message, partStates(got))
+	}
+	if calls := en.fake.Calls(); slices.Contains(calls, "r.test") || slices.Contains(calls, "c.run") {
+		t.Errorf("calls %v", calls)
+	}
+	if locks, _ := en.st.LocksOf(t.Context(), r.ID); len(locks) != 1 {
+		t.Errorf("locks = %v, want the lock kept", locks)
+	}
+}
+
+// An irreversible part that restarts approk and ran after the restart is
+// listed among the parts that stay changed when a later part halts the run.
+func TestResumedIrreversiblePartStaysInTheRevertPlan(t *testing.T) {
+	en := newEnv(t, nil)
+	a := part("a", action.Reversible, "exit 0")
+	r := part("r", action.Irreversible, "restart")
+	r.RestartsApprok = true
+	c := part("c", action.Safe, "exit 1")
+	en.addAction(action.Action{ID: "irr", Title: "t", Parts: []action.Part{a, r, c}})
+	run := en.request("irr", nil)
+	if err := en.approve(run.ID, ApprovalInput{DoubleConfirm: true}); err != nil {
+		t.Fatal(err)
+	}
+	en.waitPart(run.ID, "r", PartAwaitingRestart)
+	en.e.Shutdown(5 * time.Second)
+	en.reopen()
+	got := en.waitFinal(run.ID)
+	if got.State != store.StateHalted {
+		t.Fatalf("run is %q (%s), parts %v", got.State, got.Message, partStates(got))
+	}
+	plan := en.e.RemainingRevert(got)
+	if !slices.Equal(plan.Irreversible, []string{"r"}) || !slices.Equal(plan.Parts, []string{"a"}) {
+		t.Errorf("plan: revert %v, stays changed %v; want revert [a], stays [r]", plan.Parts, plan.Irreversible)
+	}
+}
+
+// Stopped again while the test after the restart runs: the run waits for the
+// next start again, with a new deadline, and the code does not run twice.
+func TestSecondStopDuringTheResumedTestWaitsAgain(t *testing.T) {
+	en := newEnv(t, nil)
+	a := restartingAction()
+	a.Parts[1].Test = &action.Script{Run: "# --- r test ---\nsleep 30s", Retries: 1, Interval: action.Duration(10 * time.Millisecond), Timeout: action.Duration(time.Minute)}
+	en.addAction(a)
+	r := en.startedRestarting("selfrestart")
+	en.reopen()
+	en.waitPart(r.ID, "r", PartTesting)
+	en.e.Shutdown(5 * time.Second)
+	got, _ := en.st.GetRun(t.Context(), r.ID)
+	if got.State != store.StateRestarting || !slices.Contains(partStates(got), "r="+PartAwaitingRestart) {
+		t.Fatalf("after the second stop: %q (%s), parts %v", got.State, got.Message, partStates(got))
+	}
+	if d, err := en.st.RestartDeadline(t.Context(), r.ID); err != nil || time.Until(d) < 4*time.Minute {
+		t.Errorf("deadline %v (%v), want a new one", d, err)
+	}
+	if n := countCalls(en.fake.Calls(), "r.run"); n != 1 {
+		t.Errorf("the restart code ran %d times", n)
+	}
+	if calls := en.fake.Calls(); slices.ContainsFunc(calls, func(c string) bool { return strings.Contains(c, "revert") }) {
+		t.Errorf("a revert ran: %v", calls)
+	}
+}
+
+// Two parts of one action restart approk: each stop is followed by a
+// resume that continues at the right part.
+func TestTwoRestartingPartsResumeTwice(t *testing.T) {
+	en := newEnv(t, nil)
+	r1 := part("r1", action.Reversible, "restart")
+	r1.RestartsApprok = true
+	r2 := part("r2", action.Reversible, "restart")
+	r2.RestartsApprok = true
+	c := part("c", action.Safe, "exit 0")
+	en.addAction(action.Action{ID: "two", Title: "t", Parts: []action.Part{r1, r2, c}})
+	run := en.request("two", nil)
+	if err := en.approve(run.ID, ApprovalInput{}); err != nil {
+		t.Fatal(err)
+	}
+	en.waitPart(run.ID, "r1", PartAwaitingRestart)
+	en.e.Shutdown(5 * time.Second)
+	en.reopen() // resumes at r1, whose test passes; r2 then restarts approk again
+	en.waitPart(run.ID, "r2", PartAwaitingRestart)
+	en.e.Shutdown(5 * time.Second)
+	if got, _ := en.st.GetRun(t.Context(), run.ID); got.State != store.StateRestarting || !slices.Contains(partStates(got), "r1=ok") {
+		t.Fatalf("after the second restart: %q (%s), parts %v", got.State, got.Message, partStates(got))
+	}
+	en.reopen()
+	got := en.waitFinal(run.ID)
+	if got.State != store.StateSucceeded {
+		t.Fatalf("run is %q (%s), parts %v", got.State, got.Message, partStates(got))
+	}
+	calls := en.fake.Calls()
+	if countCalls(calls, "r1.run") != 1 || countCalls(calls, "r2.run") != 1 || countCalls(calls, "c.run") != 1 {
+		t.Errorf("calls %v, want every code once", calls)
+	}
+	if n := countCalls(en.auditEvents(run.ID), "run_resumed"); n != 2 {
+		t.Errorf("run_resumed audit entries: %d, want 2", n)
+	}
+}
+
+// A run that has continued after the restart can be cancelled like any run.
+func TestCancelAfterTheResume(t *testing.T) {
+	en := newEnv(t, nil)
+	a := restartingAction()
+	a.Parts[1].Test = &action.Script{Run: "# --- r test ---\nsleep 30s", Retries: 1, Interval: action.Duration(10 * time.Millisecond), Timeout: action.Duration(time.Minute)}
+	en.addAction(a)
+	r := en.startedRestarting("selfrestart")
+	en.reopen()
+	en.waitPart(r.ID, "r", PartTesting)
+	if err := en.e.Cancel(t.Context(), r.ID, "alice"); err != nil {
+		t.Fatalf("Cancel() after the resume: %v", err)
+	}
+	got := en.waitFinal(r.ID)
+	if got.State != store.StateReverted {
+		t.Fatalf("cancelled run is %q (%s), parts %v", got.State, got.Message, partStates(got))
 	}
 }

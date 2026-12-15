@@ -91,10 +91,14 @@ Rules and advice:
 
 - A restart is allowed in any part. Put it **last** in `code`; what runs after the restart in the same script is not seen.
 - **The test must prove the new instance**, for example a changed version or a short uptime. A test that also passes on the old instance defeats the purpose: it is the only thing that decides success.
-- The resumed run executes exactly the approved parts. approk checks the binding hash again before every part and halts the run on a mismatch. A self-update that changes how the hash is computed therefore halts the run: keep the binding stable between the two versions.
-- A second flagged part later in the run starts a new wait; the deadline begins again.
-- A run in `restarting` cannot be cancelled until it has resumed.
-- With the `docker` executor, approk keeps the restart request alive while it shuts down, but whether the Docker daemon completes it is Docker's behaviour. The `ssh` executor is the safer choice: the script runs detached on the target and survives the shutdown.
+- The resumed run executes exactly the approved parts. approk checks the binding hash again before every part. On a mismatch the run is `halted` **without any revert**: the archived revert scripts would run against a configuration that was not approved. The parts that changed something are marked `not_reverted`, and a person decides about the remaining revert (which checks the binding again). A self-update that changes how the hash is computed therefore halts the run: keep the binding stable between the two versions.
+- A second flagged part later in the run starts a new wait; the deadline begins again. The same happens when approk is stopped again while the test after the restart runs.
+- With the `ssh` executor, the script keeps running on the target while approk is down. After the restart approk first waits (within `limits.restart_wait`) until it has ended, and only then runs the test, the later parts and the cleanup. The test still has to tell the new instance from the old one: it may run while approk answers again but before the update is complete in your sense.
+- With the `docker` executor, approk keeps the restart request alive while it shuts down, but whether the Docker daemon completes it is Docker's behaviour. The `ssh` executor is the safer choice: the script runs detached on the target and survives the shutdown. The `docker` executor has no outputs, so nothing is read back after the restart. In practice `docker restart approk` often ends with approk being killed when its shutdown timeout is over; the run is then recognised at the next start (audit `restarting` appears then, not before).
+- The wait starts when approk stops. If approk was killed hard and could not record that, it starts at the next start instead: the upper bound is then `restart_wait` after approk came back.
+- A run in `restarting` cannot be cancelled until it has resumed; the run page hides the Cancel button meanwhile.
+- If the run is given up (approk not back, or the test not passing within `limits.restart_wait`), it ends `interrupted` and the part stays `awaiting_restart`: whether the restart code ran to its end is not known.
+- Only `code` can restart approk. If the *revert* script of a part restarts approk, the run ends `interrupted` as before: the shutdown stops the revert, and no run waits for it.
 - A dry run does not execute the restart code, and a shutdown during a dry run is never treated as a restart.
 
 ### Environment of a part

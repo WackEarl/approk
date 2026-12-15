@@ -25,8 +25,12 @@ import (
 // archive of the run, its parameters from the stored run, and before every
 // part, the restarting one included, the binding hash of the approval is
 // checked again against the current configuration. A change in between (a
-// target, an executor, a sandbox setting) stops the run like it does in any
-// run: it is halted. Nothing that was not approved can run.
+// target, an executor, a sandbox setting) halts the run, and unlike in a run
+// that never stopped, nothing is reverted either: the archived revert
+// scripts would run against the changed configuration. The parts that
+// changed something are marked not_reverted for a person to decide (the
+// remaining revert checks the binding again). Nothing that was not approved
+// runs, and no revert runs against what was not approved.
 
 // restartReconnectEvery is the pause between attempts to reopen a work
 // directory on the target while it is not reachable yet (tests shorten it).
@@ -173,6 +177,12 @@ func (e *Engine) resumeRun(runID string) {
 func (rc *runCtx) resumePart(ctx context.Context, i int, p action.Part, res *partResult) (ok, halt bool, note string) {
 	rp := res.rp
 	res.changed = true // its code ran before approk stopped
+	if rp.ExitCode == nil {
+		// How the code ended is not known (approk was gone); -1 as for any
+		// run that was cut off. It also lets the remaining revert list an
+		// irreversible restarting part among those that stay changed.
+		rp.ExitCode = new(-1)
+	}
 	defer func() {
 		rp.FinishedAt = time.Now()
 		rp.Sandbox = rc.sandbox[p.ID]
@@ -202,7 +212,12 @@ func (rc *runCtx) resumePart(ctx context.Context, i int, p action.Part, res *par
 	if err != nil {
 		return notBack(err)
 	}
+	if err := rc.waitCodeEnded(wctx, p.Executor); err != nil {
+		return notBack(err)
+	}
 	rc.reloadOutputs(wctx, i)
+	// A failure here ends the part failed and starts the revert path, which
+	// then sees the outputs that reloadOutputs has read so far.
 	env, err := rc.withInputs(wctx, s, rc.baseEnv(p), inputNames(p.Inputs))
 	if err != nil {
 		return notBack(err)
@@ -249,6 +264,40 @@ func (rc *runCtx) reconnect(ctx context.Context, alias string) (executor.Session
 		select {
 		case <-ctx.Done():
 			return nil, fmt.Errorf("%w (last error: %w)", context.Cause(ctx), err)
+		case <-time.After(restartReconnectEvery):
+		}
+	}
+}
+
+// waitCodeEnded waits until the code of the restarting part has ended on its
+// target. The ssh executor leaves it running on the target when approk stops,
+// and the rest of the restart script may still be running when approk is back.
+// The test, the parts after it, the release of the locks and the removal of
+// the work directory must not run while it does. Executors that do not keep
+// processes (docker and the others) answer that nothing runs. A target that
+// cannot be asked is not waited for.
+func (rc *runCtx) waitCodeEnded(ctx context.Context, alias string) error {
+	ex, ok := rc.e.execs[alias]
+	if !ok {
+		return nil
+	}
+	for first := true; ; first = false {
+		running, _, err := ex.Status(ctx, rc.run.ID)
+		if err != nil {
+			if ctx.Err() == nil {
+				rc.note("the target cannot say whether the restart code has ended: %v", err)
+			}
+			return nil
+		}
+		if !running {
+			return nil
+		}
+		if first {
+			rc.note("the code of the restarting part still runs on the target; waiting for it to end")
+		}
+		select {
+		case <-ctx.Done():
+			return errors.New("the code that restarts approk was still running on the target")
 		case <-time.After(restartReconnectEvery):
 		}
 	}
