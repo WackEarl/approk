@@ -276,9 +276,7 @@ func TestReviewConfirmationAndIrreversibleStepInWeb(t *testing.T) {
 	cats := url.Values{"cat_probe": {"safe"}, "cat_tweak": {"reversible"}, "cat_wipe": {"irreversible"}}
 	approve := func(extra ...string) (int, string, string) {
 		v := url.Values{}
-		for k, vs := range cats {
-			v[k] = vs
-		}
+		maps.Copy(v, cats)
 		for i := 0; i+1 < len(extra); i += 2 {
 			v.Set(extra[i], extra[i+1])
 		}
