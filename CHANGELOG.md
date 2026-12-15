@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > **Downgrading:** a run in `restarting` is not known to older versions; let it finish or become `interrupted` first.
 >
-> **Empty actions directory:** an installation whose actions directory has no action file gets the example actions at the first start, if approk can write to the directory (a read-only mount is skipped, with a log line). Set `actions.install_examples: false` to keep it empty.
+> **Empty actions directory:** an installation whose actions directory has no action file gets the example actions at the first start, if approk can write to the directory (a read-only mount is skipped, with a log line). Set `actions.install_examples: false` to keep it empty, and also when the directory is filled later by `git clone` or configuration management (approk writes first, and a clone into a directory that is not empty fails). The installation is all or nothing: after a failed write no example is left behind.
 
 ### Changed
 

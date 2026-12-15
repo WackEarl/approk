@@ -40,6 +40,9 @@ type SkippedExample struct {
 // configuration (the executors, commands and probes it names exist), so the
 // directory never starts with an action that does not load.
 //
+// It is all or nothing: when a file cannot be written, the files written
+// before it in this call are removed again and the result lists none.
+//
 // Call it before Start, which loads the directory.
 func (e *Engine) InstallExamples(src fs.FS) (ExampleResult, error) {
 	var res ExampleResult
@@ -79,10 +82,21 @@ func (e *Engine) InstallExamples(src fs.FS) (ExampleResult, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return res, err
 	}
+	var written []string
 	for _, ex := range install {
-		if err := writeNewFile(filepath.Join(dir, path.Base(ex.name)), ex.data); err != nil {
-			return res, fmt.Errorf("write %s: %w", ex.name, err)
+		file := filepath.Join(dir, path.Base(ex.name))
+		if err := writeNewFile(file, ex.data); err != nil {
+			// All or nothing: a directory with only some of the examples
+			// would count as "has actions" at the next start, and the rest
+			// would never be installed. Only the files of this run are
+			// removed (each was created with O_EXCL, so none is anyone
+			// else's).
+			for _, f := range written {
+				_ = os.Remove(f)
+			}
+			return ExampleResult{Skipped: res.Skipped}, fmt.Errorf("write %s: %w", ex.name, err)
 		}
+		written = append(written, file)
 		res.Installed = append(res.Installed, ex.name)
 	}
 	return res, nil
@@ -102,7 +116,18 @@ func (e *Engine) exampleLoads(data []byte, dir string) error {
 // hasActionFile reports whether dir holds a file that the load of the
 // actions directory reads (*.yaml or *.yml). A directory that does not exist
 // holds none.
+//
+// The rule has to stay the same as in action.LoadDir (WalkDir, the suffixes
+// .yaml and .yml in lower case, files and symbolic links to files, no
+// directories): "no action file" must mean "the loader would load nothing".
+// The one deliberate difference is a symbolic link as the root: WalkDir does
+// not enter it, so the loader would see no file at all, but this check
+// follows the link, so approk never writes examples next to actions that
+// are there.
 func hasActionFile(dir string) (bool, error) {
+	if resolved, err := filepath.EvalSymlinks(dir); err == nil {
+		dir = resolved
+	}
 	errFound := errors.New("found")
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {

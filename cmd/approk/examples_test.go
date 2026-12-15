@@ -123,8 +123,14 @@ func TestServeInstallsExamplesIntoAnEmptyActionsDirectory(t *testing.T) {
 		if !strings.Contains(log, "example actions installed") {
 			t.Errorf("no log line about the installed examples:\n%s", log)
 		}
-		if !strings.Contains(log, "example actions skipped") && strings.Contains(log, "approk-doctor.yaml") {
-			t.Errorf("no log line about a skipped example:\n%s", log)
+		if !strings.Contains(log, "example actions skipped") {
+			t.Errorf("no log line about the skipped examples:\n%s", log)
+		}
+		// The docker examples need an executor this configuration lacks.
+		for _, f := range []string{"approk-doctor.yaml", "restart-approk.yaml"} {
+			if !strings.Contains(log, f) {
+				t.Errorf("the log does not name %s as skipped:\n%s", f, log)
+			}
 		}
 	})
 	t.Run("an action is there", func(t *testing.T) {

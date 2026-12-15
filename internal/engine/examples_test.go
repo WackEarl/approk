@@ -191,6 +191,40 @@ func TestInstallExamplesReportsAnUnwritableDirectory(t *testing.T) {
 	}
 }
 
+// A write that fails after the first file leaves nothing behind: the
+// directory would otherwise count as "has actions" at the next start and
+// never get the rest. The failure is made by a directory that has the name of
+// the second example.
+func TestInstallExamplesIsAllOrNothing(t *testing.T) {
+	en := newEnv(t, nil)
+	dir := en.cfg.Paths.Actions
+	if err := os.MkdirAll(filepath.Join(dir, "b.yaml"), 0o700); err != nil { // a directory is not an action file
+		t.Fatal(err)
+	}
+	res, err := en.e.InstallExamples(fstest.MapFS{
+		"a.yaml": exampleAction("a", "fake"),
+		"b.yaml": exampleAction("b", "fake"),
+		"c.yaml": exampleAction("c", "fake"),
+	})
+	if err == nil || !strings.Contains(err.Error(), "b.yaml") {
+		t.Fatalf("err = %v", err)
+	}
+	if len(res.Installed) != 0 {
+		t.Errorf("result lists %v", res.Installed)
+	}
+	if got := listFiles(t, dir); len(got) != 0 {
+		t.Errorf("files left behind: %v", got)
+	}
+	// With the obstacle gone the next call installs everything.
+	if err := os.Remove(filepath.Join(dir, "b.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	res, err = en.e.InstallExamples(fstest.MapFS{"a.yaml": exampleAction("a", "fake"), "b.yaml": exampleAction("b", "fake")})
+	if err != nil || len(res.Installed) != 2 {
+		t.Fatalf("%+v %v", res, err)
+	}
+}
+
 // An existing file is never overwritten, even when it appears between the
 // check and the write.
 func TestWriteNewFileDoesNotOverwrite(t *testing.T) {
@@ -224,4 +258,54 @@ func TestHasActionFile(t *testing.T) {
 	if has, err := hasActionFile(dir); err != nil || !has {
 		t.Fatalf("nested: %v %v", has, err)
 	}
+}
+
+// The same rule as action.LoadDir: the suffix is case sensitive, a symbolic
+// link to a file counts, and an unreadable directory is an error.
+func TestHasActionFileFollowsTheRuleOfTheLoader(t *testing.T) {
+	t.Run("upper case suffix", func(t *testing.T) {
+		dir := t.TempDir()
+		_ = os.WriteFile(filepath.Join(dir, "x.YAML"), nil, 0o600)
+		_ = os.WriteFile(filepath.Join(dir, "y.Yml"), nil, 0o600)
+		if has, err := hasActionFile(dir); err != nil || has {
+			t.Fatalf("%v %v", has, err)
+		}
+	})
+	t.Run("symbolic link to a file", func(t *testing.T) {
+		dir := t.TempDir()
+		target := filepath.Join(t.TempDir(), "real.txt")
+		_ = os.WriteFile(target, nil, 0o600)
+		if err := os.Symlink(target, filepath.Join(dir, "a.yaml")); err != nil {
+			t.Skip(err)
+		}
+		if has, err := hasActionFile(dir); err != nil || !has {
+			t.Fatalf("%v %v", has, err)
+		}
+	})
+	t.Run("symbolic link as the directory", func(t *testing.T) {
+		linked, link := t.TempDir(), filepath.Join(t.TempDir(), "actions")
+		if err := os.Symlink(linked, link); err != nil {
+			t.Skip(err)
+		}
+		if has, err := hasActionFile(link); err != nil || has {
+			t.Fatalf("empty target: %v %v", has, err)
+		}
+		_ = os.WriteFile(filepath.Join(linked, "a.yaml"), nil, 0o600)
+		if has, err := hasActionFile(link); err != nil || !has {
+			t.Fatalf("a target with an action: %v %v", has, err)
+		}
+	})
+	t.Run("unreadable subdirectory", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root can read every directory")
+		}
+		dir := t.TempDir()
+		sub := filepath.Join(dir, "locked")
+		_ = os.Mkdir(sub, 0o700)
+		_ = os.Chmod(sub, 0)
+		t.Cleanup(func() { _ = os.Chmod(sub, 0o700) })
+		if has, err := hasActionFile(dir); err == nil || has {
+			t.Fatalf("%v %v", has, err)
+		}
+	})
 }
