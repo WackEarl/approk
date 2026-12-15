@@ -1,7 +1,6 @@
 package executor
 
 import (
-	"bytes"
 	"context"
 	"strconv"
 	"testing"
@@ -31,7 +30,7 @@ func TestSSHRestartingCodeSurvivesShutdown(t *testing.T) {
 			t.Cleanup(func() { s.Close(context.Background(), true) })
 			ctx, cancel := context.WithCancelCause(t.Context())
 			time.AfterFunc(400*time.Millisecond, func() { cancel(ErrShutdown) })
-			var log bytes.Buffer
+			var log syncBuf
 			start := time.Now()
 			res, err := s.Exec(ctx, ExecRequest{Mode: ModeRun, Part: "p1", Language: "bash", Timeout: time.Minute, Restarts: tc.restarts,
 				Code: "sleep 1.5\necho done > \"$APPROK_OUT/marker\"\n"}, &log)
@@ -81,7 +80,7 @@ func TestDockerRestartingCodeFinishesDuringShutdown(t *testing.T) {
 			}
 			ctx, cancel := context.WithCancelCause(t.Context())
 			cancel(ErrShutdown) // approk is already stopping when the step starts
-			var log bytes.Buffer
+			var log syncBuf
 			res, err := s.Exec(ctx, ExecRequest{Mode: ModeRun, Part: "p", Language: DockerLanguage, Code: "restart web\nrestart web", Timeout: 5 * time.Second, Restarts: tc.restarts}, &log)
 			if err != nil {
 				t.Fatal(err)

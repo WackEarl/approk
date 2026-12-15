@@ -47,18 +47,6 @@ func (en *env) waitPart(runID, id, state string) {
 	}
 }
 
-// restartApprok stops the engine the way SIGTERM does and starts a new one on
-// the same database.
-func (en *env) restartApprok() {
-	en.t.Helper()
-	en.e.Shutdown(5 * time.Second)
-	if err := en.st.Close(); err != nil {
-		en.t.Fatal(err)
-	}
-	en.e = nil
-	en.open()
-}
-
 // startedRestarting runs the action up to the point where its restarting part
 // is executing, then stops approk. It returns the run.
 func (en *env) startedRestarting(id string) *store.Run {
