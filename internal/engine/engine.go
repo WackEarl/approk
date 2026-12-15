@@ -148,6 +148,11 @@ func New(cfg *config.Config, st *store.Store, execs map[string]executor.Executor
 		UnlockPauses: []time.Duration{100 * time.Millisecond, time.Second},
 	}
 	for alias, ex := range execs {
+		if sr, ok := ex.(executor.SelfRestarter); ok && sr.CanRestartApprok() {
+			info := e.opts.Executors[alias]
+			info.CanRestartApprok = true
+			e.opts.Executors[alias] = info
+		}
 		if d, ok := ex.(executor.Declarative); ok {
 			info := e.opts.Executors[alias]
 			info.Language, info.Plan = d.Language(), d.Plan
@@ -256,6 +261,9 @@ func (e *Engine) Start(ctx context.Context) error {
 	if _, err := e.Reload(ctx); err != nil {
 		return err
 	}
+	if err := e.recoverRestarts(ctx); err != nil {
+		return err
+	}
 	ids, err := e.store.MarkInterrupted(ctx)
 	if err != nil {
 		return err
@@ -276,6 +284,9 @@ func (e *Engine) Start(ctx context.Context) error {
 		}
 		e.logStoreErr("store dry run result", r.ID, e.store.SetDryRun(ctx, r.ID, "failed", "dry run interrupted by a restart"))
 		e.afterDryRun(ctx, r.ID)
+	}
+	if err := e.resumeRestarting(ctx); err != nil {
+		return err
 	}
 	e.staleApprovals(ctx)
 	e.bg.Add(1)
@@ -1060,7 +1071,7 @@ func (e *Engine) Cancel(ctx context.Context, runID, actor string) error {
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrConflict, err)
 		}
-	case store.StateQueued, store.StateRunning, store.StateReverting:
+	case store.StateQueued, store.StateRunning, store.StateReverting, store.StateRestarting:
 		e.mu.Lock()
 		cancel := e.active[runID]
 		e.mu.Unlock()

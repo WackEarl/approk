@@ -2506,6 +2506,13 @@ components:
         dry_run:
           type: boolean
           description: Whether the part runs in dry-run mode. The default is true.
+        restarts_approk:
+          type: boolean
+          description: |
+            The code of the part restarts approk itself. The part needs a test and an
+            executor of type ssh or docker. When approk stops during the part, the run
+            waits in the state `restarting` and continues with the test of the part after
+            the start (see limits.restart_wait). The default is false.
     Param:
       type: object
       required: [name, type]
@@ -2783,6 +2790,7 @@ components:
         - dry_run
         - queued
         - running
+        - restarting
         - reverting
         - succeeded
         - reverted

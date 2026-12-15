@@ -69,6 +69,14 @@ executors:
 - Optional limits: `APPROK_WRAPPER_MAX_SECONDS`, `APPROK_WRAPPER_MAX_BYTES`,
   `APPROK_WRAPPER_MAX_GET`, `APPROK_WRAPPER_KILL_GRACE`.
 
+## Restarting approk from a part
+
+A part with `restarts_approk: true` (see
+[actions](actions.md#a-part-that-restarts-approk)) keeps running on the
+target when approk shuts down: the wrapper runs it detached, and approk does
+not kill it. After the restart approk reconnects and runs the test of the
+part. The output the script writes after the shutdown is not collected.
+
 ## When the target stops answering
 
 `connect_timeout` bounds the TCP connect and the SSH handshake. After that,

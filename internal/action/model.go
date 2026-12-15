@@ -86,6 +86,13 @@ type Part struct {
 	Revert   *Step    `yaml:"revert,omitempty" json:"revert,omitempty"`
 	Backup   *Step    `yaml:"backup,omitempty" json:"backup,omitempty"`
 	DryRun   *bool    `yaml:"dry_run,omitempty" json:"dry_run,omitempty"`
+	// RestartsApprok says that the code of this part restarts approk itself
+	// (for example "docker restart approk" on an ssh target). approk then
+	// does not end the run when it is stopped during this part: the run
+	// waits for the restart and continues with the test of the part. The
+	// field is part of the approval: an approver sees it and it is bound by
+	// the binding hash.
+	RestartsApprok bool `yaml:"restarts_approk,omitempty" json:"restarts_approk,omitempty"`
 }
 
 // Scripts returns the code of the part and of its precheck, test, revert,

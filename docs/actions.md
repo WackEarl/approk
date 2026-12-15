@@ -37,6 +37,7 @@ A part is one step. Every part, and its `precheck`, `test`, `revert` and `backup
 | `targets` | no | What the part touches, for the approver, for example `file:${CONFIG_FILE}` or `container:${container}`. `${name}` stands for a parameter or an `env` value. |
 | `inputs` / `outputs` | no | Values passed between parts. A part writes each declared output as a file `$APPROK_OUT/<name>`; a later part lists it under `inputs` and reads the path in `$APPROK_IN_<NAME>`. Output names are unique in the action, and a part never lists its own output as input. |
 | `timeout` | no | Time limit of `code`. |
+| `restarts_approk` | no | `true` if the part stops approk itself, for example a self-update. `ssh` and `docker` executors only, and a `test` is required. See [A part that restarts approk](#a-part-that-restarts-approk). Shown to the approver and part of the approval binding. |
 | `precheck` | no | Exit 0 means "already done": the part is skipped, the test still runs. A skipped part is never reverted. |
 | `test` | see below | `{run, retries, interval, timeout}`: checks the effect, not only the exit code. Exit 0 passes; failed attempts are repeated up to `retries` at `interval`, within `timeout`. |
 | `revert` | see below | `{run, timeout, test}`: undoes the part. Needs its own `test`. |
@@ -56,6 +57,45 @@ The client (or the file author) proposes the category; the approver confirms or 
 | Approval | once | once | once, plus a second confirmation by a person |
 
 The category of an action is the strictest of its parts. If a part fails, the parts that changed something and can be reverted are reverted in reverse order; an `irreversible` part stops the way back (the run ends `halted`).
+
+### A part that restarts approk
+
+An action can update approk itself. Mark the part that stops approk with `restarts_approk: true`:
+
+```yaml
+- id: update
+  title: Update approk
+  purpose: Pull the new image and restart the container.
+  category: reversible
+  executor: host-ssh
+  language: sh
+  restarts_approk: true
+  code: |
+    docker compose pull approk && docker compose up -d approk
+  test:
+    run: curl -fsS http://127.0.0.1:8080/status | grep -q '"version":"1.2.3"'
+    retries: 30
+    interval: 5s
+    timeout: 10s
+  revert: { run: "...", test: { run: "..." } }
+```
+
+What happens:
+
+1. The approval shows "Restarts approk itself".
+2. Before the code starts, the part gets the state `awaiting_restart`. When approk is shut down by the restart, the run goes to `restarting` (not `interrupted`), and the exit code of the restart command is not evaluated. Output of the restart command after that point is not collected.
+3. When approk starts again it resumes the run: it reconnects to the target, runs the `test` of this part (with its retries), then runs the remaining parts and ends the run as usual.
+4. If the test fails, the normal revert path applies. If approk is not back, or the test does not pass, within `limits.restart_wait` (default 5 minutes, see [deployment](deployment.md)), the run ends `interrupted` and its locks stay, as for any interrupted run. A restart normally takes seconds to a minute; raise the setting for slow hosts.
+
+Rules and advice:
+
+- A restart is allowed in any part. Put it **last** in `code`; what runs after the restart in the same script is not seen.
+- **The test must prove the new instance**, for example a changed version or a short uptime. A test that also passes on the old instance defeats the purpose: it is the only thing that decides success.
+- The resumed run executes exactly the approved parts. approk checks the binding hash again before every part and halts the run on a mismatch. A self-update that changes how the hash is computed therefore halts the run: keep the binding stable between the two versions.
+- A second flagged part later in the run starts a new wait; the deadline begins again.
+- A run in `restarting` cannot be cancelled until it has resumed.
+- With the `docker` executor, approk keeps the restart request alive while it shuts down, but whether the Docker daemon completes it is Docker's behaviour. The `ssh` executor is the safer choice: the script runs detached on the target and survives the shutdown.
+- A dry run does not execute the restart code, and a shutdown during a dry run is never treated as a restart.
 
 ### Environment of a part
 

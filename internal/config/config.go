@@ -54,6 +54,10 @@ type Config struct {
 		MaxParallelRuns     int      `yaml:"max_parallel_runs"`
 		MaxPendingPerClient int      `yaml:"max_pending_per_client"`
 		KillGrace           Duration `yaml:"kill_grace"`
+		// RestartWait is how long a run that restarts approk itself
+		// (restarts_approk) may take from the stop of approk until the test
+		// of the restarting part passed. After that the run is interrupted.
+		RestartWait Duration `yaml:"restart_wait"`
 	} `yaml:"limits"`
 	Approvals struct {
 		TTL Duration `yaml:"ttl"`
@@ -484,6 +488,7 @@ func (c *Config) defaults() {
 	dflt(&l.MaxParallelRuns, 4)
 	dflt(&l.MaxPendingPerClient, 20)
 	dflt(&l.KillGrace, Duration(10*time.Second))
+	dflt(&l.RestartWait, Duration(5*time.Minute))
 	dflt(&c.Approvals.TTL, Duration(24*time.Hour))
 	dflt(&c.Locks.WaitTimeout, Duration(10*time.Minute))
 	dflt(&c.Retention.Archive, Duration(180*24*time.Hour))
@@ -551,6 +556,9 @@ func (c *Config) check() error {
 	}
 	if c.Limits.Parts.MaxCount < 1 || c.Limits.Parts.MaxCount > 100 {
 		problems = append(problems, "limits.parts.max_count must be between 1 and 100")
+	}
+	if w := c.Limits.RestartWait.D(); w < time.Second || w > 24*time.Hour {
+		problems = append(problems, "limits.restart_wait must be between 1s and 24h")
 	}
 	if c.Limits.Parts.SoftLimitChars > c.Limits.Parts.HardLimitChars {
 		problems = append(problems, "limits.parts.soft_limit_chars must not exceed hard_limit_chars")

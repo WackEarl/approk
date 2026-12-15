@@ -16,7 +16,7 @@ import (
 const scrapeTimeout = 2 * time.Second
 
 // activeStates are the run states in which approk still has work to do.
-var activeStates = []string{store.StateQueued, store.StateRunning, store.StateReverting}
+var activeStates = []string{store.StateQueued, store.StateRunning, store.StateReverting, store.StateRestarting}
 
 // approkMetrics are approk's metrics. Labels come from small, fixed sets
 // (outcomes, results, route classes, status classes, the version); no user

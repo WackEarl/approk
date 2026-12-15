@@ -218,7 +218,7 @@ func TestStatusBadgesHaveColourAndIcon(t *testing.T) {
 	}
 	// pending_approval and dry_run keep the neutral badge with the ring icon.
 	for _, s := range []string{
-		store.StateQueued, store.StateRunning, store.StateReverting, store.StateSucceeded,
+		store.StateQueued, store.StateRunning, store.StateReverting, store.StateRestarting, store.StateSucceeded,
 		store.StateReverted, store.StateHalted, store.StateHaltedReverted, store.StateDenied,
 		store.StateExpired, store.StateStale, store.StateQueuedTimeout, store.StateInterrupted,
 		store.StateCancelled, "active", "disabled", "failed",

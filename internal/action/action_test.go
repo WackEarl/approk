@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -434,5 +435,60 @@ func TestRequiredFieldsFor(t *testing.T) {
 	}
 	if err := RequiredFieldsFor(a.Parts[1], Irreversible); err != nil {
 		t.Error(err)
+	}
+}
+
+// A part may restart approk only on an executor whose code survives approk,
+// and only with a test: the test alone says whether the restart worked.
+func TestRestartsApprokValidation(t *testing.T) {
+	canRestart := func() Options {
+		o := opts()
+		o.Executors = map[string]ExecutorInfo{"host-ssh": {AllowAdhoc: true, CanRestartApprok: true}, "local": {}}
+		return o
+	}
+	a := loadExample(t)
+	a.Parts[0].RestartsApprok = true
+	res, err := Validate(a, canRestart())
+	if err != nil {
+		t.Fatalf("restarts_approk on an ssh part with a test: %v", err)
+	}
+	if !slices.ContainsFunc(res.Warnings, func(w string) bool { return strings.Contains(w, "restarts approk itself") }) {
+		t.Errorf("warnings %q, want one that says the part restarts approk", res.Warnings)
+	}
+
+	a = loadExample(t)
+	a.Parts[0].RestartsApprok = true
+	a.Parts[0].Executor = "local"
+	if _, err := Validate(a, canRestart()); err == nil || !strings.Contains(err.Error(), "only allowed on the ssh and docker executors") {
+		t.Errorf("restarts_approk on the local executor: %v", err)
+	}
+
+	a = loadExample(t)
+	a.Parts[0].RestartsApprok = true
+	a.Parts[0].Test = nil
+	a.Parts[0].Category, a.Parts[0].Revert = Safe, nil
+	if _, err := Validate(a, canRestart()); err == nil || !strings.Contains(err.Error(), "needs a test") {
+		t.Errorf("restarts_approk without a test: %v", err)
+	}
+}
+
+// The binding hash covers restarts_approk, and leaves it out when false, so
+// the hash of every part that does not restart approk is what it was before.
+func TestBindingHashCoversRestartsApprok(t *testing.T) {
+	a := loadExample(t)
+	if _, err := Validate(a, opts()); err != nil {
+		t.Fatal(err)
+	}
+	h := func() string {
+		return BindingHash("code", a, nil, map[string][]string{}, map[string]string{}, Decision{})
+	}
+	plain := h()
+	a.Parts[0].RestartsApprok = true
+	if h() == plain {
+		t.Error("restarts_approk is not part of the binding hash")
+	}
+	b, _ := json.Marshal(bindingPart{ID: "x"})
+	if strings.Contains(string(b), "restarts_approk") {
+		t.Errorf("a part that does not restart approk marshals as %s", b)
 	}
 }

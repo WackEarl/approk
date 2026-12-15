@@ -18,9 +18,13 @@ const (
 	StateQueued          = "queued"
 	StateRunning         = "running"
 	StateReverting       = "reverting"
-	StateSucceeded       = "succeeded"
-	StateReverted        = "reverted"
-	StateHalted          = "halted"
+	// StateRestarting: the run restarts approk itself (a part with
+	// restarts_approk) and waits for approk to come back. It keeps its locks
+	// and is not final: the next start resumes it.
+	StateRestarting = "restarting"
+	StateSucceeded  = "succeeded"
+	StateReverted   = "reverted"
+	StateHalted     = "halted"
 	// StateHaltedReverted: a halted run whose remaining revert reverted
 	// everything that can be reverted; irreversible parts stay changed, so a
 	// human still has to look at it.
@@ -34,6 +38,11 @@ const (
 	StateInterrupted   = "interrupted"
 	StateCancelled     = "cancelled"
 )
+
+// PartAwaitingRestart is the state of a part with restarts_approk from the
+// moment its code starts: approk may stop at any time, and when it does the
+// run waits for the restart instead of ending.
+const PartAwaitingRestart = "awaiting_restart"
 
 // Final reports whether a run state is terminal.
 func Final(state string) bool {
@@ -645,6 +654,75 @@ func (s *Store) MarkInterrupted(ctx context.Context) ([]string, error) {
 		_, _ = s.db.ExecContext(ctx, `UPDATE run_parts SET message = 'interrupted', finished_at = ? WHERE run_id = ? AND state IN ('backup','running','testing','reverting')`, ts(now()), id)
 	}
 	return ids, nil
+}
+
+// SetRestarting moves a running run to the state "restarting". The run waits
+// until deadline for approk to come back.
+func (s *Store) SetRestarting(ctx context.Context, id string, deadline time.Time, message string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE runs SET state = ?, message = ?, restart_deadline = ? WHERE id = ? AND state = ?`,
+		StateRestarting, message, ts(deadline), id, StateRunning)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// ResumeRun moves a restarting run back to running. Unlike SetRunState it
+// keeps started_at: the run did not start again.
+func (s *Store) ResumeRun(ctx context.Context, id string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE runs SET state = ?, message = '', restart_deadline = '' WHERE id = ? AND state = ?`,
+		StateRunning, id, StateRestarting)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// RestartDeadline returns the time until which a restarting run waits.
+func (s *Store) RestartDeadline(ctx context.Context, id string) (time.Time, error) {
+	var d string
+	if err := s.db.QueryRowContext(ctx, `SELECT restart_deadline FROM runs WHERE id = ?`, id).Scan(&d); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return time.Time{}, ErrNotFound
+		}
+		return time.Time{}, err
+	}
+	return pt(d), nil
+}
+
+// MarkRestarting moves the runs that were running when the service stopped
+// and whose active part restarts approk (state awaiting_restart) to
+// "restarting", with the given deadline. It is for the runs that a graceful
+// shutdown did not get to record. It returns their IDs.
+func (s *Store) MarkRestarting(ctx context.Context, deadline time.Time) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM runs WHERE state = ? AND id IN (SELECT run_id FROM run_parts WHERE state = ?)`,
+		StateRunning, PartAwaitingRestart)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	var marked []string
+	for _, id := range ids {
+		ok, err := s.SetRestarting(ctx, id, deadline, "approk stopped while the run restarts it; waiting for the restart")
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			marked = append(marked, id)
+		}
+	}
+	return marked, nil
 }
 
 // CountRunsInStates counts the runs in any of the given states.

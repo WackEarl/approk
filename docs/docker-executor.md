@@ -230,6 +230,15 @@ container that does not run fails, as it would in the real run. The checks
 (`status`, `running`, `healthy`) and the reading operations (`logs`,
 `inspect`) run as usual; they change nothing.
 
+## Restarting approk from a part
+
+A `docker` part with `restarts_approk: true` (see
+[actions](actions.md#a-part-that-restarts-approk)) may restart the container
+approk runs in. approk keeps the request alive while it shuts down and does
+not run further steps of the part; whether the Docker daemon completes a
+request whose client has gone is Docker's behaviour. If that matters, use the
+`ssh` executor.
+
 ## Timeouts and cancellation
 
 The timeout of a script (part, test, revert, backup) bounds all of its

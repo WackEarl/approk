@@ -45,6 +45,10 @@ type ExecutorInfo struct {
 	TouchedContainers func(code string) []string
 	// Probes are the names of the status probes of the alias.
 	Probes map[string]bool
+	// CanRestartApprok is set for executors whose parts may restart approk
+	// itself (restarts_approk): the code keeps running on the target when
+	// approk stops (ssh, docker).
+	CanRestartApprok bool
 }
 
 // Options configure validation.
@@ -346,6 +350,15 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 		}
 	}
 	p.Timeout = v.timeout(label+": timeout", p.Timeout)
+	if p.RestartsApprok {
+		switch {
+		case ok && !info.CanRestartApprok:
+			v.bad("%s: restarts_approk is only allowed on the ssh and docker executors; the code of other executors ends with approk", label)
+		case p.Test == nil:
+			v.bad("%s: a part that restarts approk needs a test: the test alone decides whether the restart worked", label)
+		}
+		v.warn("%s: this part restarts approk itself; the run continues after the restart with the test of this part", label)
+	}
 
 	if strings.TrimSpace(p.Code) == "" {
 		v.bad("%s: code is required", label)

@@ -48,6 +48,11 @@ type ExecRequest struct {
 	Code     string
 	Env      map[string]string
 	Timeout  time.Duration
+	// Restarts is set for the code of a part with restarts_approk: the code
+	// may restart approk itself. When approk is shut down (ErrShutdown) while
+	// it runs, the executor leaves it running on the target instead of
+	// stopping it, and reports ExecResult.Detached.
+	Restarts bool
 }
 
 // Key returns the file stem for code, log and PID files.
@@ -66,6 +71,10 @@ type ExecResult struct {
 	// Sandbox summarizes the confinement that was actually enforced (script
 	// executor only; empty for executors that do not confine).
 	Sandbox string
+	// Detached is set when approk was shut down while code with
+	// ExecRequest.Restarts ran, and the code was left running on the target.
+	// Canceled is set too; ExitCode is -1: the outcome is not known.
+	Detached bool
 	// Err is set when the executor could not run the script or the result
 	// cannot be trusted, for example when the sandbox supervisor ended
 	// unexpectedly. ExitCode is -1 then.
@@ -105,6 +114,13 @@ type Session interface {
 // weakening it after an approval stops the run.
 type Isolator interface {
 	Isolation() string
+}
+
+// SelfRestarter is implemented by executors whose code keeps running on the
+// target when approk stops, so a part of such an executor may restart approk
+// itself (restarts_approk): ssh and docker.
+type SelfRestarter interface {
+	CanRestartApprok() bool
 }
 
 // EnforcementPreview is implemented by executors that can tell in advance
