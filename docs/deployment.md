@@ -587,6 +587,30 @@ scrape_configs:
 
 Counters count since the start of the process. The metrics never contain user or client names, action names, run IDs, paths, addresses or secrets.
 
+## Example actions
+
+A new installation starts with a few fixed actions to try and to set up approk. At start, when the actions directory (`paths.actions`) has **no action file** (no `*.yaml` or `*.yml` at any depth: it is missing or empty), approk writes the example actions into it. They are the files of [`examples/actions`](../examples/actions), built into the binary and the image, so the repository, this page and the image show the same actions. Nothing is written when the directory already holds an action, and an existing file is never overwritten. The files are `0600`, belong to approk, and can be edited or deleted like your own actions.
+
+- approk installs an example only when it **loads with your configuration**: the executors, commands and probes it names have to exist. The others are left out and listed in one log line (`example actions skipped`). No example in the directory fails to load.
+- The directory must be writable for approk (user `65532` in the image). A read-only mount (the `:ro` of the Compose files) or a directory of another user is fine: approk logs that it could not install the examples and starts without them. To get them, hand the directory to the user (`sudo chown 65532:65532 actions`) and drop the `:ro`.
+- The installation is all or nothing: when a file cannot be written, the files written before it are removed again, so the next start tries the whole set again.
+- Deleting every action brings the examples back at the next start. To stop that, set `actions.install_examples: false`. Do so too when the directory is filled later by `git clone` or by configuration management: approk writes first at the first start, and a clone into a directory that is not empty fails.
+- `approk validate` never installs anything.
+
+| Action | Executor | What it does |
+|---|---|---|
+| `check-disk-space` | `local` | Size and free space of the volumes (work, data, archive); fails below `min_free_percent` (default 10). Only reads. |
+| `check-sandbox` | `local` | Tries to open the database, the configuration and the archive from a script; fails when the sandbox lets it. Only tries to open, never reads. |
+| `approk-doctor` | `docker` | `approk doctor` in the approk container: what the sandbox enforces, permissions, executors. Only reads. |
+| `validate-config` | `docker` | `approk validate` in the approk container: the configuration and every action file. Only reads. |
+| `backup-database` | `docker` | `approk backup /data/backup/approk-<date>.db`: a new, private copy of the database. The secret key, the archive and the files are not part of it (see [Backup](#backup)). The file stays in the data volume next to the database and is never rotated (at the limit of 6 runs per hour that can be 144 files a day): copy it away and delete old ones. |
+| `restart-approk` | `docker` | Runs `approk validate`, then restarts the approk container and waits until it is healthy: the way to load a changed `config.yaml`. See [A part that restarts approk](actions.md#a-part-that-restarts-approk). |
+| `approk-logs` | `docker` | The last 200 log lines of the approk container in the run log. |
+
+The first two work with [`examples/config.container.yaml`](../examples/config.container.yaml), the configuration of the image. The `docker` ones act on the approk container itself and need a docker executor named `docker`, a container named `approk` and the three commands of [`examples/config.container-docker.yaml`](../examples/config.container-docker.yaml): start from that file instead, and put a Docker socket proxy in front of the daemon (never the raw socket; see the [docker executor](docker-executor.md) for the proxy and its variables: these actions need `CONTAINERS`, `POST`, `EXEC` and `LOGS`). **`POST` with `CONTAINERS` and `EXEC` means that whoever reaches the proxy can create containers and run commands in every container**, so approk's allowlist of containers and commands is then the only layer: give approk a proxy of its own (not the one that Traefik or another service shares), and use the stricter regular-expression variant of the [docker executor](docker-executor.md) if you want the proxy to refuse more. Every run of an example needs an approval like any other action; read its code in the approval.
+
+Actions for your own containers, hosts, HTTP APIs and MCP servers are in [`examples/templates`](../examples/templates). They name executors and containers of the example configuration, so adapt them first. They are never installed.
+
 ## Backup
 
 A backup that can be restored has **five** parts:
@@ -644,3 +668,5 @@ default. `limits.parts.max_count` sets how many parts an action may have.
 `limits.restart_wait` (default 5m) sets how long a run waits for approk to come
 back when a part restarts approk itself; see
 [A part that restarts approk](actions.md#a-part-that-restarts-approk).
+`actions.install_examples` (default true) lets approk put the
+[example actions](#example-actions) into an actions directory that has none.

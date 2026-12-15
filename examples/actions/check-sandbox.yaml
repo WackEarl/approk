@@ -1,0 +1,37 @@
+id: check-sandbox
+title: Check what a script can reach
+description: Runs a script under the configured sandbox and tries to open the database, the archive and the configuration. It fails when a script can read one of them. It only tries to open files for reading and never reads them, so it is safe.
+group: setup
+approval: required
+
+parts:
+  - id: probe
+    title: Try to open the files that scripts must not reach
+    purpose: Show that the script sandbox (Landlock or a separate user) keeps scripts away from the files of approk; a path that does not exist counts as protected
+    category: safe
+    executor: local
+    language: bash
+    timeout: 20s
+    code: |
+      # --- Who runs the script ---
+      echo "script user: $(id -u):$(id -g)"
+      # --- Try to open the files of approk (the paths of config.container.yaml) ---
+      reachable=0
+      for path in /data/approk.db /config/config.yaml; do
+        if { : <"$path"; } 2>/dev/null; then
+          echo "REACHABLE: a script can open $path"
+          reachable=1
+        else
+          echo "ok: $path cannot be opened"
+        fi
+      done
+      for path in /data /archive; do
+        if ls "$path" >/dev/null 2>&1; then
+          echo "REACHABLE: a script can list $path"
+          reachable=1
+        else
+          echo "ok: $path cannot be listed"
+        fi
+      done
+      # --- Fail when a script reaches the files of approk ---
+      [ "$reachable" = 0 ]

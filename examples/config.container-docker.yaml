@@ -1,0 +1,44 @@
+# approk configuration for the container image with a docker executor, for the
+# example actions of the group "setup" that work on the approk container
+# (examples/actions: approk-doctor, validate-config, backup-database,
+# restart-approk, approk-logs). It is config.container.yaml plus the executor
+# "docker". Start from this file instead of config.container.yaml to get them;
+# without a docker executor approk installs only the example actions that
+# need none.
+#
+# approk never gets the raw Docker socket: the endpoint is a socket proxy (see
+# docs/docker-executor.md for the proxy setup and its permissions). The
+# container must be named "approk" (container_name in Compose); change the name
+# here and in the actions if it is not.
+server:
+  listen: ":8080"
+  base_url: "http://localhost:8080"   # your https:// URL behind a reverse proxy
+paths:
+  data: /data
+  actions: /actions
+  archive: /archive
+executors:
+  local:
+    type: script
+    work_dir: /work   # outside /data, which stays private to approk (see docs/deployment.md)
+    allow_adhoc: true
+  docker:
+    type: docker
+    endpoint: "tcp://docker-proxy:2375"   # a Docker socket proxy, never the raw /var/run/docker.sock
+    containers:
+      approk: [status, restart, logs]     # logs needs LOGS=1 on the proxy, restart needs POST=1
+    commands:                             # the only commands the example actions exec in the container
+      approk-doctor:
+        container: approk
+        command: ["approk", "doctor"]
+      approk-validate:
+        container: approk
+        command: ["approk", "validate"]
+      approk-backup:
+        container: approk
+        # A shell only for the date in the file name; the copy is never overwritten.
+        command: ["sh", "-c", "approk backup /data/backup/approk-$(date +%Y%m%d-%H%M%S).db"]
+    probes:
+      approk:
+        title: approk container
+        code: healthy approk

@@ -1,0 +1,18 @@
+id: validate-config
+title: Check the configuration and the actions (approk validate)
+description: Runs `approk validate` inside the approk container. It checks the configuration file and every action file the way the start does, and reports the files that would not load. It only reads. Needs the docker executor of examples/config.container-docker.yaml.
+group: setup
+approval: required
+status: [docker/approk]   # live status next to the action: a probe from the executor configuration
+
+parts:
+  - id: validate
+    title: Run approk validate in the approk container
+    purpose: Find a broken configuration or action file before the next restart
+    category: safe
+    executor: docker
+    language: docker
+    targets: ["container:approk"]
+    timeout: 60s
+    code: |
+      exec approk-validate
