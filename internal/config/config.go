@@ -39,6 +39,12 @@ type Config struct {
 		Actions string `yaml:"actions"`
 		Archive string `yaml:"archive"`
 	} `yaml:"paths"`
+	Actions struct {
+		// InstallExamples puts the example actions into an actions directory
+		// that has no action file at start. It is on unless it is set to
+		// false; a pointer tells an unset value from an explicit false.
+		InstallExamples *bool `yaml:"install_examples"`
+	} `yaml:"actions"`
 	Limits struct {
 		Parts struct {
 			MaxCount       int `yaml:"max_count"`
@@ -743,6 +749,13 @@ func (c *Config) PushSubject() string {
 		return strings.TrimRight(c.Server.BaseURL, "/")
 	}
 	return ""
+}
+
+// InstallExamplesEnabled reports whether approk installs the example actions
+// into an actions directory that has none (actions.install_examples, on by
+// default).
+func (c *Config) InstallExamplesEnabled() bool {
+	return c.Actions.InstallExamples == nil || *c.Actions.InstallExamples
 }
 
 // UpdateCheckEnabled reports whether the status page asks GitHub for the

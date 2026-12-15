@@ -580,3 +580,33 @@ func TestProvisionConfigErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestInstallExamplesSetting(t *testing.T) {
+	for _, tc := range []struct {
+		yaml string
+		want bool
+	}{
+		{"", true},
+		{"actions: {}\n", true},
+		{"actions:\n  install_examples: true\n", true},
+		{"actions:\n  install_examples: false\n", false},
+	} {
+		c, err := Parse([]byte(tc.yaml))
+		if err != nil {
+			t.Fatalf("%q: %v", tc.yaml, err)
+		}
+		if got := c.InstallExamplesEnabled(); got != tc.want {
+			t.Errorf("%q: InstallExamplesEnabled() = %v, want %v", tc.yaml, got, tc.want)
+		}
+	}
+	if _, err := Parse([]byte("actions:\n  install_examples: maybe\n")); err == nil {
+		t.Error("a value that is no boolean was accepted")
+	}
+	if _, err := Parse([]byte("actions:\n  install_example: false\n")); err == nil {
+		t.Error("a misspelled key was accepted")
+	}
+	c, err := Load("../../examples/config.yaml")
+	if err != nil || !c.InstallExamplesEnabled() {
+		t.Fatalf("examples/config.yaml: %v %v", c, err)
+	}
+}

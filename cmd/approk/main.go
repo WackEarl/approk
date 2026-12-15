@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net"
@@ -21,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/WackEarl/approk/examples"
 	"github.com/WackEarl/approk/internal/admin"
 	"github.com/WackEarl/approk/internal/callback"
 	"github.com/WackEarl/approk/internal/config"
@@ -418,6 +420,9 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	e, err := buildEngine(cfg, st, a.log)
 	if err != nil {
 		return err
+	}
+	if cfg.InstallExamplesEnabled() {
+		a.installExamples(ctx, e)
 	}
 	cb, err := callback.New(st, cfg, e.Box(), a.log, version)
 	if err != nil {
@@ -878,4 +883,31 @@ func removedBootstrapPassword(lookup func(string) (string, bool)) error {
 		return errors.New("APPROK_BOOTSTRAP_PASSWORD is no longer supported: put the password in a file, set APPROK_BOOTSTRAP_PASSWORD_FILE to its path and remove APPROK_BOOTSTRAP_PASSWORD from the environment")
 	}
 	return nil
+}
+
+// installExamples puts the example actions into an actions directory that has
+// none, before the engine loads it. A failure is only logged: approk starts
+// without the examples, for example when the directory is a read-only mount.
+func (a *app) installExamples(ctx context.Context, e *engine.Engine) {
+	res, err := e.InstallExamples(examples.Actions())
+	if len(res.Skipped) > 0 {
+		files := make([]string, len(res.Skipped))
+		for i, s := range res.Skipped {
+			files[i] = s.File
+		}
+		a.log.Info("example actions skipped: this configuration has no executor or probe they need (docs/deployment.md, Example actions)", "files", files)
+	}
+	if err != nil {
+		// A read-only mount or a directory of another user is a normal setup
+		// (the Compose example mounts ./actions read-only): no warning.
+		level := slog.LevelWarn
+		if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) {
+			level = slog.LevelInfo
+		}
+		a.log.Log(ctx, level, "example actions: not installed (set actions.install_examples: false to stop trying)", "dir", e.Config().Paths.Actions, "error", err)
+		return
+	}
+	if len(res.Installed) > 0 {
+		a.log.Info("example actions installed into the empty actions directory", "dir", e.Config().Paths.Actions, "files", res.Installed)
+	}
 }
