@@ -30,6 +30,10 @@ const (
 	PartReverted     = "reverted"
 	PartRevertFailed = "revert_failed"
 	PartNotReverted  = "not_reverted"
+	// PartAwaitingRestart: the code of a part with restarts_approk runs (or
+	// has run) and approk may stop at any time; the run continues with the
+	// test of the part after the restart.
+	PartAwaitingRestart = store.PartAwaitingRestart
 )
 
 // goExecute and goDryRun start work that outlives the call that caused it
@@ -95,6 +99,8 @@ type runCtx struct {
 	dryRun   bool
 	// sandbox is the enforced confinement reported per part ID.
 	sandbox map[string]string
+	// resume is set when the run continues after approk restarted itself.
+	resume *resumeInfo
 }
 
 func (rc *runCtx) partDir(i int) string { return partDir(rc.run.ArchivePath, i, rc.act.Parts[i]) }
@@ -197,7 +203,8 @@ func (rc *runCtx) logFor(i int, name string) (*logWriter, error) {
 }
 
 func (rc *runCtx) exec(ctx context.Context, s executor.Session, p action.Part, mode executor.Mode, step, code string, env map[string]string, timeout time.Duration, lw *logWriter) executor.ExecResult {
-	res, err := s.Exec(ctx, executor.ExecRequest{Mode: mode, Part: p.ID, Step: step, Language: p.Language, Code: code, Env: env, Timeout: timeout}, lw)
+	res, err := s.Exec(ctx, executor.ExecRequest{Mode: mode, Part: p.ID, Step: step, Language: p.Language, Code: code, Env: env, Timeout: timeout,
+		Restarts: p.RestartsApprok && mode == executor.ModeRun}, lw)
 	if res.Sandbox != "" {
 		lw.Note("%s sandbox: %s", step, res.Sandbox)
 		rc.sandbox[p.ID] = res.Sandbox
@@ -469,6 +476,29 @@ func (e *Engine) execute(runID string) {
 	defer cancelT()
 
 	state, msg := rc.runParts(runCtxT)
+	e.conclude(bk, rc, r, state, msg, finish)
+}
+
+// conclude records how a run that holds its locks ended: it closes the
+// sessions, keeps or removes the work directories, releases the locks and
+// finishes the run. A run that waits for approk to come back
+// (store.StateRestarting) is none of that: it keeps its sessions' work
+// directories and its locks and is not finished.
+func (e *Engine) conclude(bk context.Context, rc *runCtx, r *store.Run, state, msg string, finish func(state, msg string)) {
+	runID := r.ID
+	if state == store.StateRestarting {
+		deadline := time.Now().Add(e.cfg.Limits.RestartWait.D())
+		wait := fmt.Sprintf("approk is restarting; the run continues with the test of the part after the restart (waits until %s)", deadline.UTC().Format("15:04:05 UTC"))
+		ok, err := e.store.SetRestarting(bk, runID, deadline, wait)
+		e.logStoreErr("store restarting run", runID, err)
+		if ok {
+			rc.closeSessions(false)
+			e.audit(bk, "system", "restarting", runID, r.ActionID, msg)
+			e.writeRunJSON(bk, runID)
+			return
+		}
+		state, msg = store.StateInterrupted, "approk shut down while the run was active; locks kept until released"
+	}
 	keep := state == store.StateReverted || state == store.StateHalted || state == store.StateInterrupted
 	if rc.closeSessions(!keep) {
 		keep = true // a work directory could not be removed: let the janitor retry
@@ -521,20 +551,47 @@ type partResult struct {
 	rp      *store.RunPart
 	changed bool // code started (the target may have changed)
 	skipped bool
+	// awaitRestart: the part restarts approk and approk is being stopped; the
+	// run waits for the restart instead of ending.
+	awaitRestart bool
+	// restartTimedOut: approk was back, but the test of the restarting part
+	// did not pass within limits.restart_wait.
+	restartTimedOut bool
 }
 
-// runParts executes the parts in order and, on failure, walks back.
+// runParts executes the parts in order and, on failure, walks back. A run
+// that continues after a restart of approk starts at the restarting part.
 func (rc *runCtx) runParts(ctx context.Context) (string, string) {
 	results := make([]*partResult, len(rc.act.Parts))
 	for i := range rc.act.Parts {
 		results[i] = &partResult{rp: rc.run.Parts[i]}
 	}
-	failedAt, forceHalt, haltNote := -1, false, ""
-	for i, p := range rc.act.Parts {
+	first := 0
+	if rc.resume != nil {
+		first = rc.resume.at
+		// What the parts before the restart did decides what a revert has to
+		// undo: parts that ran their code changed something, the ones whose
+		// precheck found the target reached did not.
+		for i := range first {
+			results[i].changed = results[i].rp.State == PartOK
+			results[i].skipped = results[i].rp.State == PartSkipped
+		}
+	}
+	failedAt, forceHalt, haltNote, bindingBroken := -1, false, "", false
+	for i := first; i < len(rc.act.Parts); i++ {
+		p := rc.act.Parts[i]
 		if err := rc.verify(); err != nil {
 			rc.runLog.Write([]byte("[approk] approval no longer valid: " + err.Error() + "\n")) //nolint:errcheck // best-effort run log; the failure is also stored as the part message
 			failedAt, forceHalt, haltNote = i, true, "approval no longer valid: "+err.Error()
 			results[i].rp.Message = haltNote
+			if rc.resume != nil {
+				bindingBroken = true
+				if i == rc.resume.at {
+					// Its code ran, and how it ended is not known.
+					results[i].changed = true
+					results[i].rp.State, results[i].rp.ExitCode = PartFailed, new(-1)
+				}
+			}
 			break
 		}
 		ok, halt, note := rc.runPart(ctx, i, p, results[i])
@@ -549,11 +606,24 @@ func (rc *runCtx) runParts(ctx context.Context) (string, string) {
 	if failedAt < 0 {
 		return store.StateSucceeded, "all parts ok"
 	}
+	switch {
+	case results[failedAt].awaitRestart:
+		// The part restarts approk and approk is stopping: no revert, the run
+		// keeps everything and continues with the test after the restart.
+		rc.note("approk is stopping while part %s restarts it; the run waits for the restart", rc.act.Parts[failedAt].ID)
+		return store.StateRestarting, "part " + rc.act.Parts[failedAt].ID + " restarts approk"
+	case results[failedAt].restartTimedOut:
+		rc.note("approk did not confirm the restart of part %s within limits.restart_wait; the run is interrupted and its locks are kept until a person releases them", rc.act.Parts[failedAt].ID)
+		return store.StateInterrupted, "the restart of approk was not confirmed within limits.restart_wait; locks kept until released"
+	}
 	if shuttingDown(ctx) {
 		// No revert while the service stops: the state of the target is
 		// unknown, the run keeps its locks and a person decides.
 		rc.note("approk shut down while the run was active; the run is interrupted and its locks are kept until a person releases them")
 		return store.StateInterrupted, "approk shut down while the run was active; locks kept until released"
+	}
+	if bindingBroken {
+		return rc.holdPath(ctx, failedAt, results, haltNote)
 	}
 	_, _ = rc.e.store.SetRunState(context.WithoutCancel(ctx), rc.run.ID, []string{store.StateRunning}, store.StateReverting, "")
 	state, msg := rc.revertPath(ctx, failedAt, results)
@@ -566,6 +636,9 @@ func (rc *runCtx) runParts(ctx context.Context) (string, string) {
 
 // runPart runs precheck, backup, code and test of one part.
 func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partResult) (ok, halt bool, note string) {
+	if rc.resume != nil && i == rc.resume.at {
+		return rc.resumePart(ctx, i, p, res)
+	}
 	rp := res.rp
 	cat := rc.cats[p.ID]
 	rp.StartedAt = time.Now()
@@ -655,9 +728,25 @@ func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partRe
 		return fail(PartFailed, err.Error())
 	}
 	res.changed = true
+	if p.RestartsApprok {
+		// From here on approk may stop at any moment. The state is stored
+		// before the code starts, so even a stop that cannot be recorded
+		// (SIGKILL) is recognised at the next start.
+		rp.State, rp.Message = PartAwaitingRestart, "restarts approk: the run continues with the test after the restart"
+		rc.setPart(ctx, rp)
+	}
 	r := rc.exec(ctx, s, p, executor.ModeRun, "run", p.Code, env, p.Timeout.D(), lw)
 	rc.collectOutputs(ctx, s, p, lw)
 	lw.Close()
+	if p.RestartsApprok && (r.Detached || shuttingDown(ctx)) {
+		// The restart is what stops approk, so how the code ended says
+		// nothing: only the test after the restart decides.
+		res.awaitRestart = true
+		return false, false, ""
+	}
+	if p.RestartsApprok {
+		rp.State, rp.Message = PartRunning, ""
+	}
 	rp.ExitCode = new(r.ExitCode)
 	switch {
 	case r.TimedOut:
@@ -682,6 +771,12 @@ func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partRe
 		tl.Close()
 		rp.TestPassed, rp.TestAttempts = new(passed), attempts
 		if !passed {
+			if p.RestartsApprok && shuttingDown(ctx) {
+				// Stopped during the test: the restart happens only now.
+				rp.State, rp.Message = PartAwaitingRestart, "restarts approk: the run continues with the test after the restart"
+				res.awaitRestart = true
+				return false, false, ""
+			}
 			msg := "test failed"
 			if ctx.Err() != nil {
 				msg = "cancelled during test"
@@ -740,6 +835,33 @@ func (rc *runCtx) revertPath(ctx context.Context, failedAt int, results []*partR
 		return store.StateHalted, haltMsg + "; " + summary
 	}
 	return store.StateReverted, summary
+}
+
+// holdPath stops a run that continued after a restart of approk and whose
+// approval no longer matches the configuration. Nothing is reverted: the
+// archived revert scripts would run against the changed configuration, which
+// is what the approval no longer covers. The parts that changed something
+// stay as they are, reversible ones marked not_reverted so that the remaining
+// revert (which checks the binding itself) can offer them to a person.
+func (rc *runCtx) holdPath(ctx context.Context, failedAt int, results []*partResult, why string) (string, string) {
+	ctx = context.WithoutCancel(ctx)
+	var left []string
+	for i := failedAt; i >= 0; i-- {
+		p := rc.act.Parts[i]
+		res := results[i]
+		cat := rc.cats[p.ID]
+		if !res.changed || res.skipped || cat == action.Safe {
+			continue
+		}
+		if cat == action.Reversible {
+			res.rp.State = PartNotReverted
+			rc.setPart(ctx, res.rp)
+		}
+		left = append(left, p.ID)
+	}
+	sort.Strings(left)
+	rc.note("the run was held without a revert: the approval no longer matches the configuration")
+	return store.StateHalted, fmt.Sprintf("%s; the run continued after a restart of approk and nothing was run or reverted; changed and not reverted: %s", why, list(left))
 }
 
 func list(s []string) string {

@@ -290,6 +290,10 @@ type sshSession struct {
 	mu     sync.Mutex
 }
 
+// CanRestartApprok implements SelfRestarter: the wrapper runs the code in its
+// own session, so it survives approk.
+func (*SSH) CanRestartApprok() bool { return true }
+
 func (ss *sshSession) Workdir() string { return ss.wd }
 
 func (ss *sshSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) (ExecResult, error) {
@@ -326,6 +330,15 @@ func (ss *sshSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) 
 		err = ss.kill(req.Key(), done)
 	case <-ctx.Done():
 		res.Canceled = true
+		if req.Restarts && errors.Is(context.Cause(ctx), ErrShutdown) {
+			// The code restarts approk, which is what stops it now: it runs
+			// on in its own session on the target (the wrapper keeps its
+			// output in a file) and must not be killed. The deferred
+			// sess.Close ends only the connection.
+			res.Detached = true
+			res.ExitCode = -1
+			return res, nil
+		}
 		err = ss.kill(req.Key(), done)
 	}
 	var ee *ssh.ExitError

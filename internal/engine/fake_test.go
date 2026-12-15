@@ -64,6 +64,9 @@ func (f *fakeExec) Env(key string) map[string]string {
 	return f.envs[key]
 }
 
+// CanRestartApprok lets parts of the fake executor use restarts_approk.
+func (f *fakeExec) CanRestartApprok() bool { return true }
+
 func (f *fakeExec) Prepare(_ context.Context, runID string) (executor.Session, error) {
 	return &fakeSession{f: f, wd: "/fake/" + runID}, nil
 }
@@ -137,6 +140,21 @@ func (s *fakeSession) Exec(ctx context.Context, req executor.ExecRequest, log io
 		case "supervisorlost":
 			// The sandbox supervisor ended without reporting the script.
 			return executor.ExecResult{ExitCode: -1}, errors.New("the sandbox supervisor ended unexpectedly; the run is not trusted and was stopped")
+		case "restart":
+			// Code that restarts approk: it runs until approk is shut down and
+			// is then left running on the target, like the ssh executor does.
+			select {
+			case <-timeout:
+				return executor.ExecResult{ExitCode: -1, TimedOut: true}, nil
+			case <-ctx.Done():
+				f.mu.Lock()
+				f.causes = append(f.causes, context.Cause(ctx))
+				f.mu.Unlock()
+				if req.Restarts && errors.Is(context.Cause(ctx), executor.ErrShutdown) {
+					return executor.ExecResult{ExitCode: -1, Canceled: true, Detached: true}, nil
+				}
+				return executor.ExecResult{ExitCode: -1, Canceled: true}, nil
+			}
 		case "sleep":
 			d, _ := time.ParseDuration(arg)
 			select {

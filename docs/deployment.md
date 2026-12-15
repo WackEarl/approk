@@ -641,3 +641,6 @@ Archived code and logs may contain sensitive content; shorten the periods if tha
 
 See [`examples/config.yaml`](../examples/config.yaml) for every option and its
 default. `limits.parts.max_count` sets how many parts an action may have.
+`limits.restart_wait` (default 5m) sets how long a run waits for approk to come
+back when a part restarts approk itself; see
+[A part that restarts approk](actions.md#a-part-that-restarts-approk).

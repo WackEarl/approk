@@ -98,6 +98,7 @@
   </header>
   <div class="part-body">
     {{with $p.Purpose}}<p class="purpose">{{.}}</p>{{end}}
+    {{if $p.RestartsApprok}}<p class="restarts-approk"><strong>Restarts approk itself.</strong> When approk stops during this part, the run waits for the restart and continues with the test of this part; the code is not run again, and only the test decides whether the restart worked.</p>{{end}}
     {{with $p.Targets}}<p class="targets"><span class="muted">Targets</span> {{range .}}<code>{{.}}</code> {{end}}</p>{{end}}
     {{with .Run}}{{if ne .State "pending"}}<p class="runres"><span class="state {{.State}}">{{.State}}</span> <span class="muted">exit {{deref .ExitCode}} · test {{deref .TestPassed}} ({{count .TestAttempts "attempt" "attempts"}}){{if .Reverted}} · reverted{{end}}{{with .Message}} · {{.}}{{end}}</span>{{with $.RunID}} · <a href="/runs/{{.}}?part={{$p.ID}}#log">log</a>{{end}}</p>{{end}}{{end}}
     {{with .Run}}<p class="muted sandbox">Sandbox: {{if .Sandbox}}{{.Sandbox}}{{else if .Isolation}}configured {{.Isolation}}, not started yet{{with $enforced}}; enforced on this host: {{.}}{{end}}{{else}}none (this executor does not confine scripts){{end}}</p>{{end}}
@@ -116,6 +117,7 @@
         {{with $p.Inputs}}<dt>Inputs</dt><dd>{{join . ", "}}</dd>{{end}}
         {{with $p.Outputs}}<dt>Outputs</dt><dd>{{join . ", "}}</dd>{{end}}
         <dt>Timeout</dt><dd>{{$p.Timeout}}</dd>
+        {{if $p.RestartsApprok}}<dt>Restarts approk</dt><dd>yes</dd>{{end}}
         {{if $p.DryRun}}<dt>Dry run</dt><dd>{{deref $p.DryRun}}</dd>{{end}}
       </dl>
     </details>

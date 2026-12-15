@@ -16,6 +16,7 @@ limits:
   part_timeout_default: 5m
   part_timeout_max: 1h
   run_timeout_max: 3h
+  restart_wait: 5m       # how long a run waits for approk to come back after a part that restarts approk
   max_parallel_runs: 4
   max_pending_per_client: 20
   kill_grace: 10s

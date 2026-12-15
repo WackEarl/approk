@@ -332,6 +332,9 @@ stateDiagram-v2
     halted --> reverting: button remaining revert (7.2)
     reverting --> halted_reverted: remaining revert done, irreversible parts stay
     running --> interrupted: service restarted
+    running --> restarting: part with restarts_approk stops approk
+    restarting --> running: approk is back, run resumes (7.2)
+    restarting --> interrupted: not back in limits.restart_wait
     succeeded --> [*]
     reverted --> [*]
     halted --> [*]
@@ -345,7 +348,7 @@ stateDiagram-v2
 
 If the dry run fails, the run still proceeds to approval or to the queue; the error is shown in the plan in the approval view.
 
-Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted` (run failed, way back stopped, a human must intervene), `halted_reverted` ("halted, rest reverted": the remaining revert reverted everything that can be reverted, only irreversible parts stay changed, a human still has to look), `denied`, `expired`, `invalid`, `stale` (open approval closed because the configured isolation changed; a human can request it again, 12.2), `queued_timeout` (lock not free in time), `interrupted`.
+Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted` (run failed, way back stopped, a human must intervene), `halted_reverted` ("halted, rest reverted": the remaining revert reverted everything that can be reverted, only irreversible parts stay changed, a human still has to look), `denied`, `expired`, `invalid`, `stale` (open approval closed because the configured isolation changed; a human can request it again, 12.2), `queued_timeout` (lock not free in time), `interrupted`. `restarting` is not final: the run waits for approk to come back.
 
 ### 7.1 Flow of a part
 
@@ -367,6 +370,7 @@ Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted
   - **End state:** `reverted` when nothing is left and no irreversible part changed something; `halted_reverted` when no revert failed but irreversible parts stay changed; `halted` again when a revert did not pass. The message names what was reverted, what was not and which irreversible parts stay.
   - **Not covered:** `interrupted` runs (the process on the target may still be running) and clients; reverting those stays a new ad-hoc script with approval.
 - Cancellation by a user or an authorized client: the running process receives SIGTERM, after 10 s SIGKILL, and is then treated like a failure. With SSH the **whole process group on the target** is terminated, not only the local SSH client. A run waiting in `queued` for a lock can also be cancelled.
+- **A part that restarts approk (`restarts_approk: true`).** Only on the `ssh` and `docker` executors, and only with a `test`. The part stops approk itself (for example a self-update). When approk shuts down for it, the run goes to `restarting` instead of `interrupted`; the part is `awaiting_restart`, and the exit code of the restart command is not evaluated. At the next start approk resumes the run: it reconnects to the target, runs the `test` of that part with its usual retries, and then runs the remaining parts. Only the test decides whether the restart worked. The run resumes from the archived copy, and the binding hash is checked again before every part, so it runs exactly the approved parts; on a mismatch the run is `halted` without any revert (a person decides about the remaining revert). With ssh, approk waits until the restart code has ended on the target before it runs the test. If the test fails, the normal revert path applies. If approk is not back, or the test does not pass, within `limits.restart_wait` (default 5 minutes), the run is `interrupted` as below. A shutdown during any other part, or during a flagged part in `--dry-run`, is never treated as a restart. The audit log shows `restarting` and `run_resumed`. A run in `restarting` cannot be cancelled until it has resumed.
 - After a restart of the service, runs in `running` or `reverting` are marked `interrupted` and not continued automatically. The human sees the state per part. The wrapper on the target writes a PID file into the working directory. For `interrupted` runs approk uses it to check whether the process on the target is still running and shows this in the UI.
 
 ### 7.3 Time limits and locks
@@ -777,6 +781,7 @@ limits:
   part_timeout_default: <DURATION>
   part_timeout_max: <DURATION>
   run_timeout_max: <DURATION>
+  restart_wait: <DURATION>   # default 5m
   max_parallel_runs: <NUMBER>
 approvals: { ttl: <DURATION> }
 locks: { wait_timeout: <DURATION> }

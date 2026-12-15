@@ -351,6 +351,10 @@ func (d *Docker) Prepare(_ context.Context, runID string) (Session, error) {
 	return &dockerSession{d: d}, nil
 }
 
+// CanRestartApprok implements SelfRestarter: the Docker daemon carries out the
+// operations, whether or not approk is still there.
+func (*Docker) CanRestartApprok() bool { return true }
+
 // Status implements Executor.
 func (d *Docker) Status(context.Context, string) (bool, string, error) {
 	return false, "the docker executor keeps no processes of its own on the target", nil
@@ -390,13 +394,35 @@ func (s *dockerSession) Exec(ctx context.Context, req ExecRequest, log io.Writer
 	if err != nil {
 		return res, err
 	}
-	tctx, cancel := ctx, context.CancelFunc(func() {})
+	// Code that restarts approk must not be cut off by the shutdown that the
+	// restart itself causes: the API call keeps going until the Docker daemon
+	// has done its part (or approk is gone). Any other cancellation applies.
+	base := ctx
+	if req.Restarts {
+		bctx, bcancel := context.WithCancelCause(context.WithoutCancel(ctx))
+		defer bcancel(nil)
+		stop := context.AfterFunc(ctx, func() {
+			if cause := context.Cause(ctx); !errors.Is(cause, ErrShutdown) {
+				bcancel(cause)
+			}
+		})
+		defer stop()
+		base = bctx
+	}
+	tctx, cancel := base, context.CancelFunc(func() {})
 	if req.Timeout > 0 {
-		tctx, cancel = context.WithTimeout(ctx, req.Timeout)
+		tctx, cancel = context.WithTimeout(base, req.Timeout)
 	}
 	defer cancel()
 	for _, st := range steps {
 		code, err := s.step(tctx, st, req.Mode == ModeDryRun, log)
+		if req.Restarts && errors.Is(context.Cause(ctx), ErrShutdown) && tctx.Err() == nil {
+			// approk is being shut down, which is the restart: the step ended
+			// (or its connection broke because approk goes away); the code
+			// after it cannot run.
+			res.Canceled, res.Detached, res.ExitCode = true, true, -1
+			return res, nil
+		}
 		switch {
 		case ctx.Err() != nil:
 			res.Canceled, res.ExitCode = true, -1

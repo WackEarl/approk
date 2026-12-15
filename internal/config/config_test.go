@@ -27,6 +27,25 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+func TestRestartWait(t *testing.T) {
+	c, err := Parse([]byte(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Limits.RestartWait.D() != 5*time.Minute {
+		t.Errorf("limits.restart_wait default = %v, want 5m", c.Limits.RestartWait.D())
+	}
+	c, err = Parse([]byte("limits:\n  restart_wait: 12m\n"))
+	if err != nil || c.Limits.RestartWait.D() != 12*time.Minute {
+		t.Errorf("limits.restart_wait: 12m = %v, %v", c.Limits.RestartWait.D(), err)
+	}
+	for _, bad := range []string{"500ms", "48h"} {
+		if _, err := Parse([]byte("limits:\n  restart_wait: " + bad + "\n")); err == nil || !strings.Contains(err.Error(), "limits.restart_wait") {
+			t.Errorf("limits.restart_wait: %s = %v, want a refusal that names the setting", bad, err)
+		}
+	}
+}
+
 func TestParseAndErrors(t *testing.T) {
 	c, err := Parse([]byte(`
 server: { listen: "127.0.0.1:9000", base_url: "https://approk.example.com/" }

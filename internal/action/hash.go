@@ -87,6 +87,9 @@ type bindingPart struct {
 	Timeouts []string `json:"timeouts"`
 	DryRun   bool     `json:"dry_run"`
 	Sandbox  string   `json:"sandbox"`
+	// RestartsApprok is left out when false, so the hashes of parts that do
+	// not restart approk stay what they were.
+	RestartsApprok bool `json:"restarts_approk,omitempty"`
 }
 
 func timeouts(p Part) []string {
@@ -134,7 +137,7 @@ func BindingHash(codeHash string, a *Action, params map[string]string, targets m
 		}
 		b.Parts = append(b.Parts, bindingPart{
 			ID: p.ID, Category: c, Executor: p.Executor, Targets: targets[p.ID],
-			Timeouts: timeouts(p), DryRun: p.DryRunEnabled(), Sandbox: isolation[p.ID],
+			Timeouts: timeouts(p), DryRun: p.DryRunEnabled(), Sandbox: isolation[p.ID], RestartsApprok: p.RestartsApprok,
 		})
 	}
 	return sum(b)

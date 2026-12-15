@@ -511,7 +511,7 @@ func (s *Server) webInbox(w http.ResponseWriter, r *http.Request, p *principal) 
 	if err != nil {
 		return err
 	}
-	active, err := s.st.ListRuns(r.Context(), store.RunFilter{States: []string{store.StateQueued, store.StateRunning, store.StateReverting}, Limit: 50})
+	active, err := s.st.ListRuns(r.Context(), store.RunFilter{States: []string{store.StateQueued, store.StateRunning, store.StateReverting, store.StateRestarting}, Limit: 50})
 	if err != nil {
 		return err
 	}
@@ -796,7 +796,7 @@ func (s *Server) webRuns(w http.ResponseWriter, r *http.Request, p *principal) e
 		return err
 	}
 	s.render(w, r, p, 200, "runs", "Runs", map[string]any{"Runs": runs, "Q": r.URL.Query(), "States": []string{
-		store.StatePendingApproval, store.StateQueued, store.StateRunning, store.StateReverting, store.StateSucceeded,
+		store.StatePendingApproval, store.StateQueued, store.StateRunning, store.StateRestarting, store.StateReverting, store.StateSucceeded,
 		store.StateReverted, store.StateHalted, store.StateHaltedReverted, store.StateDenied, store.StateExpired, store.StateQueuedTimeout,
 		store.StateInterrupted, store.StateCancelled}})
 	return nil

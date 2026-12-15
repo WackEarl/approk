@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A part can restart approk itself (`restarts_approk: true`, `ssh` and `docker` executors, a `test` is required). The approval view shows it, and it is part of the binding hash (existing hashes do not change). When approk shuts down for such a part, the run goes to the new state `restarting` (part state `awaiting_restart`) instead of `interrupted`. At the next start approk resumes the run: it reconnects, runs the test of that part with its usual retries, then the remaining parts. Only the test decides success; the exit code of the restart command is ignored. The resumed run executes exactly the approved parts (binding checked before every part). With ssh, approk waits until the restart code has ended on the target before it runs the test. If the approval no longer matches the configuration when the run continues, the run is halted without any revert. Audit entries `restarting` and `run_resumed`.
+- `limits.restart_wait` (default 5m, between 1s and 24h): how long a run waits for approk to come back. When it passes, or the test does not pass in that time, the run ends `interrupted` with its locks, as before.
+- Database migration `0010`: column `runs.restart_deadline`.
+
+> **Downgrading:** a run in `restarting` is not known to older versions; let it finish or become `interrupted` first.
+
 ### Changed
 
 - The pages of the web interface no longer have a footer with the running version. The version is shown on the status page only (`/status`).

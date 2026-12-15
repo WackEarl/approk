@@ -32,7 +32,8 @@
 {{with .Data.ArchiveError}}<p class="error">{{.}}</p>{{end}}
 {{if .Approve}}
 <div class="row">
-  {{if not (final $r.State)}}<form method="post" action="/runs/{{$r.ID}}/cancel" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="danger" data-confirm="Cancel this run?">Cancel</button></form>{{end}}
+  {{if and (not (final $r.State)) (ne $r.State "restarting")}}<form method="post" action="/runs/{{$r.ID}}/cancel" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="danger" data-confirm="Cancel this run?">Cancel</button></form>{{end}}
+  {{if eq $r.State "restarting"}}<span class="muted">The run waits for approk to restart; it can be cancelled after it has continued.</span>{{end}}
   <a class="button" href="/runs/{{$r.ID}}?status=1">Check targets</a>
   {{if .Data.Locks}}{{if final $r.State}}<form method="post" action="/runs/{{$r.ID}}/release-locks" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button data-confirm="Release the locks of this finished run?">Release locks</button></form>{{end}}{{end}}
 </div>
