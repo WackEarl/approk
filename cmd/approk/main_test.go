@@ -103,7 +103,7 @@ func TestCLIClientReviewRight(t *testing.T) {
 	if code != 0 {
 		t.Fatal(code, out)
 	}
-	for _, line := range strings.Split(out, "\n") {
+	for line := range strings.SplitSeq(out, "\n") {
 		switch {
 		case strings.Contains(line, "second") && !strings.Contains(line, "review"):
 			t.Errorf("the right is not listed: %q", line)

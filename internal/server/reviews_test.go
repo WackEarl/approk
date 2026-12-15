@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"strings"
 	"testing"
@@ -91,9 +92,7 @@ func TestReviewAPIFlow(t *testing.T) {
 	good := map[string]any{"result": "failed", "comment": "writes to the wrong host", "code_hash": run.CodeHash, "params_hash": run.ParamsHash}
 	with := func(k string, v any) map[string]any {
 		m := map[string]any{}
-		for kk, vv := range good {
-			m[kk] = vv
-		}
+		maps.Copy(m, good)
 		m[k] = v
 		return m
 	}
