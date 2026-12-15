@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 > **Downgrading:** a run in `restarting` is not known to older versions; let it finish or become `interrupted` first.
 
+### Changed
+
+- The pages of the web interface no longer have a footer with the running version. The version is shown on the status page only (`/status`).
+- The navigation of every signed-in page has a visible "Status" link to the status page; on the status page it carries `aria-current="page"`. The sign-in page has neither the link nor the version.
+
 ## [1.0.5] - 2026-12-13
 
 Feature release after 1.0.4: the running version in the footer, a status page with build information, checks and an update hint (on by default), and review fixes of the arguments view, the footer and the headings.

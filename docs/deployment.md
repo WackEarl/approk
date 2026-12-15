@@ -538,7 +538,7 @@ None of them needs a sign-in, and none reveals details (no paths, no error text)
 
 ## Status page
 
-Every page of the web interface shows the running version in its footer, linked to the status page at `/status`. The page needs a sign-in (any role) and shows:
+The navigation of every signed-in page of the web interface has a "Status" link to the status page at `/status`; the pages have no version footer, and the sign-in page shows neither the link nor the version. The status page needs a sign-in (any role) and shows:
 
 - the version, the commit and the build date of the binary, and how long approk has been running;
 - a traffic light for the database, which is the check behind `/readyz`, and for Web Push (on, or off when it is not configured);
