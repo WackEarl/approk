@@ -557,6 +557,9 @@ type approvalDetail struct {
 	// cannot be decided: its isolation changed and closing it as stale failed.
 	// Every attempt to decide it is refused until that is resolved.
 	Blocked string `json:"blocked,omitempty"`
+	// Reviews are the opinions of other clients about the run. They are a
+	// hint; a failed one needs one more confirmation to approve.
+	Reviews []reviewEntry `json:"reviews,omitempty"`
 }
 
 func (s *Server) approvalDetail(ctx context.Context, id string) (*approvalDetail, error) {
@@ -586,7 +589,11 @@ func (s *Server) approvalDetail(ctx context.Context, id string) (*approvalDetail
 	if ap.State != "pending" {
 		blocked = "" // closed (for example as stale): the page shows its state
 	}
-	return &approvalDetail{Approval: ap, Run: run, Action: a, Blocked: blocked}, nil
+	reviews, err := s.reviewEntries(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	return &approvalDetail{Approval: ap, Run: run, Action: a, Blocked: blocked, Reviews: reviews}, nil
 }
 
 func (s *Server) apiApproval(w http.ResponseWriter, r *http.Request, _ *principal) error {
@@ -603,6 +610,8 @@ func (s *Server) apiApprove(w http.ResponseWriter, r *http.Request, p *principal
 		Categories    map[string]action.Category `json:"categories"`
 		Backup        bool                       `json:"backup"`
 		DoubleConfirm bool                       `json:"double_confirm"`
+		// ConfirmFailedReview approves although a review of the run failed.
+		ConfirmFailedReview bool `json:"confirm_failed_review"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		return err
@@ -610,7 +619,7 @@ func (s *Server) apiApprove(w http.ResponseWriter, r *http.Request, p *principal
 	if err := s.e.CheckApproval(r.Context(), r.PathValue("id")); err != nil {
 		return err
 	}
-	if err := s.e.Approve(r.Context(), r.PathValue("id"), p.user, engine.ApprovalInput{Categories: in.Categories, BackupEnabled: in.Backup, DoubleConfirm: in.DoubleConfirm}); err != nil {
+	if err := s.e.Approve(r.Context(), r.PathValue("id"), p.user, engine.ApprovalInput{Categories: in.Categories, BackupEnabled: in.Backup, DoubleConfirm: in.DoubleConfirm, ConfirmFailedReview: in.ConfirmFailedReview}); err != nil {
 		return err
 	}
 	ap, _ := s.st.GetApproval(r.Context(), r.PathValue("id"))

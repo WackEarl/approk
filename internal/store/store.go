@@ -271,6 +271,10 @@ type Permissions struct {
 	// RequestRevert lets the client ask for the revert of a finished run of
 	// an action it may use. The revert still needs its own approval.
 	RequestRevert bool `json:"request_revert"`
+	// Review lets the client answer review requests: it sees the code of the
+	// runs it is asked about and says ok or failed. A review is only a hint
+	// for the approver; the client still cannot approve anything.
+	Review bool `json:"review"`
 }
 
 // Client is a bot, script or service with an API token.

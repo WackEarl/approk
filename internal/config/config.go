@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/netip"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -68,6 +69,17 @@ type Config struct {
 	Approvals struct {
 		TTL Duration `yaml:"ttl"`
 	} `yaml:"approvals"`
+	// Review asks API clients (bots) for a second opinion about a run before
+	// a person decides. The opinion is a hint; it never approves or blocks.
+	Review struct {
+		// RequiredFor lists what gets a review request when it is created:
+		// "adhoc", "fixed" or "revert" (the kind of the run), or an action id
+		// pattern ("deploy-*", "group:maintenance").
+		RequiredFor []string `yaml:"required_for"`
+		// Reviewers are the names of the clients that are asked. Each needs
+		// the client right "review".
+		Reviewers []string `yaml:"reviewers"`
+	} `yaml:"review"`
 	Locks struct {
 		WaitTimeout Duration `yaml:"wait_timeout"`
 	} `yaml:"locks"`
@@ -269,6 +281,7 @@ type CallbackClient struct {
 var CallbackEvents = []string{
 	"approval_requested", "approved", "denied", "expired", "run_finished",
 	"action_submission_approved", "action_submission_denied", "action_submission_expired",
+	"review_requested",
 }
 
 // HTTPHeader is a header value of the http executor: either a plain Value
@@ -636,6 +649,7 @@ func (c *Config) check() error {
 	for _, name := range slices.Sorted(maps.Keys(c.Callbacks.Clients)) {
 		problems = append(problems, checkCallbackClient(name, c.Callbacks.Clients[name])...)
 	}
+	problems = append(problems, c.checkReview()...)
 	problems = append(problems, c.checkProvision()...)
 	if c.Push.Attempts < 1 || c.Push.Attempts > 10 {
 		problems = append(problems, "push.attempts must be between 1 and 10")
@@ -762,4 +776,38 @@ func (c *Config) InstallExamplesEnabled() bool {
 // latest release: on unless ui.update_check is set to false.
 func (c *Config) UpdateCheckEnabled() bool {
 	return c.UI.UpdateCheck == nil || bool(*c.UI.UpdateCheck)
+}
+
+// ReviewKinds are the run kinds that review.required_for accepts besides
+// action id patterns.
+var ReviewKinds = []string{"adhoc", "fixed", "revert"}
+
+// checkReview checks the review policy.
+func (c *Config) checkReview() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, name := range c.Review.Reviewers {
+		switch {
+		case !clientNameRE.MatchString(name):
+			out = append(out, fmt.Sprintf("review.reviewers: %q is not a client name", name))
+		case seen[name]:
+			out = append(out, fmt.Sprintf("review.reviewers: %q is listed twice", name))
+		}
+		seen[name] = true
+	}
+	for _, p := range c.Review.RequiredFor {
+		pat, _ := strings.CutPrefix(p, "group:")
+		if strings.TrimSpace(pat) == "" {
+			out = append(out, fmt.Sprintf("review.required_for: %q is empty", p))
+		} else if _, err := path.Match(pat, ""); err != nil {
+			out = append(out, fmt.Sprintf("review.required_for: %q is not a valid pattern", p))
+		}
+	}
+	if len(c.Review.RequiredFor) > 0 && len(c.Review.Reviewers) == 0 {
+		out = append(out, "review.required_for: needs review.reviewers (the clients that are asked)")
+	}
+	if len(c.Review.Reviewers) > 0 && len(c.Review.RequiredFor) == 0 {
+		out = append(out, "review.reviewers: set review.required_for too (what is reviewed); reviews can also be requested by hand")
+	}
+	return out
 }

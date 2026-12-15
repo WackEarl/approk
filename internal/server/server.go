@@ -99,6 +99,7 @@ func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
 	s.routesWeb()
 	s.routesStage1b()
 	s.routesPush()
+	s.routesReviews()
 	return s, nil
 }
 

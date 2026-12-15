@@ -27,6 +27,29 @@
 {{if and (eq $d.Run.State "stale") .Approve}}{{template "again" (dict "ID" $d.Run.ID "CSRF" $csrf)}}{{end}}
 {{with $blocked}}<div class="warn" role="alert"><strong>This approval cannot be decided.</strong> {{.}}. approk could not record this in its database, so it refuses every decision on it. Check the logs and the database, then request the run again.</div>{{end}}
 {{template "warnings" $d.Run.Warnings}}
+{{if or .Data.Reviews .Data.Reviewers}}
+<h2 class="section" id="reviews">Reviews</h2>
+<p class="muted">A review is the opinion of another client about exactly this code and these parameters. It is a hint: you can approve with every result.</p>
+{{if .Data.Reviews}}
+<ul class="reviews">
+{{range .Data.Reviews}}
+  <li>
+    <strong>{{.ReviewerName}}</strong>
+    {{if not .Valid}}<span class="state stale">invalid</span> – the run is not what was reviewed{{else if eq .State "ok"}}<span class="state succeeded">ok</span>{{else if eq .State "failed"}}<span class="state failed">failed</span>{{else}}<span class="state queued">no answer yet</span>{{end}}
+    <span class="muted">asked {{when .RequestedAt}} by {{.RequestedBy}}{{if not .DecidedAt.IsZero}}, answered {{when .DecidedAt}}{{end}}</span>
+    {{with .Comment}}<blockquote>{{.}}</blockquote>{{end}}
+  </li>
+{{end}}
+</ul>
+{{end}}
+{{if .Data.Reviewers}}
+<form method="post" action="/approvals/{{$d.Approval.ID}}/reviews" class="card inline">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <label>Ask for a review <select name="reviewer">{{range .Data.Reviewers}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+  <button>Request review</button>
+</form>
+{{end}}
+{{end}}
 {{with $d.Run.DryRunState}}
 <h3>Dry run: {{.}}</h3>
 <p class="muted">Reported by the script: each part prints its own plan. approk does not verify that a dry run changes nothing.</p>

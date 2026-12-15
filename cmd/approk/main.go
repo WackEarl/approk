@@ -56,7 +56,7 @@ Usage:
   approk user delete <name>             delete a user (its sessions end; runs keep its name)
   approk user disable-totp <name>       remove the second factor (lost device and recovery codes)
   approk client add <name> [flags]      add an API client and print its token once
-      --actions a,b,group:x  --submit-adhoc  --submit-action  --read-all-runs  --read-audit  --cancel  --request-revert  --share-document
+      --actions a,b,group:x  --submit-adhoc  --submit-action  --read-all-runs  --read-audit  --cancel  --request-revert  --review  --share-document
   approk client list
   approk client rotate <name|id>        print a new token, the old one stops working
   approk client revoke <name|id>
@@ -299,7 +299,7 @@ func provisionOptions(cfg *config.Config, so executor.SandboxOptions, getenv fun
 		c := cfg.Provision.Clients[name]
 		opts.Clients = append(opts.Clients, provision.Client{Name: name, TokenFile: c.TokenFile, Permissions: store.Permissions{
 			Actions: c.Actions, SubmitAdhoc: c.SubmitAdhoc, SubmitAction: c.SubmitAction, ShareDocument: c.ShareDocument,
-			ReadAllRuns: c.ReadAllRuns, ReadAudit: c.ReadAudit, Cancel: c.Cancel, RequestRevert: c.RequestRevert,
+			ReadAllRuns: c.ReadAllRuns, ReadAudit: c.ReadAudit, Cancel: c.Cancel, RequestRevert: c.RequestRevert, Review: c.Review,
 		}})
 	}
 	return opts
@@ -742,7 +742,7 @@ func rights(p store.Permissions) string {
 	out := []string{"actions=" + strings.Join(p.Actions, ",")}
 	for name, on := range map[string]bool{"submit_adhoc": p.SubmitAdhoc, "submit_action": p.SubmitAction,
 		"share_document": p.ShareDocument, "read_all_runs": p.ReadAllRuns, "read_audit": p.ReadAudit, "cancel": p.Cancel,
-		"request_revert": p.RequestRevert} {
+		"request_revert": p.RequestRevert, "review": p.Review} {
 		if on {
 			out = append(out, name)
 		}
@@ -769,6 +769,7 @@ func (a *app) client(ctx context.Context, args []string) error {
 			fs.BoolVar(&p.ReadAudit, "read-audit", false, "")
 			fs.BoolVar(&p.Cancel, "cancel", false, "")
 			fs.BoolVar(&p.RequestRevert, "request-revert", false, "")
+			fs.BoolVar(&p.Review, "review", false, "")
 			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
 				return errUsage
 			}
