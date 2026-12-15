@@ -2,10 +2,14 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
-	"strings"
 	"time"
+
+	"modernc.org/sqlite"
 )
 
 // Review states.
@@ -36,17 +40,38 @@ type Review struct {
 	State            string    `json:"state"`
 	Comment          string    `json:"comment,omitempty"`
 	CodeHash         string    `json:"code_hash"`   // of the run when the review was requested
-	ParamsHash       string    `json:"params_hash"` // of the run when the review was requested
+	ParamsHash       string    `json:"params_hash"` // ParamsViewHash of the run when the review was requested
 	RequestedBy      string    `json:"requested_by"`
 	RequestedAt      time.Time `json:"requested_at"`
 	DecidedAt        time.Time `json:"decided_at"`
 }
 
-// ValidFor reports whether the review still covers exactly the code and the
-// parameters of the run. A review of other hashes is not counted.
-func (rv *Review) ValidFor(r *Run) bool {
-	return r != nil && rv.CodeHash == r.CodeHash && rv.ParamsHash == r.ParamsHash
+// ParamsViewHash is the hash of the parameters as the reviewer sees them:
+// the masked ones of Run.Params, with "***" for a secret. It is not
+// Run.ParamsHash, the hash of the real values: that one is never given to a
+// client, because with it a reviewer could try guesses for a short secret
+// offline. The reviewer cannot check a secret anyway, so the review is bound
+// to what it can see. json.Marshal sorts the keys, so the hash does not
+// depend on the order.
+func ParamsViewHash(p map[string]string) string {
+	if len(p) == 0 {
+		p = map[string]string{} // nil and empty are the same parameters
+	}
+	b, _ := json.Marshal(p)
+	h := sha256.Sum256(b)
+	return hex.EncodeToString(h[:])
 }
+
+// ValidFor reports whether the review still covers exactly the code and the
+// (masked) parameters of the run. A review of other hashes is not counted.
+func (rv *Review) ValidFor(r *Run) bool {
+	return r != nil && rv.CodeHash == r.CodeHash && rv.ParamsHash == ParamsViewHash(r.Params)
+}
+
+// sqliteConstraintUnique is the result code SQLITE_CONSTRAINT_UNIQUE. The only
+// unique constraint of run_reviews besides its primary key is (run_id,
+// reviewer_client_id), and the ID is a new ULID.
+const sqliteConstraintUnique = 2067
 
 const reviewCols = `v.id, v.run_id, v.reviewer_client_id, COALESCE(c.name, ''), v.state, v.comment, v.code_hash, v.params_hash, v.requested_by, v.requested_at, v.decided_at`
 const reviewFrom = ` FROM run_reviews v LEFT JOIN clients c ON c.id = v.reviewer_client_id`
@@ -71,7 +96,8 @@ func (s *Store) CreateReview(ctx context.Context, v *Review) error {
 	v.State = ReviewRequested
 	_, err := s.db.ExecContext(ctx, `INSERT INTO run_reviews (id, run_id, reviewer_client_id, state, comment, code_hash, params_hash, requested_by, requested_at)
 		VALUES (?, ?, ?, ?, '', ?, ?, ?, ?)`, v.ID, v.RunID, v.ReviewerClientID, v.State, v.CodeHash, v.ParamsHash, v.RequestedBy, ts(v.RequestedAt))
-	if err != nil && strings.Contains(err.Error(), "UNIQUE constraint failed: run_reviews.run_id") {
+	var se *sqlite.Error
+	if errors.As(err, &se) && se.Code() == sqliteConstraintUnique {
 		return ErrReviewExists
 	}
 	return err

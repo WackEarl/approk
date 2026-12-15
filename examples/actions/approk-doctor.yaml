@@ -1,0 +1,18 @@
+id: approk-doctor
+title: Check the approk installation (approk doctor)
+description: Runs `approk doctor` inside the approk container. It shows what the script sandbox enforces on this host and what is wrong with the file permissions, the executors or the configuration. It only reads. Needs the docker executor of examples/config.container-docker.yaml.
+group: setup
+approval: required
+status: [docker/approk]   # live status next to the action: a probe from the executor configuration
+
+parts:
+  - id: doctor
+    title: Run approk doctor in the approk container
+    purpose: Find problems of the installation that the start log only mentions
+    category: safe
+    executor: docker
+    language: docker           # operations of the docker executor, one per line
+    targets: ["container:approk"]
+    timeout: 60s
+    code: |
+      exec approk-doctor

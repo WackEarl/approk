@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -87,9 +88,15 @@ func TestReviewAPIFlow(t *testing.T) {
 		t.Fatal(st, detail)
 	}
 	run, _ := en.st.GetRun(t.Context(), rr.RunID)
+	// The review carries the hash of the masked parameters (this action has no
+	// secret one, so it is the same as Run.ParamsHash; the engine test has one
+	// that is not).
+	if made.Review.ParamsHash != store.ParamsViewHash(run.Params) || made.Review.CodeHash != run.CodeHash {
+		t.Fatalf("hashes of the review %+v", made.Review)
+	}
 
 	// Answers: wrong hashes, missing comment, bad result, someone else.
-	good := map[string]any{"result": "failed", "comment": "writes to the wrong host", "code_hash": run.CodeHash, "params_hash": run.ParamsHash}
+	good := map[string]any{"result": "failed", "comment": "writes to the wrong host", "code_hash": made.Review.CodeHash, "params_hash": made.Review.ParamsHash}
 	with := func(k string, v any) map[string]any {
 		m := map[string]any{}
 		maps.Copy(m, good)
@@ -100,7 +107,7 @@ func TestReviewAPIFlow(t *testing.T) {
 		"no comment":   with("comment", " "),
 		"bad result":   with("result", "maybe"),
 		"other code":   with("code_hash", "x"+run.CodeHash),
-		"other params": with("params_hash", "x"+run.ParamsHash),
+		"other params": with("params_hash", "x"+made.Review.ParamsHash),
 		"no hash":      with("code_hash", ""),
 		"long comment": with("comment", strings.Repeat("a", engine.MaxReviewComment+1)),
 	} {
@@ -162,8 +169,7 @@ func TestReviewWebPages(t *testing.T) {
 	if len(list.Reviews) != 1 {
 		t.Fatalf("%+v", list)
 	}
-	run, _ := en.st.GetRun(t.Context(), rr.RunID)
-	second.do("POST", "/api/v1/reviews/"+list.Reviews[0].ID, map[string]any{"result": "failed", "comment": "<b>bad</b> idea", "code_hash": run.CodeHash, "params_hash": run.ParamsHash}, nil)
+	second.do("POST", "/api/v1/reviews/"+list.Reviews[0].ID, map[string]any{"result": "failed", "comment": "<b>bad</b> idea", "code_hash": list.Reviews[0].CodeHash, "params_hash": list.Reviews[0].ParamsHash}, nil)
 
 	_, view = alice.page("/approvals/" + apID)
 	if !strings.Contains(view, "second") || !strings.Contains(view, "failed") || strings.Contains(view, "<b>bad</b>") {
@@ -177,7 +183,7 @@ func TestReviewWebPages(t *testing.T) {
 	if r, _ := en.st.GetRun(t.Context(), rr.RunID); r.State != store.StatePendingApproval {
 		t.Fatal("ran before the confirmation")
 	}
-	st, loc, _ := alice.form("/approvals/"+apID+"/approve", url.Values{"confirm_review": {"failed"}})
+	st, loc, _ := alice.form("/approvals/"+apID+"/approve", url.Values{"confirm_review": {confirmToken(t, body)}})
 	if st != 303 || !strings.HasPrefix(loc, "/runs/"+rr.RunID) {
 		t.Fatal(st, loc)
 	}
@@ -213,4 +219,122 @@ func TestInvalidReviewDoesNotCount(t *testing.T) {
 	if st := alice.do("POST", "/api/v1/approvals/"+apID+"/approve", map[string]any{}, nil); st != 200 {
 		t.Fatalf("an invalid failed review blocked the approval: %d", st)
 	}
+}
+
+var confirmReviewRe = regexp.MustCompile(`name="confirm_review" value="([0-9a-f]{32})"`)
+
+// confirmToken is the value of the hidden field confirm_review of a page.
+func confirmToken(t *testing.T, page string) string {
+	t.Helper()
+	m := confirmReviewRe.FindStringSubmatch(page)
+	if m == nil {
+		t.Fatalf("no confirm_review field in the page:\n%s", page)
+	}
+	return m[1]
+}
+
+// answerFailed lets the client (by name) answer its review of the run as
+// failed, with the hashes the review shows.
+func answerFailed(t *testing.T, en *env, tok, runID, comment string) {
+	t.Helper()
+	c := en.bearer(tok)
+	var list struct{ Reviews []reviewItem }
+	if st := c.do("GET", "/api/v1/reviews", nil, &list); st != 200 {
+		t.Fatal(st)
+	}
+	for _, v := range list.Reviews {
+		if v.RunID == runID {
+			if st := c.do("POST", "/api/v1/reviews/"+v.ID, map[string]any{"result": "failed", "comment": comment, "code_hash": v.CodeHash, "params_hash": v.ParamsHash}, nil); st != 200 {
+				t.Fatalf("answer: %d", st)
+			}
+			return
+		}
+	}
+	t.Fatalf("no review of %s in %+v", runID, list)
+}
+
+// With a failed review and an irreversible part the approver passes both
+// pages, and the first confirmation covers only the reviews that were on the
+// page: a failed review that arrives later brings the page again.
+func TestReviewConfirmationAndIrreversibleStepInWeb(t *testing.T) {
+	en := newEnv(t, mixedAction(), hello())
+	botTok := en.client("bot", store.Permissions{Actions: []string{"*"}})
+	secondTok := en.client("second", store.Permissions{Review: true})
+	thirdTok := en.client("third", store.Permissions{Review: true})
+	var rr runResponse
+	if st := en.bearer(botTok).do("POST", "/api/v1/actions/mixed/runs", map[string]any{"reason": "x"}, &rr); st != 201 {
+		t.Fatal(st)
+	}
+	apID := approvalID(t, rr.ApprovalURL)
+	alice := webLogin(t, en, "alice")
+	for _, name := range []string{"second", "third"} {
+		if st, _, _ := alice.form("/approvals/"+apID+"/reviews", url.Values{"reviewer": {name}}); st != 303 {
+			t.Fatalf("ask %s: %d", name, st)
+		}
+	}
+	answerFailed(t, en, secondTok, rr.RunID, "first finding")
+	cats := url.Values{"cat_probe": {"safe"}, "cat_tweak": {"reversible"}, "cat_wipe": {"irreversible"}}
+	approve := func(extra ...string) (int, string, string) {
+		v := url.Values{}
+		for k, vs := range cats {
+			v[k] = vs
+		}
+		for i := 0; i+1 < len(extra); i += 2 {
+			v.Set(extra[i], extra[i+1])
+		}
+		return alice.form("/approvals/"+apID+"/approve", v)
+	}
+	pending := func() bool {
+		r, _ := en.st.GetRun(t.Context(), rr.RunID)
+		return r.State == store.StatePendingApproval
+	}
+
+	// Page 1: the failed review. Page 2: the irreversible part, which keeps the token.
+	st, _, page1 := approve()
+	if st != 200 || !strings.Contains(page1, "A review failed") || !strings.Contains(page1, "first finding") {
+		t.Fatalf("page 1: %d", st)
+	}
+	token1 := confirmToken(t, page1)
+	st, _, page2 := approve("confirm_review", token1)
+	if st != 200 || !strings.Contains(page2, "Confirm irreversible changes") || confirmToken(t, page2) != token1 {
+		t.Fatalf("page 2: %d", st)
+	}
+	if !pending() {
+		t.Fatal("the run left pending_approval before the last confirmation")
+	}
+
+	// A second failed review arrives while the approver reads page 2.
+	answerFailed(t, en, thirdTok, rr.RunID, "second finding")
+	st, _, again := approve("confirm_review", token1, "confirm", "irreversible")
+	if st != 200 || !strings.Contains(again, "A review failed") || !strings.Contains(again, "second finding") {
+		t.Fatalf("a confirmation of the old reviews covered a new one: %d", st)
+	}
+	if !pending() {
+		t.Fatal("approved with a confirmation that did not cover the new review")
+	}
+	token2 := confirmToken(t, again)
+	if token2 == token1 {
+		t.Fatal("the token did not change with the new review")
+	}
+	// A wrong token never counts.
+	if st, _, body := approve("confirm_review", "00000000000000000000000000000000", "confirm", "irreversible"); st != 200 || !strings.Contains(body, "A review failed") || !pending() {
+		t.Fatalf("a made-up token: %d", st)
+	}
+	if st, loc, _ := approve("confirm_review", token2, "confirm", "irreversible"); st != 303 || !strings.HasPrefix(loc, "/runs/"+rr.RunID) {
+		t.Fatalf("approve with both confirmations: %d %q", st, loc)
+	}
+	en.waitRun(rr.RunID)
+}
+
+// addFailedReview asks the new client "second" for a review of the run and
+// lets it fail the run, so that the approval page shows a review and still
+// offers to ask another client ("third").
+func addFailedReview(t *testing.T, en *env, runID, apID string) {
+	t.Helper()
+	tok := en.client("second", store.Permissions{Review: true})
+	en.client("third", store.Permissions{Review: true})
+	if st, _, _ := en.session("alice").form("/approvals/"+apID+"/reviews", url.Values{"reviewer": {"second"}}); st != 303 {
+		t.Fatalf("ask for a review: %d", st)
+	}
+	answerFailed(t, en, tok, runID, "The second part changes more than the title says.")
 }

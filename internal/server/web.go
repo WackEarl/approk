@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"html/template"
@@ -647,9 +649,12 @@ func (s *Server) webApprove(w http.ResponseWriter, r *http.Request, p *principal
 	if err != nil {
 		return err
 	}
-	reviewConfirmed := len(failed) > 0 && r.PostFormValue("confirm_review") == "failed"
+	// The confirmation is bound to the failed reviews that were shown: when
+	// another one arrives after the page was read, the page comes again.
+	token := reviewToken(failed)
+	reviewConfirmed := len(failed) > 0 && r.PostFormValue("confirm_review") == token
 	if len(failed) > 0 && !reviewConfirmed {
-		s.render(w, r, p, 200, "reviewconfirm", "Failed review", map[string]any{"D": d, "In": in, "Failed": failed})
+		s.render(w, r, p, 200, "reviewconfirm", "Failed review", map[string]any{"D": d, "In": in, "Failed": failed, "Token": token})
 		return nil
 	}
 	in.ConfirmFailedReview = reviewConfirmed
@@ -672,7 +677,7 @@ func (s *Server) webApprove(w http.ResponseWriter, r *http.Request, p *principal
 		}
 		sort.Strings(ids)
 		s.render(w, r, p, 200, "confirm", "Confirm", map[string]any{"D": d, "In": in, "Binding": binding,
-			"Notes": notes, "Irreversible": ids, "Backup": dec.BackupEnabled, "ReviewConfirmed": reviewConfirmed})
+			"Notes": notes, "Irreversible": ids, "Backup": dec.BackupEnabled, "ReviewConfirmed": reviewConfirmed, "Token": token})
 		return nil
 	}
 	in.DoubleConfirm = irreversible
@@ -900,4 +905,20 @@ func deleteUserError(err error) error {
 		return &action.ValidationError{Problems: []string{"the last active admin cannot be deleted"}}
 	}
 	return err
+}
+
+// reviewToken identifies the failed reviews that an approver was shown, by
+// their IDs and the time of their answer (an answer that is changed gets a new
+// time). It is the value of the hidden field confirm_review, so a confirmation
+// only covers what was on the page. It is no secret, and the engine does not
+// look at it: the engine asks for confirm_failed_review.
+func reviewToken(failed []*store.Review) string {
+	if len(failed) == 0 {
+		return ""
+	}
+	h := sha256.New()
+	for _, v := range failed {
+		fmt.Fprintf(h, "%s|%d\n", v.ID, v.DecidedAt.UnixNano())
+	}
+	return hex.EncodeToString(h.Sum(nil))[:32]
 }

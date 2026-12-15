@@ -1,0 +1,46 @@
+id: check-disk-space
+title: Check the free disk space
+description: Shows the size and the free space of the volumes that approk and its scripts use, and fails when one of them has less free space than the limit. It only reads, so it is safe.
+group: setup
+approval: required
+
+params:
+  - name: min_free_percent
+    type: int
+    description: Fail when less than this percentage of a volume is free
+    min: 1
+    max: 90
+    default: 10
+
+parts:
+  - id: check
+    title: Read the free space of the volumes
+    purpose: Find a volume that is nearly full before approk or a script fails because of it
+    category: safe
+    executor: local
+    language: bash
+    timeout: 20s
+    code: |
+      # --- Print the space of one volume ---
+      low=0
+      volume() {
+        [ -d "$2" ] || return 0   # a volume that is not mounted is skipped
+        if ! out=$(stat -f -c '%S %b %a' "$2"); then
+          echo "$1: cannot read the file system of $2"
+          return 0
+        fi
+        read -r block blocks avail <<<"$out"
+        [ "$blocks" -gt 0 ] || return 0   # file systems without sizes
+        free=$((avail * 100 / blocks))
+        printf '%-8s %8d MiB total %8d MiB free %3d%% free\n' "$1" $((blocks * block / 1048576)) $((avail * block / 1048576)) "$free"
+        if [ "$free" -lt "$APPROK_PARAM_MIN_FREE_PERCENT" ]; then
+          echo "  LOW: less than ${APPROK_PARAM_MIN_FREE_PERCENT}% free on $1"
+          low=1
+        fi
+      }
+      # --- Check the volumes of the container image (the paths of config.container.yaml) ---
+      volume work "$APPROK_WORKDIR"
+      volume data /data
+      volume archive /archive
+      # --- Fail when a volume is nearly full ---
+      [ "$low" = 0 ]

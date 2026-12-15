@@ -39,6 +39,8 @@ func TestAccessibilityAxe(t *testing.T) {
 	withBuild(t, Build{Version: "v1.0.0", Commit: testCommit, Date: "2026-12-13T10:20:30Z"}, rel.URL)
 	en := newEnv(t, mixedAction(), hello(), argsAction())
 	runID, apID := requestMixed(t, en)
+	// The approval page with a failed review and the form to ask for another.
+	addFailedReview(t, en, runID, apID)
 	// An approval and a run with long script arguments, shown as a structure.
 	callRun, callApproval := requestCall(t, en, map[string]any{"server": "box", "tool": "exec", "arguments": callArguments(longScript(40), "echo second")})
 	_, nestedApproval := requestCall(t, en, map[string]any{"server": "approk", "tool": "call_tool", "arguments": callToolArguments(submitScriptArgs(longScript(30)))})

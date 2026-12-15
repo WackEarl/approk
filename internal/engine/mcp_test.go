@@ -66,7 +66,7 @@ func calledTools(s *mcpfake.Server) []string {
 // fastExample installs the example action with a single try for each test.
 func fastExample(t *testing.T, en *env) {
 	t.Helper()
-	data, err := os.ReadFile("../../examples/actions/pause-backups.yaml")
+	data, err := os.ReadFile("../../examples/templates/pause-backups.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

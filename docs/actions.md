@@ -1,6 +1,6 @@
 # Action reference
 
-An action is a named, reviewable sequence of **parts**. Fixed actions are YAML files in the actions directory (`paths.actions`, one action per file, subdirectories allowed). The files are loaded at start and reloaded when they change; `approk validate` checks them without starting the server. A complete example is [`examples/actions/set-log-level.yaml`](../examples/actions/set-log-level.yaml), the smallest one is [`examples/quickstart/actions/hello.yaml`](../examples/quickstart/actions/hello.yaml). The design behind it is in [SPEC.md](../SPEC.md#5-action-yaml).
+An action is a named, reviewable sequence of **parts**. Fixed actions are YAML files in the actions directory (`paths.actions`, one action per file, subdirectories allowed). The files are loaded at start and reloaded when they change; `approk validate` checks them without starting the server. A complete example is [`examples/templates/set-log-level.yaml`](../examples/templates/set-log-level.yaml), the smallest one is [`examples/quickstart/actions/hello.yaml`](../examples/quickstart/actions/hello.yaml). An empty actions directory gets the [example actions](deployment.md#example-actions) at start. The design behind it is in [SPEC.md](../SPEC.md#5-action-yaml).
 
 Unknown keys are rejected on purpose, so a typo cannot silently turn a safety setting off.
 

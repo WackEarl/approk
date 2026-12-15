@@ -187,7 +187,7 @@ parts:
 ```
 
 A complete action is in
-[`examples/actions/pause-backups.yaml`](../examples/actions/pause-backups.yaml),
+[`examples/templates/pause-backups.yaml`](../examples/templates/pause-backups.yaml),
 and the matching executor in [`examples/config.yaml`](../examples/config.yaml).
 
 ## Approval view

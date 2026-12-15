@@ -1,6 +1,8 @@
 package store
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"testing"
 )
@@ -30,14 +32,14 @@ func TestReviewLifecycle(t *testing.T) {
 	}
 	r, _ := s.GetRun(ctx, "r1")
 
-	v := &Review{ID: "v1", RunID: "r1", ReviewerClientID: "c1", CodeHash: r.CodeHash, ParamsHash: r.ParamsHash, RequestedBy: "user:alice"}
+	v := &Review{ID: "v1", RunID: "r1", ReviewerClientID: "c1", CodeHash: r.CodeHash, ParamsHash: ParamsViewHash(r.Params), RequestedBy: "user:alice"}
 	if err := s.CreateReview(ctx, v); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.CreateReview(ctx, &Review{ID: "v1b", RunID: "r1", ReviewerClientID: "c1", RequestedBy: "x"}); !errors.Is(err, ErrReviewExists) {
 		t.Fatalf("a second review of the same client: %v", err)
 	}
-	if err := s.CreateReview(ctx, &Review{ID: "v2", RunID: "r1", ReviewerClientID: "c2", CodeHash: r.CodeHash, ParamsHash: r.ParamsHash, RequestedBy: "user:alice"}); err != nil {
+	if err := s.CreateReview(ctx, &Review{ID: "v2", RunID: "r1", ReviewerClientID: "c2", CodeHash: r.CodeHash, ParamsHash: ParamsViewHash(r.Params), RequestedBy: "user:alice"}); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.ReviewByID(ctx, "v1")
@@ -87,16 +89,17 @@ func TestReviewLifecycle(t *testing.T) {
 }
 
 func TestReviewValidFor(t *testing.T) {
-	r := &Run{CodeHash: "c", ParamsHash: "p"}
+	r := &Run{CodeHash: "c", Params: map[string]string{"a": "1", "token": "***"}}
+	p := ParamsViewHash(r.Params)
 	for name, tc := range map[string]struct {
 		v    Review
 		run  *Run
 		want bool
 	}{
-		"same":         {Review{CodeHash: "c", ParamsHash: "p"}, r, true},
-		"other code":   {Review{CodeHash: "x", ParamsHash: "p"}, r, false},
-		"other params": {Review{CodeHash: "c", ParamsHash: "x"}, r, false},
-		"no run":       {Review{CodeHash: "c", ParamsHash: "p"}, nil, false},
+		"same":         {Review{CodeHash: "c", ParamsHash: p}, r, true},
+		"other code":   {Review{CodeHash: "x", ParamsHash: p}, r, false},
+		"other params": {Review{CodeHash: "c", ParamsHash: ParamsViewHash(map[string]string{"a": "2", "token": "***"})}, r, false},
+		"no run":       {Review{CodeHash: "c", ParamsHash: p}, nil, false},
 	} {
 		if got := tc.v.ValidFor(tc.run); got != tc.want {
 			t.Errorf("%s: ValidFor = %v, want %v", name, got, tc.want)
@@ -130,5 +133,25 @@ func TestReviewTableConstraints(t *testing.T) {
 	}
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO run_reviews (id, run_id, reviewer_client_id, state, code_hash, params_hash, requested_by, requested_at) VALUES ('x', 'nope', 'c1', 'ok', '', '', '', '')`); err == nil {
 		t.Error("a review of a run that does not exist was accepted")
+	}
+}
+
+// The hash that a reviewer gets is over the masked parameters: it is not the
+// hash of the real values (which would let a reviewer guess a short secret
+// offline), and it does not change with the secret.
+func TestParamsViewHash(t *testing.T) {
+	masked := map[string]string{"who": "world", "token": "***"}
+	if ParamsViewHash(masked) != ParamsViewHash(map[string]string{"token": "***", "who": "world"}) {
+		t.Error("the hash depends on the order")
+	}
+	if ParamsViewHash(masked) == ParamsViewHash(map[string]string{"who": "moon", "token": "***"}) {
+		t.Error("a visible parameter is not part of the hash")
+	}
+	if ParamsViewHash(nil) != ParamsViewHash(map[string]string{}) {
+		t.Error("no parameters and empty parameters differ")
+	}
+	plain := sha256.Sum256([]byte(`{"token":"hunter2","who":"world"}`))
+	if ParamsViewHash(masked) == hex.EncodeToString(plain[:]) {
+		t.Error("the hash is that of the real values")
 	}
 }

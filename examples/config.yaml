@@ -8,6 +8,8 @@ paths:
   data: /data          # SQLite database and executor state
   actions: /actions    # fixed actions (*.yaml), reloaded automatically
   archive: /archive    # per-run code and logs
+actions:
+  install_examples: true   # default; false: never put the example actions (examples/actions in the repository) into an actions directory without action files
 limits:
   parts:
     max_count: 5           # maximum number of parts per action (fixed and ad-hoc)

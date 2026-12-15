@@ -78,7 +78,7 @@ func TestCLI(t *testing.T) {
 	}
 
 	// validate: one good, one broken action file.
-	good, _ := os.ReadFile("../../examples/actions/set-log-level.yaml")
+	good, _ := os.ReadFile("../../examples/templates/set-log-level.yaml")
 	good = bytes.ReplaceAll(good, []byte("executor: "), []byte("executor: local #"))
 	os.WriteFile(filepath.Join(dir, "actions", "good.yaml"), good, 0o600)
 	if code, out, e := cli(t, "", "-config", cfg, "validate"); code != 0 || !strings.Contains(out, "ok   good.yaml") {

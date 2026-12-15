@@ -62,7 +62,8 @@ The event `review_requested` goes to the client that is asked for a review
 (see [Reviews](api.md#reviews)), not to the one that requested the run, and it is
 signed with the secret of the asked client. It carries `review_id`,
 `review_url` (`<base_url>/api/v1/reviews/<review_id>`), `code_hash` and
-`params_hash` (the hashes to send back with the answer), the run fields
+`params_hash` (the hashes to send back with the answer; the second is over the
+masked parameters, so it does not reveal a secret), the run fields
 (`run_id`, `action`, `kind`, `title`, `state`, ...) but no `parts`, no
 `log_tail` and no `run_url` or `approval_url`: the reviewer reads the run
 through the review.

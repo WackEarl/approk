@@ -87,7 +87,7 @@ func (e *Engine) addReview(ctx context.Context, r *store.Run, c *store.Client, b
 		return nil, fmt.Errorf("%w: the client that requested a run cannot review it", ErrConflict)
 	}
 	v := &store.Review{ID: ulid.New(), RunID: r.ID, ReviewerClientID: c.ID, ReviewerName: c.Name,
-		CodeHash: r.CodeHash, ParamsHash: r.ParamsHash, RequestedBy: by}
+		CodeHash: r.CodeHash, ParamsHash: store.ParamsViewHash(r.Params), RequestedBy: by}
 	if err := e.store.CreateReview(ctx, v); err != nil {
 		if errors.Is(err, store.ErrReviewExists) {
 			return nil, fmt.Errorf("%w: %w", ErrConflict, err)
@@ -202,13 +202,20 @@ func (e *Engine) FailedReviews(ctx context.Context, r *store.Run) ([]*store.Revi
 	if err != nil {
 		return nil, err
 	}
+	return failedOf(all, r), nil
+}
+
+// failedOf returns the reviews that failed and still cover the code and the
+// parameters of r. It is the one place of this rule: only these reviews need
+// the extra confirmation of an approval.
+func failedOf(all []*store.Review, r *store.Run) []*store.Review {
 	var out []*store.Review
 	for _, v := range all {
 		if v.State == store.ReviewFailed && v.ValidFor(r) {
 			out = append(out, v)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // reviewSummary counts the reviews of a run for the audit log, for example

@@ -28,11 +28,11 @@ func opts() Options {
 
 func loadExample(t *testing.T) *Action {
 	t.Helper()
-	data, err := os.ReadFile("../../examples/actions/set-log-level.yaml")
+	data, err := os.ReadFile("../../examples/templates/set-log-level.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := ParseYAML(data, "../../examples/actions")
+	a, err := ParseYAML(data, "../../examples/templates")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -300,7 +300,7 @@ func TestUnknownYAMLFieldMessage(t *testing.T) {
 
 func TestLoadDirIsolatesBrokenFiles(t *testing.T) {
 	dir := t.TempDir()
-	good, _ := os.ReadFile("../../examples/actions/set-log-level.yaml")
+	good, _ := os.ReadFile("../../examples/templates/set-log-level.yaml")
 	os.WriteFile(dir+"/a.yaml", good, 0o600)
 	os.Mkdir(dir+"/sub", 0o700)
 	os.WriteFile(dir+"/sub/broken.yaml", []byte("id: broken\ntitle: x\nparts: []\n"), 0o600)

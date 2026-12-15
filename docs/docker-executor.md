@@ -89,6 +89,8 @@ can be started again.
 
 ## Configuration
 
+[`examples/config.container-docker.yaml`](../examples/config.container-docker.yaml) is the configuration of the image plus a docker executor for the [example actions](deployment.md#example-actions) that work on the approk container itself (`approk doctor`, `approk validate`, a database backup, a restart, the logs). Its fields are explained below.
+
 ```yaml
 executors:
   web-docker:
@@ -190,7 +192,7 @@ parts:
 ```
 
 A complete action is in
-[`examples/actions/restart-web.yaml`](../examples/actions/restart-web.yaml).
+[`examples/templates/restart-web.yaml`](../examples/templates/restart-web.yaml).
 
 ### Logs and details
 

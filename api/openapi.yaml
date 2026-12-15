@@ -1301,6 +1301,7 @@ paths:
                   type: string
                 params_hash:
                   type: string
+                  description: The `params_hash` of the review (hash of the masked parameters).
       responses:
         "200":
           description: The recorded review.
@@ -3225,7 +3226,10 @@ components:
           description: Code hash of the run when the review was requested.
         params_hash:
           type: string
-          description: Parameters hash of the run when the review was requested.
+          description: >-
+            Hash of the parameters of the run as the reviewer sees them (secret
+            ones masked as `***`) when the review was requested. It is not the
+            hash of the real values, so it does not reveal a secret.
         requested_by:
           type: string
           description: "`user:<name>`, or `system` for a review that review.required_for asked."

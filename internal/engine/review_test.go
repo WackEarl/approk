@@ -72,7 +72,7 @@ func TestReviewRequestAnswerAndApprove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.State != store.ReviewRequested || v.CodeHash != r.CodeHash || v.ParamsHash != r.ParamsHash || v.RequestedBy != "user:alice" || v.ReviewerName != "reviewer" {
+	if v.State != store.ReviewRequested || v.CodeHash != r.CodeHash || v.ParamsHash != store.ParamsViewHash(r.Params) || v.RequestedBy != "user:alice" || v.ReviewerName != "reviewer" {
 		t.Fatalf("review %+v", v)
 	}
 	if evs := log.named(EventReviewRequested); len(evs) != 1 || evs[0].ReviewID != v.ID || evs[0].RunID != r.ID {
@@ -297,7 +297,7 @@ func TestReviewOfOtherHashesIsNotCounted(t *testing.T) {
 	r := en.pendingRun()
 	// The engine never changes the code of a run; a review row with other
 	// hashes is what a changed run would look like.
-	v := &store.Review{ID: "rv1", RunID: r.ID, ReviewerClientID: rev.ID, CodeHash: "other-code", ParamsHash: r.ParamsHash, RequestedBy: "system"}
+	v := &store.Review{ID: "rv1", RunID: r.ID, ReviewerClientID: rev.ID, CodeHash: "other-code", ParamsHash: store.ParamsViewHash(r.Params), RequestedBy: "system"}
 	if err := en.st.CreateReview(t.Context(), v); err != nil {
 		t.Fatal(err)
 	}
@@ -385,5 +385,46 @@ func TestReviewPolicyOff(t *testing.T) {
 	r := en.pendingRun()
 	if rs, _ := en.st.ReviewsOfRun(t.Context(), r.ID); len(rs) != 0 {
 		t.Fatalf("reviews %v", rs)
+	}
+}
+
+// The hash a reviewer gets is over the parameters as the reviewer sees them
+// (secrets masked). The hash of the real values would let it guess a short
+// secret offline, so it must never be given out.
+func TestReviewParamsHashDoesNotRevealASecret(t *testing.T) {
+	en := newEnv(t, nil)
+	rev := en.newReviewClient("r1", "reviewer", true)
+	en.addAction(action.Action{ID: "act", Title: "t", Params: []action.Param{
+		{Name: "who", Type: "string"},
+		{Name: "pin", Type: "string", Secret: true},
+	}, Parts: []action.Part{part("a", action.Safe, "echo hi")}})
+	r1 := en.request("act", map[string]any{"who": "world", "pin": "1234"})
+	r2 := en.request("act", map[string]any{"who": "world", "pin": "9999"})
+	if r1.ID == r2.ID {
+		t.Fatal("the runs were deduplicated")
+	}
+	if r1.ParamsHash == r2.ParamsHash {
+		t.Fatal("the hash of the real values must differ for another secret (the run itself)")
+	}
+	v1, err := en.e.RequestReview(t.Context(), approver, r1.ID, "reviewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v2, err := en.e.RequestReview(t.Context(), approver, r2.ID, "reviewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v1.ParamsHash == r1.ParamsHash || v1.ParamsHash == paramsHash(map[string]string{"who": "world", "pin": "1234"}) {
+		t.Fatalf("the review carries the hash of the real values: %s", v1.ParamsHash)
+	}
+	if v1.ParamsHash != v2.ParamsHash {
+		t.Error("the review hash changes with the secret; it is over what the reviewer sees")
+	}
+	// The reviewer can still answer, and the answer is bound to what it saw.
+	if _, err := en.answer(rev, v1, store.ReviewOK, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := en.e.SubmitReview(t.Context(), rev, v2.ID, ReviewInput{Result: store.ReviewOK, CodeHash: v2.CodeHash, ParamsHash: r2.ParamsHash}); !errors.Is(err, ErrConflict) {
+		t.Fatalf("an answer with the hash of the real values: %v", err)
 	}
 }

@@ -29,9 +29,11 @@ func seedFile(f *testing.F, path string) {
 // and a definition that validated still parses and hashes the same after it
 // was written out again (this is what a saved action goes through).
 func FuzzParseYAML(f *testing.F) {
-	files, _ := filepath.Glob("../../examples/actions/*.yaml")
-	for _, p := range files {
-		seedFile(f, p)
+	for _, pattern := range []string{"../../examples/actions/*.yaml", "../../examples/templates/*.yaml"} {
+		files, _ := filepath.Glob(pattern)
+		for _, p := range files {
+			seedFile(f, p)
+		}
 	}
 	f.Add([]byte("id: x\ntitle: t\nparams:\n  - {name: a, type: number, default: .nan}\nparts: []\n"))
 	f.Add([]byte(`{"id":"x","title":"t","parts":[{"id":"p","title":"t","purpose":"p","category":"safe","executor":"local","language":"bash","code":"true"}]}`))
@@ -69,7 +71,7 @@ func FuzzParseYAML(f *testing.F) {
 // A submitted definition (JSON or YAML) never panics the parser or the
 // validator, and a definition that is accepted can be hashed.
 func FuzzParseDefinition(f *testing.F) {
-	for _, p := range []string{"../../examples/actions/set-log-level.yaml", "../../examples/adhoc.json"} {
+	for _, p := range []string{"../../examples/templates/set-log-level.yaml", "../../examples/adhoc.json"} {
 		seedFile(f, p)
 	}
 	f.Fuzz(func(_ *testing.T, data []byte) {

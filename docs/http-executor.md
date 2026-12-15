@@ -189,7 +189,7 @@ parts:
 ```
 
 A complete action is in
-[`examples/actions/enable-maintenance.yaml`](../examples/actions/enable-maintenance.yaml),
+[`examples/templates/enable-maintenance.yaml`](../examples/templates/enable-maintenance.yaml),
 and the matching executor in [`examples/config.yaml`](../examples/config.yaml).
 
 ## Approval view

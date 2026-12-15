@@ -970,12 +970,7 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 	if err != nil {
 		return err
 	}
-	var failed []*store.Review
-	for _, v := range reviews {
-		if v.State == store.ReviewFailed && v.ValidFor(r) {
-			failed = append(failed, v)
-		}
-	}
+	failed := failedOf(reviews, r)
 	if len(failed) > 0 && !in.ConfirmFailedReview {
 		return failedReviewError(failed)
 	}
