@@ -1,0 +1,15 @@
+{{define "content"}}{{$d := .Data.D}}
+<h1>A review failed</h1>
+<div class="warn" role="alert">
+  <p>Another client looked at <strong>{{$d.Run.Title}}</strong> and found a problem. A review is only a hint, so you can still approve. Read what it says first:</p>
+  <ul class="reviews">{{range .Data.Failed}}<li><strong>{{.ReviewerName}}</strong> <span class="muted">{{when .DecidedAt}}</span><blockquote>{{.Comment}}</blockquote></li>{{end}}</ul>
+</div>
+<form method="post" action="/approvals/{{$d.Approval.ID}}/approve">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <input type="hidden" name="confirm_review" value="failed">
+  {{range $id, $c := .Data.In.Categories}}<input type="hidden" name="cat_{{$id}}" value="{{str $c}}">{{end}}
+  {{if .Data.In.BackupEnabled}}<input type="hidden" name="backup" value="on">{{end}}
+  <button class="danger big">I have read it, approve anyway</button>
+</form>
+<p><a href="/approvals/{{$d.Approval.ID}}">Back to the approval</a></p>
+{{end}}

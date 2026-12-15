@@ -90,6 +90,29 @@ func TestCLI(t *testing.T) {
 	}
 }
 
+// A client with the right "review" shows it in the list.
+func TestCLIClientReviewRight(t *testing.T) {
+	cfg, _ := writeConfig(t, "127.0.0.1:0")
+	if code, out, e := cli(t, "", "-config", cfg, "client", "add", "second", "--review"); code != 0 || !strings.HasPrefix(out, "apk_") {
+		t.Fatal(code, out, e)
+	}
+	if code, _, _ := cli(t, "", "-config", cfg, "client", "add", "plain", "--actions", "a"); code != 0 {
+		t.Fatal(code)
+	}
+	code, out, _ := cli(t, "", "-config", cfg, "client", "list")
+	if code != 0 {
+		t.Fatal(code, out)
+	}
+	for _, line := range strings.Split(out, "\n") {
+		switch {
+		case strings.Contains(line, "second") && !strings.Contains(line, "review"):
+			t.Errorf("the right is not listed: %q", line)
+		case strings.Contains(line, "plain") && strings.Contains(line, "review"):
+			t.Errorf("a client without the right lists it: %q", line)
+		}
+	}
+}
+
 func freePort(t *testing.T) string {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")

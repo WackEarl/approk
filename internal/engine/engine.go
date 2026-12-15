@@ -264,6 +264,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	if err := e.recoverRestarts(ctx); err != nil {
 		return err
 	}
+	e.warnReviewers(ctx)
 	ids, err := e.store.MarkInterrupted(ctx)
 	if err != nil {
 		return err
@@ -392,6 +393,9 @@ const (
 	EventDenied            = "denied"
 	EventExpired           = "expired"
 	EventRunFinished       = "run_finished"
+	// EventReviewRequested asks a client for a review of a run. The callback
+	// goes to the reviewer client, not to the client that requested the run.
+	EventReviewRequested = "review_requested"
 	// EventSubmissionRequested is for local listeners (push) only; it is
 	// not sent as a callback.
 	EventSubmissionRequested = "action_submission_requested"
@@ -405,6 +409,7 @@ type Event struct {
 	Name         string
 	RunID        string
 	SubmissionID string
+	ReviewID     string // review_requested
 }
 
 // OnEvent registers a listener. Register before Start to see events from
@@ -729,6 +734,7 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	if ap != nil {
 		e.audit(ctx, "system", "approval_requested", runID, a.ID, "expires "+ap.ExpiresAt.UTC().Format(time.RFC3339))
 		e.emit(Event{Name: EventApprovalRequested, RunID: runID})
+		e.requestPolicyReviews(ctx, r, a)
 	} else {
 		e.audit(ctx, "system", "run_without_approval", runID, a.ID, "approval: none, category "+r.Category)
 	}
@@ -831,6 +837,10 @@ type ApprovalInput struct {
 	Categories    map[string]action.Category
 	BackupEnabled bool
 	DoubleConfirm bool
+	// ConfirmFailedReview confirms that the approver has read the failed
+	// reviews of the run and approves anyway. Without it, Approve refuses
+	// while a valid review of the run failed.
+	ConfirmFailedReview bool
 }
 
 // Decide computes the effective categories and the binding hash for an
@@ -956,6 +966,19 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 	if err != nil {
 		return err
 	}
+	reviews, err := e.store.ReviewsOfRun(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	var failed []*store.Review
+	for _, v := range reviews {
+		if v.State == store.ReviewFailed && v.ValidFor(r) {
+			failed = append(failed, v)
+		}
+	}
+	if len(failed) > 0 && !in.ConfirmFailedReview {
+		return failedReviewError(failed)
+	}
 	ap.BindingHash, ap.BackupEnabled, ap.DecidedBy = binding, d.BackupEnabled, "user:"+u.Username
 	ap.ConfirmedCategories = map[string]string{}
 	for k, v := range d.Categories {
@@ -970,7 +993,14 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 	for _, n := range notes {
 		e.audit(ctx, "user:"+u.Username, "category_changed", r.ID, r.ActionID, n)
 	}
-	e.audit(ctx, "user:"+u.Username, "approved", r.ID, r.ActionID, fmt.Sprintf("binding=%s backup=%v", binding[:16], d.BackupEnabled))
+	detail := fmt.Sprintf("binding=%s backup=%v", binding[:16], d.BackupEnabled)
+	if sum := reviewSummary(reviews, r); sum != "" {
+		detail += " " + sum
+	}
+	e.audit(ctx, "user:"+u.Username, "approved", r.ID, r.ActionID, detail)
+	if len(failed) > 0 {
+		e.audit(ctx, "user:"+u.Username, "approved_despite_failed_review", r.ID, r.ActionID, "confirmed after reading the failed review of "+reviewerNames(failed))
+	}
 	e.emit(Event{Name: EventApproved, RunID: r.ID})
 	e.writeRunJSON(ctx, r.ID)
 	e.goExecute(r.ID)

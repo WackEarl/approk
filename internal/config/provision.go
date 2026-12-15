@@ -42,6 +42,7 @@ type ProvisionClient struct {
 	ReadAudit     bool     `yaml:"read_audit"`
 	Cancel        bool     `yaml:"cancel"`
 	RequestRevert bool     `yaml:"request_revert"`
+	Review        bool     `yaml:"review"`
 }
 
 func (c *Config) checkProvision() []string {

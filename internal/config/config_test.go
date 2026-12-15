@@ -580,3 +580,55 @@ func TestProvisionConfigErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestReviewConfig(t *testing.T) {
+	c, err := Parse([]byte(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Review.RequiredFor)+len(c.Review.Reviewers) != 0 {
+		t.Fatalf("reviews must be off by default: %+v", c.Review)
+	}
+	c, err = Parse([]byte("review: { required_for: [adhoc, 'group:ops', 'deploy-*'], reviewers: [second, third] }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(c.Review.RequiredFor, ",") != "adhoc,group:ops,deploy-*" || strings.Join(c.Review.Reviewers, ",") != "second,third" {
+		t.Fatalf("review: %+v", c.Review)
+	}
+	c, err = Parse([]byte("provision: { clients: { rev: { token_file: /t, review: true } } }\n"))
+	if err != nil || !c.Provision.Clients["rev"].Review {
+		t.Fatalf("provisioned review right: %+v %v", c.Provision.Clients, err)
+	}
+}
+
+func TestReviewConfigErrors(t *testing.T) {
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"no reviewers":     {"review: { required_for: [adhoc] }", "needs review.reviewers"},
+		"no required_for":  {"review: { reviewers: [second] }", "set review.required_for"},
+		"bad client name":  {"review: { required_for: [adhoc], reviewers: ['a b'] }", "not a client name"},
+		"double reviewer":  {"review: { required_for: [adhoc], reviewers: [a, a] }", "listed twice"},
+		"empty entry":      {"review: { required_for: [''], reviewers: [a] }", "is empty"},
+		"empty group":      {"review: { required_for: ['group:'], reviewers: [a] }", "is empty"},
+		"bad pattern":      {"review: { required_for: ['['], reviewers: [a] }", "not a valid pattern"},
+		"unknown key":      {"review: { bogus: 1 }", "config"},
+		"unknown callback": {"callbacks: { clients: { a: { events: [review_done] } } }", "review_done"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Parse([]byte(tc.yaml))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want one with %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestReviewRequestedIsACallbackEvent(t *testing.T) {
+	c, err := Parse([]byte("callbacks: { clients: { second: { events: [review_requested] } } }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Callbacks.Clients["second"].Events; len(got) != 1 || got[0] != "review_requested" {
+		t.Fatalf("events %v", got)
+	}
+}

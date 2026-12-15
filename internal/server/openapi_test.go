@@ -38,6 +38,7 @@ var webUIRoutes = []string{
 	"GET /approvals/{id}",
 	"POST /approvals/{id}/approve",
 	"POST /approvals/{id}/deny",
+	"POST /approvals/{id}/reviews",
 	"GET /submissions/{id}",
 	"POST /submissions/{id}/approve",
 	"POST /submissions/{id}/deny",

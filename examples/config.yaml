@@ -22,6 +22,11 @@ limits:
   kill_grace: 10s
 approvals:
   ttl: 24h
+# A second client gives a hint before the approval (docs/api.md, "Reviews").
+# The reviewer needs the right "review" (approk client add second --review).
+# review:
+#   required_for: [adhoc, "group:ops"]   # adhoc, fixed, revert, action ID patterns, group:<name>
+#   reviewers: [second]                  # client names
 locks:
   wait_timeout: 10m
 retention:

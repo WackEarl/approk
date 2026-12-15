@@ -432,7 +432,7 @@ func (s *Server) routesWeb() {
 			SubmitAdhoc: r.PostFormValue("submit_adhoc") != "", SubmitAction: r.PostFormValue("submit_action") != "",
 			ReadAllRuns: r.PostFormValue("read_all_runs") != "", ReadAudit: r.PostFormValue("read_audit") != "",
 			Cancel: r.PostFormValue("cancel") != "", ShareDocument: r.PostFormValue("share_document") != "",
-			RequestRevert: r.PostFormValue("request_revert") != "",
+			RequestRevert: r.PostFormValue("request_revert") != "", Review: r.PostFormValue("review") != "",
 		}
 		perms.Actions = append(perms.Actions, strings.FieldsFunc(r.PostFormValue("actions"), func(c rune) bool { return c == ',' || c == ' ' || c == '\n' })...)
 		c, tok, err := admin.CreateClient(r.Context(), s.st, p.actor(), r.PostFormValue("name"), perms)
@@ -606,7 +606,14 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 	}
 	dryLog, _, _ := readLog(d.Run, d.Action, "", 300, true)
 	parts := s.runPartViews(r.Context(), d.Action, d.Run)
+	var reviewers []*store.Client
+	if d.Approval.State == "pending" && d.Blocked == "" && p.canApprove() {
+		if reviewers, err = s.e.Reviewers(r.Context(), d.Run); err != nil {
+			return err
+		}
+	}
 	s.render(w, r, p, 200, "approval", "Approval", map[string]any{
+		"Reviews": d.Reviews, "Reviewers": reviewers,
 		"D": d, "Parts": parts, "Risk": overallRisk(parts, string(d.Action.Category())), "Requester": s.requesterName(r.Context(), d.Run.ClientID, d.Run.UserID),
 		"HasBackup": hasBackup(d.Action), "DryRunLog": dryLog, "CodeHash": d.Run.CodeHash,
 		"Pending": d.Approval.State == "pending", "Blocked": d.Blocked,
@@ -634,6 +641,18 @@ func (s *Server) webApprove(w http.ResponseWriter, r *http.Request, p *principal
 		return err
 	}
 	in := approvalInput(r, d.Action)
+	// A failed review needs its own confirmation, before the one for
+	// irreversible parts. The engine enforces it too (API: confirm_failed_review).
+	failed, err := s.e.FailedReviews(r.Context(), d.Run)
+	if err != nil {
+		return err
+	}
+	reviewConfirmed := len(failed) > 0 && r.PostFormValue("confirm_review") == "failed"
+	if len(failed) > 0 && !reviewConfirmed {
+		s.render(w, r, p, 200, "reviewconfirm", "Failed review", map[string]any{"D": d, "In": in, "Failed": failed})
+		return nil
+	}
+	in.ConfirmFailedReview = reviewConfirmed
 	preview := in
 	preview.DoubleConfirm = true
 	dec, binding, notes, err := s.e.Decide(d.Run, d.Action, preview)
@@ -653,7 +672,7 @@ func (s *Server) webApprove(w http.ResponseWriter, r *http.Request, p *principal
 		}
 		sort.Strings(ids)
 		s.render(w, r, p, 200, "confirm", "Confirm", map[string]any{"D": d, "In": in, "Binding": binding,
-			"Notes": notes, "Irreversible": ids, "Backup": dec.BackupEnabled})
+			"Notes": notes, "Irreversible": ids, "Backup": dec.BackupEnabled, "ReviewConfirmed": reviewConfirmed})
 		return nil
 	}
 	in.DoubleConfirm = irreversible

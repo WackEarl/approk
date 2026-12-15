@@ -103,7 +103,7 @@ A client token is printed once. Clients send it as
 ```
 approk client add <name> [--actions a,b,group:x] [--submit-adhoc] [--submit-action]
                          [--read-all-runs] [--read-audit] [--cancel] [--request-revert]
-                         [--share-document]
+                         [--share-document] [--review]
 ```
 
 | Flag | Lets the client |
@@ -116,6 +116,7 @@ approk client add <name> [--actions a,b,group:x] [--submit-adhoc] [--submit-acti
 | `--cancel` | cancel its own open requests and queued runs. |
 | `--request-revert` | ask for the revert of a `succeeded` run it may see. The revert needs its own approval; a client can never approve it. |
 | `--share-document` | share documents. |
+| `--review` | answer reviews that are asked of it (a hint for the approver; see [Reviews](api.md#reviews)). It never approves. |
 
 Without flags the client can only read its own runs. The flags give
 permissions; they do not skip approvals. Runs still need an approval by a
@@ -179,7 +180,7 @@ provision:
       token_file: /run/secrets/approk-callback-token
       actions: [deploy, "group:maintenance"]   # same as --actions
       read_all_runs: true            # the other flags of "approk client add", in snake_case:
-      # submit_adhoc, submit_action, share_document, read_audit, cancel, request_revert
+      # submit_adhoc, submit_action, share_document, read_audit, cancel, request_revert, review
 ```
 
 Relative paths are made absolute against the working directory, like the other

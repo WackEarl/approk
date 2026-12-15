@@ -131,6 +131,13 @@ type Payload struct {
 	LogTruncated bool     `json:"log_truncated,omitempty"`
 	RunURL       string   `json:"run_url,omitempty"`
 	ApprovalURL  string   `json:"approval_url,omitempty"`
+	// ReviewID, ReviewURL, CodeHash and ParamsHash are set for the event
+	// review_requested, which goes to the client that is asked for the
+	// review. The hashes are the ones to send back with the answer.
+	ReviewID   string `json:"review_id,omitempty"`
+	ReviewURL  string `json:"review_url,omitempty"`
+	CodeHash   string `json:"code_hash,omitempty"`
+	ParamsHash string `json:"params_hash,omitempty"`
 }
 
 func tp(t time.Time) *time.Time {
@@ -272,6 +279,19 @@ func (d *Dispatcher) build(ctx context.Context, ev engine.Event) (string, *Paylo
 		if ap, err := d.st.ApprovalByRun(ctx, r.ID); err == nil {
 			p.ApprovalURL = d.base() + "/approvals/" + ap.ID
 		}
+	}
+	if ev.Name == engine.EventReviewRequested {
+		// The reviewer is asked, not the client that requested the run, and
+		// it gets neither the log nor the approval link: it reads the run
+		// through the review.
+		v, err := d.st.ReviewByID(ctx, ev.ReviewID)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		p.ReviewID, p.ReviewURL = v.ID, d.base()+"/api/v1/reviews/"+v.ID
+		p.CodeHash, p.ParamsHash = v.CodeHash, v.ParamsHash
+		p.RunURL = ""
+		return v.ReviewerClientID, p, nil, nil
 	}
 	for _, rp := range r.Parts {
 		p.Parts = append(p.Parts, Part{ID: rp.PartID, Category: rp.Category, State: rp.State,

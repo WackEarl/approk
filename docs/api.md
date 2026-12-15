@@ -65,8 +65,11 @@ fails the tests.
 | `POST /runs/{id}/revert` | approver | start the remaining revert of a halted run `{plan, confirm: true}` (see below) |
 | `GET /runs/{id}/target-status` | user | are processes of the run still alive |
 | `POST /runs/{id}/release-locks` | approver | release the locks of a finished (for example interrupted) run; answers `{"status": "locks released", "released": [targets]}`, or `{"status": "no locks to release", "released": []}` with status 200 when the run held none (nothing is recorded in the audit log then) |
+| `POST /runs/{id}/reviews` | approver | ask a client for a review of a run that waits for approval `{reviewer}` (see [Reviews](#reviews)) |
+| `GET /reviews`, `GET /reviews/{id}` | client with `review` | the reviews asked of this client, and one with the run and its code |
+| `POST /reviews/{id}` | client with `review` | answer a review `{result, comment, code_hash, params_hash}` |
 | `GET /approvals`, `GET /approvals/{id}` | user | open approvals (runs and storage reviews) |
-| `POST /approvals/{id}/approve` | approver | `{categories: {part: category}, backup, double_confirm}` |
+| `POST /approvals/{id}/approve` | approver | `{categories: {part: category}, backup, double_confirm, confirm_failed_review}` |
 | `POST /approvals/{id}/deny` | approver | `{reason}` |
 | `GET /audit?q=&actor=&event=&action=&run=&from=&to=` | user, client with `read_audit` | search the audit log |
 | `GET/POST /admin/users`, `DELETE /admin/users/{id}` | admin | users (delete disables) |
@@ -157,6 +160,18 @@ Secrets are masked in the log before it is written, as everywhere else.
 An approval whose sandbox configuration changed before the decision ends as `stale` and cannot be approved. `POST /runs/{id}/request-again` creates a **new run** for the same action, parameters, ticket and reason (the reason gets a note with the old run ID), checked under the current configuration, and answers like a new request: `201` with `run_id`, `state: pending_approval` and `approval_url`. The new run waits for a human decision; this call never approves or starts anything. If the same request is already open, it answers `200` with that run and `deduped: true`.
 
 It needs a **user session of an approver or admin** (with the CSRF token); API tokens of clients are refused (`403`). It answers `409` when the run is not `stale`, when the fixed action no longer exists or needs no approval any more, or when an ad-hoc script no longer validates. In the web UI the stale approval page and run page have the button "Request again".
+
+## Reviews
+
+A review is the opinion of a **second client** about exactly the code and the parameters of a run that waits for approval. It is a **hint for the human**: it never approves, never blocks and never starts anything. Approving stays possible with every result.
+
+- **Right.** A client needs the permission **`review`** (`approk client add --review`, `review: true` in `provision`, or the checkbox on the admin page) to list and answer reviews. Without it these calls answer `403`. A client can see and answer only the reviews that are asked of it (others answer `404`).
+- **Asking.** By policy: the configuration `review.required_for` (`adhoc`, `fixed`, `revert`, action ID patterns or `group:name`) with `review.reviewers` (client names) asks these clients for every new run that matches. By hand: an approver or admin uses the button "Request review" on the approval page, or `POST /runs/{id}/reviews` with `{"reviewer": "<client name or ID>"}` (`201` with the review). A review can only be asked while the run is `pending_approval` or `dry_run`. It answers `409` when the client has no right `review`, is revoked, requested the run itself (nobody reviews their own request), was asked already, or when the run is no longer waiting. A reviewer named in the policy that cannot review is skipped and the audit log has `review_skipped`; the run goes on.
+- **Being told.** The asked client gets the callback event `review_requested` (see [callbacks](callbacks.md)), or it polls `GET /reviews`.
+- **Reading.** `GET /reviews` lists the unanswered reviews of the client whose run still waits (`?all=true`: every review of the client, newest first, at most 100). Each entry has `id`, `run_id`, `state` (`requested`, `ok`, `failed`), `code_hash`, `params_hash`, `action`, `kind`, `title`, `reason`, `ticket` and `run_state`. `GET /reviews/{id}` adds `valid`, the run (parameters masked, as the approver sees them) and the archived action with its complete code.
+- **Answering.** `POST /reviews/{id}` with `{"result": "ok" | "failed", "comment": "...", "code_hash": "...", "params_hash": "..."}`. A `failed` result needs a comment; a comment has at most 2000 characters. The two hashes are the ones the reviewer looked at. They have to be those of the review and those of the run now, otherwise the answer is refused with `409`: a review always belongs to one exact version of code and parameters. The answer can be changed while the run waits; the last one counts and every answer is in the audit log (`review_submitted`). After the decision (approved, denied, expired, cancelled) answers are refused.
+- **What the approver sees.** The approval page and `GET /approvals/{id}` (`reviews`) list every review with its state, comment and `valid`. A review whose hashes are no longer those of the run is `invalid`: it stays visible and is not counted.
+- **Approving.** Pending, `ok` and invalid reviews change nothing. When a valid review is `failed`, approving needs one more confirmation after the approver has read the comment: the web UI shows a page with the comment first; `POST /approvals/{id}/approve` answers `409` unless the body has `"confirm_failed_review": true`. The audit entry `approved` counts the reviews, and `approved_despite_failed_review` is written when the approver went on. Clients still cannot approve.
 
 ## Documents
 

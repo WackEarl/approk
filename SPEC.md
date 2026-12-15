@@ -155,6 +155,10 @@ Per run and part (`RunPart`): `part_id`, `state` (`pending`, `skipped`, `backup`
 
 `id`, `run_id`, `state` (`pending`, `approved`, `denied`, `expired`), `binding_hash` (computed at approval, 4.7), `confirmed_categories` (per part, confirmed or changed by the human), `backup_enabled`, `double_confirmed_at` (only for `irreversible`), `decided_by` (user), `decided_at`, `deny_reason`, `expires_at`.
 
+### 4.4a Review (`Review`)
+
+A review is the opinion of a second client about one run that waits for approval (9.5). `id`, `run_id`, `reviewer_client_id`, `state` (`requested`, `ok`, `failed`), `comment` (required for `failed`, at most 2000 characters), `code_hash` and `params_hash` (those of the run when the review was asked), `requested_by` (`user:<name>` or `system`), `requested_at`, `decided_at`. At most one review per run and reviewer (table `run_reviews`, migration 0011). A review is **valid** for a run only while the run still has exactly its `code_hash` and `params_hash`.
+
 ### 4.5 Client and user
 
 **Client:** `id`, `name`, `token_hash`, `token_prefix` (for display), `permissions` (section 9.4), `callback_url`, `callback_secret` (encrypted), `created_at`, `last_used_at`, `revoked_at`.
@@ -442,6 +446,17 @@ The plan is **reported by the script**: approk does not verify that a dry run ch
 
 **Not supported:** passkeys (WebAuthn) and OIDC. A reverse proxy or OIDC in front is optional and does not change the built-in accounts. No dependency on an external authentication proxy.
 
+### 9.5 Review by a second client
+
+A review lets another client look at a run before the human decides. It is **a hint, not a control**: the approval stays the only gate, and no review result approves, denies or blocks anything.
+
+- **Who is asked.** Clients with the permission `review`. Never the client that requested the run (nobody reviews their own request), never a revoked client, each client at most once per run. Only while the run waits (`pending_approval` or `dry_run`).
+- **How it is requested.** By policy: `review.required_for` (kinds `adhoc`, `fixed`, `revert`, action ID patterns, `group:<name>`) with `review.reviewers` (client names); the engine asks them when the run is created, after `approval_requested`; a reviewer that cannot review is skipped with the audit entry `review_skipped`. By hand: an approver or admin (`POST /runs/{id}/reviews`, button "Request review"). Both fields have to be set together (configuration check).
+- **What the reviewer sees.** The same as the approver: the run with masked parameters and the archived action with its complete code (`GET /reviews/{id}`). The callback `review_requested` (section 15) tells it that a review is waiting.
+- **Binding.** The answer (`ok` or `failed`; `failed` needs a comment) has to repeat the `code_hash` and `params_hash` the reviewer looked at; a mismatch with the review or with the run is refused with `409`. When code or parameters of a run change later (which makes its approval stale anyway), its reviews are shown as `invalid` and do not count. Decisions of reviews cannot be taken back after the run was decided; before that the reviewer can change its answer (audit `review_submitted` for every answer).
+- **Effect.** Pending, `ok` and invalid reviews change nothing. A valid `failed` review means that approving needs one more confirmation after the comment was shown (web: own page; API: `confirm_failed_review`). Then `approved_despite_failed_review` is written in addition to `approved`, whose details count the reviews.
+- **What is not done.** Reviews are not available as MCP tools, and approvers get no Web Push when an answer arrives; both can be added later.
+
 ### 9.4 Permissions, rate limit, cooldown
 
 Permissions per client:
@@ -457,6 +472,7 @@ Permissions per client:
 | `read_audit` | search the audit log |
 | `cancel` | cancel own runs |
 | `request_revert` | request the revert of a finished run it may see (7.4); never approves it |
+| `review` | answer reviews that are asked of it (9.5); a review is a hint and never approves |
 
 Rate limit and cooldown per action (`rate_limit: {max, per}`, `cooldown`) apply per client and additionally globally. When exceeded, the request is refused (HTTP 429, MCP error) and recorded in the audit log. In addition there is a limit of open approvals per client against approval floods; open storage reviews count towards it.
 
@@ -677,11 +693,14 @@ JSON, bearer token or session cookie. Errors as JSON `{error, code, details}`.
 | `POST /runs/{id}/cancel` | cancel |
 | `POST /runs/{id}/dry-run` | start a dry run afterwards (9.2) |
 | `POST /runs/{id}/request-again` | request a `stale` run again as a new request under the current configuration; it needs a new approval (user session of an approver or admin, 12.2) |
+| `POST /runs/{id}/reviews` | ask a client for a review `{reviewer}` of a run that waits for approval (approver or admin; 9.5) |
+| `GET /reviews`, `GET /reviews/{id}` | reviews asked of the calling client, and one with run and archived action (client with `review`; 9.5) |
+| `POST /reviews/{id}` | answer a review `{result, comment, code_hash, params_hash}` (client with `review`; 9.5) |
 | `POST /runs/{id}/request-revert` | request the revert of a `succeeded` run as a new run of kind `revert` that needs its own approval (approver or admin, or a client with `request_revert`; 7.4) |
 | `POST /runs/{id}/revert` | start the remaining revert of a `halted` run `{plan, confirm: true}` (user session of an approver or admin, 7.2) |
 | `GET /approvals` | approvals of runs and storage reviews, marked by type (users only) |
 | `GET /approvals/{id}` | approval of a run (users only) |
-| `POST /approvals/{id}/approve` | approve `{categories, backup, double_confirm}` (user session only) |
+| `POST /approvals/{id}/approve` | approve `{categories, backup, double_confirm, confirm_failed_review}` (user session only; the last one is needed when a valid review failed, 9.5) |
 | `POST /approvals/{id}/deny` | deny `{reason}` (user session only) |
 | `GET /audit?q=&actor=&from=&to=` | audit log |
 | `POST /documents`, `GET /documents/{id}` | share a document for viewing (permission `share_document`) or read it (user session only) |
@@ -784,6 +803,9 @@ limits:
   restart_wait: <DURATION>   # default 5m
   max_parallel_runs: <NUMBER>
 approvals: { ttl: <DURATION> }
+review:                        # optional, 9.5
+  required_for: ["adhoc", "group:<GROUP>"]   # kinds adhoc/fixed/revert, action ID patterns, group:<name>
+  reviewers: ["<CLIENT_NAME>"]               # clients with the permission review
 locks: { wait_timeout: <DURATION> }
 executors:
   host-ssh:
@@ -829,7 +851,7 @@ auth: { password_hash: argon2id, session_ttl: <DURATION> }
 
 Every client has its own **callback URL** (webhook). approk sends a `POST` with JSON when a run reaches a state the client needs to know about.
 
-Events: `approval_requested`, `approved`, `denied`, `expired`, `action_submission_approved`, `action_submission_denied`, `action_submission_expired`, `run_finished` (`succeeded`, `reverted`, `halted`, `halted_reverted`, `denied`, `expired`, `stale`, `queued_timeout`, `interrupted`, `cancelled`).
+Events: `approval_requested`, `review_requested` (to the client that is asked for a review, 9.5; with `review_id`, `review_url`, `code_hash`, `params_hash`, without `parts` and `run_url`), `approved`, `denied`, `expired`, `action_submission_approved`, `action_submission_denied`, `action_submission_expired`, `run_finished` (`succeeded`, `reverted`, `halted`, `halted_reverted`, `denied`, `expired`, `stale`, `queued_timeout`, `interrupted`, `cancelled`).
 
 Content, **without script contents, without parameter values and without secrets**:
 
@@ -864,6 +886,7 @@ A callback failure never changes the result of the run. Retries with backoff (`c
 
 - **Approval is the main control.** Ad-hoc code runs on the target with the rights of the executor, which can be far-reaching (for example root). Therefore the human sees the complete code, the categories and the plan before anything runs. The preview must never be shortened.
 - **Binding to the code:** hash over code and parameters, execution only from the archived copy, hash check before every part (4.7).
+- **Reviews are hints.** A review by a second client (9.5) is bound to `code_hash` and `params_hash`, cannot be given by the requesting client and never approves or blocks. A failed one only adds a confirmation. Countermeasures against misuse: the right `review` is its own permission, a client sees only its own reviews, comments are length-limited and escaped in the UI, every request and answer is in the audit log. A bot that gets the right `review` can only cry wolf; it cannot make an approval easier.
 - **Bots cannot approve,** cannot change the category and cannot confirm their own approval. Double confirmation is done by a human.
 - **No shell strings from parameters:** parameters only as environment variables, validated by type.
 - **Tokens** stored only as hashes, revocable one by one, with minimal permissions per client. Passwords with argon2id. TOTP and callback secrets stored encrypted.

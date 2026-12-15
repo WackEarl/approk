@@ -313,3 +313,69 @@ func TestSubmissionEventAndNoCallbackURL(t *testing.T) {
 		t.Fatal("callback attempted without URL")
 	}
 }
+
+// review_requested goes to the client that is asked for the review, signed
+// with its secret, and not to the client that requested the run. It carries
+// the hashes the answer has to repeat and no log, run link or parameters.
+func TestReviewRequestedGoesToTheReviewer(t *testing.T) {
+	en := newEnv(t, true)
+	type delivery struct {
+		p    Payload
+		sig  string
+		body []byte
+	}
+	requester, reviewer := make(chan delivery, 4), make(chan delivery, 4)
+	hook := func(ch chan delivery) *httptest.Server {
+		return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			b, _ := io.ReadAll(r.Body)
+			var p Payload
+			json.Unmarshal(b, &p)
+			ch <- delivery{p, r.Header.Get(HeaderSignature), b}
+			w.WriteHeader(http.StatusNoContent)
+		}))
+	}
+	srvA, srvB := hook(requester), hook(reviewer)
+	defer srvA.Close()
+	defer srvB.Close()
+	en.client(t, srvA.URL)
+	c2 := &store.Client{ID: "c2", Name: "second", TokenPrefix: "11111111", TokenHash: "h2", Permissions: store.Permissions{Review: true}}
+	if err := en.st.CreateClient(t.Context(), c2); err != nil {
+		t.Fatal(err)
+	}
+	secret := NewSecret()
+	sealed, _ := en.box.Seal([]byte(secret))
+	if err := en.st.SetClientCallback(t.Context(), "c2", srvB.URL, sealed); err != nil {
+		t.Fatal(err)
+	}
+	runID := en.runWith(t, func(r *store.Run) { r.CodeHash, r.ParamsHash = "code1", "params1" })
+	v := &store.Review{ID: "v1", RunID: runID, ReviewerClientID: "c2", CodeHash: "code1", ParamsHash: "params1", RequestedBy: "user:alice"}
+	if err := en.st.CreateReview(t.Context(), v); err != nil {
+		t.Fatal(err)
+	}
+	en.d.Start(t.Context())
+	en.d.Notify(engine.Event{Name: engine.EventReviewRequested, RunID: runID, ReviewID: "v1"})
+
+	select {
+	case d := <-reviewer:
+		if d.p.Event != engine.EventReviewRequested || d.p.ReviewID != "v1" || d.p.ReviewURL != "https://approk.example/api/v1/reviews/v1" ||
+			d.p.CodeHash != "code1" || d.p.ParamsHash != "params1" || d.p.RunID != runID {
+			t.Fatalf("%+v", d.p)
+		}
+		if d.p.RunURL != "" || d.p.ApprovalURL != "" || len(d.p.Parts) != 0 || d.p.LogTail != nil {
+			t.Fatalf("the reviewer got more than the review link: %+v", d.p)
+		}
+		if !Verify(secret, d.sig, d.body, time.Now(), time.Minute) {
+			t.Fatal("signature does not verify with the reviewer's secret")
+		}
+		if strings.Contains(string(d.body), "secret-value") {
+			t.Fatal("payload leaks parameters")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the reviewer got no callback")
+	}
+	select {
+	case d := <-requester:
+		t.Fatalf("the requesting client got %s", d.p.Event)
+	case <-time.After(200 * time.Millisecond):
+	}
+}

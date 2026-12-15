@@ -45,6 +45,8 @@ tags:
     description: Requesting, watching and controlling runs.
   - name: Approvals
     description: Open approvals. Deciding needs a user session.
+  - name: Reviews
+    description: A second opinion of an API client about a run that waits for approval. A hint, never a decision.
   - name: Audit
     description: The audit log.
   - name: Admin
@@ -1136,6 +1138,194 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /api/v1/runs/{id}/reviews:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Reviews]
+      operationId: requestRunReview
+      summary: Ask a client for a review of a run
+      description: |
+        Needs a user session of an approver or admin. The run must wait for its
+        approval. The client must have the permission `review`, must not be the
+        client that requested the run, and is asked once per run. It gets the
+        callback event `review_requested` (if it has a callback URL) and finds
+        the request in `GET /api/v1/reviews`. The review is bound to the code
+        hash and the parameters hash of the run.
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reviewer]
+              properties:
+                reviewer:
+                  type: string
+                  description: Name or ID of the client.
+      responses:
+        "201":
+          description: The review request.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [review]
+                properties:
+                  review:
+                    $ref: "#/components/schemas/Review"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The run does not wait for approval, the client is unknown, revoked, without the permission `review`, the requester of the run, or already asked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
+  /api/v1/reviews:
+    get:
+      tags: [Reviews]
+      operationId: listReviews
+      summary: The reviews that are asked of this client
+      description: |
+        Client token with the permission `review`. By default only the
+        reviews without an answer whose run still waits for a decision. With
+        `all=true` every review of the client, newest first, at most 100.
+      x-approk-access: client
+      x-approk-client-permission: review
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: all
+          in: query
+          schema:
+            type: boolean
+      responses:
+        "200":
+          description: The reviews.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reviews]
+                properties:
+                  reviews:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/ReviewItem"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/reviews/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Reviews]
+      operationId: getReview
+      summary: What a review is about
+      description: |
+        The review with the run (parameters masked) and the archived action
+        with its code, as the approver sees them. `valid` is false when the
+        run no longer has the code and parameters of the review. Another
+        client's review answers `404`.
+      x-approk-access: client
+      x-approk-client-permission: review
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: The review, the run and the action.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [review, valid, run, action]
+                properties:
+                  review:
+                    $ref: "#/components/schemas/ReviewItem"
+                  valid:
+                    type: boolean
+                  run:
+                    $ref: "#/components/schemas/Run"
+                  action:
+                    $ref: "#/components/schemas/Action"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    post:
+      tags: [Reviews]
+      operationId: answerReview
+      summary: Answer a review request
+      description: |
+        Says whether the run is fine. A review is only a hint: the approver can
+        approve with every result, and one more confirmation is needed only
+        after `failed`. `code_hash` and `params_hash` are the ones of the
+        review (from the callback or `GET /api/v1/reviews/{id}`); they say
+        what was looked at, and an answer for other hashes is refused with
+        `409`. The client can answer again while the run waits for approval;
+        the last answer counts and each one is in the audit log.
+      x-approk-access: client
+      x-approk-client-permission: review
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [result, code_hash, params_hash]
+              properties:
+                result:
+                  type: string
+                  enum: [ok, failed]
+                comment:
+                  type: string
+                  maxLength: 2000
+                  description: Required for `failed`.
+                code_hash:
+                  type: string
+                params_hash:
+                  type: string
+      responses:
+        "200":
+          description: The recorded review.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [review]
+                properties:
+                  review:
+                    $ref: "#/components/schemas/Review"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The hashes are not those of the review, or the run no longer waits for approval.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/v1/runs/{id}/target-status:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -1250,6 +1440,13 @@ paths:
                     $ref: "#/components/schemas/Run"
                   action:
                     $ref: "#/components/schemas/Action"
+                  blocked:
+                    type: string
+                  reviews:
+                    type: array
+                    description: The reviews of the run. A hint; a failed valid one needs `confirm_failed_review` to approve.
+                    items:
+                      $ref: "#/components/schemas/ReviewEntry"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
@@ -1290,6 +1487,9 @@ paths:
                 double_confirm:
                   type: boolean
                   description: The second confirmation that irreversible runs need.
+                confirm_failed_review:
+                  type: boolean
+                  description: Approve although a valid review of the run failed. Without it the call answers `409` and names the reviewer and the comment.
       responses:
         "200":
           description: The decided approval.
@@ -2411,6 +2611,9 @@ components:
         request_revert:
           type: boolean
           description: May request the revert of a finished run (`POST /api/v1/runs/{id}/request-revert`).
+        review:
+          type: boolean
+          description: May answer review requests (`GET /api/v1/reviews`, `POST /api/v1/reviews/{id}`) and sees the code of the runs it is asked about. Never approves.
     Client:
       type: object
       required: [id, name, token_prefix, permissions, created_at, last_used_at, revoked_at]
@@ -2998,6 +3201,67 @@ components:
         created_at:
           type: string
           format: date-time
+    Review:
+      type: object
+      required: [id, run_id, reviewer_client_id, reviewer, state, code_hash, params_hash, requested_by, requested_at, decided_at]
+      properties:
+        id:
+          type: string
+        run_id:
+          type: string
+        reviewer_client_id:
+          type: string
+        reviewer:
+          type: string
+          description: Name of the reviewer client.
+        state:
+          type: string
+          enum: [requested, ok, failed]
+          description: "`requested` means no answer yet."
+        comment:
+          type: string
+        code_hash:
+          type: string
+          description: Code hash of the run when the review was requested.
+        params_hash:
+          type: string
+          description: Parameters hash of the run when the review was requested.
+        requested_by:
+          type: string
+          description: "`user:<name>`, or `system` for a review that review.required_for asked."
+        requested_at:
+          type: string
+          format: date-time
+        decided_at:
+          type: string
+          format: date-time
+    ReviewEntry:
+      allOf:
+        - $ref: "#/components/schemas/Review"
+        - type: object
+          required: [valid]
+          properties:
+            valid:
+              type: boolean
+              description: False when the run no longer has the code and parameters of the review; such a review is not counted.
+    ReviewItem:
+      allOf:
+        - $ref: "#/components/schemas/Review"
+        - type: object
+          required: [action, kind, title, run_state]
+          properties:
+            action:
+              type: string
+            kind:
+              type: string
+            title:
+              type: string
+            reason:
+              type: string
+            ticket:
+              type: string
+            run_state:
+              $ref: "#/components/schemas/RunState"
     ApprovalResult:
       type: object
       required: [approval]
