@@ -140,17 +140,14 @@ func TestStatusLinkInTheNavigation(t *testing.T) {
 	}
 }
 
-// between returns the text from the first start up to the next end after it.
+// between returns the text after the first start, up to the next end.
 func between(s, start, end string) string {
-	i := strings.Index(s, start)
-	if i < 0 {
+	_, rest, ok := strings.Cut(s, start)
+	if !ok {
 		return ""
 	}
-	rest := s[i:]
-	if j := strings.Index(rest, end); j >= 0 {
-		return rest[:j]
-	}
-	return rest
+	body, _, _ := strings.Cut(rest, end)
+	return body
 }
 
 func TestStatusVersionIsEscaped(t *testing.T) {
