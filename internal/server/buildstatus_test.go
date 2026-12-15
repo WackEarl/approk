@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -82,23 +83,77 @@ func TestStatusPageNeedsSignIn(t *testing.T) {
 	}
 }
 
-func TestFooterShowsVersionOnEveryPage(t *testing.T) {
-	withBuild(t, Build{Version: "v1.2.3"}, "")
+// The version is shown on the status page only: no page has a footer with it.
+func TestVersionOnlyOnTheStatusPage(t *testing.T) {
+	withBuild(t, Build{Version: "v7.6.5"}, "")
 	en := newEnv(t, hello())
 	alice := webLogin(t, en, "alice")
 	anon := &caller{en: en, hc: &http.Client{}}
-	const footer = `<footer class="site-footer"><a href="/status" aria-label="Status, approk v1.2.3">approk v1.2.3</a></footer>`
-	for _, path := range []string{"/", "/actions", "/runs", "/documents", "/audit", "/account", "/status", "/runs/no-such-run"} {
-		if _, body := alice.page(path); !strings.Contains(body, footer) {
-			t.Errorf("%s has no footer with the version", path)
+	for _, path := range []string{"/", "/actions", "/runs", "/documents", "/audit", "/account", "/runs/no-such-run"} {
+		_, body := alice.page(path)
+		if strings.Contains(body, "v7.6.5") || strings.Contains(body, "site-footer") || strings.Contains(body, "<footer") {
+			t.Errorf("%s shows the version or has a footer", path)
 		}
 	}
-	if _, body := anon.page("/login"); !strings.Contains(body, footer) {
-		t.Error("the sign-in page has no footer with the version")
+	_, login := anon.page("/login")
+	if strings.Contains(login, "v7.6.5") || strings.Contains(login, "site-footer") || strings.Contains(login, "<footer") {
+		t.Error("the sign-in page shows the version or has a footer")
+	}
+	if _, body := alice.page("/status"); !strings.Contains(body, "<dd>v7.6.5</dd>") || strings.Contains(body, "<footer") {
+		t.Error("the status page shows the version in its build section, and has no footer")
 	}
 }
 
-func TestFooterVersionIsEscaped(t *testing.T) {
+// Every page of a signed-in user links to the status page in the navigation;
+// the sign-in page has no navigation and no link. The status page marks its
+// own link with aria-current, other pages do not.
+func TestStatusLinkInTheNavigation(t *testing.T) {
+	en := newEnv(t, hello())
+	alice := webLogin(t, en, "alice")
+	anon := &caller{en: en, hc: &http.Client{}}
+	const link = `<a href="/status">Status</a>`
+	const current = `<a href="/status" aria-current="page">Status</a>`
+	for _, path := range []string{"/", "/actions", "/runs", "/documents", "/audit", "/account", "/runs/no-such-run"} {
+		_, body := alice.page(path)
+		if !strings.Contains(body, link) || strings.Contains(body, current) {
+			t.Errorf("%s: want the status link in the navigation without aria-current", path)
+		}
+		if !strings.Contains(between(body, `<nav aria-label="Main">`, `</nav>`), link) {
+			t.Errorf("%s: the status link is not inside the main navigation", path)
+		}
+	}
+	if _, body := alice.page("/status"); !strings.Contains(body, current) || strings.Count(body, `aria-current="page"`) != 1 {
+		t.Error("/status: the status link must be the one link with aria-current")
+	}
+	// The link leads to the status page.
+	_, body := alice.page("/")
+	m := regexp.MustCompile(`<a href="([^"]+)">Status</a>`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatal("no status link on the inbox")
+	}
+	if st, page := alice.page(m[1]); st != http.StatusOK || !strings.Contains(page, "<h1>Status</h1>") {
+		t.Errorf("the status link %q opens %d, not the status page", m[1], st)
+	}
+	_, login := anon.page("/login")
+	if strings.Contains(login, `href="/status"`) {
+		t.Error("the sign-in page links to the status page")
+	}
+}
+
+// between returns the text from the first start up to the next end after it.
+func between(s, start, end string) string {
+	i := strings.Index(s, start)
+	if i < 0 {
+		return ""
+	}
+	rest := s[i:]
+	if j := strings.Index(rest, end); j >= 0 {
+		return rest[:j]
+	}
+	return rest
+}
+
+func TestStatusVersionIsEscaped(t *testing.T) {
 	withBuild(t, Build{Version: "<script>alert(1)</script>", Commit: "<b>x</b>", Date: "<i>"}, "")
 	en := newEnv(t, hello())
 	_, body := webLogin(t, en, "alice").page("/status")
