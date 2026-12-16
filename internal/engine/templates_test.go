@@ -325,12 +325,13 @@ func TestSimilarDiffShowsPartSettings(t *testing.T) {
 	if err != nil || s == nil || s.Best == nil || s.Best.RunID != first.ID || s.Same || len(s.Diff) == 0 {
 		t.Fatalf("hint %+v %v", s, err)
 	}
-	var added string
+	var lines []string
 	for _, l := range s.Diff {
 		if l.Op == similar.OpAdded {
-			added += l.Text + "\n"
+			lines = append(lines, l.Text)
 		}
 	}
+	added := strings.Join(lines, "\n")
 	for _, want := range []string{"targets prod", "timeout 1h0m0s", "dry run false"} {
 		if !strings.Contains(added, want) {
 			t.Errorf("diff lacks %q:\n%s", want, added)
