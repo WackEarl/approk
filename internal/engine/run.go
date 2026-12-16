@@ -466,6 +466,16 @@ func (e *Engine) execute(runID string) {
 		finish(state, msg)
 		return
 	}
+	// The action may have been disabled or deleted while the run waited for
+	// a slot or for its locks (or while approk was down).
+	if reason, err := e.unavailableReason(bk, r, rc.act); err != nil || reason != "" {
+		if err != nil {
+			reason = "could not check the state of action " + r.ActionID + ": " + err.Error()
+		}
+		e.releaseRunLocks(bk, runID, r.ActionID)
+		finish(store.StateHalted, "not started: "+reason)
+		return
+	}
 	if ok, err := e.store.SetRunState(bk, runID, []string{store.StateQueued}, store.StateRunning, ""); !ok {
 		e.logStoreErr("start run", runID, err)
 		e.releaseRunLocks(bk, runID, r.ActionID)
