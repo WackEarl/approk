@@ -211,12 +211,84 @@ func TestUnrestrictedParams(t *testing.T) {
 		{Param{Name: "a", Type: "string", Pattern: `^[a-z]+\$`}, true},
 		{Param{Name: "a", Type: "int", Min: &one}, true},
 		{Param{Name: "a", Type: "number"}, true},
+		// Legitimate patterns stay restricted.
+		{Param{Name: "a", Type: "string", Pattern: "^(start|stop|restart)$"}, false},
+		{Param{Name: "a", Type: "string", Pattern: "^[A-Za-z0-9 .,:-]{1,120}$"}, false},
+		// These accept shell metacharacters and are refused. The newline
+		// cases also pass a probe without one: a class that lists \n.
+		{Param{Name: "a", Type: "string", Pattern: `^[a-z;]+$`}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z\\n]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[^;]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z`]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z$()]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z|&>]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "(?m)^[a-z]+$"}, true},
 	}
 	for _, c := range cases {
 		got := len(UnrestrictedParams([]Param{c.p})) > 0
 		if got != c.free {
 			t.Errorf("%+v: unrestricted=%v, want %v", c.p, got, c.free)
 		}
+	}
+}
+
+// The pattern of a parameter is anchored as a whole before it is compiled:
+// an alternation or an inline flag must not break out of ^ and $, because
+// the values end up in the environment of a script that runs without a
+// human for approval: none.
+func TestParamPatternIsFullyAnchored(t *testing.T) {
+	evil := []string{"foo; rm -rf /", "abc\n; rm -rf /", "abc\n", "\nabc", "bar; id"}
+	cases := []struct {
+		pattern string
+		good    []string
+		bad     []string
+	}{
+		{"^foo|bar$", []string{"foo", "bar"}, append([]string{"xfoo", "barx"}, evil...)},
+		{"^(?m)[a-z]+$", []string{"abc"}, evil},
+		{"^[a-z]+(?m)$", []string{"abc"}, evil},
+		{"^(?s)[a-z]+$", []string{"abc"}, evil},
+		{"^a$|^b$", []string{"a", "b"}, []string{"a\nb", "a; b", "ab"}},
+		{"^[a-z0-9-]+$", []string{"web-1", "a"}, []string{"a b", "a\n", "A", ""}},
+		{"^(start|stop|restart)$", []string{"start", "stop", "restart"}, []string{"start\n", "starts", "stop; id", "xstart"}},
+	}
+	for _, c := range cases {
+		d := Param{Name: "p", Type: "string", Pattern: c.pattern}
+		if u := UnrestrictedParams([]Param{d}); len(u) > 0 {
+			t.Errorf("%q: legitimate pattern reported as unrestricted: %v", c.pattern, u)
+		}
+		for _, v := range c.good {
+			if _, err := ResolveParams([]Param{d}, map[string]any{"p": v}); err != nil {
+				t.Errorf("%q: %q refused: %v", c.pattern, v, err)
+			}
+		}
+		for _, v := range c.bad {
+			if _, err := ResolveParams([]Param{d}, map[string]any{"p": v}); err == nil {
+				t.Errorf("%q: %q accepted", c.pattern, v)
+			}
+		}
+	}
+}
+
+// A pattern that is broken on its own stays invalid even when wrapping it
+// would make it compile (^a)(b$).
+func TestParamPatternBrokenStaysInvalid(t *testing.T) {
+	d := Param{Name: "p", Type: "string", Pattern: "^a)(b$"}
+	if _, err := ResolveParams([]Param{d}, map[string]any{"p": "ab"}); err == nil {
+		t.Fatal("accepted a value for an invalid pattern")
+	}
+	a := loadExample(t)
+	a.Params = []Param{d}
+	if _, err := Validate(a, opts()); err == nil || !strings.Contains(err.Error(), "invalid pattern") {
+		t.Fatalf("Validate = %v, want invalid pattern", err)
+	}
+}
+
+// An unanchored pattern keeps its search semantics for actions that need
+// an approval (the human sees the value); only approval: none refuses it.
+func TestParamPatternUnanchoredStillSearches(t *testing.T) {
+	d := Param{Name: "p", Type: "string", Pattern: "[a-z]+"}
+	if _, err := ResolveParams([]Param{d}, map[string]any{"p": "123 abc"}); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A parameter pattern can no longer be used to get shell metacharacters into an `approval: none` action: a pattern that starts with `^` and ends with `$` now has to match the whole value, also with an alternation (`^foo|bar$`) or an inline flag such as `(?m)`, and a pattern that accepts a newline, `;`, a backtick, `$(`, `|`, `&`, `<` or `>` is refused for `approval: none`.
+
 ## [1.1.0-rc1] - 2026-12-16
 
 First release candidate of 1.1.0, the feature release after 1.0.5: four eyes (`approvals.min_approvals`), a standing approval with an end and a revocation (`approval_until`), a risk line in the approval view, a document link and an optional comment on approve, review by a second client, ad-hoc scripts as templates, parts that restart approk itself, example actions, and the limits of a run request and of a submission checked in one step with the insert (races fixed).

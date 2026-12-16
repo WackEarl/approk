@@ -89,7 +89,7 @@ func checkParam(d Param, v any) (string, error) {
 			return "", fmt.Errorf("longer than %d characters", *d.MaxLen)
 		}
 		if d.Pattern != "" {
-			re, err := regexp.Compile(d.Pattern)
+			re, err := compilePattern(d.Pattern)
 			if err != nil {
 				return "", errors.New("invalid pattern")
 			}
@@ -159,9 +159,40 @@ var arbitraryPatterns = map[string]bool{
 	`^[^\n]*$`: true, `^[^\n]+$`: true, `^\S*$`: true, `^\S+$`: true,
 }
 
-// probe is free text with shell metacharacters. A pattern that accepts it
-// does not restrict the value in a meaningful way.
-const probe = "a;b $(c) `d` 'e' \"f\" | g & h > i"
+// anchoredPattern reports whether p claims to match a whole value: it starts
+// with ^ and ends with an unescaped $.
+func anchoredPattern(p string) bool {
+	return strings.HasPrefix(p, "^") && strings.HasSuffix(p, "$") && !strings.HasSuffix(p, `\$`)
+}
+
+// compilePattern compiles the pattern of a parameter. A pattern that starts
+// with ^ and ends with $ is wrapped as ^(?:...)$ first, so that neither an
+// alternation (^foo|bar$) nor an inline flag ((?m) makes ^ and $ match at
+// every line) can break out of the anchors: the outer ^ and $ stay outside
+// the group and only ever match the start and the end of the whole value.
+// Validation of the values and the check for approval: none both use it, so
+// they see the same pattern. Other patterns keep their search semantics
+// (they are refused for approval: none anyway).
+func compilePattern(p string) (*regexp.Regexp, error) {
+	re, err := regexp.Compile(p)
+	if err != nil || !anchoredPattern(p) {
+		return re, err
+	}
+	// The original compiled on its own, so it is balanced and the wrapper
+	// cannot be used to close a group early (^a)(b$).
+	return regexp.Compile("^(?:" + p + ")$")
+}
+
+// probes are values with shell metacharacters. A pattern that accepts one of
+// them does not restrict the value in a meaningful way. The first is free
+// text; the others each carry one dangerous element, because a pattern can
+// allow a single one (^[^;]+$ allows everything but ;, ^[a-z\n]+$ lists a
+// newline) without allowing free text. Space is not in the list: it is
+// common in legitimate patterns.
+var probes = []string{
+	"a;b $(c) `d` 'e' \"f\" | g & h > i",
+	"a\nb", "a\rb", "a;b", "a`b`", "a$(b)", "a|b", "a&b", "a>b", "a<b",
+}
 
 // UnrestrictedParams lists parameters that do not limit their values to a
 // fixed set, as required for approval: none. choice and bool are always
@@ -181,13 +212,21 @@ func UnrestrictedParams(defs []Param) []string {
 			switch {
 			case p == "":
 				out = append(out, d.Name+" (free text, needs a pattern)")
-			case !strings.HasPrefix(p, "^") || !strings.HasSuffix(p, "$") || strings.HasSuffix(p, `\$`):
+			case !anchoredPattern(p):
 				out = append(out, d.Name+" (pattern must start with ^ and end with $)")
 			case arbitraryPatterns[p]:
 				out = append(out, d.Name+" (pattern allows any text)")
 			default:
-				if re, err := regexp.Compile(p); err == nil && re.MatchString(probe) {
-					out = append(out, d.Name+" (pattern allows any text)")
+				re, err := compilePattern(p)
+				if err != nil {
+					out = append(out, d.Name+" (invalid pattern)")
+					break
+				}
+				for _, pr := range probes {
+					if re.MatchString(pr) {
+						out = append(out, d.Name+" (pattern allows shell metacharacters)")
+						break
+					}
 				}
 			}
 		}

@@ -201,7 +201,7 @@ Types: `string` (`pattern`, `min_len`, `max_len`), `int` and `number` (`min`, `m
 **Restricted parameters for `approval: none`**: every parameter must be limited to a fixed set of values so that a client cannot pass free text without approval:
 - `choice`: fixed list of values.
 - `bool`: two values.
-- `string`: only with `pattern`. The pattern must start with `^` and end with `$` and must not allow arbitrary text (`^.*$`, `^.+$`, `^[\s\S]*$` are refused).
+- `string`: only with `pattern`. The pattern must start with `^` and end with `$` and must not allow arbitrary text (`^.*$`, `^.+$`, `^[\s\S]*$` are refused, as is a pattern that accepts a newline, `;`, a backtick, `$(`, `|`, `&`, `<` or `>`). A pattern that starts with `^` and ends with `$` is matched as `^(?:…)$`, so that an alternation (`^foo|bar$`) or an inline flag such as `(?m)` cannot match a part of the value only.
 - `int` and `number`: only with `min` **and** `max` (bounded range).
 - An optional parameter without `default` allows the value "not given"; this counts as one more fixed value.
 - An action without parameters meets the condition.
