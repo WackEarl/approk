@@ -171,11 +171,20 @@ func jsonText(v any) string {
 
 // CreateRun inserts a run with its parts and, if a is not nil, its approval.
 func (s *Store) CreateRun(ctx context.Context, r *Run, a *Approval) error {
+	return s.createRun(ctx, r, a, nil)
+}
+
+// createRun is CreateRun with the conditions g (if not nil) checked in the
+// transaction first; see CreateGuard.
+func (s *Store) createRun(ctx context.Context, r *Run, a *Approval, g *CreateGuard) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := checkGuard(ctx, tx, g); err != nil {
+		return err
+	}
 	r.CreatedAt = now()
 	if r.Warnings == nil {
 		r.Warnings = []string{}
@@ -309,11 +318,15 @@ func runListQuery(f RunFilter) (string, []any) {
 // document is part of the match, not a check afterwards: with another
 // document open the oldest run would hide a later one with the same one.
 func (s *Store) FindPendingDuplicate(ctx context.Context, actionID, clientID, userID, paramsHash, codeHash, documentID string) (*Run, error) {
+	return findPendingDuplicate(ctx, s.db, actionID, clientID, userID, paramsHash, codeHash, documentID)
+}
+
+func findPendingDuplicate(ctx context.Context, q queryer, actionID, clientID, userID, paramsHash, codeHash, documentID string) (*Run, error) {
 	match, arg := `action_id = ?`, actionID
 	if actionID == "" {
 		match, arg = `kind = ?`, "adhoc"
 	}
-	return scanRun(s.db.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE `+match+` AND client_id = ? AND user_id = ?
+	return scanRun(q.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE `+match+` AND client_id = ? AND user_id = ?
 		AND params_hash = ? AND code_hash = ? AND document_id = ? AND state IN (?, ?) ORDER BY created_at LIMIT 1`,
 		arg, clientID, userID, paramsHash, codeHash, documentID, StatePendingApproval, StateDryRun))
 }
@@ -322,6 +335,10 @@ func (s *Store) FindPendingDuplicate(ctx context.Context, actionID, clientID, us
 // clientID counts all clients. Revert runs are not counted: they undo a run
 // and must not use up the rate limit or start the cooldown of the action.
 func (s *Store) CountRunsSince(ctx context.Context, actionID, clientID string, since time.Time) (int, error) {
+	return countRunsSince(ctx, s.db, actionID, clientID, since)
+}
+
+func countRunsSince(ctx context.Context, db queryer, actionID, clientID string, since time.Time) (int, error) {
 	q := `SELECT COUNT(*) FROM runs WHERE action_id = ? AND created_at > ? AND revert_of = ''`
 	args := []any{actionID, ts(since)}
 	if clientID != "" {
@@ -329,7 +346,7 @@ func (s *Store) CountRunsSince(ctx context.Context, actionID, clientID string, s
 		args = append(args, clientID)
 	}
 	var n int
-	err := s.db.QueryRowContext(ctx, q, args...).Scan(&n)
+	err := db.QueryRowContext(ctx, q, args...).Scan(&n)
 	return n, err
 }
 
@@ -364,8 +381,12 @@ func (s *Store) RevertsOf(ctx context.Context, runID string) ([]*Run, error) {
 
 // CountPending counts open approvals requested by a client.
 func (s *Store) CountPending(ctx context.Context, clientID string) (int, error) {
+	return countPending(ctx, s.db, clientID)
+}
+
+func countPending(ctx context.Context, q queryer, clientID string) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE client_id = ? AND state IN (?, ?)`, clientID, StatePendingApproval, StateDryRun).Scan(&n)
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE client_id = ? AND state IN (?, ?)`, clientID, StatePendingApproval, StateDryRun).Scan(&n)
 	return n, err
 }
 
