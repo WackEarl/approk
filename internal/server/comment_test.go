@@ -395,7 +395,7 @@ func TestCommentOfEarlierVoteIsKept(t *testing.T) {
 	for _, v := range got.Approval.Votes {
 		comments[v.Username] = v.Comment
 	}
-	if got.Approval.Comment != "second: agreed" || comments["alice"] != "first: draft A" || comments["admin"] != "second: agreed" {
+	if got.Approval.Comment != "alice: first: draft A\nadmin: second: agreed" || comments["alice"] != "first: draft A" || comments["admin"] != "second: agreed" {
 		t.Fatalf("comment %q votes %v", got.Approval.Comment, comments)
 	}
 	_, page := alice.page("/approvals/" + apID)

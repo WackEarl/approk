@@ -3200,7 +3200,7 @@ components:
           description: The zero time (`0001-01-01T00:00:00Z`) while undecided.
         comment:
           type: string
-          description: The comment of the person who decided, for an approval and for a denial.
+          description: The comment of the person who decided, for an approval and for a denial. With several approvals needed (`approvals.min_approvals`) it joins the comments of all approving votes, one line per vote (the name of the voter, a colon and the text), in the order of the votes.
         deny_reason:
           type: string
           description: The old name of `comment`, set when the submission was not approved.
@@ -3433,7 +3433,7 @@ components:
           format: date-time
         comment:
           type: string
-          description: The comment of the person who decided, for an approval and for a denial.
+          description: The comment of the person who decided, for an approval and for a denial. With several approvals needed (`approvals.min_approvals`) it joins the comments of all approving votes, one line per vote (the name of the voter, a colon and the text), in the order of the votes.
         deny_reason:
           type: string
           description: The old name of `comment`. Set whenever the approval did not end as approved (denied, cancelled, stale).

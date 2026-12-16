@@ -170,7 +170,7 @@ submission), in `approk_get_approval`, and in the callbacks `approved`, `denied`
 and `action_submission_approved|denied` (`comment`). `deny_reason` stays as the
 old name: the deny request still accepts `reason`, and `deny_reason` is still
 in the approval of a denied (or cancelled, stale) run, with the same text as
-`comment`. With several approvals needed (`approvals.min_approvals`, see above) every vote keeps its own comment: `comment` of the approval is the one of the vote that decided, and `votes[].comment` lists the comment of each vote, earlier ones included (a denial too). The comment never changes what is approved: it is not part of the
+`comment`. With several approvals needed (`approvals.min_approvals`, see above) every vote keeps its own comment: `comment` of the approval (for a stored action of the version) joins the comments of all approving votes, one line per vote with the name of the voter and in the order of the votes (`alice: Draft A`, `carol: Draft B`; votes without a comment add nothing), so a requester never sees only the last one; `votes[].comment` lists the comment of each vote on its own (a denial too). With one approval needed `comment` is the text as typed. The comment never changes what is approved: it is not part of the
 binding hash, and a client cannot approve. In the web form one field serves both
 buttons.
 

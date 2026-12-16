@@ -56,12 +56,35 @@ type Requester struct {
 // characters; a longer one is cut.
 const MaxCommentLength = 2000
 
+// invisibleFormat reports the characters that change how a text reads
+// without being seen: the direction overrides and isolates (U+202A to U+202E,
+// U+2066 to U+2069, U+200E and U+200F, U+061C), the zero-width space (U+200B),
+// the word joiner (U+2060) and the byte order mark (U+FEFF). They are removed
+// from a comment: the text of an approver is shown to the bot and to other
+// approvers, and must read as it is written. The zero-width joiners of emoji
+// and of some scripts (U+200C, U+200D) stay.
+func invisibleFormat(r rune) bool {
+	switch {
+	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
+		return true
+	}
+	switch r {
+	case 0x200B, 0x200E, 0x200F, 0x061C, 0x2060, 0xFEFF:
+		return true
+	}
+	return false
+}
+
 // clipComment trims a comment, drops control characters except new lines and
-// tabs (a NUL or a CR must not reach the log, a callback or a terminal) and
+// tabs (a NUL or a CR must not reach the log, a callback or a terminal),
+// drops invisible direction and zero-width characters (invisibleFormat) and
 // cuts it to MaxCommentLength characters.
 func clipComment(s string) string {
 	s = strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		if invisibleFormat(r) {
 			return -1
 		}
 		return r

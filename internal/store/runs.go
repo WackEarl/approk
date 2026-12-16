@@ -537,16 +537,17 @@ func (s *Store) ApproveVote(ctx context.Context, a *Approval, voter *Vote, requi
 		return false, errors.New("approval is no longer pending")
 	}
 	decidedBy, given := a.DecidedBy, 1
+	mergedComment := a.Comment
 	if voter != nil && required > 1 {
-		rows, err := tx.QueryContext(ctx, `SELECT user_id, username, binding_hash, `+voterActive+` FROM approval_votes v WHERE approval_id = ? AND decision = 'approve' ORDER BY created_at, user_id`, a.ID)
+		rows, err := tx.QueryContext(ctx, `SELECT user_id, username, binding_hash, comment, `+voterActive+` FROM approval_votes v WHERE approval_id = ? AND decision = 'approve' ORDER BY created_at, user_id`, a.ID)
 		if err != nil {
 			return false, err
 		}
-		var names []string
+		var names, comments []string
 		for rows.Next() {
-			var uid, name, hash string
+			var uid, name, hash, comment string
 			var counts bool
-			if err := rows.Scan(&uid, &name, &hash, &counts); err != nil {
+			if err := rows.Scan(&uid, &name, &hash, &comment, &counts); err != nil {
 				rows.Close()
 				return false, err
 			}
@@ -562,12 +563,18 @@ func (s *Store) ApproveVote(ctx context.Context, a *Approval, voter *Vote, requi
 				return false, ErrVoteMismatch
 			}
 			names = append(names, "user:"+name)
+			comments = append(comments, comment)
 		}
 		if err := rows.Close(); err != nil {
 			return false, err
 		}
 		names = append(names, "user:"+voter.Username)
+		comments = append(comments, voter.Comment)
 		decidedBy = strings.Join(names, ",")
+		// The comment of the approval is what the requester reads: with
+		// several approvers it holds the comment of every vote, not only the
+		// last one.
+		mergedComment = MergeVoteComments(names, comments)
 	}
 	if voter != nil {
 		// A user can never vote twice: the primary key is the second line of
@@ -591,7 +598,7 @@ func (s *Store) ApproveVote(ctx context.Context, a *Approval, voter *Vote, requi
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE approvals SET state = 'approved', binding_hash = ?, confirmed_categories = ?, backup_enabled = ?,
 		double_confirmed_at = ?, decided_by = ?, decided_at = ?, deny_reason = ? WHERE id = ? AND state = 'pending' AND expires_at > ?`,
-		a.BindingHash, jsonText(a.ConfirmedCategories), b2i(a.BackupEnabled), ts(a.DoubleConfirmedAt), decidedBy, ts(t), a.Comment, a.ID, ts(t))
+		a.BindingHash, jsonText(a.ConfirmedCategories), b2i(a.BackupEnabled), ts(a.DoubleConfirmedAt), decidedBy, ts(t), mergedComment, a.ID, ts(t))
 	if err != nil {
 		return false, err
 	}
@@ -620,7 +627,7 @@ func (s *Store) ApproveVote(ctx context.Context, a *Approval, voter *Vote, requi
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
-	a.State, a.DecidedAt, a.DecidedBy, a.Given = "approved", t, decidedBy, given
+	a.State, a.DecidedAt, a.DecidedBy, a.Given, a.Comment = "approved", t, decidedBy, given, mergedComment
 	return true, nil
 }
 

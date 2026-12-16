@@ -121,10 +121,13 @@ func TestRequestAgainWithAndWithoutDocument(t *testing.T) {
 // in logs, callbacks and terminals); lines and tabs stay.
 func TestClipCommentDropsControlCharacters(t *testing.T) {
 	for in, want := range map[string]string{
-		"ok\x00 then\r\nnext\tline\x1b[31m": "ok then\nnext\tline[31m",
-		"  trimmed \n":                      "trimmed",
-		"\x00\x01":                          "",
-		"grüße":                             "grüße",
+		"ok\x00 then\r\nnext\tline\x1b[31m":    "ok then\nnext\tline[31m",
+		"  trimmed \n":                         "trimmed",
+		"\x00\x01":                             "",
+		"grüße":                                "grüße",
+		"ok \u202etxt.exe\u202c \u2066x\u2069": "ok txt.exe x",               // direction overrides and isolates
+		"a\u200bb\u200e\u200f\u2060c\ufeff":    "abc",                        // zero-width space, marks, word joiner, BOM
+		"\U0001F468\u200d\U0001F469":           "\U0001F468\u200d\U0001F469", // the joiner of emoji stays
 	} {
 		if got := clipComment(in); got != want {
 			t.Errorf("clipComment(%q) = %q, want %q", in, got, want)
@@ -154,7 +157,7 @@ func TestCommentsOfEveryVoteAreKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	ap = en.approvalOf(r.ID)
-	if ap.State != "approved" || ap.Comment != "second ok" {
+	if ap.State != "approved" || ap.Comment != "alice: first: draft A\ncarol: second ok" {
 		t.Fatalf("approval %+v", ap)
 	}
 	got := map[string]string{}
@@ -191,7 +194,7 @@ func TestSubmissionVoteComments(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := en.st.SavedVersionByID(t.Context(), v.ID)
-	if err != nil || got.State != store.VersionActive || got.Comment != "same here" {
+	if err != nil || got.State != store.VersionActive || got.Comment != "alice: looks fine\ncarol: same here" {
 		t.Fatalf("version %+v %v", got, err)
 	}
 	votes, err := en.st.SubmissionVotes(t.Context(), v.ID)

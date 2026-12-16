@@ -134,18 +134,19 @@ func (s *Store) ActivateVote(ctx context.Context, id string, voter *Vote, requir
 		}
 		return false, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT username FROM submission_votes v WHERE version_id = ? AND decision = 'approve' AND `+voterActive+` ORDER BY created_at, user_id`, id)
+	rows, err := tx.QueryContext(ctx, `SELECT username, comment FROM submission_votes v WHERE version_id = ? AND decision = 'approve' AND `+voterActive+` ORDER BY created_at, user_id`, id)
 	if err != nil {
 		return false, err
 	}
-	var names []string
+	var names, comments []string
 	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
+		var n, c string
+		if err := rows.Scan(&n, &c); err != nil {
 			rows.Close()
 			return false, err
 		}
 		names = append(names, "user:"+n)
+		comments = append(comments, c)
 	}
 	if err := rows.Close(); err != nil {
 		return false, err
@@ -153,7 +154,11 @@ func (s *Store) ActivateVote(ctx context.Context, id string, voter *Vote, requir
 	if len(names) < required {
 		return false, tx.Commit()
 	}
-	if err := activateVersion(ctx, tx, id, strings.Join(names, ","), voter.Comment); err != nil {
+	comment := voter.Comment
+	if required > 1 {
+		comment = MergeVoteComments(names, comments)
+	}
+	if err := activateVersion(ctx, tx, id, strings.Join(names, ","), comment); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()
@@ -166,4 +171,20 @@ func (s *Store) RecordSubmissionDeny(ctx context.Context, versionID string, vote
 		ON CONFLICT (version_id, user_id) DO UPDATE SET decision = 'deny', comment = excluded.comment, created_at = excluded.created_at`,
 		versionID, voter.UserID, voter.Username, voter.Comment, ts(now()))
 	return err
+}
+
+// MergeVoteComments joins the comments of the votes that decided something,
+// in the order of the votes, each with the name of its voter: "user:alice:
+// Draft A" and "user:carol: Draft B" give two lines. Votes without a comment
+// add nothing. Nobody's comment is left out: the requester reads all of them,
+// not only the one of the last vote.
+func MergeVoteComments(names, comments []string) string {
+	var lines []string
+	for i, c := range comments {
+		if c == "" || i >= len(names) {
+			continue
+		}
+		lines = append(lines, strings.TrimPrefix(names[i], "user:")+": "+c)
+	}
+	return strings.Join(lines, "\n")
 }
