@@ -46,6 +46,7 @@ var webUIRoutes = []string{
 	"GET /actions/{id}",
 	"POST /actions/{id}/run",
 	"POST /actions/{id}/state",
+	"POST /actions/{id}/standing",
 	"GET /runs",
 	"GET /runs/{id}",
 	"POST /runs/{id}/cancel",

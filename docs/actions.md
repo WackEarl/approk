@@ -130,6 +130,19 @@ Parameters reach the code only as environment variables, never spliced into the 
 
 With `approval: none` every parameter must restrict its values: `choice` and `bool` always do, an `int` or `number` needs `min` and `max`, and a `string` needs an anchored pattern (`^…$`) that does not allow arbitrary text. `approk validate` names the offenders.
 
+### Standing approval with an end (`approval_until`)
+
+`approval: none` is a standing approval: the definition was approved once and every request runs without a human. `approval_until` gives it an end:
+
+```yaml
+approval: none
+approval_until: 2027-03-31T23:59:00+02:00   # a full time stamp; a bare date means 00:00 UTC of that day
+```
+
+From that moment on a request needs an approval again, like with `approval: required`: the run waits in `pending_approval`, the parameters stay as restricted as before (the rule above still applies), and a person can approve it as usual. The action is not disabled. `approval_until` only goes with `approval: none`. A time in the past loads, with a warning (the action needs an approval); a **saved action** whose definition has a time in the past is refused when it is submitted. The end is part of the definition and of its version: a saved action changes it only with a new storage review, which shows the end to the approver. Runs that were created inside the window are not affected by its end (they were decided when they were requested).
+
+An approver or admin can end a standing approval earlier with **Revoke** on the action page (or `POST /api/v1/actions/{id}/standing/revoke`), also for an action without `approval_until`; **Restore** takes it back. A revocation names the version of the definition that was revoked: when the definition changes (an edited file, a new saved version) the new version has a standing approval that nobody revoked. The action list and page show "no approval until …", "approval required again: the window ended …" or "revoked by …"; the audit log has `standing_revoked`, `standing_restored` and, for a run inside the window, `run_without_approval` with the end.
+
 ## Files
 
 `files:` ships auxiliary files (templates, configuration) with the action. They do not count as code, but they are shown in full in the approval, are part of the code hash and are placed in `$APPROK_WORKDIR/files/`. Each file has a `name` and either `content` (text), `content_base64` (binary) or, in YAML files, `path` (relative to the action file). The size limit is 1 MiB per file.

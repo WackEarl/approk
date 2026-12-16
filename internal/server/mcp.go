@@ -272,7 +272,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 				desc += ": " + a.Description
 			}
 			sum := summarize(a, cat)
-			desc += fmt.Sprintf(" (categories: %s; approval: %s)", strings.Join(sum.Categories, ", "), sum.Approval)
+			desc += fmt.Sprintf(" (categories: %s; approval: %s)", strings.Join(sum.Categories, ", "), approvalLabel(sum))
 			s.add(srv, &mcp.Tool{Name: "action_" + id, Title: a.Title, Description: desc, InputSchema: paramSchema(a)},
 				func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 					var in runInput

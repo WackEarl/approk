@@ -83,6 +83,8 @@ func (s *Server) routesAPI() {
 	m.HandleFunc("POST /api/v1/actions/{id}/disable", s.api(approverReq, s.apiSavedState(store.SavedDisabled)))
 	m.HandleFunc("POST /api/v1/actions/{id}/enable", s.api(approverReq, s.apiSavedState(store.SavedActive)))
 	m.HandleFunc("DELETE /api/v1/actions/{id}", s.api(approverReq, s.apiSavedState(store.SavedDeleted)))
+	m.HandleFunc("POST /api/v1/actions/{id}/standing/revoke", s.api(approverReq, s.apiStanding(true)))
+	m.HandleFunc("POST /api/v1/actions/{id}/standing/restore", s.api(approverReq, s.apiStanding(false)))
 
 	m.HandleFunc("POST /api/v1/action-submissions", s.api(anyCaller, s.apiSubmitAction))
 	m.HandleFunc("GET /api/v1/action-submissions/{id}", s.api(anyCaller, s.apiSubmission))
@@ -367,6 +369,26 @@ func (s *Server) apiSavedState(state string) apiHandler {
 			return err
 		}
 		writeJSON(w, 200, map[string]string{"id": r.PathValue("id"), "state": state})
+		return nil
+	}
+}
+
+// apiStanding ends (revoke) or takes back (restore) the standing approval of
+// an action with approval: none. Users only; a client never can.
+func (s *Server) apiStanding(revoke bool) apiHandler {
+	return func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		id := r.PathValue("id")
+		var err error
+		if revoke {
+			err = s.e.RevokeStanding(r.Context(), id, p.user)
+		} else {
+			err = s.e.RestoreStanding(r.Context(), id, p.user)
+		}
+		if err != nil {
+			return err
+		}
+		c := s.e.Catalog()
+		writeJSON(w, 200, map[string]any{"summary": summarize(c.Actions[id], c)})
 		return nil
 	}
 }

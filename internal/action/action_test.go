@@ -506,3 +506,51 @@ func TestBindingHashIsStableForExistingActions(t *testing.T) {
 		t.Errorf("BindingHash() = %s, want the hash of 1.0.5 (%s)", got, want)
 	}
 }
+
+func TestApprovalUntil(t *testing.T) {
+	until := time.Now().Add(time.Hour)
+	a := loadExample(t)
+	a.Approval, a.ApprovalUntil = ApprovalNone, until
+	if _, err := Validate(a, opts()); err != nil {
+		t.Fatalf("approval none with approval_until: %v", err)
+	}
+	if !a.NoApprovalAt(time.Now()) || a.NoApprovalAt(until) || a.NoApprovalAt(until.Add(time.Second)) {
+		t.Fatal("the window must be open before approval_until and closed from it on")
+	}
+	// An end in the past loads (the action then needs approval) with a warning.
+	b := loadExample(t)
+	b.Approval, b.ApprovalUntil = ApprovalNone, time.Now().Add(-time.Hour)
+	res, err := Validate(b, opts())
+	if err != nil || !slices.ContainsFunc(res.Warnings, func(w string) bool { return strings.Contains(w, "approval_until") }) {
+		t.Fatalf("expired window: %v %v", err, res)
+	}
+	if b.NoApprovalAt(time.Now()) {
+		t.Fatal("an ended window runs without approval")
+	}
+	// It only goes with approval: none.
+	for _, mode := range []string{"", ApprovalRequired, ApprovalDisabled} {
+		c := loadExample(t)
+		c.Approval, c.ApprovalUntil = mode, until
+		if _, err := Validate(c, opts()); err == nil || !strings.Contains(err.Error(), "approval_until only goes with approval: none") {
+			t.Errorf("approval %q: %v", mode, err)
+		}
+	}
+	// Without it nothing changes: no new field in the hash of old actions.
+	d := loadExample(t)
+	d.Approval = ApprovalNone
+	if _, err := Validate(d, opts()); err != nil {
+		t.Fatal(err)
+	}
+	if !d.NoApprovalAt(time.Now().Add(1000 * time.Hour)) {
+		t.Fatal("approval: none without a window never ends")
+	}
+	before := Version(d)
+	d.ApprovalUntil = until
+	if Version(d) == before {
+		t.Fatal("approval_until is not part of Version")
+	}
+	d.ApprovalUntil = time.Time{}
+	if Version(d) != before {
+		t.Fatal("a zero approval_until changes the version")
+	}
+}

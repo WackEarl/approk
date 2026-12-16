@@ -326,6 +326,24 @@ func (s *Server) routesWeb() {
 	m.HandleFunc("GET /probes/{alias}", s.web(userOnly, s.webProbes))
 	m.HandleFunc("GET /probes/{alias}/{name}", s.web(userOnly, s.webProbe))
 	m.HandleFunc("POST /actions/{id}/run", s.web(approverReq, s.webRunAction))
+	m.HandleFunc("POST /actions/{id}/standing", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		id := r.PathValue("id")
+		var err error
+		var msg string
+		switch r.PostFormValue("op") {
+		case "revoke":
+			err, msg = s.e.RevokeStanding(r.Context(), id, p.user), "Standing approval revoked: requests need an approval now."
+		case "restore":
+			err, msg = s.e.RestoreStanding(r.Context(), id, p.user), "Standing approval restored."
+		default:
+			return &action.ValidationError{Problems: []string{"unknown operation"}}
+		}
+		if err != nil {
+			return err
+		}
+		redirect(w, r, "/actions/"+id, msg)
+		return nil
+	}))
 	m.HandleFunc("POST /actions/{id}/state", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		state := r.PostFormValue("state")
 		switch state {

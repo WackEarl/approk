@@ -122,6 +122,12 @@ refused as a validation error), and a longer value is capped to
 configuration. The approval's `expires_at` shows the result. An identical request that is already
 open is returned unchanged (`deduped: true`), with the deadline it has.
 
+### Standing approval: end and revoke
+
+An action with `approval: none` can have an end, `approval_until` (see [actions](actions.md#standing-approval-with-an-end-approval_until)). `GET /actions` and `GET /actions/{id}` show it: `no_approval` is true only while requests run without approval; `standing_approval` is `active`, `expired` or `revoked`; `approval_until`, `revoked_by` and `revoked_at` say when and by whom. `approval` still shows the mode of the definition (`none`), so read `no_approval` and `standing_approval`. After the end or a revocation a request answers `201` with `state: pending_approval` and an `approval_url`, like for an action that needs approval; the MCP tool description of `action_<id>` says "required (the standing approval expired|revoked)".
+
+`POST /actions/{id}/standing/revoke` and `.../standing/restore` (user session of an approver or admin, CSRF token; clients get `403`) end and take back the standing approval of an action with `approval: none`, `409` for other actions or when nothing was revoked. A revocation holds for the version of the definition that was active and lapses with a new version.
+
 ## Live log
 
 ### Request the revert of a finished run

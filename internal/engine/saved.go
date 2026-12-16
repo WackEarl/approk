@@ -27,7 +27,11 @@ func (e *Engine) rebuildCatalog(ctx context.Context) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Catalog{Actions: map[string]*action.Action{}, Saved: map[string]*SavedInfo{}, At: time.Now().UTC()}
+	revoked, err := e.store.Revocations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c := &Catalog{Actions: map[string]*action.Action{}, Saved: map[string]*SavedInfo{}, Revoked: revoked, At: time.Now().UTC()}
 	for i, h := range heads {
 		v := versions[i]
 		info := &SavedInfo{State: h.State}
@@ -106,6 +110,11 @@ func (e *Engine) submitParsed(ctx context.Context, req Requester, a *action.Acti
 		}
 	}
 	e.catMu.Unlock()
+	if !a.ApprovalUntil.IsZero() && !time.Now().Before(a.ApprovalUntil) {
+		err := &action.ValidationError{Problems: []string{"approval_until is in the past: the standing approval would be over before anybody can read it"}}
+		e.audit(ctx, req.Actor, "validation_failed", "", a.ID, err.Error())
+		return nil, false, err
+	}
 	codeHash := action.CodeHash(a)
 	if p, err := e.store.PendingSavedVersion(ctx, a.ID); err == nil {
 		if p.CodeHash == codeHash && p.Version == a.Version {

@@ -586,6 +586,79 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
 
+  /api/v1/actions/{id}/standing/revoke:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Actions]
+      operationId: revokeStandingApproval
+      summary: End the standing approval of an action
+      description: |
+        For an action with `approval: none` (YAML or saved): from now on a
+        request needs an approval, like with `approval: required`. It binds to
+        the version of the definition that is active now; a changed definition
+        (an edited file, a new saved version, another `approval_until`) is a
+        new standing approval that nobody revoked. Runs that already exist are
+        not touched. `409` when the action does not have `approval: none`.
+        Needs a user session of an approver or admin; a client never can.
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          description: The action as it is now.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [summary]
+                properties:
+                  summary:
+                    $ref: "#/components/schemas/ActionSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /api/v1/actions/{id}/standing/restore:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Actions]
+      operationId: restoreStandingApproval
+      summary: Take back the revocation of a standing approval
+      description: |
+        The action runs without approval again as far as its definition says
+        (an `approval_until` that has passed stays in force). `409` when the
+        standing approval was not revoked.
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          description: The action as it is now.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [summary]
+                properties:
+                  summary:
+                    $ref: "#/components/schemas/ActionSummary"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+
   /api/v1/action-submissions:
     post:
       tags: [Actions]
@@ -2893,6 +2966,14 @@ components:
         approval:
           type: string
           enum: [required, none, disabled]
+        approval_until:
+          type: string
+          format: date-time
+          description: >-
+            The end of the standing approval of `approval: none`. From this
+            moment on a request needs an approval again. Only valid with
+            `approval: none`. Part of the definition: for a saved action it is
+            read in the storage review, and a past time is refused.
         params:
           type: array
           items:
@@ -2978,6 +3059,26 @@ components:
           enum: [active, disabled, deleted]
         no_approval:
           type: boolean
+          description: >-
+            True while a request runs without approval: `approval: none` with
+            the standing approval in force (`standing_approval` is `active`).
+        standing_approval:
+          type: string
+          enum: [active, expired, revoked]
+          description: >-
+            State of the standing approval of an action with `approval: none`.
+            `expired`: `approval_until` has passed. `revoked`: an approver or
+            admin ended it. Both mean that a request needs an approval again.
+        approval_until:
+          type: string
+          format: date-time
+          description: The end of the standing approval, when the definition has one.
+        revoked_by:
+          type: string
+          description: "`user:<name>`, when the standing approval is revoked."
+        revoked_at:
+          type: string
+          format: date-time
         irreversible_without_confirmation:
           type: boolean
           description: True when the action runs without approval and has an irreversible part.

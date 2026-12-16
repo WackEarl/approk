@@ -21,11 +21,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Configuration `templates` (`hints` default `true`, `min_similar` default 3, `max_distance` default 8): `hints: false` turns fingerprints and hints off.
 - Database migration `0012`: tables `run_fingerprints` (deleted with the archive retention) and `saved_version_origins`. Approved ad-hoc runs from before get their fingerprint from the archive in the next janitor pass.
 
+- Standing approval with an end and a revocation (`approval: none`). New field `approval_until` (a time stamp, only with `approval: none`): from then on a request needs an approval again, with the same restricted parameters. It is part of the definition and of its version, so a saved action changes it with a new storage review (a time in the past is refused when submitted; a YAML action with a past time loads with a warning). An approver or admin can revoke the standing approval of an action in the UI (action page) or with `POST /api/v1/actions/{id}/standing/revoke` and restore it with `.../restore`; the revocation names the version of the definition and lapses when the definition changes. `GET /actions` has `standing_approval` (`active`, `expired`, `revoked`), `approval_until`, `revoked_by` and `revoked_at`; `no_approval` is true only while requests run without approval. Audit: `standing_revoked`, `standing_restored`. See [actions](docs/actions.md#standing-approval-with-an-end-approval_until).
+- Database migration `0013`: table `standing_revocations`.
+
 > **Downgrading:** a run in `restarting` is not known to older versions; let it finish or become `interrupted` first.
 >
 > **Downgrading:** older versions do not know the table `run_reviews`, the right `review` (they ignore it in the stored permissions) or the event name `review_requested` (a configuration that lists it does not start).
 >
 > **Downgrading:** an older version refuses a database with migration `0012` ("schema version is newer than this binary"); restore a backup from before the upgrade. Its configuration check also rejects the key `templates`.
+>
+> **Downgrading:** an older version refuses a database with migration `0013`; restore a backup from before the upgrade. An older version rejects the key `approval_until` of an action (that action does not load).
 >
 > **Empty actions directory:** an installation whose actions directory has no action file gets the example actions at the first start, if approk can write to the directory (a read-only mount is skipped, with a log line). Set `actions.install_examples: false` to keep it empty, and also when the directory is filled later by `git clone` or configuration management (approk writes first, and a clone into a directory that is not empty fails). The installation is all or nothing: after a failed write no example is left behind.
 
