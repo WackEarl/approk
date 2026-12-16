@@ -33,6 +33,7 @@ var staticFS embed.FS
 type pages struct{ t map[string]*template.Template }
 
 var funcs = template.FuncMap{
+	"digest": action.DescribeWarnings,
 	"when": func(t time.Time) string {
 		if t.IsZero() {
 			return "–"

@@ -339,6 +339,8 @@ The service only passes on declared values (`limits.max_value_bytes`, default 64
 
 On load or submission: syntax check (`bash -n`, `sh -n`, parsing with `python3`). In addition `shellcheck` on shell scripts when it is available and enabled (`lint.shellcheck`). Result: syntax error = refusal, lint findings = warning in the validation and in the approval view. Lint findings never block; they stay warnings.
 
+**Risk line (against approval fatigue).** The approval view condenses all warnings of a run into one line at the top of the summary, for example "2 warnings: rm, protected path"; the details are folded away. Each warning is shown in plain words (what it means for the person who approves) with the part it belongs to; what approk does not know is shown with its own text. The patterns `ui.safe_patterns` (defaults: `rm`, `mv`, `dd`, `sed -i`, `docker rm`, redirections `>` and `>>`) are checked in the code of every part, not only of safe parts: in a safe part a hit contradicts the category ("marked safe but deletes files"), in other parts it names what the code does. Warnings stay a list of texts in the API (`warnings`); nothing in a hash changes.
+
 ## 7. Life cycle of a run
 
 ```mermaid
