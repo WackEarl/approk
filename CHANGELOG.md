@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The four former example actions (`restart-web`, `set-log-level`, `pause-backups`, `enable-maintenance`) moved from `examples/actions` to `examples/templates`: they name executors and containers of `examples/config.yaml`, so they do not load with the container configuration and are no longer installed. `examples/actions` holds only actions that load.
 - The pages of the web interface no longer have a footer with the running version. The version is shown on the status page only (`/status`).
 - The navigation of every signed-in page has a visible "Status" link to the status page; on the status page it carries `aria-current="page"`. The sign-in page has neither the link nor the version.
+- Internal, nothing changes for users: the hash formats are pinned by golden tests (`Version`, `CodeHash`, `BindingHash`; a new field in a hashed structure that is not left out when empty would invalidate every stored version, approval and archive) and are described in SPEC 4.7, which now also names `action_version` and `restarts_approk` as part of the binding hash. When the catalog cannot be rebuilt after a submission or an expiry, or an open approval's run cannot be loaded at start, that is logged instead of dropped. The lint exception for `noctx` in `internal/store` is gone (every store call takes a context).
 
 ## [1.0.5] - 2026-12-13
 
