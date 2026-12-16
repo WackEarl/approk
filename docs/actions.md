@@ -12,7 +12,7 @@ Unknown keys are rejected on purpose, so a typo cannot silently turn a safety se
 | `title` | yes | Short title shown in the approval and in the lists. |
 | `description` | no | Longer text for people and for bots that list the actions. |
 | `group` | no | Group name. A client's permission can name a group (`group:maintenance`) instead of single actions. |
-| `approval` | no | `required` (default): a person approves every run. `none`: runs without approval, only with restricted parameters (see below). `disabled`: the action cannot be run. |
+| `approval` | no | `required` (default): a person approves every run. `none`: runs without approval, only with restricted parameters (see below). `disabled`: the action cannot be run; an open approval of it ends as `stale` and an approved run that has not started yet halts. |
 | `params` | no | Typed parameters, see [Parameters](#parameters). |
 | `env` | no | Fixed environment values for all parts (not secret). Names are uppercase (`CONFIG_FILE`); names that change how interpreters or the loader behave are refused. |
 | `files` | no | Files shipped with the action, see [Files](#files). |
