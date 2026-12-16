@@ -85,7 +85,64 @@ type Catalog struct {
 	Actions map[string]*action.Action
 	Loaded  []action.Loaded // YAML files and saved actions (Path "saved:<id>")
 	Saved   map[string]*SavedInfo
+	// Revoked are the standing approvals (approval: none) that a person
+	// ended, by action ID, the newest first. A revocation only counts for the
+	// version it names (see Revocation).
+	Revoked map[string][]*store.Revocation
 	At      time.Time
+}
+
+// Standing states of an action with approval: none (see StandingState).
+const (
+	StandingActive  = "active"
+	StandingExpired = "expired"
+	StandingRevoked = "revoked"
+)
+
+// StandingState tells whether the standing approval of an action (approval:
+// none) is in force at t: "active", "expired" (approval_until has passed) or
+// "revoked" (a person ended it). It is "" for an action with another approval
+// mode. Expired and revoked mean that a request needs an approval again.
+func (c *Catalog) StandingState(a *action.Action, t time.Time) string {
+	switch {
+	case a.Approval != action.ApprovalNone:
+		return ""
+	case !a.NoApprovalAt(t):
+		return StandingExpired
+	}
+	if c.Revocation(a) != nil {
+		return StandingRevoked
+	}
+	return StandingActive
+}
+
+// Revocation is the revocation of the current version of a, or nil.
+func (c *Catalog) Revocation(a *action.Action) *store.Revocation {
+	for _, r := range c.Revoked[a.ID] {
+		if r.Version == a.Version {
+			return r
+		}
+	}
+	return nil
+}
+
+// EarlierRevocation is the newest revocation of another version of a, when
+// the current version is not revoked: the definition changed since a person
+// ended the standing approval, so it does not apply to this version. Nil if
+// there is none.
+func (c *Catalog) EarlierRevocation(a *action.Action) *store.Revocation {
+	if c.Revocation(a) != nil {
+		return nil
+	}
+	if l := c.Revoked[a.ID]; len(l) > 0 {
+		return l[0]
+	}
+	return nil
+}
+
+// NoApproval reports whether a request for a at t runs without an approval.
+func (c *Catalog) NoApproval(a *action.Action, t time.Time) bool {
+	return c.StandingState(a, t) == StandingActive
 }
 
 // SavedInfo is the state of a saved action.
@@ -617,7 +674,8 @@ type createOption func(*store.Run)
 // runs; the check uses the same action that is recorded, so a configuration
 // reload cannot slip in between.
 func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, params map[string]string, reason, ticket string, res *action.Result, dryRun, mustWait bool, opts ...createOption) (*Created, error) {
-	if mustWait && a.Approval == action.ApprovalNone {
+	noApproval := e.Catalog().NoApproval(a, time.Now())
+	if mustWait && noApproval {
 		return nil, fmt.Errorf("%w: action %s needs no approval any more; run it from the action page", ErrConflict, a.ID)
 	}
 	if res == nil {
@@ -661,7 +719,7 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 			return nil, err
 		}
 	}
-	needsApproval := a.Approval != action.ApprovalNone
+	needsApproval := !noApproval
 	if needsApproval && req.ClientID != "" {
 		n, err := e.store.CountPending(ctx, req.ClientID)
 		if err != nil {
@@ -746,7 +804,11 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 		e.emit(Event{Name: EventApprovalRequested, RunID: runID})
 		e.requestPolicyReviews(ctx, r, a)
 	} else {
-		e.audit(ctx, "system", "run_without_approval", runID, a.ID, "approval: none, category "+r.Category)
+		detail := "approval: none, category " + r.Category
+		if !a.ApprovalUntil.IsZero() {
+			detail += ", until " + a.ApprovalUntil.UTC().Format(time.RFC3339)
+		}
+		e.audit(ctx, "system", "run_without_approval", runID, a.ID, detail)
 	}
 	e.writeRunJSON(ctx, runID)
 	switch r.State {

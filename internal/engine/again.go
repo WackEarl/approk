@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/auth"
@@ -55,7 +56,7 @@ func (e *Engine) RequestAgain(ctx context.Context, runID string, u *store.User) 
 		switch {
 		case !ok:
 			return nil, fmt.Errorf("%w: action %s does not exist any more", ErrConflict, r.ActionID)
-		case cur.Approval == action.ApprovalNone:
+		case e.Catalog().NoApproval(cur, time.Now()):
 			return nil, fmt.Errorf("%w: action %s needs no approval any more; run it from the action page", ErrConflict, r.ActionID)
 		}
 		raw := make(map[string]any, len(params))

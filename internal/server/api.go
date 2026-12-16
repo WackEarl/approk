@@ -83,6 +83,8 @@ func (s *Server) routesAPI() {
 	m.HandleFunc("POST /api/v1/actions/{id}/disable", s.api(approverReq, s.apiSavedState(store.SavedDisabled)))
 	m.HandleFunc("POST /api/v1/actions/{id}/enable", s.api(approverReq, s.apiSavedState(store.SavedActive)))
 	m.HandleFunc("DELETE /api/v1/actions/{id}", s.api(approverReq, s.apiSavedState(store.SavedDeleted)))
+	m.HandleFunc("POST /api/v1/actions/{id}/standing/revoke", s.api(approverReq, s.apiStanding(true)))
+	m.HandleFunc("POST /api/v1/actions/{id}/standing/restore", s.api(approverReq, s.apiStanding(false)))
 
 	m.HandleFunc("POST /api/v1/action-submissions", s.api(anyCaller, s.apiSubmitAction))
 	m.HandleFunc("GET /api/v1/action-submissions/{id}", s.api(anyCaller, s.apiSubmission))
@@ -272,7 +274,7 @@ func (s *Server) apiActions(w http.ResponseWriter, _ *http.Request, p *principal
 	c := s.e.Catalog()
 	var out []actionSummary
 	for _, a := range visibleActions(p, c) {
-		out = append(out, summarize(a, c))
+		out = append(out, summarize(a, c).forCaller(p))
 	}
 	writeJSON(w, 200, map[string]any{"actions": nonNil(out)})
 	return nil
@@ -283,7 +285,7 @@ func (s *Server) apiAction(w http.ResponseWriter, r *http.Request, p *principal)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, map[string]any{"summary": summarize(a, c), "definition": a, "code_hash": action.CodeHash(a)})
+	writeJSON(w, 200, map[string]any{"summary": summarize(a, c).forCaller(p), "definition": a, "code_hash": action.CodeHash(a)})
 	return nil
 }
 
@@ -367,6 +369,62 @@ func (s *Server) apiSavedState(state string) apiHandler {
 			return err
 		}
 		writeJSON(w, 200, map[string]string{"id": r.PathValue("id"), "state": state})
+		return nil
+	}
+}
+
+// openRun is a run that waits in the queue; the answer to a revocation names
+// them, because the revocation does not stop them.
+type openRun struct {
+	ID        string    `json:"id"`
+	State     string    `json:"state"`
+	ClientID  string    `json:"client_id,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// openRuns lists the queued runs the answer of a revocation names, at most
+// engine.OpenRunsLimit; the second value says that there are more.
+func openRuns(runs []*store.Run) ([]openRun, bool) {
+	more := len(runs) > engine.OpenRunsLimit
+	if more {
+		runs = runs[:engine.OpenRunsLimit]
+	}
+	out := make([]openRun, 0, len(runs))
+	for _, r := range runs {
+		out = append(out, openRun{ID: r.ID, State: r.State, ClientID: r.ClientID, CreatedAt: r.CreatedAt})
+	}
+	return out, more
+}
+
+// apiStanding ends (revoke) or takes back (restore) the standing approval of
+// an action with approval: none. Users only; a client never can. Restore
+// takes an optional {"version": ...}: the version the caller saw.
+func (s *Server) apiStanding(revoke bool) apiHandler {
+	return func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		id := r.PathValue("id")
+		out := map[string]any{}
+		if revoke {
+			runs, err := s.e.RevokeStanding(r.Context(), id, p.user)
+			if err != nil {
+				return err
+			}
+			out["open_runs"], out["open_runs_more"] = openRuns(runs)
+		} else {
+			var in struct {
+				Version string `json:"version"`
+			}
+			if r.ContentLength != 0 {
+				if err := decodeJSON(r, &in); err != nil {
+					return err
+				}
+			}
+			if err := s.e.RestoreStanding(r.Context(), id, p.user, in.Version); err != nil {
+				return err
+			}
+		}
+		c := s.e.Catalog()
+		out["summary"] = summarize(c.Actions[id], c)
+		writeJSON(w, 200, out)
 		return nil
 	}
 }
