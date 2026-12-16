@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `approk validate`, `approk doctor` and the start log now also warn about a plain `http://` `server.base_url` on another machine: the sign-in cookie is then not marked `Secure`, no HSTS header is sent and passwords cross the network in clear text. The `docker run` and Compose examples publish the port on `127.0.0.1` only.
+- Disabling or deleting a saved action, or setting `approval: disabled` on a YAML action, now also stops what is already open: a pending approval of the action can no longer be approved (it ends as `stale` and the run has to be requested again once the action is enabled), a manual dry run is refused, and an approved run that is still waiting for a slot or for its locks halts with the message "not started" instead of running. Before, such a run still ran. Ad-hoc scripts and reverts of finished runs are not affected.
 
 ## [1.1.0-rc1] - 2026-12-16
 

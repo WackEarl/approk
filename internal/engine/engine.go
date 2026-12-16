@@ -1142,6 +1142,9 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 	if err != nil {
 		return err
 	}
+	if err := e.staleIfActionUnavailable(ctx, r, a); err != nil {
+		return err
+	}
 	d, binding, notes, err := e.Decide(r, a, in)
 	if err != nil {
 		return err
@@ -1206,8 +1209,9 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 }
 
 // CheckApproval closes a pending approval whose configured isolation
-// changed since the request (state stale) and reports it. Callers use it
-// before they show or record a decision.
+// changed or whose fixed action was disabled or deleted since the request
+// (state stale) and reports it. Callers use it before they show or record a
+// decision.
 func (e *Engine) CheckApproval(ctx context.Context, approvalID string) error {
 	ap, err := e.store.GetApproval(ctx, approvalID)
 	if err != nil {
@@ -1225,6 +1229,10 @@ func (e *Engine) CheckApproval(ctx context.Context, approvalID string) error {
 			return fmt.Errorf("%w: %w", ErrConflict, err)
 		} else if stale {
 			return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
+		}
+		// An unreadable archive is reported when the decision is made.
+		if a, err := LoadArchivedAction(r); err == nil {
+			return e.staleIfActionUnavailable(ctx, r, a)
 		}
 	}
 	return nil
@@ -1341,6 +1349,13 @@ func (e *Engine) StartDryRun(ctx context.Context, runID string, u *store.User) e
 	}
 	if r.State != store.StatePendingApproval || r.DryRunState == "running" {
 		return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
+	}
+	a, err := LoadArchivedAction(r)
+	if err != nil {
+		return err
+	}
+	if err := e.staleIfActionUnavailable(ctx, r, a); err != nil {
+		return err
 	}
 	if err := e.store.SetDryRun(ctx, runID, "running", ""); err != nil {
 		return err
@@ -1564,6 +1579,66 @@ func (e *Engine) staleIfIsolationChanged(ctx context.Context, r *store.Run) (boo
 	e.emit(Event{Name: EventRunFinished, RunID: r.ID})
 	e.writeRunJSON(ctx, r.ID)
 	return true, nil
+}
+
+// unavailableReason says why a run of the fixed action a must not start now:
+// the saved action was disabled or deleted, or the YAML action is blocked
+// with `approval: disabled`. It returns "" when nothing speaks against it.
+// Ad-hoc and revert runs have no catalog entry and are never refused here
+// (a revert undoes a finished run and stays possible). The saved state is
+// read from the database, which SetSavedState changes before it rebuilds
+// the catalog; the error is a store failure, the caller fails closed.
+func (e *Engine) unavailableReason(ctx context.Context, r *store.Run, a *action.Action) (string, error) {
+	if r.Kind != action.KindFixed {
+		return "", nil
+	}
+	if a.Source == action.SourceSaved {
+		h, err := e.store.SavedActionByID(ctx, r.ActionID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && h.State == store.SavedDeleted) {
+			return "action " + r.ActionID + " was deleted", nil
+		} else if err != nil {
+			return "", err
+		}
+		if h.State != store.SavedActive {
+			return "action " + r.ActionID + " is disabled", nil
+		}
+		return "", nil
+	}
+	if cur, ok := e.Catalog().Actions[r.ActionID]; ok && cur.Approval == action.ApprovalDisabled {
+		return "action " + r.ActionID + " is disabled", nil
+	}
+	return "", nil
+}
+
+// staleIfActionUnavailable closes the pending approval of a run whose fixed
+// action was disabled or deleted since the request (state stale, like a
+// changed sandbox configuration) and returns a conflict. A decision on it
+// would otherwise start an action that "cannot be started" (SPEC 3.1). The
+// run can be requested again once the action is enabled. The error is safe
+// to show to users.
+func (e *Engine) staleIfActionUnavailable(ctx context.Context, r *store.Run, a *action.Action) error {
+	reason, err := e.unavailableReason(ctx, r, a)
+	if err != nil {
+		e.log.Error("check action state", "run", r.ID, "error", err)
+		return fmt.Errorf("%w: the state of action %s could not be checked; try again or check the server log", ErrConflict, r.ActionID)
+	}
+	if reason == "" {
+		return nil
+	}
+	msg := reason + " since the request, request the run again"
+	ap, err := e.store.ApprovalByRun(ctx, r.ID)
+	if err != nil {
+		e.log.Error("action unavailable, approval not loaded", "run", r.ID, "error", err)
+	} else if ap.State == "pending" {
+		if err := e.store.CloseApproval(ctx, ap.ID, store.StateStale, "system", msg, store.StateStale, msg); err != nil {
+			e.log.Error("close stale approval", "run", r.ID, "error", err)
+		} else {
+			e.audit(ctx, "system", "approval_stale", r.ID, r.ActionID, reason)
+			e.emit(Event{Name: EventRunFinished, RunID: r.ID})
+			e.writeRunJSON(ctx, r.ID)
+		}
+	}
+	return fmt.Errorf("%w: %s", ErrConflict, msg)
 }
 
 // staleApprovals closes every open approval whose isolation changed, for
