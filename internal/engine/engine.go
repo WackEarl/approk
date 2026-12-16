@@ -1540,7 +1540,15 @@ func (e *Engine) staleApprovals(ctx context.Context) {
 		return
 	}
 	for _, ap := range list {
-		if r, err := e.store.GetRun(ctx, ap.RunID); err == nil && r.State == store.StatePendingApproval {
+		r, err := e.store.GetRun(ctx, ap.RunID)
+		if err != nil {
+			e.log.Error("check open approvals: load run", "run", ap.RunID, "error", err)
+			continue
+		}
+		if r.State == store.StatePendingApproval {
+			// Its errors are logged inside (the cause); the message it
+			// returns is for users and the approval stays open for the
+			// checks before every approve and start, which fail closed.
 			_, _ = e.staleIfIsolationChanged(ctx, r)
 		}
 	}
