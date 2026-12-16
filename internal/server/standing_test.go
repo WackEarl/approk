@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -51,6 +52,9 @@ func TestStandingApprovalRevokeAndRestore(t *testing.T) {
 	}
 	if st := alice.do("POST", "/api/v1/actions/auto/standing/revoke", nil, &out); st != 200 || out.Summary.Standing != "revoked" || out.Summary.NoApproval || out.Summary.RevokedBy != "user:alice" {
 		t.Fatalf("revoke: %d %+v", st, out.Summary)
+	}
+	if st := alice.do("POST", "/api/v1/actions/auto/standing/revoke", nil, nil); st != 409 {
+		t.Fatalf("a second revoke: %d, want 409", st)
 	}
 	var rr runResponse
 	if st := bot.do("POST", "/api/v1/actions/auto/runs", map[string]any{}, &rr); st != 201 || rr.State != store.StatePendingApproval || rr.ApprovalURL == "" {
@@ -176,5 +180,22 @@ func TestStandingRevocationNamesQueuedRuns(t *testing.T) {
 	_, page := alice.page("/actions/auto")
 	if !strings.Contains(page, "Queued runs") || !strings.Contains(page, `action="/runs/`+q.ID+`/cancel"`) {
 		t.Errorf("the action page does not offer to cancel the queued run:\n%s", page)
+	}
+}
+
+// With approvals.min_approvals 2 a person can revoke but not restore (409).
+func TestStandingRestoreRefusedWithFourEyes(t *testing.T) {
+	en := newEnv(t, windowAction(time.Now().Add(time.Hour)))
+	en.cfg.Approvals.MinApprovals = 2
+	alice := en.session("alice")
+	if st := alice.do("POST", "/api/v1/actions/auto/standing/revoke", nil, nil); st != 200 {
+		t.Fatalf("revoke: %d", st)
+	}
+	var e map[string]any
+	if st := alice.do("POST", "/api/v1/actions/auto/standing/restore", nil, &e); st != 409 || !strings.Contains(fmt.Sprint(e), "min_approvals") {
+		t.Fatalf("restore: %d %v", st, e)
+	}
+	if st, _, _ := alice.form("/actions/auto/standing", url.Values{"op": {"restore"}}); st != 409 {
+		t.Fatalf("restore form: %d", st)
 	}
 }

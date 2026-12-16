@@ -341,8 +341,10 @@ func (s *Server) routesWeb() {
 				return err
 			}
 			msg = "Standing approval revoked: requests need an approval now."
-			if len(runs) > 0 {
-				msg += fmt.Sprintf(" %d queued run(s) of this action were created before and still run: cancel them below if they should not.", len(runs))
+			if n := len(runs); n > engine.OpenRunsLimit {
+				msg += fmt.Sprintf(" More than %d queued runs of this action were created before and still run: cancel them in the run list if they should not.", engine.OpenRunsLimit)
+			} else if n > 0 {
+				msg += fmt.Sprintf(" %d queued run(s) of this action were created before and still run: cancel them below if they should not.", n)
 			}
 		case "restore":
 			if err := s.e.RestoreStanding(r.Context(), id, p.user, r.PostFormValue("version")); err != nil {

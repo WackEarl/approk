@@ -603,8 +603,9 @@ paths:
         and holds again if that definition comes back. Runs that already exist
         are not touched: the queued ones are listed in `open_runs`, and
         `POST /runs/{id}/cancel` stops one. `409` when the action does not
-        have `approval: none` or its standing approval has ended
-        (`approval_until` has passed). Needs a user session of an approver or
+        have `approval: none`, its standing approval has ended
+        (`approval_until` has passed) or is revoked already (nothing is
+        recorded or audited a second time). Needs a user session of an approver or
         admin; a client never can.
       x-approk-access: approver
       security:
@@ -617,8 +618,11 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [summary, open_runs]
+                required: [summary, open_runs, open_runs_more]
                 properties:
+                  open_runs_more:
+                    type: boolean
+                    description: There are more queued runs than `open_runs` lists (it holds at most 50).
                   summary:
                     $ref: "#/components/schemas/ActionSummary"
                   open_runs:
@@ -655,7 +659,8 @@ paths:
       description: |
         The action runs without approval again as far as its definition says.
         Deletes the revocation of the current version only, and only while it
-        is in force: `409` when the standing approval was not revoked, when its
+        is in force: `409` when `approvals.min_approvals` is above 1 (four-eyes: one person cannot
+        bring a standing approval back), when the standing approval was not revoked, when its
         `approval_until` has passed (nothing is left to restore) or when
         `version` names another version than the current one.
       x-approk-access: approver

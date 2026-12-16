@@ -382,12 +382,18 @@ type openRun struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-func openRuns(runs []*store.Run) []openRun {
+// openRuns lists the queued runs the answer of a revocation names, at most
+// engine.OpenRunsLimit; the second value says that there are more.
+func openRuns(runs []*store.Run) ([]openRun, bool) {
+	more := len(runs) > engine.OpenRunsLimit
+	if more {
+		runs = runs[:engine.OpenRunsLimit]
+	}
 	out := make([]openRun, 0, len(runs))
 	for _, r := range runs {
 		out = append(out, openRun{ID: r.ID, State: r.State, ClientID: r.ClientID, CreatedAt: r.CreatedAt})
 	}
-	return out
+	return out, more
 }
 
 // apiStanding ends (revoke) or takes back (restore) the standing approval of
@@ -402,7 +408,7 @@ func (s *Server) apiStanding(revoke bool) apiHandler {
 			if err != nil {
 				return err
 			}
-			out["open_runs"] = openRuns(runs)
+			out["open_runs"], out["open_runs_more"] = openRuns(runs)
 		} else {
 			var in struct {
 				Version string `json:"version"`

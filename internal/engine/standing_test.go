@@ -291,6 +291,38 @@ func TestRevocationLapseIsAudited(t *testing.T) {
 	}
 }
 
+// A second revocation of the same version records and audits nothing; it is a
+// conflict. An action that is changed to approval: required has no standing
+// approval left: nothing lapsed there.
+func TestRevokeTwiceAndNoLapseWhenApprovalIsRequired(t *testing.T) {
+	en := newEnv(t, nil)
+	a := standingAction(time.Time{})
+	en.addAction(a)
+	if _, err := en.e.RevokeStanding(t.Context(), "auto", approver); err != nil {
+		t.Fatal(err)
+	}
+	count := func(event string) int {
+		n := 0
+		for _, ev := range en.auditEvents("") {
+			if ev == event {
+				n++
+			}
+		}
+		return n
+	}
+	if _, err := en.e.RevokeStanding(t.Context(), "auto", approver); !errors.Is(err, ErrConflict) {
+		t.Fatalf("second revoke: %v", err)
+	}
+	if n := count("standing_revoked"); n != 1 {
+		t.Fatalf("standing_revoked written %d times", n)
+	}
+	a.Approval = action.ApprovalRequired
+	en.addAction(a)
+	if count("standing_revocation_lapsed") != 0 {
+		t.Fatalf("a lapse for an action that needs approval anyway: %v", en.auditEvents(""))
+	}
+}
+
 // Restore needs a revocation that is in force: after approval_until nothing is
 // left to restore, and a definition that changed since the caller looked is a
 // conflict. Revoking a window that has ended is a conflict too.
@@ -415,5 +447,30 @@ func TestRequestAgainWithAStandingRevocation(t *testing.T) {
 	}
 	if _, err := en.e.RequestAgain(t.Context(), old.ID, approver); !errors.Is(err, ErrConflict) {
 		t.Fatalf("again after the restore: %v", err)
+	}
+}
+
+// With the four-eyes principle one person revokes, but one person cannot
+// restore: the standing approval comes back through a new definition.
+func TestRestoreStandingRefusedWithFourEyes(t *testing.T) {
+	en := newEnv(t, func(c *config.Config) { c.Approvals.MinApprovals = 2 })
+	en.addAction(standingAction(time.Time{}))
+	if _, err := en.e.RevokeStanding(t.Context(), "auto", approver); err != nil {
+		t.Fatalf("one person can revoke: %v", err)
+	}
+	err := en.e.RestoreStanding(t.Context(), "auto", approver, "")
+	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "min_approvals") {
+		t.Fatalf("restore with min_approvals 2: %v", err)
+	}
+	if got := en.e.Catalog().StandingState(en.e.Catalog().Actions["auto"], time.Now()); got != StandingRevoked {
+		t.Fatalf("a refused restore changed the state: %q", got)
+	}
+	if slices.Contains(en.auditEvents(""), "standing_restored") {
+		t.Fatal("audit entry for a refused restore")
+	}
+	// Back to one approval: the restore works.
+	en.cfg.Approvals.MinApprovals = 1
+	if err := en.e.RestoreStanding(t.Context(), "auto", approver, ""); err != nil {
+		t.Fatalf("restore with min_approvals 1: %v", err)
 	}
 }

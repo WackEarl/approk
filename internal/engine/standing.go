@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/WackEarl/approk/internal/action"
@@ -51,21 +52,43 @@ func (e *Engine) RevokeStanding(ctx context.Context, id string, u *store.User) (
 	if st := e.Catalog().StandingState(a, time.Now()); st == StandingExpired {
 		return nil, fmt.Errorf("%w: the standing approval of %s ended already (approval_until has passed): a request needs an approval", ErrConflict, id)
 	}
-	if err := e.store.RevokeStanding(ctx, id, a.Version, "user:"+u.Username); err != nil {
+	if r := e.Catalog().Revocation(a); r != nil {
+		return nil, fmt.Errorf("%w: the standing approval of %s is revoked already (by %s)", ErrConflict, id, strings.TrimPrefix(r.RevokedBy, "user:"))
+	}
+	recorded, err := e.store.RevokeStanding(ctx, id, a.Version, "user:"+u.Username)
+	if err != nil {
 		return nil, err
+	}
+	if !recorded { // somebody revoked it between the check and now
+		return nil, fmt.Errorf("%w: the standing approval of %s is revoked already", ErrConflict, id)
 	}
 	e.audit(ctx, "user:"+u.Username, "standing_revoked", "", id, "version="+a.Version)
 	if _, err = e.rebuildCatalog(context.WithoutCancel(ctx)); err != nil {
 		return nil, err
 	}
-	return e.store.ListRuns(ctx, store.RunFilter{ActionID: id, States: []string{store.StateQueued}, Limit: 50})
+	// The revocation is saved. A list of the open runs that does not load is
+	// no reason to answer with an error (the caller would revoke again): the
+	// list is empty then and the failure is logged.
+	runs, err := e.store.ListRuns(ctx, store.RunFilter{ActionID: id, States: []string{store.StateQueued}, Limit: OpenRunsLimit + 1})
+	if err != nil {
+		e.log.Warn("list the queued runs after a revocation", "action", id, "err", err)
+		return nil, nil
+	}
+	return runs, nil
 }
+
+// OpenRunsLimit is how many queued runs RevokeStanding names. It returns one
+// more when there are more, so that the caller can say "and more".
+const OpenRunsLimit = 50
 
 // RestoreStanding takes the revocation of the current version back, so that
 // the action runs without approval again as far as its definition says
 // (approval_until included). version, when given, is the version the caller
 // saw: a definition that changed in the meantime is a conflict, not a restore
-// of something else. A revocation of an older version stays as it is.
+// of something else. A revocation of an older version stays as it is. With
+// approvals.min_approvals above 1 it is refused (ErrConflict): a revocation
+// ends a standing approval by one person's decision, but bringing it back
+// is a decision that needs as many approvals as a run.
 func (e *Engine) RestoreStanding(ctx context.Context, id string, u *store.User, version string) error {
 	a, err := e.standingTarget(id, u)
 	if err != nil {
@@ -73,6 +96,14 @@ func (e *Engine) RestoreStanding(ctx context.Context, id string, u *store.User, 
 	}
 	if version != "" && version != a.Version {
 		return fmt.Errorf("%w: the definition of %s changed (now version %s, not %s): look at it again", ErrConflict, id, a.Version, version)
+	}
+	// One person ends a standing approval, but only the four-eyes principle
+	// brings it back: with approvals.min_approvals above 1 a single Restore
+	// would put an action back to "no approval" that two people have to
+	// approve. A new definition (a storage review with min_approvals votes)
+	// or a new approval_until does that.
+	if n := e.RequiredApprovals(); n > 1 {
+		return fmt.Errorf("%w: approvals.min_approvals is %d: one person cannot restore a standing approval; change the definition (a new storage review needs %d approvals) instead", ErrConflict, n, n)
 	}
 	switch e.Catalog().StandingState(a, time.Now()) {
 	case StandingExpired:
@@ -104,7 +135,9 @@ func (e *Engine) auditLapsedRevocations(ctx context.Context, old, c *Catalog) {
 	now := time.Now()
 	for id, oa := range old.Actions {
 		na, ok := c.Actions[id]
-		if !ok || na.Version == oa.Version || old.StandingState(oa, now) != StandingRevoked || c.Revocation(na) != nil {
+		// An action that is no longer approval: none has no standing
+		// approval any more: nothing lapsed, it simply needs approvals.
+		if !ok || na.Approval != action.ApprovalNone || na.Version == oa.Version || old.StandingState(oa, now) != StandingRevoked || c.Revocation(na) != nil {
 			continue
 		}
 		r := old.Revocation(oa)

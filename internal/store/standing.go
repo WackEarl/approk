@@ -15,13 +15,18 @@ type Revocation struct {
 }
 
 // RevokeStanding records that the standing approval of version of the action
-// ended. A second revocation of the same version replaces the first; the
-// revocations of other versions stay.
-func (s *Store) RevokeStanding(ctx context.Context, actionID, version, by string) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO standing_revocations (action_id, version, revoked_by, revoked_at) VALUES (?, ?, ?, ?)
-		ON CONFLICT (action_id, version) DO UPDATE SET revoked_by = excluded.revoked_by, revoked_at = excluded.revoked_at`,
+// ended. It reports whether it recorded it: a second revocation of the same
+// version changes nothing (the first one, its person and time, stays) and
+// reports false. The revocations of other versions stay.
+func (s *Store) RevokeStanding(ctx context.Context, actionID, version, by string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `INSERT INTO standing_revocations (action_id, version, revoked_by, revoked_at) VALUES (?, ?, ?, ?)
+		ON CONFLICT (action_id, version) DO NOTHING`,
 		actionID, version, by, ts(now()))
-	return err
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n > 0, nil
 }
 
 // RestoreStanding deletes the revocation of one version of an action. It

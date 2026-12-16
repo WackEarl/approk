@@ -556,13 +556,14 @@ func TestApprovalUntil(t *testing.T) {
 }
 
 // approval_until that is there but empty (null, the zero time, "") would mean
-// "no end" in Go: it is refused instead. Quoted and plain time stamps and a
-// plain date (midnight UTC) are the same time.
+// "no end" in Go: it is refused instead. Quoted and plain time stamps and an
+// unquoted date (midnight UTC) are the same time; a quoted date and any date
+// in JSON are strings, not times, and are refused.
 func TestApprovalUntilMustBeATime(t *testing.T) {
 	doc := func(until string) []byte {
 		return []byte("id: a\ntitle: t\napproval: none\napproval_until: " + until + "\nparts: []\n")
 	}
-	for _, until := range []string{"null", "~", "0001-01-01T00:00:00Z", `"0001-01-01T00:00:00Z"`, `""`, "tomorrow"} {
+	for _, until := range []string{"null", "~", "0001-01-01T00:00:00Z", `"0001-01-01T00:00:00Z"`, `""`, "tomorrow", `"2030-01-31"`, `'2030-01-31'`} {
 		if _, err := ParseDefinition(doc(until)); err == nil {
 			t.Errorf("ParseDefinition accepted approval_until: %s", until)
 		}
@@ -579,6 +580,16 @@ func TestApprovalUntilMustBeATime(t *testing.T) {
 		if err != nil || !a.ApprovalUntil.Equal(want) {
 			t.Errorf("approval_until: %s -> %v, %v", until, a, err)
 		}
+	}
+	// In JSON only a full time stamp is a time: a date is a string there and
+	// fails closed like a quoted date in YAML.
+	for _, j := range []string{`{"id":"a","title":"t","approval":"none","approval_until":"2030-01-31","parts":[]}`, `{"id":"a","title":"t","approval":"none","approval_until":"","parts":[]}`} {
+		if _, err := ParseDefinition([]byte(j)); err == nil {
+			t.Errorf("JSON accepted: %s", j)
+		}
+	}
+	if a, err := ParseDefinition([]byte(`{"id":"a","title":"t","approval":"none","approval_until":"2030-01-31T00:00:00Z","parts":[]}`)); err != nil || !a.ApprovalUntil.Equal(want) {
+		t.Errorf("JSON with a full time stamp: %v %v", a, err)
 	}
 	// The key left out is no end.
 	a, err := ParseDefinition([]byte("id: a\ntitle: t\napproval: none\nparts: []\n"))
