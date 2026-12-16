@@ -24,6 +24,7 @@ limits:
   kill_grace: 10s
 approvals:
   ttl: 24h
+  # min_approvals: 1   # how many different users must approve (four-eyes principle, up to 10)
 # A second client gives a hint before the approval (docs/api.md, "Reviews").
 # The reviewer needs the right "review" (approk client add second --review).
 # review:

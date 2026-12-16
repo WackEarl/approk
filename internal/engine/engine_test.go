@@ -72,6 +72,11 @@ func (en *env) open() {
 		en.t.Fatal(err)
 	}
 	en.st = st
+	// The users of the tests exist as rows: a vote only counts while its user
+	// is an active approver (store.voterActive). The rows survive a reopen.
+	for _, u := range []*store.User{approver, viewer, carol, dave} {
+		_ = st.CreateUser(context.Background(), &store.User{ID: u.ID, Username: u.Username, PasswordHash: "h", Role: u.Role})
+	}
 	execs := map[string]executor.Executor{"fake": en.fake, "noadhoc": en.fake}
 	if en.execs != nil {
 		execs = en.execs

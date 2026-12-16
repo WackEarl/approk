@@ -688,3 +688,22 @@ func TestTemplatesSettings(t *testing.T) {
 		}
 	}
 }
+
+func TestMinApprovalsSetting(t *testing.T) {
+	c, err := Parse([]byte(""))
+	if err != nil || c.Approvals.MinApprovals != 1 {
+		t.Fatalf("default: %v %v", c.Approvals.MinApprovals, err)
+	}
+	c, err = Parse([]byte("approvals:\n  min_approvals: 2\n"))
+	if err != nil || c.Approvals.MinApprovals != 2 || c.Approvals.TTL.D() == 0 {
+		t.Fatalf("set: %+v %v", c.Approvals, err)
+	}
+	for _, bad := range []string{
+		"approvals:\n  min_approvals: -1\n", "approvals:\n  min_approvals: 11\n",
+		"approvals:\n  min_approvals: two\n", "approvals:\n  min_approval: 2\n",
+	} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}
