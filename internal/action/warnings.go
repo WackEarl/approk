@@ -19,24 +19,73 @@ const (
 	kindOther   = "note"
 )
 
-// patternNames says in plain words what the default safe_patterns find. A
-// pattern of the operator that is not listed here is shown by its expression.
-var patternNames = map[string][2]string{
-	`\brm\s`:             {"rm", "deletes files"},
-	`\bmv\s`:             {"mv", "moves or renames files"},
-	`\bdd\s`:             {"dd", "writes raw data"},
-	`sed\s+-i`:           {"sed -i", "edits files in place"},
-	`docker\s+rm\b`:      {"docker rm", "removes a container"},
-	`[^0-9&2]>\s*[^&/ ]`: {"redirect >", "writes to a file and replaces it"},
-	`>>`:                 {"append >>", "appends to a file"},
+// SafePattern is an entry of ui.safe_patterns with the words for the risk
+// line: Name is the short word, What says in plain words what it finds.
+type SafePattern struct {
+	Expr, Name, What string
+}
+
+// DefaultSafePatterns are the patterns of ui.safe_patterns when the
+// configuration has none. A pattern is a hint and not a parser: it can name
+// something that is only text (a quoted "a -> b", a heredoc) and can miss
+// what a shell builds at run time, so no warning does not mean harmless.
+// Full-line comments are left out before the patterns are applied.
+//
+// The redirect patterns find a write to a file (> file, 2> file, &> file,
+// >| file) and exempt >&N and /dev/null. The target below / is a second
+// pattern because RE2 has no look-ahead: it matches everything except
+// /dev/null.
+var DefaultSafePatterns = []SafePattern{
+	{`(?:^|[^\w-])rm\s`, "rm", "deletes files"},
+	{`\bmv\s`, "mv", "moves or renames files"},
+	{`\bdd\s`, "dd", "writes raw data"},
+	{`\bsed\b[^|;&\n]*\s(?:-[a-zA-Z]*i|--in-place)`, "sed -i", "edits files in place"},
+	{`docker\s+(?:\w+\s+)?(?:rm|rmi|prune)\b`, "docker rm", "removes containers, images or volumes"},
+	{`(?m)(?:^|[^>\-])>[ \t]*[^&/>\s]`, "redirect >", "writes to a file and replaces it"},
+	{`(?m)(?:^|[^>\-])>[ \t]*/(?:[^d]|d(?:[^e]|$)|de(?:[^v]|$)|dev(?:[^/]|$)|dev/(?:$|[^n]|n(?:[^u]|$)|nu(?:[^l]|$)|nul(?:[^l]|$)|null[\w.\-/]))`, "redirect >", "writes to a file and replaces it"},
+	{`>>`, "append >>", "appends to a file"},
+	{`\btee\s+[^|;&\s]`, "tee", "writes to a file"},
+	{`\b(?:shred|truncate)\s`, "shred/truncate", "destroys or cuts file content"},
+	{`\bfind\s[^|;&\n]*-delete\b`, "find -delete", "deletes files"},
+	{`\brsync\s[^|;&\n]*--(?:delete|remove-source-files)`, "rsync --delete", "deletes files at the target or the source"},
+	{`\bch(?:mod|own|grp)\s`, "chmod/chown", "changes permissions or owners"},
+	{`\bsystemctl\s+(?:--\S+\s+)*(?:start|stop|restart|reload|kill|enable|disable|mask|unmask)\b`, "systemctl", "starts, stops or changes a service"},
+	{`\bmkfs\b`, "mkfs", "creates a file system and destroys the data on it"},
+	{`\bkill(?:all)?\s+-(?:9|KILL|SIGKILL)\b`, "kill -9", "kills a process without letting it clean up"},
+}
+
+// DefaultPatternExprs are the expressions of DefaultSafePatterns.
+func DefaultPatternExprs() []string {
+	out := make([]string, len(DefaultSafePatterns))
+	for i, p := range DefaultSafePatterns {
+		out[i] = p.Expr
+	}
+	return out
 }
 
 // patternName returns the short name and the plain description of a pattern.
+// A pattern of the operator that is not a default is shown by its expression.
 func patternName(expr string) (name, what string) {
-	if n, ok := patternNames[expr]; ok {
-		return n[0], n[1]
+	for _, p := range DefaultSafePatterns {
+		if p.Expr == expr {
+			return p.Name, p.What
+		}
 	}
 	return "pattern " + strconv.Quote(expr), "matches a ui.safe_patterns entry"
+}
+
+// maxKindRunes is the longest word a warning kind can be in the risk line;
+// the full name stays in the text of the warning.
+const maxKindRunes = 24
+
+// shortKind keeps the risk line short when an operator's own pattern is a
+// long expression.
+func shortKind(name string) string {
+	r := []rune(name)
+	if len(r) <= maxKindRunes {
+		return name
+	}
+	return string(r[:maxKindRunes-1]) + "\u2026"
 }
 
 // Messages of the validator. DescribeWarnings reads them back, so both sides
@@ -110,7 +159,7 @@ func describeWarning(w string) WarningItem {
 	switch {
 	case containsRE.MatchString(w):
 		m := containsRE.FindStringSubmatch(w)
-		it.Part, it.Kind = m[1], m[3]
+		it.Part, it.Kind = m[1], shortKind(m[3])
 		if m[2] == "safe part " {
 			it.Text = fmt.Sprintf("This part is marked safe but %s (%s). A safe part must change nothing.", m[4], m[3])
 		} else {
