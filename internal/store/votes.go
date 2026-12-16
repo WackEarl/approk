@@ -15,7 +15,7 @@ var (
 	ErrAlreadyVoted = errors.New("you already voted on this request")
 	// ErrVoteMismatch: an earlier approval was given for another decision
 	// (categories, backup), so the approvals do not confirm the same thing.
-	ErrVoteMismatch = errors.New("an earlier approval confirmed a different decision (categories or backup); approve with the same choices")
+	ErrVoteMismatch = errors.New("an earlier approval confirmed a different decision (categories or backup); approve with the same choices, or deny the request and ask again")
 )
 
 // Vote is the decision of one user on an approval or a storage review.

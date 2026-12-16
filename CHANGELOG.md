@@ -53,6 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The pages of the web interface no longer have a footer with the running version. The version is shown on the status page only (`/status`).
 - The navigation of every signed-in page has a visible "Status" link to the status page; on the status page it carries `aria-current="page"`. The sign-in page has neither the link nor the version.
 
+### Fixed
+
+- Safe patterns, follow-up to the review of #121: `>&2` followed by a carriage return or a form feed writes a file in bash (the file `2\r`), and so do `>` and `>&` followed by one; the redirect pattern is reported for them now. It named the blanks with `\s`, which RE2 reads as including CR and FF (they come in through JSON or an ad-hoc script, not through YAML); it names space, tab and newline itself now.
+- Four eyes, follow-ups to the review of #117: the API answer of a storage review (`GET` and the approve and deny answers of `/action-submissions/{id}`) counted the vote of a user who is no longer an active approver in `approvals_given` (`votes[].counts` was right); it follows the page and the inbox now. The error of a vote that confirms another decision names the way out (deny the request and ask again), and SPEC 9.1 says what a vote of a user who is an approver again does. A storage review whose origin cannot be read refuses the vote, and a test holds it (before, a failed lookup was not tested).
+- Revocation of a standing approval, follow-ups to the review of #118: the open runs it names include the runs that are restarting, not only the queued ones. When they cannot be listed the answer says so (`open_runs_unknown: true`, with `open_runs_more: true`) instead of an empty list that reads "none", and the action page says so and says when there are more than 50 (it swallowed the error before). The action page does not offer **Restore** while `approvals.min_approvals` is above 1 (the button always ended in `409`); the message names the way out for an action file (edit the file) and a saved action (a new storage review).
+
 ## [1.0.5] - 2026-12-13
 
 Feature release after 1.0.4: the running version in the footer, a status page with build information, checks and an update hint (on by default), and review fixes of the arguments view, the footer and the headings.

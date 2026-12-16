@@ -188,7 +188,7 @@ func TestMinApprovalsNeedTheSameDecision(t *testing.T) {
 		t.Fatal(err)
 	}
 	err := en.e.Approve(t.Context(), ap.ID, carol, ApprovalInput{Categories: map[string]action.Category{"a": action.Safe}})
-	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "different decision") {
+	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "different decision") || !strings.Contains(err.Error(), "deny the request and ask again") { // the way out is named
 		t.Fatalf("another decision: %v", err)
 	}
 	if ap = en.approvalOf(r.ID); ap.State != "pending" || ap.Given != 1 {
