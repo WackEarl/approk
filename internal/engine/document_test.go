@@ -127,6 +127,9 @@ func TestClipCommentDropsControlCharacters(t *testing.T) {
 		"grüße":                                "grüße",
 		"ok \u202etxt.exe\u202c \u2066x\u2069": "ok txt.exe x",               // direction overrides and isolates
 		"a\u200bb\u200e\u200f\u2060c\ufeff":    "abc",                        // zero-width space, marks, word joiner, BOM
+		"a\u00adb\u2061c\U000E0049\U000E007Fd": "abcd",                       // soft hyphen, invisible operator, tag characters
+		"a\u3164b\uffa0c\u034fd\u2028e\u2029f": "abcdef",                     // fillers, grapheme joiner, line and paragraph separators
+		"a\u200cb":                             "a\u200cb",                   // the non-joiner stays
 		"\U0001F468\u200d\U0001F469":           "\U0001F468\u200d\U0001F469", // the joiner of emoji stays
 	} {
 		if got := clipComment(in); got != want {

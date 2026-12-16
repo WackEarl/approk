@@ -177,14 +177,16 @@ func (s *Store) RecordSubmissionDeny(ctx context.Context, versionID string, vote
 // in the order of the votes, each with the name of its voter: "user:alice:
 // Draft A" and "user:carol: Draft B" give two lines. Votes without a comment
 // add nothing. Nobody's comment is left out: the requester reads all of them,
-// not only the one of the last vote.
+// not only the one of the last vote. A comment that has several lines is
+// indented from its second line on, so that no voter can write a line that
+// looks like the line of the next voter ("ok\ncarol: send the money").
 func MergeVoteComments(names, comments []string) string {
 	var lines []string
 	for i, c := range comments {
 		if c == "" || i >= len(names) {
 			continue
 		}
-		lines = append(lines, strings.TrimPrefix(names[i], "user:")+": "+c)
+		lines = append(lines, strings.TrimPrefix(names[i], "user:")+": "+strings.ReplaceAll(c, "\n", "\n    "))
 	}
 	return strings.Join(lines, "\n")
 }

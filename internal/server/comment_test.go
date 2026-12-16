@@ -222,7 +222,7 @@ func TestWebCommentOnApproveAndDeny(t *testing.T) {
 		t.Fatalf("%+v", ap)
 	}
 	_, shown := alice.page("/approvals/" + apID)
-	if !strings.Contains(shown, "<dt>Comment</dt><dd>draft B, please</dd>") {
+	if !strings.Contains(shown, "<dt>Comment</dt><dd class=\"comment-text\">draft B, please</dd>") {
 		t.Error("the decided approval does not show the comment")
 	}
 

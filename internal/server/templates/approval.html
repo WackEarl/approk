@@ -9,7 +9,7 @@
     {{with $d.Run.Ticket}}<dt>Ticket</dt><dd>{{.}}</dd>{{end}}
     {{with $d.Run.RevertOf}}<dt>Reverts</dt><dd><a href="/runs/{{.}}">run {{.}}</a></dd>{{end}}
     <dt>Deadline</dt><dd>{{when $d.Approval.ExpiresAt}}{{if $pending}} <span class="muted">({{left $d.Approval.ExpiresAt}})</span>{{end}}</dd>
-    {{with $d.Approval.Comment}}<dt>Comment</dt><dd>{{.}}</dd>{{end}}
+    {{with $d.Approval.Comment}}<dt>Comment</dt><dd class="comment-text">{{.}}</dd>{{end}}
     <dt>Status</dt><dd><span class="state {{$d.Run.State}}">{{$d.Run.State}}</span>{{if eq $d.Run.State "stale"}}{{with $d.Run.Message}} – {{.}}{{end}}{{else if ne $d.Approval.State "pending"}} · {{$d.Approval.State}}{{end}}</dd>
     {{if gt $d.Approval.Required 1}}<dt>Approvals</dt><dd>{{$d.Approval.Given}} of {{$d.Approval.Required}} approved{{range $d.Approval.Votes}}<br>{{.Username}}: {{.Decision}}, {{when .At}}{{with .Comment}}: &ldquo;{{.}}&rdquo;{{end}}{{if and $pending (not .Counts) (eq .Decision "approve")}} <span class="muted">(does not count: not an active approver any more)</span>{{end}}{{with .ConfirmedCategories}} (categories: {{range $k, $v := .}}{{$k}} {{$v}}; {{end}}){{end}}{{end}}</dd>{{end}}
   </dl>
@@ -45,7 +45,7 @@
     <strong>{{.ReviewerName}}</strong>
     {{if not .Valid}}<span class="state stale">invalid</span> – the run is not what was reviewed{{else if eq .State "ok"}}<span class="state succeeded">ok</span>{{else if eq .State "failed"}}<span class="state failed">failed</span>{{else}}<span class="state queued">no answer yet</span>{{end}}
     <span class="muted">asked {{when .RequestedAt}} by {{.RequestedBy}}{{if not .DecidedAt.IsZero}}, answered {{when .DecidedAt}}{{end}}</span>
-    {{with .Comment}}<blockquote>{{.}}</blockquote>{{end}}
+    {{with .Comment}}<blockquote class="comment-text">{{.}}</blockquote>{{end}}
   </li>
 {{end}}
 </ul>

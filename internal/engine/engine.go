@@ -57,22 +57,26 @@ type Requester struct {
 const MaxCommentLength = 2000
 
 // invisibleFormat reports the characters that change how a text reads
-// without being seen: the direction overrides and isolates (U+202A to U+202E,
-// U+2066 to U+2069, U+200E and U+200F, U+061C), the zero-width space (U+200B),
-// the word joiner (U+2060) and the byte order mark (U+FEFF). They are removed
-// from a comment: the text of an approver is shown to the bot and to other
-// approvers, and must read as it is written. The zero-width joiners of emoji
-// and of some scripts (U+200C, U+200D) stay.
+// without being seen: every format character (Unicode category Cf: the
+// direction overrides and isolates U+202A to U+202E and U+2066 to U+2069, the
+// marks U+200E, U+200F and U+061C, the zero-width space U+200B, the word
+// joiner U+2060, the invisible operators U+2061 to U+2064, the soft hyphen
+// U+00AD, the byte order mark U+FEFF, the tag characters U+E0001 to U+E007F
+// that a language model reads and a person does not), the fillers of Hangul
+// (U+115F, U+1160, U+3164, U+FFA0), the combining grapheme joiner U+034F and
+// the line and paragraph separators U+2028 and U+2029. They are removed from a
+// comment: the text of an approver is shown to the bot and to other approvers
+// and must read as it is written. The zero-width non-joiner and joiner
+// (U+200C, U+200D) stay on purpose: emoji sequences and several scripts need
+// them.
 func invisibleFormat(r rune) bool {
-	switch {
-	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
-		return true
-	}
 	switch r {
-	case 0x200B, 0x200E, 0x200F, 0x061C, 0x2060, 0xFEFF:
+	case 0x200C, 0x200D:
+		return false
+	case 0x115F, 0x1160, 0x3164, 0xFFA0, 0x034F, 0x2028, 0x2029:
 		return true
 	}
-	return false
+	return unicode.Is(unicode.Cf, r)
 }
 
 // clipComment trims a comment, drops control characters except new lines and

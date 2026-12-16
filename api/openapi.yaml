@@ -3622,7 +3622,7 @@ components:
           type: boolean
         comment:
           type: string
-          description: The optional comment the user gave with this vote (an approval or a denial).
+          description: The optional comment the user gave with this vote (an approval or a denial). It is for information only when `counts` is false, because the comment of the approval joins only the comments of the votes that count.
         counts:
           type: boolean
           description: True when the vote is counted, that is when its user is still an active approver.
