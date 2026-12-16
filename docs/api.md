@@ -129,6 +129,16 @@ refused as a validation error), and a longer value is capped to
 configuration. The approval's `expires_at` shows the result. An identical request that is already
 open is returned unchanged (`deduped: true`), with the deadline it has.
 
+### Several approvals (four-eyes principle)
+
+With `approvals.min_approvals` above 1 (default 1) a run or a storage review needs that many **different users**. The setting is part of the server configuration; no request, action or client can set it. Approving with `POST /approvals/{id}/approve` (or `POST /action-submissions/{id}/approve`) is then one vote:
+
+- While more votes are needed the answer is `200` and the approval is still `pending`: `approvals_given` is below `approvals_required`, `votes` lists who voted (`user`, `decision`, `at`, `counts`, and for runs the confirmed `categories` and `backup`). `counts` is `false` for a vote of a user who is no longer an active approver (disabled, deleted or demoted); such a vote is not counted in `approvals_given` while the request is open. The run starts with the last vote; its `decided_by` lists the approvers (`user:alice,user:bob`).
+- `409` when the same user votes twice, when an earlier vote confirmed other categories or another backup choice (every vote must confirm the same decision; the message says so), and for a late vote (expired, denied, stale). `403` for the user who requested the run, or who saved it as a template: their vote does not count.
+- A deny (`POST /approvals/{id}/deny`) ends the request at once. `expires_at` is the deadline of the whole request.
+- `GET /approvals` has `approvals_given` and `approvals_required` per entry; the MCP tool `approk_get_approval` and `GET /runs/{id}` show them too. A client sees the counts and the names of the voters of its own runs; it still can never approve.
+- Callbacks do not change: `approved` is sent once, when the run is approved. After a vote that is not the last, approvers get a push notification (not the voter, not the requester).
+
 ### Standing approval: end and revoke
 
 An action with `approval: none` can have an end, `approval_until` (see [actions](actions.md#standing-approval-with-an-end-approval_until)). `GET /actions` and `GET /actions/{id}` show it: `no_approval` is true only while requests run without approval; `standing_approval` is `active`, `expired` or `revoked`; `approval_until`, `revoked_by` and `revoked_at` say when and by whom. `approval` still shows the mode of the definition (`none`), so read `no_approval` and `standing_approval`. After the end or a revocation a request answers `201` with `state: pending_approval` and an `approval_url`, like for an action that needs approval; the MCP tool description of `action_<id>` says "required (the standing approval expired|revoked)".

@@ -24,6 +24,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -206,7 +207,7 @@ func (s *Service) enqueue(f func()) bool {
 func (s *Service) Notify(ev engine.Event) {
 	switch ev.Name {
 	case engine.EventApprovalRequested, engine.EventSubmissionRequested, engine.EventRunFinished,
-		engine.EventApproved, engine.EventDenied, engine.EventExpired,
+		engine.EventApprovalVoted, engine.EventSubmissionVoted, engine.EventApproved, engine.EventDenied, engine.EventExpired,
 		engine.EventSubmissionApproved, engine.EventSubmissionDenied, engine.EventSubmissionExpired:
 	default:
 		return
@@ -286,15 +287,19 @@ func (s *Service) reviewPending(id string) func(context.Context) bool {
 func (s *Service) message(ctx context.Context, ev engine.Event) *outgoing {
 	ts := s.Now().Unix()
 	switch ev.Name {
-	case engine.EventSubmissionRequested:
+	case engine.EventSubmissionRequested, engine.EventSubmissionVoted:
 		v, err := s.st.SavedVersionByID(ctx, ev.SubmissionID)
 		if err != nil || v.State != store.VersionPending {
 			return nil
 		}
-		m := &Message{Title: "Action review needed", Body: clip(v.ActionID), URL: "/submissions/" + v.ID,
+		title := "Action review needed"
+		if ev.Name == engine.EventSubmissionVoted {
+			title = "Another approval of the action review needed"
+		}
+		m := &Message{Title: title, Body: clip(v.ActionID), URL: "/submissions/" + v.ID,
 			Tag: KindReview + ":" + v.ID, Kind: KindReview, TS: ts}
 		return &outgoing{msg: m, ttl: s.o.ApprovalTTL, urgency: webpush.UrgencyHigh, topic: topicFor(m.Tag), current: s.reviewPending(v.ID)}
-	case engine.EventApprovalRequested:
+	case engine.EventApprovalRequested, engine.EventApprovalVoted:
 		r, err := s.st.GetRun(ctx, ev.RunID)
 		if err != nil {
 			return nil
@@ -303,7 +308,13 @@ func (s *Service) message(ctx context.Context, ev engine.Event) *outgoing {
 		if err != nil || ap.State != "pending" {
 			return nil
 		}
-		m := &Message{Title: "Approval needed", Body: clip(r.ActionID), URL: "/approvals/" + ap.ID,
+		// After a vote the same tag replaces the first notification on the
+		// devices that already show it.
+		title := "Approval needed"
+		if ev.Name == engine.EventApprovalVoted {
+			title = "Another approval needed"
+		}
+		m := &Message{Title: title, Body: clip(r.ActionID), URL: "/approvals/" + ap.ID,
 			Tag: KindApproval + ":" + ap.ID, Kind: KindApproval, TS: ts}
 		return &outgoing{msg: m, ttl: s.o.ApprovalTTL, urgency: webpush.UrgencyHigh, topic: topicFor(m.Tag), current: s.approvalPending(ap.ID)}
 	case engine.EventRunFinished:
@@ -401,7 +412,7 @@ func (s *Service) handle(ctx context.Context, ev engine.Event) {
 	}
 	for _, o := range list {
 		for _, t := range targets {
-			if wants(o.msg.Kind, t.Prefs) {
+			if wants(o.msg.Kind, t.Prefs) && !slices.Contains(ev.Except, t.Sub.UserID) {
 				s.dispatch(t.Sub, o)
 			}
 		}

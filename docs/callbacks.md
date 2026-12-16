@@ -3,7 +3,7 @@
 Each API client can have a callback URL. approk sends `POST` requests with a
 JSON body when one of the client's runs or storage reviews changes:
 
-`approval_requested`, `approved`, `denied`, `expired`, `run_finished`,
+`approval_requested`, `approved` (once, with the last of several approvals; a first vote sends no callback), `denied`, `expired`, `run_finished`,
 `action_submission_approved`, `action_submission_denied`,
 `action_submission_expired`.
 
