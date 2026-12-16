@@ -357,7 +357,7 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 		case p.Test == nil:
 			v.bad("%s: a part that restarts approk needs a test: the test alone decides whether the restart worked", label)
 		}
-		v.warn("%s: this part restarts approk itself; the run continues after the restart with the test of this part", label)
+		v.warn(warnRestarts, label)
 	}
 
 	if strings.TrimSpace(p.Code) == "" {
@@ -387,11 +387,18 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 		v.step(label+": backup", p.Language, p.Backup)
 	}
 
-	if p.Category == Safe {
-		for _, re := range v.o.SafePatterns {
-			if re.MatchString(p.Code) {
-				v.warn("%s: safe part contains %q, check that it really changes nothing", label, re.String())
-			}
+	// The patterns are checked in every category. In a safe part a hit
+	// contradicts the category; in the others it is a fact the approver sees
+	// in the risk line.
+	for _, re := range v.o.SafePatterns {
+		if !re.MatchString(p.Code) {
+			continue
+		}
+		name, what := patternName(re.String())
+		if p.Category == Safe {
+			v.warn(warnSafeContains, label, name, what)
+		} else {
+			v.warn(warnContains, label, name, what)
 		}
 	}
 
@@ -480,7 +487,7 @@ func (v *validator) script(label, lang, code string) {
 		return
 	}
 	if v.o.SoftLimitChars > 0 && n > v.o.SoftLimitChars {
-		v.warn("%s: %d characters exceeds the soft limit of %d", label, n, v.o.SoftLimitChars)
+		v.warn(warnLong, label, n, v.o.SoftLimitChars)
 	}
 	v.pathHits(label, code)
 	if v.plan != nil {
@@ -518,7 +525,7 @@ func (v *validator) usedParams(label, code string) {
 		case !ok:
 			v.bad("%s: uses parameter ${%s}, which the action does not define", label, n)
 		case !d.Required && d.Default == nil:
-			v.warn("%s: parameter %q is optional without a default, but the code needs a value", label, n)
+			v.warn(warnOptional, label, n)
 		}
 	}
 }
@@ -553,7 +560,7 @@ func (v *validator) status(a *Action) {
 func (v *validator) pathHits(label, text string) {
 	for _, p := range v.o.WarnPaths {
 		if p != "" && strings.Contains(text, p) {
-			v.warn("%s: mentions protected path %q", label, p)
+			v.warn(warnProtected, label, p)
 			v.res.PathHits = append(v.res.PathHits, p)
 		}
 	}
