@@ -10,6 +10,7 @@ import (
 	"github.com/WackEarl/approk/internal/store"
 	"sync"
 	"testing"
+	"time"
 )
 
 // parallelLogins sends n wrong logins for user at the same time and counts
@@ -133,5 +134,113 @@ func TestLoginLockoutIsPerUserAndAddress(t *testing.T) {
 	// Another username is not affected.
 	if !s.reserveLogin("user:other", "ip:192.0.2.10") {
 		t.Error("another username is throttled by the lockout of admin")
+	}
+}
+
+// A username that cannot exist is not stored in the audit log or in the
+// limiter keys as it is: a client without credentials could otherwise write
+// megabytes per request. The answer is the one for an unknown user.
+func TestOverlongUsernameIsBounded(t *testing.T) {
+	en := newEnv(t)
+	long := strings.Repeat("u", 1<<20)
+	var out map[string]any
+	if st := en.bearer("").do("POST", "/api/v1/auth/login", map[string]string{"username": long, "password": password}, &out); st != 401 || out["code"] != "bad_login" {
+		t.Fatalf("overlong username: %d %v, want 401 bad_login", st, out)
+	}
+	var unknown map[string]any
+	if st := en.bearer("").do("POST", "/api/v1/auth/login", map[string]string{"username": "nobody", "password": password}, &unknown); st != 401 || unknown["message"] != out["message"] {
+		t.Fatalf("unknown user: %d %v, want the same answer as %v", st, unknown, out)
+	}
+	es, err := en.st.SearchAudit(t.Context(), store.AuditFilter{Event: "login_failed", Limit: 10})
+	if err != nil || len(es) == 0 {
+		t.Fatalf("no audit entry: %v %v", es, err)
+	}
+	for _, e := range es {
+		if len(e.Actor) > 200 || len(e.Details) > 200 {
+			t.Errorf("audit entry has %d bytes of actor and %d of details", len(e.Actor), len(e.Details))
+		}
+	}
+	// The attempts still count against the address, or they could be sent
+	// without limit (each one costs a password hash).
+	var last int
+	for range 60 {
+		last = en.bearer("").do("POST", "/api/v1/auth/login", map[string]string{"username": long, "password": password}, nil)
+	}
+	if last != 429 {
+		t.Errorf("60 overlong usernames from one address: last answer %d, want 429", last)
+	}
+}
+
+// The user and address counters only count attempts that did not succeed:
+// logins of many users behind one address (a proxy) must not lock it, but a
+// success must not clear the failures somebody else caused either.
+func TestSuccessfulLoginsDoNotFillTheAddressLimit(t *testing.T) {
+	en := newEnv(t)
+	c := en.bearer("")
+	login := func(user, pw string) int {
+		return c.do("POST", "/api/v1/auth/login", map[string]string{"username": user, "password": pw}, nil)
+	}
+	// 40 failures for 40 different names (so no pair or user limit applies).
+	for i := range 40 {
+		if st := login("nouser"+strconv.Itoa(i), "wrong password!"); st != 401 {
+			t.Fatalf("failure %d: %d", i, st)
+		}
+	}
+	// Any number of successful logins pass; they would lock the address
+	// after the 10th when each one stayed counted.
+	for i := range 30 {
+		if st := login("alice", password); st != 200 {
+			t.Fatalf("successful login %d: %d, want 200", i+1, st)
+		}
+	}
+	// The 40 failures are still counted: 10 more are checked (the 50th
+	// reaches the limit), the 11th is refused.
+	for i := range 10 {
+		if st := login("nouser-b"+strconv.Itoa(i), "wrong password!"); st != 401 {
+			t.Fatalf("failure %d after the successes: %d, want 401", 41+i, st)
+		}
+	}
+	if st := login("nouser-c", "wrong password!"); st != 429 {
+		t.Errorf("failure 51: %d, want 429: successful logins cleared the failures of the address", st)
+	}
+}
+
+// The same for the username: successful logins of one user from one address
+// do not lock that user from other addresses (the limit is 50 per name).
+func TestSuccessfulLoginsDoNotFillTheUserLimit(t *testing.T) {
+	en := newEnv(t)
+	s := en.srv.Config.Handler.(*Server)
+	c := en.bearer("")
+	for i := range 60 {
+		if st := c.do("POST", "/api/v1/auth/login", map[string]string{"username": "alice", "password": password}, nil); st != 200 {
+			t.Fatalf("successful login %d: %d, want 200", i+1, st)
+		}
+	}
+	for i := range 4 {
+		if st := c.do("POST", "/api/v1/auth/login", map[string]string{"username": "alice", "password": "wrong password!"}, nil); st != 401 {
+			t.Fatalf("failure %d: %d, want 401", i+1, st)
+		}
+	}
+	if !s.userLimit.Allowed("user:alice") {
+		t.Error("the user is locked by successful logins")
+	}
+}
+
+// A login that only lacks the second factor has a right password: it does
+// not count as a failure either.
+func TestLoginsWaitingForTheCodeDoNotFillTheLimit(t *testing.T) {
+	en := newEnv(t)
+	alice := en.session("alice")
+	var setup totpSetup
+	if st := alice.do("POST", "/api/v1/me/totp", map[string]any{}, &setup); st != 200 {
+		t.Fatal(st)
+	}
+	if st := alice.do("POST", "/api/v1/me/totp/confirm", map[string]string{"code": code(t, setup.Secret, time.Now())}, nil); st != 200 {
+		t.Fatal(st)
+	}
+	for i := range 60 {
+		if st, out := en.login("alice", password, ""); st != 401 || out["code"] != "totp_required" {
+			t.Fatalf("login %d without a code: %d %v, want 401 totp_required", i+1, st, out)
+		}
 	}
 }

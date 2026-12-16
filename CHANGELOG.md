@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A sign-in with a user name that cannot exist (for example one of several megabytes) is answered like an unknown user and recorded in the audit log in a shortened form, and it shares one throttle key instead of creating a new one per name.
+- A successful sign-in no longer stays counted against the per-user-name and per-address limits: the 50th sign-in from one address (or for one user name) used to lock it for 15 minutes. The failures of other attempts stay counted, so a sign-in does not clear what guesses have built up.
+
 ## [1.1.0-rc1] - 2026-12-16
 
 First release candidate of 1.1.0, the feature release after 1.0.5: four eyes (`approvals.min_approvals`), a standing approval with an end and a revocation (`approval_until`), a risk line in the approval view, a document link and an optional comment on approve, review by a second client, ad-hoc scripts as templates, parts that restart approk itself, example actions, and the limits of a run request and of a submission checked in one step with the insert (races fixed).
