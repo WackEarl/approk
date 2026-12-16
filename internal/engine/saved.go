@@ -86,6 +86,13 @@ func (e *Engine) SubmitAction(ctx context.Context, req Requester, data []byte) (
 	if err != nil {
 		return nil, false, &action.ValidationError{Problems: []string{err.Error()}}
 	}
+	return e.submitParsed(ctx, req, a, nil)
+}
+
+// submitParsed is SubmitAction for a definition that is already parsed. A
+// non-nil origin records that a person created the definition from an
+// approved ad-hoc run (SaveRunAsAction); the storage review is the same.
+func (e *Engine) submitParsed(ctx context.Context, req Requester, a *action.Action, origin *store.VersionOrigin) (*store.SavedVersion, bool, error) {
 	res, err := action.Validate(a, e.opts)
 	if err != nil {
 		e.audit(ctx, req.Actor, "validation_failed", "", a.ID, err.Error())
@@ -125,7 +132,7 @@ func (e *Engine) SubmitAction(ctx context.Context, req Requester, data []byte) (
 	}
 	v := &store.SavedVersion{
 		ID: ulid.New(), ActionID: a.ID, Definition: string(def), CodeHash: codeHash, Version: a.Version,
-		Warnings: res.Warnings, ClientID: req.ClientID, ExpiresAt: time.Now().Add(e.cfg.Approvals.TTL.D()),
+		Warnings: res.Warnings, ClientID: req.ClientID, ExpiresAt: time.Now().Add(e.cfg.Approvals.TTL.D()), Origin: origin,
 	}
 	if err := e.store.CreateSavedVersion(ctx, v); err != nil {
 		return nil, false, fmt.Errorf("%w: %w", ErrConflict, err)

@@ -1192,6 +1192,112 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+  /api/v1/runs/{id}/similar:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Runs]
+      operationId: getRunSimilar
+      summary: Earlier approvals that resemble an ad-hoc run
+      description: |
+        Needs a user session of an approver or admin. Compares an ad-hoc run
+        with the ad-hoc runs of the same client (same executors and languages)
+        that a person approved before: the number of similar ones, the closest
+        one and a line diff against it (the exact lines, not the normalised
+        ones). The comparison is a SimHash over the normalised lines of the
+        code; comments, white space, quoted text and numbers do not count.
+        `similar` is `null` when hints are off (`templates.hints: false`), the
+        run is not ad-hoc, or nothing is within `templates.max_distance`. It is
+        a hint only: it never approves, skips or shortens an approval, and the
+        approval stays bound to the exact code of the run.
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The hint.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [similar]
+                properties:
+                  similar:
+                    oneOf:
+                      - $ref: "#/components/schemas/Similar"
+                      - type: "null"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/runs/{id}/template:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Runs]
+      operationId: saveRunAsTemplate
+      summary: Save an approved ad-hoc run as a template (storage review)
+      description: |
+        Needs a user session of an approver or admin. Creates a storage review
+        (a pending version of a new fixed action) with exactly the code of an
+        ad-hoc run that a person approved: the same parts, files, parameter
+        definitions and `env`, approval mode `required`. Nothing is saved or
+        run before a person approves the storage review (`POST
+        /api/v1/action-submissions/{id}/approve`); the approval of the run
+        does not carry over, and every run of the template needs its own
+        approval. Clients cannot call this. The run has to be an ad-hoc run
+        with an approval in state `approved` whose archive still matches its
+        code hash. `id` must not be the ID of an existing action. An identical
+        open request answers `200` with `deduped: true`.
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id]
+              properties:
+                id:
+                  type: string
+                  description: ID of the new action, `[a-z0-9-]+`, at most 64 characters.
+                title:
+                  type: string
+                  description: Defaults to the title of the run.
+                description:
+                  type: string
+      responses:
+        "200":
+          description: An identical storage review is already open.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubmissionResponse"
+        "201":
+          description: The storage review was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubmissionResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The run is not an approved ad-hoc run, its archive does not match, the ID is already an action, or another version of this ID waits for review.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/v1/reviews:
     get:
       tags: [Reviews]
@@ -2922,6 +3028,54 @@ components:
         deduped:
           type: boolean
           description: True when an identical request was already open and no new run was created.
+    Similar:
+      type: object
+      description: Earlier approved ad-hoc runs of the same client that resemble a run.
+      required: [count, suggest]
+      properties:
+        count:
+          type: integer
+          description: How many earlier approved runs are within `templates.max_distance`.
+        suggest:
+          type: boolean
+          description: "`count` reaches `templates.min_similar`: approk suggests a template."
+        best:
+          type: object
+          description: The closest of them; on a tie the newest.
+          required: [run_id, title, approved_at, distance, identical]
+          properties:
+            run_id:
+              type: string
+            title:
+              type: string
+            approved_at:
+              type: string
+              format: date-time
+            distance:
+              type: integer
+              description: Number of differing bits of the two 64-bit SimHashes (0 to 64).
+            identical:
+              type: boolean
+              description: The code is byte for byte the same (same `code_hash`).
+        diff:
+          type: array
+          description: The scripts of `best` (`-`) against the scripts of this run (`+`), with 3 lines of context. Absent when they are the same or no diff could be made.
+          items:
+            type: object
+            required: [op, text]
+            properties:
+              op:
+                type: string
+                enum: [" ", "+", "-", "~"]
+                description: Unchanged, added, removed, or "~" for folded unchanged lines (`text` says how many).
+              text:
+                type: string
+        same:
+          type: boolean
+          description: The scripts are line for line the same.
+        diff_note:
+          type: string
+          description: Why there is no diff although `best` exists (archive gone, archive does not match its hash, too many differences).
     SubmissionResponse:
       type: object
       required: [submission_id, action_id, state, version_no, warnings, deduped, approval_url]

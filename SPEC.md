@@ -56,7 +56,7 @@ Two modes, one core. Internally both are the same object: an action of at most `
 | Approval | configurable per action | **always** |
 | Lifetime | stays; every call is a run | one-time, archived after the run |
 | Visible to the operator | in the action list | in the approval inbox, without configuration changes |
-| Origin | YAML file from the admin or saved action of a client (3.1) | submitted once |
+| Origin | YAML file from the admin, saved action of a client (3.1), or template made by a person from an approved ad-hoc run (3.3) | submitted once |
 
 Ad-hoc scripts may only run on executor aliases that the admin has enabled for them (`allow_adhoc: true`, section 14).
 
@@ -102,6 +102,29 @@ A client with the permission `share_document` submits a document for viewing: Ma
 - Storage: metadata in SQLite, content in the archive directory. Retention is configurable (`documents.retention`, default 180 days).
 - Markdown rendering sanitizes HTML: no scripts, no event handlers, no `javascript:` or `data:` links. Images only when they are delivered with the document; external image URLs are not loaded. The page runs under the strict Content Security Policy (section 16).
 - Audit: document submitted, with client, `document_id`, format and size.
+
+### 3.3 Ad-hoc scripts as templates
+
+An ad-hoc script that a person approves again and again is a candidate for a fixed action. approk helps in two ways. **Neither of them changes an approval:** no run is approved, skipped, shortened or started by it, and the approval binding (4.7) does not use any of it.
+
+**Hints (SimHash).** When a person approves an ad-hoc run, approk stores a *fingerprint* of it: a 64-bit SimHash over the normalised lines of its code (table `run_fingerprints`, migration 0012), together with the requester, the sorted executor aliases and the sorted languages of its parts. Normalising drops comments, white space, quoted text (single and double quotes), long hexadecimal values and numbers; every remaining line counts with the kind of script it belongs to (code, `precheck`, `test`, `revert`, `backup`), and so do the executor and category of each part and the names of the `files:`. The fingerprint of a denied, expired or still pending run is never stored; a run that was approved before the feature existed gets its fingerprint from its archive in the next janitor pass (only while the archive exists and matches the run's `code_hash`). Fingerprints are deleted with the archive retention (`retention.archive`).
+
+While an ad-hoc run waits for approval, the approval page (users only, never the API of a client) compares it with the fingerprints of the **same requester** with the **same executors and languages** (at most the 500 newest). Candidates come first from this group; then the smallest Hamming distance wins, on a tie the newest approval. A run counts as similar when the distance is at most `templates.max_distance` (default 8 of 64 bits). The page shows:
+
+- how many earlier approvals are similar; from `templates.min_similar` (default 3) it asks "approved N times before, save as template?" with a link to the closest earlier run;
+- the closest earlier approval and whether its code is identical (same `code_hash`), differs only in comments, white space, quoted text or numbers, or differs by N bits;
+- a line diff against the `action.json` of that run in the archive: its scripts (`-`) against this run's (`+`), exact lines, with three lines of context. The archive is checked against the `code_hash` of the earlier run first; if it is gone (`retention.archive`), does not match, or the scripts differ in too many lines, a note says so instead of the diff.
+
+The comparison is a hint, not proof: quoted text and numbers do not count, so two scripts that differ in exactly the part that matters can be "similar". The page says so, shows the diff with every added and removed line, and the approver still decides on the complete code of this run. `templates.hints: false` turns the fingerprints and the hints off. The same hint is available to approvers as `GET /runs/{id}/similar`; it is not part of the approval or run details that clients can read, so a client cannot probe what was approved before.
+
+**Save as template.** An approver or admin can save an **approved** ad-hoc run as a template (form on the run page, `POST /runs/{id}/template` `{id, title, description}`). approk copies the archived definition of the run (its `action.json`, which is checked against the run's `code_hash` and version) into the definition of a fixed action with the given `id`, title and description: the same parts, categories, `files:`, parameter definitions (ad-hoc parameters are plain strings) and `env`; parameter *values* of the run are not copied; the approval mode is `required`. The code hash of the template must equal the code hash of the run, otherwise it is refused. The definition then goes through the **storage review** of 3.1 unchanged: a pending version that a person reads in full and approves or denies, with the usual rules (dedup of an identical open one, at most one open review per `id`, deadline `approvals.ttl`). The review page names the run and the person that saved it. Rules:
+
+- Only a user session of an approver or admin can do it; clients cannot (no MCP tool, no client endpoint). Saving a template approves nothing, and neither the approval of the run nor the hint carries over: every run of the template needs its own approval, bound to its code as for any fixed action.
+- The `id` must be free: a template never becomes a new version of an existing YAML or saved action (a client can still submit a new version with `POST /action-submissions`).
+- Only an ad-hoc run with an approval in state `approved` can be saved. A run whose archive is gone or does not match its code hash is refused.
+- Audit: `template_saved` (on the run, with version, `code_hash` and submission ID) in addition to `action_submitted` (3.1). The origin of the review is kept in `saved_version_origins`.
+
+Not done: no automatic replacement of literals by typed parameters (that would change the reviewed code; whoever wants typed parameters or `approval: none` submits a definition as a new version, 3.1), no MCP tools, no push message for a hint, no cross-client comparison.
 
 ## 4. Data model
 
@@ -158,6 +181,10 @@ Per run and part (`RunPart`): `part_id`, `state` (`pending`, `skipped`, `backup`
 ### 4.4a Review (`Review`)
 
 A review is the opinion of a second client about one run that waits for approval (9.5). `id`, `run_id`, `reviewer_client_id`, `state` (`requested`, `ok`, `failed`), `comment` (required for `failed`, at most 2000 characters), `code_hash` and `params_hash` (the hash of the code and of the masked parameters of the run when the review was asked), `requested_by` (`user:<name>` or `system`), `requested_at`, `decided_at`. At most one review per run and reviewer (table `run_reviews`, migration 0011). A review is **valid** for a run only while the run still has exactly its `code_hash` and `params_hash`.
+
+### 4.4b Fingerprint (`Fingerprint`)
+
+The fingerprint of an ad-hoc run that a person approved, for the hints of 3.3: `run_id`, `requester` (`client:<id>` or `user:<id>`), `executors` and `languages` (sorted, comma-separated), `simhash` (16 hexadecimal digits), `code_hash` of the run, `approved_at` (table `run_fingerprints`, migration 0012). It is not part of any approval or binding hash. A storage review that was created from a run has a row in `saved_version_origins` (version, run, `user:<name>`, time).
 
 ### 4.5 Client and user
 
@@ -609,10 +636,10 @@ Mobile-first, as a **PWA** (manifest, installable), large buttons, light and dar
 | Sign in | user name, password, TOTP |
 | **Approval inbox** | open approvals with a counter, sorted by age, client, action, category chips. Also open storage reviews, marked as "storage review" |
 | **Storage review** | submitting client, action ID, version number, approval mode, parameter definitions, every part with category, executor and target, **complete code** (with `precheck`, `test`, `revert`, `backup`) and `files:`, lint notes, the active version number when a version is already active. Buttons **Save** and **Deny** (with reason) |
-| **Approval view** | client, reason, ticket, parameters, every part with title, purpose, category chip (proposed by the bot, changeable by the human), executor and target, **complete code** (wrapping, with syntax highlighting, test, revert, backup), dry-run plan, lint notes, backup switch (for `irreversible`), binding hash. Buttons **Approve** and **Deny** (with reason). For `irreversible` a second confirmation step |
+| **Approval view** | client, reason, ticket, parameters, every part with title, purpose, category chip (proposed by the bot, changeable by the human), executor and target, **complete code** (wrapping, with syntax highlighting, test, revert, backup), dry-run plan, lint notes, backup switch (for `irreversible`), binding hash. Buttons **Approve** and **Deny** (with reason). For `irreversible` a second confirmation step; for an ad-hoc run the hint about similar earlier approvals with a diff (3.3) |
 | Actions | fixed actions as large buttons, by group, with source (`yaml` or `saved`) and version number. Parameter form, dry-run button. Marked "without approval" for `approval: none`, additionally "irreversible, runs without confirmation" for `irreversible` parts. For saved actions: disable, enable, delete (human only). Live status next to the action (10.5) |
 | Runs | active runs with **live log** (Server-Sent Events), progress per part, cancel |
-| History and archive | finished runs, filters, detail page with code, logs per part, tests, revert |
+| History and archive | finished runs, filters, detail page with code, logs per part, tests, revert; for an approved ad-hoc run the form "Save as template" (3.3) |
 | Audit | search and filters |
 | Documents | list of shared documents; document page at its own URL with safely rendered Markdown, plain text or image (3.2) |
 | Administration (admin) | users, TOTP, clients and tokens (create, revoke, permissions, callback), validation list of the actions, server configuration (read only) |
@@ -696,6 +723,8 @@ JSON, bearer token or session cookie. Errors as JSON `{error, code, details}`.
 | `POST /runs/{id}/reviews` | ask a client for a review `{reviewer}` of a run that waits for approval (approver or admin; 9.5) |
 | `GET /reviews`, `GET /reviews/{id}` | reviews asked of the calling client, and one with run and archived action (client with `review`; 9.5) |
 | `POST /reviews/{id}` | answer a review `{result, comment, code_hash, params_hash}` (client with `review`; 9.5) |
+| `GET /runs/{id}/similar` | earlier approvals of the same client that resemble an ad-hoc run, with a diff against the closest one (approver or admin; 3.3) |
+| `POST /runs/{id}/template` | save an approved ad-hoc run as a template, which creates a storage review `{id, title, description}` (user session of an approver or admin; 3.3) |
 | `POST /runs/{id}/request-revert` | request the revert of a `succeeded` run as a new run of kind `revert` that needs its own approval (approver or admin, or a client with `request_revert`; 7.4) |
 | `POST /runs/{id}/revert` | start the remaining revert of a `halted` run `{plan, confirm: true}` (user session of an approver or admin, 7.2) |
 | `GET /approvals` | approvals of runs and storage reviews, marked by type (users only) |
@@ -806,6 +835,10 @@ approvals: { ttl: <DURATION> }
 review:                        # optional, 9.5
   required_for: ["adhoc", "group:<GROUP>"]   # kinds adhoc/fixed/revert, action ID patterns, group:<name>
   reviewers: ["<CLIENT_NAME>"]               # clients with the permission review
+templates:                     # optional, 3.3
+  hints: true                  # false: no fingerprints and no hints
+  min_similar: 3               # similar earlier approvals before a template is suggested (1 to 1000)
+  max_distance: 8              # largest SimHash distance that counts as similar (1 to 32 of 64 bits)
 locks: { wait_timeout: <DURATION> }
 executors:
   host-ssh:
@@ -887,6 +920,8 @@ A callback failure never changes the result of the run. Retries with backoff (`c
 - **Approval is the main control.** Ad-hoc code runs on the target with the rights of the executor, which can be far-reaching (for example root). Therefore the human sees the complete code, the categories and the plan before anything runs. The preview must never be shortened.
 - **Binding to the code:** hash over code and parameters, execution only from the archived copy, hash check before every part (4.7).
 - **Reviews are hints.** A review by a second client (9.5) is bound to `code_hash` and `params_hash`, cannot be given by the requesting client and never approves or blocks. A failed one only adds a confirmation. Countermeasures against misuse: the right `review` is its own permission, a client sees only its own reviews, comments are length-limited and escaped in the UI, every request and answer is in the audit log. A bot that gets the right `review` can only cry wolf; it cannot make an approval easier.
+- **Hints about similar approvals are hints.** They (3.3) never approve, skip or shorten an approval and are not part of any hash; a client never sees them. Risk: an approver could trust "similar to three approved scripts" and skim over a changed literal, because quoted text and numbers do not count for the comparison. Countermeasures: the page says it, shows the exact diff of every changed line, and the full code stays on the same page. Fingerprints are only stored for runs a person approved and only compared within one requester, executor set and language set.
+- **Save as template** is a human action that only creates a storage review (3.1): a client cannot call it, nothing is active before a person approves the review, the code hash of the template equals that of the approved run, the ID cannot replace an existing action, and every run of the template needs its own approval.
 - **Bots cannot approve,** cannot change the category and cannot confirm their own approval. Double confirmation is done by a human.
 - **No shell strings from parameters:** parameters only as environment variables, validated by type.
 - **Tokens** stored only as hashes, revocable one by one, with minimal permissions per client. Passwords with argon2id. TOTP and callback secrets stored encrypted.
@@ -919,4 +954,6 @@ A callback failure never changes the result of the run. Retries with backoff (`c
 - Every bug fix gets a regression test that fails without the fix and passes with it.
 - **Saved actions:** a submission without the permission `submit_action` is refused. A submission appears as a storage review in `pending` and cannot be started before that. After approval the version is active and bound to `code_hash`. A new submission with the same `id` creates a new version with its own storage review while the old one stays active; denying or expiring the new version leaves the old one active. An `id` of a YAML action is refused on submission; a YAML file created later with the `id` of a saved action is disabled. Disabling, enabling and deleting only work with a user session, not with a client token. A tampered saved version (differing `code_hash` or `version`) does not start and produces an audit entry. Open storage reviews survive a restart.
 - **`approval: none`:** for `safe`, `reversible` and `irreversible`, `none` is accepted when all parameters are restricted, and refused for a free `string` without `pattern`, for an unanchored or arbitrary pattern and for ad-hoc scripts. A run with `approval: none` and an `irreversible` part runs without approval and without double confirmation and gets an audit entry.
+- **Ad-hoc templates (3.3):** the fingerprint exists only for approved ad-hoc runs and is the same for scripts that differ in comments, white space, quoted text or numbers (distance 0), and for equal scripts. The hint is compared only with the same requester, executors and languages, respects `templates.max_distance` and `templates.min_similar`, is off with `templates.hints: false`, and is deleted with the archive retention. A diff is made only when the archive of the earlier run matches its `code_hash`; a missing or changed archive gives a note. A hint never changes the state of a run: a run that resembles three approved ones still waits for its own approval and does not run before. Saving a template needs an approver or admin, an approved ad-hoc run with a matching archive and a free `id` (existing YAML and saved action IDs are refused); it creates a pending storage review whose code hash equals the run's, activates nothing, and the resulting action still needs approval for every run. A client cannot save a template or read the hint. Template with a tampered archive or stored definition is refused or does not run.
+- **Ad-hoc templates:** the normalisation ignores comments, white space, quoted text, long hex values and numbers (table test); scripts that differ only in those have the same SimHash, different scripts are far apart, and a line diff is exact and bounded. A fingerprint exists only for approved ad-hoc runs (not pending, denied or fixed ones), is found only for the same requester, executors and languages, and is purged with the archive retention; runs approved earlier are caught up from the archive. The hint counts, suggests from `templates.min_similar`, and a missing or changed archive gives a note instead of a diff. A run that resembles three approved ones still waits for its approval and does not run (regression test for the binding). Save as template: refused for clients, viewers, pending, denied, fixed and unknown runs, taken IDs and invalid IDs, and for a changed archive; the version has the code hash of the run, is pending, cannot be started before the review, is deduplicated, and a tampered stored definition does not run. The API and the web form check the CSRF token.
 - **Document view:** a submission without the permission `share_document` is refused. A document is visible through its URL only to signed-in users and appears in the list. Markdown with `<script>`, event handlers or `javascript:` links is sanitized; external images are not loaded. A document above the size limit is refused. Neither a run nor an approval is created, and there is an audit entry.

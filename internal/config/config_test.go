@@ -662,3 +662,29 @@ func TestInstallExamplesSetting(t *testing.T) {
 		t.Fatalf("examples/config.yaml: %v %v", c, err)
 	}
 }
+
+func TestTemplatesSettings(t *testing.T) {
+	c, err := Parse([]byte(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.TemplateHintsEnabled() || c.Templates.MinSimilar != 3 || c.Templates.MaxDistance != 8 {
+		t.Fatalf("defaults: %+v", c.Templates)
+	}
+	c, err = Parse([]byte("templates:\n  hints: false\n  min_similar: 5\n  max_distance: 4\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.TemplateHintsEnabled() || c.Templates.MinSimilar != 5 || c.Templates.MaxDistance != 4 {
+		t.Fatalf("set: %+v", c.Templates)
+	}
+	for _, bad := range []string{
+		"templates:\n  min_similar: -1\n", "templates:\n  min_similar: 1001\n",
+		"templates:\n  max_distance: 33\n", "templates:\n  max_distance: -2\n",
+		"templates:\n  hints: maybe\n", "templates:\n  max_distanc: 4\n",
+	} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}

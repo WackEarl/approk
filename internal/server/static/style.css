@@ -73,6 +73,8 @@ body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-even
 nav { display: flex; flex-wrap: wrap; gap: .25rem .9rem; align-items: center; }
 nav a, a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; text-underline-offset: .2em; }
+/* A link inside a line of text is underlined: colour alone is not enough (WCAG 1.4.1, 3:1 against the text). */
+p a, dd a, li a, td.audit-ref a { text-decoration: underline; text-underline-offset: .2em; }
 nav a, nav button.link { padding: .4rem .7rem; border-radius: var(--radius); color: var(--muted); font-weight: 500; }
 nav a:hover, nav button.link:hover { color: var(--fg); background: var(--surface-2); text-decoration: none; }
 nav a[aria-current="page"] { color: var(--accent-soft-fg); background: var(--accent-soft); font-weight: 600; }
@@ -116,6 +118,12 @@ a.card:hover { text-decoration: none; }
 @media (prefers-reduced-motion: reduce) { .state::before { animation: none !important; } * { transition: none !important; } }
 pre { white-space: pre-wrap; word-break: break-word; overflow-wrap: anywhere; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--radius); padding: .6rem .75rem; font: .85rem/1.5 var(--font-mono); margin: .25rem 0; }
 pre.log { max-height: 70vh; overflow: auto; border-radius: var(--radius-lg); }
+/* A diff: every line says what it is in text ("+", "-"), colour only adds to it. */
+pre.diff { padding: .4rem 0; white-space: pre-wrap; }
+pre.diff .ln { display: block; padding: 0 .75rem; }
+pre.diff .add { background: var(--cat-safe-bg); color: var(--cat-safe); }
+pre.diff .del { background: var(--cat-irreversible-bg); color: var(--cat-irreversible); }
+pre.diff .skip { color: var(--muted); }
 code { font-family: var(--font-mono); font-size: .9em; overflow-wrap: anywhere; }
 :not(pre) > code { background: var(--surface-2); padding: .05em .35em; border-radius: var(--radius-sm); }
 /* Key/value lists stay two columns (name left, value right) on every width,

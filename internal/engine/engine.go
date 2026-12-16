@@ -996,6 +996,7 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 	if len(failed) > 0 {
 		e.audit(ctx, "user:"+u.Username, "approved_despite_failed_review", r.ID, r.ActionID, "confirmed after reading the failed review of "+reviewerNames(failed))
 	}
+	e.recordFingerprint(ctx, r, a, time.Now().UTC())
 	e.emit(Event{Name: EventApproved, RunID: r.ID})
 	e.writeRunJSON(ctx, r.ID)
 	e.goExecute(r.ID)
@@ -1202,6 +1203,11 @@ func (e *Engine) ReleaseLocks(ctx context.Context, runID string, u *store.User) 
 // directories. Errors are logged; the next run retries.
 func (e *Engine) Janitor(ctx context.Context) {
 	e.purgeArchives(ctx, time.Now().Add(-e.cfg.Retention.Archive.D()))
+	// Fingerprints are kept as long as the archive that a diff needs.
+	if _, err := e.store.PurgeFingerprints(ctx, time.Now().Add(-e.cfg.Retention.Archive.D())); err != nil {
+		e.log.Error("fingerprint retention", "error", err)
+	}
+	e.backfillFingerprints(ctx)
 	if _, err := e.store.PurgeAudit(ctx, time.Now().Add(-e.cfg.Retention.Audit.D())); err != nil {
 		e.log.Error("audit retention", "error", err)
 	}

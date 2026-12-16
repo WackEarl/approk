@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/WackEarl/approk/internal/store"
 )
 
 // TestAccessibilityAxe runs axe-core in a real browser against the main pages,
@@ -44,7 +46,18 @@ func TestAccessibilityAxe(t *testing.T) {
 	// An approval and a run with long script arguments, shown as a structure.
 	callRun, callApproval := requestCall(t, en, map[string]any{"server": "box", "tool": "exec", "arguments": callArguments(longScript(40), "echo second")})
 	_, nestedApproval := requestCall(t, en, map[string]any{"server": "approk", "tool": "call_tool", "arguments": callToolArguments(submitScriptArgs(longScript(30)))})
-	pages := []string{"/", "/actions", "/actions/mixed", "/approvals/" + apID, "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
+	// An approval with the hint about similar earlier approvals and its diff,
+	// and the page of an approved ad-hoc run with the form "Save as template".
+	adhoc, alice := en.bearer(en.client("adhoc", store.Permissions{SubmitAdhoc: true})), en.session("alice")
+	var savedRun string
+	for i, w := range []string{"alpha", "beta", "gamma"} {
+		savedRun = approvedAdhoc(t, en, adhoc, alice, deploy(i+1, w))
+	}
+	var hint runResponse
+	if st := adhoc.do("POST", "/api/v1/runs", deploy(7, "delta"), &hint); st != 201 {
+		t.Fatalf("ad-hoc run for the hint: %d", st)
+	}
+	pages := []string{"/", "/actions", "/actions/mixed", "/approvals/" + apID, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
 
 	// run checks the pages as the user with the given environment
 	// (APPROK_UI_USER and APPROK_UI_PASSWORD), or signed out without one.

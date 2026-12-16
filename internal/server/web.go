@@ -614,8 +614,15 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 			return err
 		}
 	}
+	var sim *engine.Similar
+	if d.Approval.State == "pending" && d.Blocked == "" {
+		if sim, err = s.e.SimilarApprovals(r.Context(), d.Run, d.Action); err != nil {
+			s.log.Warn("similar approvals", "run", d.Run.ID, "error", err) // a hint: the page works without it
+			sim = nil
+		}
+	}
 	s.render(w, r, p, 200, "approval", "Approval", map[string]any{
-		"Reviews": d.Reviews, "Reviewers": reviewers,
+		"Reviews": d.Reviews, "Reviewers": reviewers, "Similar": sim,
 		"D": d, "Parts": parts, "Risk": overallRisk(parts, string(d.Action.Category())), "Requester": s.requesterName(r.Context(), d.Run.ClientID, d.Run.UserID),
 		"HasBackup": hasBackup(d.Action), "DryRunLog": dryLog, "CodeHash": d.Run.CodeHash,
 		"Pending": d.Approval.State == "pending", "Blocked": d.Blocked,
@@ -701,8 +708,12 @@ func (s *Server) webSubmission(w http.ResponseWriter, r *http.Request, p *princi
 	if cur := s.e.Catalog().Actions[v.ActionID]; cur != nil && cur.Source == action.SourceSaved {
 		active = cur
 	}
+	origin, err := s.originOf(r, v.ID)
+	if err != nil {
+		return err
+	}
 	s.render(w, r, p, 200, "submission", "Storage review", map[string]any{
-		"V": v, "A": a, "Active": active, "Requester": s.requesterName(r.Context(), v.ClientID, ""),
+		"Origin": origin, "V": v, "A": a, "Active": active, "Requester": s.requesterName(r.Context(), v.ClientID, ""),
 		"Pending": v.State == store.VersionPending, "NoApproval": a.Approval == action.ApprovalNone,
 		"Irreversible": hasIrreversible(a),
 	})
@@ -847,6 +858,11 @@ func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) er
 	}
 	if ap, err := s.st.ApprovalByRun(r.Context(), run.ID); err == nil {
 		data["Approval"] = ap
+		// An approved ad-hoc run can become a template (a storage review).
+		data["CanTemplate"] = ap.State == "approved" && run.Kind == action.KindAdhoc && aerr == nil
+		if a != nil {
+			data["TemplateTitle"] = a.Title
+		}
 	}
 	if locks, err := s.st.LocksOf(r.Context(), run.ID); err == nil {
 		data["Locks"] = locks
