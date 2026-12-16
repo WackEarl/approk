@@ -6,7 +6,7 @@
   <dl class="kv">
     {{with .Data.Origin}}<dt>Saved from</dt><dd>the approved ad-hoc run <a href="/runs/{{.RunID}}">{{.RunID}}</a>, by {{.CreatedBy}}. The code is the code of that run; this review is a new decision.</dd>
     {{else}}<dt>Submitted by</dt><dd>{{.Data.Requester}}</dd>{{end}}
-    <dt>Approval mode</dt><dd>{{if .Data.NoApproval}}<span class="chip irreversible">{{template "icon" "irreversible"}}no approval</span>{{if .Data.Irreversible}} <span class="chip irreversible">{{template "icon" "irreversible"}}irreversible, runs without confirmation</span>{{end}}{{else}}{{or $a.Approval "required"}}{{end}}</dd>
+    <dt>Approval mode</dt><dd>{{if .Data.NoApproval}}<span class="chip irreversible">{{template "icon" "irreversible"}}no approval{{with $a.ApprovalUntil}}{{if not .IsZero}} until {{when .}}{{end}}{{end}}</span>{{if .Data.Irreversible}} <span class="chip irreversible">{{template "icon" "irreversible"}}irreversible, runs without confirmation</span>{{end}}{{else}}{{or $a.Approval "required"}}{{end}}</dd>
     <dt>Version</dt><dd>{{$v.VersionNo}}{{with .Data.Active}} <span class="muted">(active: version {{.VersionNo}})</span>{{end}}</dd>
     <dt>Deadline</dt><dd>{{when $v.ExpiresAt}}{{if .Data.Pending}} <span class="muted">({{left $v.ExpiresAt}})</span>{{end}}</dd>
     <dt>State</dt><dd>{{$v.State}}</dd>

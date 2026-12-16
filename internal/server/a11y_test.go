@@ -40,7 +40,7 @@ func TestAccessibilityAxe(t *testing.T) {
 	// The status page with its update hint.
 	rel := releaseServer(t, `{"tag_name":"v99.0.0"}`, 200)
 	withBuild(t, Build{Version: "v1.0.0", Commit: testCommit, Date: "2026-12-13T10:20:30Z"}, rel.URL)
-	en := newEnv(t, mixedAction(), hello(), argsAction(), cleanAction())
+	en := newEnv(t, mixedAction(), hello(), argsAction(), cleanAction(), windowAction(time.Now().Add(30*24*time.Hour)))
 	runID, apID := requestMixed(t, en)
 	// The approval page with a failed review and the form to ask for another.
 	addFailedReview(t, en, runID, apID)
@@ -81,7 +81,7 @@ func TestAccessibilityAxe(t *testing.T) {
 	if st, _, _ := alice.form("/submissions/"+twoSub.ID+"/approve", url.Values{"comment": {"ok for me"}}); st != 303 {
 		t.Fatalf("first approval of the review: %d", st)
 	}
-	pages := []string{"/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/approvals/" + apID, "/approvals/" + docApproval, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
+	pages := []string{"/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + docApproval, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
 
 	// run checks the pages as the user with the given environment
 	// (APPROK_UI_USER and APPROK_UI_PASSWORD), or signed out without one.

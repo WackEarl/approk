@@ -331,6 +331,31 @@ func (s *Server) routesWeb() {
 	m.HandleFunc("GET /probes/{alias}", s.web(userOnly, s.webProbes))
 	m.HandleFunc("GET /probes/{alias}/{name}", s.web(userOnly, s.webProbe))
 	m.HandleFunc("POST /actions/{id}/run", s.web(approverReq, s.webRunAction))
+	m.HandleFunc("POST /actions/{id}/standing", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		id := r.PathValue("id")
+		msg := "Standing approval restored."
+		switch r.PostFormValue("op") {
+		case "revoke":
+			runs, err := s.e.RevokeStanding(r.Context(), id, p.user)
+			if err != nil {
+				return err
+			}
+			msg = "Standing approval revoked: requests need an approval now."
+			if n := len(runs); n > engine.OpenRunsLimit {
+				msg += fmt.Sprintf(" More than %d queued runs of this action were created before and still run: cancel them in the run list if they should not.", engine.OpenRunsLimit)
+			} else if n > 0 {
+				msg += fmt.Sprintf(" %d queued run(s) of this action were created before and still run: cancel them below if they should not.", n)
+			}
+		case "restore":
+			if err := s.e.RestoreStanding(r.Context(), id, p.user, r.PostFormValue("version")); err != nil {
+				return err
+			}
+		default:
+			return &action.ValidationError{Problems: []string{"unknown operation"}}
+		}
+		redirect(w, r, "/actions/"+id, msg)
+		return nil
+	}))
 	m.HandleFunc("POST /actions/{id}/state", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		state := r.PostFormValue("state")
 		switch state {
@@ -815,6 +840,10 @@ func (s *Server) webAction(w http.ResponseWriter, r *http.Request, p *principal)
 		data["A"], data["S"], data["CodeHash"] = a, summarize(a, c), action.CodeHash(a)
 		data["DryRunnable"] = anyDryRun(a)
 		data["Probes"] = s.probeViews(a)
+		if c.StandingState(a, time.Now()) == engine.StandingRevoked {
+			// A revocation does not stop runs that were queued before it.
+			data["QueuedRuns"], _ = s.st.ListRuns(r.Context(), store.RunFilter{ActionID: id, States: []string{store.StateQueued}, Limit: 50})
+		}
 	} else {
 		sa, err := s.st.SavedActionByID(r.Context(), id)
 		if err != nil || sa.State == store.SavedDeleted {

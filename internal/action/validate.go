@@ -174,8 +174,14 @@ func (v *validator) action(a *Action) {
 		for _, p := range UnrestrictedParams(a.Params) {
 			v.bad("approval: none needs restricted parameters: %s", p)
 		}
+		if !a.ApprovalUntil.IsZero() && !time.Now().Before(a.ApprovalUntil) {
+			v.warn("approval_until %s has passed: the action needs an approval again", a.ApprovalUntil.UTC().Format(time.RFC3339))
+		}
 	default:
 		v.bad("approval must be required, none or disabled")
+	}
+	if !a.ApprovalUntil.IsZero() && a.Approval != ApprovalNone {
+		v.bad("approval_until only goes with approval: none")
 	}
 	if a.RateLimit != nil && (a.RateLimit.Max < 1 || a.RateLimit.Per <= 0) {
 		v.bad("rate_limit needs max >= 1 and per > 0")
