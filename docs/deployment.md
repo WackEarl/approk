@@ -6,13 +6,22 @@ public `https://` URL so approval links are correct and cookies are marked
 `Secure`. `approk validate`, `approk doctor` and the start log warn when it
 points at the approk host itself (the default `http://localhost:8080`,
 `localhost` or a loopback address), because approval links would then only
-open there.
+open there, and when it is a plain `http://` address of another machine: the
+sign-in cookie is then not marked `Secure`, no HSTS header is sent and passwords
+cross the network in clear text. A TLS-terminating proxy in front of approk
+therefore needs the `https://` address in `server.base_url`; approk does not
+look at `X-Forwarded-Proto`.
 
 ## Container
 
+The examples publish the port on the loopback address only
+(`127.0.0.1:8080`), so that the plain-HTTP login is reachable by the reverse
+proxy on the same host and not by the whole network. Publish it on another
+address only when something in front of it terminates TLS.
+
 ```sh
 docker run -d --name approk \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
   -v <APPDATA>/config:/config:ro \
   -v <APPDATA>/actions:/actions:ro \
   -v <APPDATA>/data:/data \
