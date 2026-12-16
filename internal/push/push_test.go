@@ -850,3 +850,21 @@ func TestGoneAnswerForAReplacedEndpointKeepsTheDevice(t *testing.T) {
 		t.Fatalf("audit: %+v", es)
 	}
 }
+
+// A request that names a document says so in the notification: a second
+// button opens it. Nothing else of the document leaves the server.
+func TestApprovalNotificationCarriesTheDocumentLink(t *testing.T) {
+	en := newEnv(t)
+	en.subscribe(t, "ua", "/push/alice-phone")
+	r := &store.Run{ID: "r2", ActionID: "deploy-app", Kind: "fixed", Title: "T", Category: "safe", State: store.StatePendingApproval,
+		CodeHash: "x", ArchivePath: t.TempDir(), DocumentID: "doc-1", Params: map[string]string{},
+		Parts: []*store.RunPart{{Idx: 0, PartID: "p", Category: "safe", Executor: "local", State: "pending"}}}
+	if err := en.st.CreateRun(t.Context(), r, &store.Approval{ID: "ap-r2", State: "pending", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	en.svc.Notify(engine.Event{Name: engine.EventApprovalRequested, RunID: "r2"})
+	got := wait(t, en.fake)
+	if got.msg.Doc != "/documents/doc-1" || got.msg.URL != "/approvals/ap-r2" {
+		t.Fatalf("payload %+v", got.msg)
+	}
+}

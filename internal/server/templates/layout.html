@@ -125,3 +125,18 @@
 </section>
 {{end}}
 {{define "riskline"}}<p class="riskline">{{template "chip" .Risk}} <span>Overall risk: <strong>{{.Risk}}</strong></span> <span class="muted">{{.Parts}} {{if eq .Parts 1}}part{{else}}parts{{end}}</span></p>{{if eq .Risk "irreversible"}}<p class="muted riskhint">Some parts cannot be undone.{{if .Confirm}} Approving asks for a second confirmation.{{end}}</p>{{end}}{{end}}
+
+{{define "attached"}}{{if .ID}}
+<section class="attached" aria-labelledby="attached-h">
+  <h2 id="attached-h" class="section">Document</h2>
+  {{if .Gone}}<p class="muted">The requester attached the document <code>{{.ID}}</code>, but it is not available any more.</p>
+  {{else}}
+  <p><a href="/documents/{{.ID}}">{{with .Doc}}{{.Doc.Title}}{{end}}</a>{{with .Doc}} <span class="muted">{{.Doc.Format}} · {{when .Doc.CreatedAt}}</span>{{end}}</p>
+  {{with .Doc}}<details class="docpreview" open><summary>Preview</summary>
+    {{with .HTML}}<article class="card doc" tabindex="0" role="region" aria-label="Document preview">{{.}}</article>{{end}}
+    {{with .Text}}<pre class="doc-text" tabindex="0" role="region" aria-label="Document preview">{{.}}</pre>{{end}}
+    {{if eq .Doc.Format "image"}}<p><img class="doc-image" src="/documents/{{.Doc.ID}}/raw" alt="{{.Doc.Title}}"></p>{{end}}
+  </details>{{end}}
+  {{end}}
+</section>
+{{end}}{{end}}

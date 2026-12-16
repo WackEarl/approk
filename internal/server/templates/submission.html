@@ -31,13 +31,12 @@
 {{template "files" $a.Files}}
 {{if $decide}}
 <form method="post" action="/submissions/{{$v.ID}}/approve" id="approve"><input type="hidden" name="csrf" value="{{.CSRF}}"></form>
-<form method="post" action="/submissions/{{$v.ID}}/deny" id="deny" class="card">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <label>Reason for denying (optional) <input name="reason" maxlength="2000"></label>
-</form>
+<div class="card" id="decision">
+  <label>Comment for the requester (optional) <input name="comment" form="approve" maxlength="2000"></label>
+</div>
 <div class="actionbar" role="group" aria-label="Decision">
   <span class="bar-risk">{{template "chip" $risk}}</span>
-  <button class="danger" form="deny">Deny</button>
+  <button class="danger" form="approve" formaction="/submissions/{{$v.ID}}/deny">Deny</button>
   <button class="primary" form="approve">Save action</button>
 </div>
 {{end}}

@@ -85,6 +85,9 @@ type Run struct {
 	// only on revert runs (kind "revert").
 	RevertOf string     `json:"revert_of,omitempty"`
 	Parts    []*RunPart `json:"parts"`
+	// DocumentID names a shared document that the requester attached for the
+	// approver. It is a pointer to read, not part of any hash.
+	DocumentID string `json:"document_id,omitempty"`
 }
 
 // RunPart is the state of one part of a run.
@@ -121,11 +124,17 @@ type Approval struct {
 	DenyReason          string            `json:"deny_reason,omitempty"`
 	ExpiresAt           time.Time         `json:"expires_at"`
 	CreatedAt           time.Time         `json:"created_at"`
+	// Comment is the optional text of the person who decided, for an approval
+	// as well as for a denial. It is stored in the column deny_reason, which
+	// is older than the comment on approvals. DenyReason is its old name, set
+	// as before whenever the approval did not end as approved (denied,
+	// cancelled, stale).
+	Comment string `json:"comment,omitempty"`
 }
 
 const runCols = `id, action_id, kind, action_version, title, category, client_id, user_id, params, params_sealed, params_hash,
 reason, ticket, state, message, dry_run_state, dry_run_result, code_hash, binding_hash, backup_enabled, warnings,
-archive_path, created_at, started_at, finished_at, workdir_cleanup_at, revert_of`
+archive_path, created_at, started_at, finished_at, workdir_cleanup_at, revert_of, document_id`
 
 func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 	var x Run
@@ -134,7 +143,7 @@ func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 	err := r.Scan(&x.ID, &x.ActionID, &x.Kind, &x.ActionVersion, &x.Title, &x.Category, &x.ClientID, &x.UserID,
 		&params, &x.ParamsSealed, &x.ParamsHash, &x.Reason, &x.Ticket, &x.State, &x.Message, &x.DryRunState,
 		&x.DryRunResult, &x.CodeHash, &x.BindingHash, &backup, &warnings, &x.ArchivePath, &created, &started,
-		&finished, &cleanup, &x.RevertOf)
+		&finished, &cleanup, &x.RevertOf, &x.DocumentID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
@@ -175,11 +184,11 @@ func (s *Store) CreateRun(ctx context.Context, r *Run, a *Approval) error {
 			return ErrRevertOpen
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err = tx.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.ID, r.ActionID, r.Kind, r.ActionVersion, r.Title, r.Category, r.ClientID, r.UserID, jsonText(r.Params),
 		r.ParamsSealed, r.ParamsHash, r.Reason, r.Ticket, r.State, r.Message, r.DryRunState, r.DryRunResult,
 		r.CodeHash, r.BindingHash, b2i(r.BackupEnabled), jsonText(r.Warnings), r.ArchivePath, ts(r.CreatedAt),
-		ts(r.StartedAt), ts(r.FinishedAt), ts(r.WorkdirCleanupAt), r.RevertOf)
+		ts(r.StartedAt), ts(r.FinishedAt), ts(r.WorkdirCleanupAt), r.RevertOf, r.DocumentID)
 	if err != nil {
 		return err
 	}
@@ -429,13 +438,16 @@ func scanApproval(r interface{ Scan(...any) error }) (*Approval, error) {
 	var a Approval
 	var cats, dbl, decided, expires, created string
 	var backup int
-	err := r.Scan(&a.ID, &a.RunID, &a.State, &a.BindingHash, &cats, &backup, &dbl, &a.DecidedBy, &decided, &a.DenyReason, &expires, &created)
+	err := r.Scan(&a.ID, &a.RunID, &a.State, &a.BindingHash, &cats, &backup, &dbl, &a.DecidedBy, &decided, &a.Comment, &expires, &created)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(cats), &a.ConfirmedCategories)
+	if a.State != "approved" {
+		a.DenyReason = a.Comment
+	}
 	a.BackupEnabled = backup == 1
 	a.DoubleConfirmedAt, a.DecidedAt, a.ExpiresAt, a.CreatedAt = pt(dbl), pt(decided), pt(expires), pt(created)
 	return &a, nil
@@ -479,8 +491,8 @@ func (s *Store) Approve(ctx context.Context, a *Approval) error {
 	defer tx.Rollback()
 	t := now()
 	res, err := tx.ExecContext(ctx, `UPDATE approvals SET state = 'approved', binding_hash = ?, confirmed_categories = ?, backup_enabled = ?,
-		double_confirmed_at = ?, decided_by = ?, decided_at = ? WHERE id = ? AND state = 'pending' AND expires_at > ?`,
-		a.BindingHash, jsonText(a.ConfirmedCategories), b2i(a.BackupEnabled), ts(a.DoubleConfirmedAt), a.DecidedBy, ts(t), a.ID, ts(t))
+		double_confirmed_at = ?, decided_by = ?, decided_at = ?, deny_reason = ? WHERE id = ? AND state = 'pending' AND expires_at > ?`,
+		a.BindingHash, jsonText(a.ConfirmedCategories), b2i(a.BackupEnabled), ts(a.DoubleConfirmedAt), a.DecidedBy, ts(t), a.Comment, a.ID, ts(t))
 	if err != nil {
 		return err
 	}

@@ -160,7 +160,7 @@ func SubmissionAction(v *store.SavedVersion) (*action.Action, error) {
 }
 
 // ApproveSubmission stores a reviewed version as the active fixed action.
-func (e *Engine) ApproveSubmission(ctx context.Context, id string, u *store.User) error {
+func (e *Engine) ApproveSubmission(ctx context.Context, id string, u *store.User, comment string) error {
 	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
 		return ErrForbidden
 	}
@@ -182,10 +182,15 @@ func (e *Engine) ApproveSubmission(ctx context.Context, id string, u *store.User
 		}
 	}
 	e.catMu.Unlock()
-	if err := e.store.ActivateSavedVersion(ctx, id, "user:"+u.Username); err != nil {
+	comment = clipComment(comment)
+	if err := e.store.ActivateSavedVersionWithComment(ctx, id, "user:"+u.Username, comment); err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
-	e.audit(ctx, "user:"+u.Username, "action_submission_approved", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash))
+	detail := fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash)
+	if comment != "" {
+		detail += fmt.Sprintf(" comment=%q", comment)
+	}
+	e.audit(ctx, "user:"+u.Username, "action_submission_approved", "", v.ActionID, detail)
 	e.emit(Event{Name: EventSubmissionApproved, SubmissionID: v.ID})
 	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))
 	return err
@@ -202,9 +207,7 @@ func (e *Engine) DenySubmission(ctx context.Context, id string, u *store.User, r
 	} else if err != nil {
 		return err
 	}
-	if len(reason) > 2000 {
-		reason = reason[:2000]
-	}
+	reason = clipComment(reason)
 	if err := e.store.CloseSavedVersion(ctx, id, store.VersionDenied, "user:"+u.Username, reason); err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}

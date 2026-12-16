@@ -46,10 +46,22 @@ type SavedVersion struct {
 	ExpiresAt   time.Time `json:"expires_at"`
 	DecidedBy   string    `json:"decided_by,omitempty"`
 	DecidedAt   time.Time `json:"decided_at"`
-	DenyReason  string    `json:"deny_reason,omitempty"`
+	// Comment is the optional text of the person who decided (approved or
+	// denied). It is stored in the column deny_reason. DenyReason is the old
+	// name for it and is set when the version was not approved.
+	Comment    string `json:"comment,omitempty"`
+	DenyReason string `json:"deny_reason,omitempty"`
 	// Origin is set on a version that a person created from an approved
 	// ad-hoc run (CreateSavedVersion stores it with the version).
 	Origin *VersionOrigin `json:"-"`
+}
+
+// setAlias fills DenyReason, the old name of Comment, for a version that was
+// not approved.
+func (v *SavedVersion) setAlias() {
+	if v.State != VersionActive && v.State != VersionSuperseded {
+		v.DenyReason = v.Comment
+	}
 }
 
 const versionCols = `id, action_id, version_no, state, definition, code_hash, version, warnings, client_id, submitted_at, expires_at, decided_by, decided_at, deny_reason`
@@ -58,7 +70,7 @@ func scanVersion(r interface{ Scan(...any) error }) (*SavedVersion, error) {
 	var v SavedVersion
 	var warnings, sub, exp, dec string
 	err := r.Scan(&v.ID, &v.ActionID, &v.VersionNo, &v.State, &v.Definition, &v.CodeHash, &v.Version, &warnings,
-		&v.ClientID, &sub, &exp, &v.DecidedBy, &dec, &v.DenyReason)
+		&v.ClientID, &sub, &exp, &v.DecidedBy, &dec, &v.Comment)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
@@ -66,6 +78,7 @@ func scanVersion(r interface{ Scan(...any) error }) (*SavedVersion, error) {
 	}
 	_ = json.Unmarshal([]byte(warnings), &v.Warnings)
 	v.SubmittedAt, v.ExpiresAt, v.DecidedAt = pt(sub), pt(exp), pt(dec)
+	v.setAlias()
 	return &v, nil
 }
 
@@ -160,6 +173,12 @@ func (s *Store) CountPendingSaved(ctx context.Context, clientID string) (int, er
 // previous active version is superseded. A disabled action stays
 // disabled; a deleted one becomes active again.
 func (s *Store) ActivateSavedVersion(ctx context.Context, id, by string) error {
+	return s.ActivateSavedVersionWithComment(ctx, id, by, "")
+}
+
+// ActivateSavedVersionWithComment is ActivateSavedVersion with the optional
+// comment of the approver, stored with the decision.
+func (s *Store) ActivateSavedVersionWithComment(ctx context.Context, id, by, comment string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -178,7 +197,7 @@ func (s *Store) ActivateSavedVersion(ctx context.Context, id, by string) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE saved_action_versions SET state = ? WHERE action_id = ? AND state = ?`, VersionSuperseded, actionID, VersionActive); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE saved_action_versions SET state = ?, decided_by = ?, decided_at = ? WHERE id = ?`, VersionActive, by, ts(t), id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE saved_action_versions SET state = ?, decided_by = ?, decided_at = ?, deny_reason = ? WHERE id = ?`, VersionActive, by, ts(t), comment, id); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO saved_actions (id, state, active_version_no, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
@@ -221,12 +240,13 @@ func (s *Store) SavedActions(ctx context.Context) ([]*SavedAction, []*SavedVersi
 		var v SavedVersion
 		var c, u, warnings, sub, exp, dec string
 		if err := rows.Scan(&h.ID, &h.State, &h.ActiveVersionNo, &c, &u, &v.ID, &v.ActionID, &v.VersionNo, &v.State,
-			&v.Definition, &v.CodeHash, &v.Version, &warnings, &v.ClientID, &sub, &exp, &v.DecidedBy, &dec, &v.DenyReason); err != nil {
+			&v.Definition, &v.CodeHash, &v.Version, &warnings, &v.ClientID, &sub, &exp, &v.DecidedBy, &dec, &v.Comment); err != nil {
 			return nil, nil, err
 		}
 		h.CreatedAt, h.UpdatedAt = pt(c), pt(u)
 		_ = json.Unmarshal([]byte(warnings), &v.Warnings)
 		v.SubmittedAt, v.ExpiresAt, v.DecidedAt = pt(sub), pt(exp), pt(dec)
+		v.setAlias()
 		heads = append(heads, &h)
 		versions = append(versions, &v)
 	}

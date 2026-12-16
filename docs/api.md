@@ -122,6 +122,37 @@ refused as a validation error), and a longer value is capped to
 configuration. The approval's `expires_at` shows the result. An identical request that is already
 open is returned unchanged (`deduped: true`), with the deadline it has.
 
+### A document with the request
+
+A request can name a shared document with `document_id` (`POST /actions/{id}/runs`,
+`POST /runs`, and over MCP `action_<id>`, `approk_run_action`,
+`approk_submit_script`): a design draft, a spec, a text with images. Share it
+first with `POST /documents` (or `approk_share_document`); the field must name a
+document that exists, otherwise the request is a validation error. The approval
+page shows a link and, below the summary, a preview of the document (Markdown with
+tables and code blocks, text or an image) before the parts, the run page links it,
+and the push notification has a button that opens it. The run has
+`document_id`. It is only a pointer for the approver: it is not part of any
+hash, there is no new state and no document versioning. If the retention has
+removed the document by the time someone looks, the approval says so. The same
+request with another document (or none) is a request of its own, not a duplicate.
+
+### A comment with the decision
+
+`POST /approvals/{id}/approve` takes an optional `comment`, like the denial
+(`POST /approvals/{id}/deny`, `POST /action-submissions/{id}/approve|deny`): a few
+words for the requester, for example which draft was meant or what was changed.
+It is stored with the approval (up to 2000 characters, longer text is cut), shown
+on the approval and run pages, written to the audit log, and the requester gets it
+in `GET /runs/{id}` (`approval.comment`, for a stored action `comment` of the
+submission), in `approk_get_approval`, and in the callbacks `approved`, `denied`
+and `action_submission_approved|denied` (`comment`). `deny_reason` stays as the
+old name: the deny request still accepts `reason`, and `deny_reason` is still
+in the approval of a denied (or cancelled, stale) run, with the same text as
+`comment`. The comment never changes what is approved: it is not part of the
+binding hash, and a client cannot approve. In the web form one field serves both
+buttons.
+
 ## Live log
 
 ### Request the revert of a finished run

@@ -79,7 +79,7 @@ func TestEvents(t *testing.T) {
 	if _, dedup, _ := en.e.SubmitAction(t.Context(), bot, def(t, "saved-ev", "echo hi")); !dedup || rec.take() != "" {
 		t.Fatal("an identical resubmission must not notify again")
 	}
-	if err := en.e.ApproveSubmission(t.Context(), v.ID, approver); err != nil {
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, approver, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := rec.take(); got != "action_submission_approved@s:"+v.ID {

@@ -43,6 +43,8 @@ func TestAccessibilityAxe(t *testing.T) {
 	runID, apID := requestMixed(t, en)
 	// The approval page with a failed review and the form to ask for another.
 	addFailedReview(t, en, runID, apID)
+	// An approval with an attached document and its preview.
+	docApproval := requestWithDocument(t, en)
 	// An approval and a run with long script arguments, shown as a structure.
 	callRun, callApproval := requestCall(t, en, map[string]any{"server": "box", "tool": "exec", "arguments": callArguments(longScript(40), "echo second")})
 	_, nestedApproval := requestCall(t, en, map[string]any{"server": "approk", "tool": "call_tool", "arguments": callToolArguments(submitScriptArgs(longScript(30)))})
@@ -57,7 +59,7 @@ func TestAccessibilityAxe(t *testing.T) {
 	if st := adhoc.do("POST", "/api/v1/runs", deploy(7, "delta"), &hint); st != 201 {
 		t.Fatalf("ad-hoc run for the hint: %d", st)
 	}
-	pages := []string{"/", "/actions", "/actions/mixed", "/approvals/" + apID, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
+	pages := []string{"/", "/actions", "/actions/mixed", "/approvals/" + apID, "/approvals/" + docApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
 
 	// run checks the pages as the user with the given environment
 	// (APPROK_UI_USER and APPROK_UI_PASSWORD), or signed out without one.

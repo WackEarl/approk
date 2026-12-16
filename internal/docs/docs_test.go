@@ -158,3 +158,15 @@ func TestRemoveDeletesRowWithCancelledContext(t *testing.T) {
 		t.Fatalf("row left behind after the files were removed: %v", err)
 	}
 }
+
+// A spec or a design note: tables and fenced code keep their structure, so the
+// preview in an approval reads like the document. There is no syntax
+// colouring (no highlighter, no extra dependency): code is a monospace block.
+func TestRenderMarkdownTablesAndCode(t *testing.T) {
+	out := render(t, "| draft | choice |\n|-------|:------:|\n| A | yes |\n| B | no |\n\n```go\nfunc main() {}\n```\n\n`inline`\n")
+	for _, want := range []string{"<table>", "<thead>", "<th>draft</th>", "<td>yes</td>", "<pre><code", "func main() {}", "<code>inline</code>"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("rendered document lacks %q:\n%s", want, out)
+		}
+	}
+}

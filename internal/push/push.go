@@ -70,6 +70,7 @@ type Message struct {
 	Title string `json:"title"`
 	Body  string `json:"body"`            // the action name
 	URL   string `json:"url"`             // local path, opened on click
+	Doc   string `json:"doc,omitempty"`   // local path of the document attached to the request, offered as a second action
 	Tag   string `json:"tag"`             // a newer notification with the same tag replaces the older one
 	Kind  string `json:"kind"`            // see the Kind constants
 	Close bool   `json:"close,omitempty"` // withdraw the notification with this tag instead of announcing something
@@ -305,6 +306,9 @@ func (s *Service) message(ctx context.Context, ev engine.Event) *outgoing {
 		}
 		m := &Message{Title: "Approval needed", Body: clip(r.ActionID), URL: "/approvals/" + ap.ID,
 			Tag: KindApproval + ":" + ap.ID, Kind: KindApproval, TS: ts}
+		if r.DocumentID != "" {
+			m.Doc = "/documents/" + r.DocumentID
+		}
 		return &outgoing{msg: m, ttl: s.o.ApprovalTTL, urgency: webpush.UrgencyHigh, topic: topicFor(m.Tag), current: s.approvalPending(ap.ID)}
 	case engine.EventRunFinished:
 		r, err := s.st.GetRun(ctx, ev.RunID)

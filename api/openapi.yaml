@@ -520,6 +520,15 @@ paths:
                     such as `15m` or `2h`. At least `1m` and at most `approvals.ttl`; anything
                     else is a validation error. Empty: `approvals.ttl`. If an identical
                     request is already open, that one is returned unchanged.
+                document_id:
+                  type: string
+                  description: |
+                    Optional ID of a shared document (see `POST /api/v1/documents`) that the
+                    approver reads with the approval, for example a design or a spec. It must
+                    exist, otherwise the request is a validation error. The approval page links it and
+                    shows a preview, the push notification has a button for it. It is a
+                    pointer: it is not part of any hash. The same request with another
+                    document is a request of its own.
       responses:
         "200":
           description: An identical request is already open.
@@ -671,6 +680,12 @@ paths:
       security:
         - cookieAuth: []
           csrfToken: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DecisionRequest"
       responses:
         "200":
           $ref: "#/components/responses/SubmissionDecided"
@@ -1604,6 +1619,10 @@ paths:
                 confirm_failed_review:
                   type: boolean
                   description: Approve although a valid review of the run failed. Without it the call answers `409` and names the reviewer and the comment.
+                comment:
+                  type: string
+                  maxLength: 2000
+                  description: Optional text for the requester, like the reason of a denial. It is stored with the approval, shown on the approval and run pages, and sent with the `approved` callback and in the approval of the run (`comment`). Longer text is cut.
       responses:
         "200":
           description: The decided approval.
@@ -3017,6 +3036,11 @@ components:
             such as `15m` or `2h`. At least `1m` and at most `approvals.ttl`; anything
             else is a validation error. Empty: `approvals.ttl`. If an identical
             request is already open, that one is returned unchanged.
+        document_id:
+          type: string
+          description: |
+            Optional ID of a shared document for the approver (see `document_id` of
+            `POST /actions/{id}/runs`). It must exist.
     RunResponse:
       type: object
       required: [run_id, state, warnings]
@@ -3141,13 +3165,29 @@ components:
           type: string
           format: date-time
           description: The zero time (`0001-01-01T00:00:00Z`) while undecided.
+        comment:
+          type: string
+          description: The comment of the person who decided, for an approval and for a denial.
         deny_reason:
           type: string
+          description: The old name of `comment`, set when the submission was not approved.
+    DecisionRequest:
+      type: object
+      properties:
+        comment:
+          type: string
+          maxLength: 2000
+          description: Optional text for the requester. Longer text is cut.
     DenyRequest:
       type: object
       properties:
+        comment:
+          type: string
+          maxLength: 2000
+          description: Optional text for the requester (the reason of the denial). Longer text is cut.
         reason:
           type: string
+          description: The old name of `comment`, still accepted. `comment` wins when both are sent.
     RunState:
       type: string
       enum:
@@ -3231,6 +3271,9 @@ components:
         revert_of:
           type: string
           description: The ID of the finished run that this run reverts. Only on runs of kind `revert`.
+        document_id:
+          type: string
+          description: The shared document that the requester attached for the approver, if any.
         client_id:
           type: string
           description: The client that requested the run, if it was a client.
@@ -3355,8 +3398,12 @@ components:
         decided_at:
           type: string
           format: date-time
+        comment:
+          type: string
+          description: The comment of the person who decided, for an approval and for a denial.
         deny_reason:
           type: string
+          description: The old name of `comment`. Set whenever the approval did not end as approved (denied, cancelled, stale).
         expires_at:
           type: string
           format: date-time

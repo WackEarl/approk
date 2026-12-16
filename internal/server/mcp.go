@@ -60,6 +60,8 @@ func str(desc string) obj { return obj{"type": "string", "description": desc} }
 var waitProp = obj{"type": "integer", "minimum": 0, "maximum": maxWait,
 	"description": fmt.Sprintf("wait up to this many seconds (max %d) for the run to finish; 0 answers at once", maxWait)}
 
+var docProp = str("optional ID of a shared document (see approk documents) that the approver reads with the approval, for example a design or a spec; it must exist")
+
 var ttlProp = str("optional shorter time to live of the approval, a duration such as 15m or 2h (at least 1m; longer than approvals.ttl is capped to it)")
 
 // toolResult turns a value or an error into an MCP result. Errors are tool
@@ -164,6 +166,7 @@ func paramSchema(a *action.Action) obj {
 		"ticket":       str("optional ticket reference"),
 		"dry_run":      obj{"type": "boolean", "description": "ask for a dry run only"},
 		"approval_ttl": ttlProp,
+		"document_id":  docProp,
 		"wait_seconds": waitProp,
 	})
 }
@@ -175,6 +178,7 @@ type runInput struct {
 	Ticket      string         `json:"ticket"`
 	DryRun      bool           `json:"dry_run"`
 	ApprovalTTL string         `json:"approval_ttl"`
+	DocumentID  string         `json:"document_id"`
 	WaitSeconds int            `json:"wait_seconds"`
 }
 
@@ -247,6 +251,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			return nil, err
 		}
 		rq := p.requester()
+		rq.DocumentID = in.DocumentID
 		var err error
 		if rq.ApprovalTTL, err = engine.ParseApprovalTTL(in.ApprovalTTL); err != nil {
 			return nil, err
@@ -287,7 +292,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			InputSchema: schema(obj{
 				"action": str("action ID"), "params": obj{"type": "object", "description": "parameter values"},
 				"reason": str("why the action is needed"), "ticket": str("optional ticket reference"),
-				"dry_run": obj{"type": "boolean"}, "approval_ttl": ttlProp, "wait_seconds": waitProp,
+				"dry_run": obj{"type": "boolean"}, "approval_ttl": ttlProp, "document_id": docProp, "wait_seconds": waitProp,
 			}, "action")},
 			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 				var in runInput
@@ -302,7 +307,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 		s.add(srv, &mcp.Tool{Name: "approk_submit_script",
 			Description: "Submit an ad-hoc action (title, reason, parts with code, category, test and revert) for one-time approval. " +
 				"Same JSON format as POST /api/v1/runs. Optional wait_seconds and approval_ttl.",
-			InputSchema: obj{"type": "object", "properties": obj{"wait_seconds": waitProp, "approval_ttl": ttlProp}, "additionalProperties": true}},
+			InputSchema: obj{"type": "object", "properties": obj{"wait_seconds": waitProp, "approval_ttl": ttlProp, "document_id": docProp}, "additionalProperties": true}},
 			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 				var raw map[string]json.RawMessage
 				if err := args(req, &raw); err != nil {
@@ -461,7 +466,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 				return nil, err
 			}
 			return obj{"run_id": run.ID, "approval": obj{"id": ap.ID, "state": ap.State, "expires_at": ap.ExpiresAt,
-				"decided_by": ap.DecidedBy, "decided_at": ap.DecidedAt, "deny_reason": ap.DenyReason},
+				"decided_by": ap.DecidedBy, "decided_at": ap.DecidedAt, "comment": ap.Comment, "deny_reason": ap.DenyReason},
 				"approval_url": strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/approvals/" + ap.ID}, nil
 		})
 

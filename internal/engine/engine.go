@@ -46,6 +46,22 @@ type Requester struct {
 	// ApprovalTTL is an optional shorter time to live for the approval of
 	// this one request (see ParseApprovalTTL). Zero means approvals.ttl.
 	ApprovalTTL time.Duration
+	// DocumentID optionally names a shared document that the approver reads
+	// with the approval (see create). It is only a pointer.
+	DocumentID string
+}
+
+// MaxCommentLength is the longest comment of an approval or a denial, in
+// characters; a longer one is cut.
+const MaxCommentLength = 2000
+
+// clipComment trims a comment and cuts it to MaxCommentLength characters.
+func clipComment(s string) string {
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > MaxCommentLength {
+		return string(r[:MaxCommentLength])
+	}
+	return s
 }
 
 // MinApprovalTTL is the shortest time to live a request can ask for.
@@ -520,6 +536,7 @@ func (e *Engine) SubmitAdhoc(ctx context.Context, req Requester, sub *action.Sub
 		return nil, err
 	}
 	req.ApprovalTTL = ttl
+	req.DocumentID = sub.DocumentID
 	id := "adhoc-" + ulid.New()
 	a := sub.ToAction(id)
 	res, err := action.Validate(a, e.opts)
@@ -626,6 +643,13 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	if err != nil {
 		return nil, err
 	}
+	if req.DocumentID != "" {
+		if _, err := e.store.DocumentByID(ctx, req.DocumentID); errors.Is(err, store.ErrNotFound) {
+			return nil, &action.ValidationError{Problems: []string{fmt.Sprintf("document_id %q: there is no such document (share it first)", req.DocumentID)}}
+		} else if err != nil {
+			return nil, err
+		}
+	}
 	secret := a.SecretParams()
 	codeHash := action.CodeHash(a)
 	ph := paramsHash(params)
@@ -638,10 +662,12 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	// one action have the same revert code): the store allows one open revert
 	// per reverted run instead.
 	if a.Kind != action.KindRevert {
-		if dup, err := e.store.FindPendingDuplicate(ctx, dedupKey, req.ClientID, req.UserID, ph, codeHash); err == nil {
+		// The same request with another document is another request: the
+		// approver must see the document that this one names.
+		if dup, err := e.store.FindPendingDuplicate(ctx, dedupKey, req.ClientID, req.UserID, ph, codeHash); err == nil && dup.DocumentID == req.DocumentID {
 			full, _ := e.store.GetRun(ctx, dup.ID)
 			return &Created{Run: full, Warnings: full.Warnings, Deduped: true}, nil
-		} else if !errors.Is(err, store.ErrNotFound) {
+		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return nil, err
 		}
 	}
@@ -697,7 +723,7 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 		ID: runID, ActionID: a.ID, Kind: a.Kind, ActionVersion: a.Version, Title: a.Title,
 		Category: string(a.Category()), ClientID: req.ClientID, UserID: req.UserID,
 		Params: action.MaskParams(params, secret), ParamsSealed: sealed, ParamsHash: ph,
-		Reason: reason, Ticket: ticket, CodeHash: codeHash, ArchivePath: dir, Warnings: warnings,
+		Reason: reason, Ticket: ticket, CodeHash: codeHash, ArchivePath: dir, Warnings: warnings, DocumentID: req.DocumentID,
 	}
 	hasBackup := false
 	for i, p := range a.Parts {
@@ -841,6 +867,9 @@ type ApprovalInput struct {
 	// reviews of the run and approves anyway. Without it, Approve refuses
 	// while a valid review of the run failed.
 	ConfirmFailedReview bool
+	// Comment is the optional text of the approver (up to MaxCommentLength
+	// characters). The requester sees it in the approval, like a denial reason.
+	Comment string
 }
 
 // Decide computes the effective categories and the binding hash for an
@@ -975,6 +1004,7 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 		return failedReviewError(failed)
 	}
 	ap.BindingHash, ap.BackupEnabled, ap.DecidedBy = binding, d.BackupEnabled, "user:"+u.Username
+	ap.Comment = clipComment(in.Comment)
 	ap.ConfirmedCategories = map[string]string{}
 	for k, v := range d.Categories {
 		ap.ConfirmedCategories[k] = string(v)
@@ -991,6 +1021,9 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 	detail := fmt.Sprintf("binding=%s backup=%v", binding[:16], d.BackupEnabled)
 	if sum := reviewSummary(reviews, r); sum != "" {
 		detail += " " + sum
+	}
+	if ap.Comment != "" {
+		detail += fmt.Sprintf(" comment=%q", ap.Comment)
 	}
 	e.audit(ctx, "user:"+u.Username, "approved", r.ID, r.ActionID, detail)
 	if len(failed) > 0 {
@@ -1039,9 +1072,7 @@ func (e *Engine) Deny(ctx context.Context, approvalID string, u *store.User, rea
 	} else if err != nil {
 		return err
 	}
-	if len(reason) > 2000 {
-		reason = reason[:2000]
-	}
+	reason = clipComment(reason)
 	if err := e.store.CloseApproval(ctx, ap.ID, "denied", "user:"+u.Username, reason, store.StateDenied, reason); err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}

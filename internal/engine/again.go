@@ -39,7 +39,7 @@ func (e *Engine) RequestAgain(ctx context.Context, runID string, u *store.User) 
 	if err != nil {
 		return nil, err
 	}
-	req := Requester{UserID: u.ID, Actor: "user:" + u.Username}
+	req := Requester{UserID: u.ID, Actor: "user:" + u.Username, DocumentID: r.DocumentID}
 	reason := r.Reason
 	if note := " (requested again from run " + r.ID + ")"; len(reason)+len(note) <= 2000 {
 		reason += note

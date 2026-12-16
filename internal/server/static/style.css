@@ -301,6 +301,7 @@ h2.section { font-size: 1.05rem; margin: 1.4rem 0 .2rem; color: var(--muted); te
    instead of leaving a separator dot at the start of the next line. */
 .riskline { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; margin: .3rem 0; }
 .riskline > * { white-space: nowrap; }
+.docpreview .doc, .docpreview .doc-text { max-height: 28rem; overflow: auto; }
 .riskhint { margin: .2rem 0 .4rem; }
 .cat-safe { --cat: var(--cat-safe); --cat-bg: var(--cat-safe-bg); }
 .cat-reversible { --cat: var(--cat-reversible); --cat-bg: var(--cat-reversible-bg); }

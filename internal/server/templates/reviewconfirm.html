@@ -9,6 +9,7 @@
   <input type="hidden" name="confirm_review" value="{{.Data.Token}}">
   {{range $id, $c := .Data.In.Categories}}<input type="hidden" name="cat_{{$id}}" value="{{str $c}}">{{end}}
   {{if .Data.In.BackupEnabled}}<input type="hidden" name="backup" value="on">{{end}}
+  {{with .Data.In.Comment}}<input type="hidden" name="comment" value="{{.}}">{{end}}
   <button class="danger big">I have read it, approve anyway</button>
 </form>
 <p><a href="/approvals/{{$d.Approval.ID}}">Back to the approval</a></p>

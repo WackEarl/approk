@@ -379,3 +379,51 @@ func TestReviewRequestedGoesToTheReviewer(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 	}
 }
+
+// The comment of the decision goes to the requester with approved and denied,
+// the same text for both (it is the denial reason of earlier versions).
+func TestDecisionCommentIsDelivered(t *testing.T) {
+	en := newEnv(t, true)
+	got := make(chan Payload, 4)
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		var p Payload
+		json.NewDecoder(r.Body).Decode(&p)
+		got <- p
+	}))
+	defer srv.Close()
+	en.client(t, srv.URL)
+	en.d.Start(t.Context())
+	next := func() Payload {
+		select {
+		case p := <-got:
+			return p
+		case <-time.After(5 * time.Second):
+			t.Fatal("no delivery")
+			return Payload{}
+		}
+	}
+
+	runID := en.run(t)
+	ap, err := en.st.GetApproval(t.Context(), "ap1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ap.BindingHash, ap.DecidedBy, ap.Comment = "b", "user:alice", "take draft B"
+	if err := en.st.Approve(t.Context(), ap); err != nil {
+		t.Fatal(err)
+	}
+	en.d.Notify(engine.Event{Name: engine.EventApproved, RunID: runID})
+	if p := next(); p.Event != engine.EventApproved || p.Comment != "take draft B" {
+		t.Fatalf("approved: %+v", p)
+	}
+
+	v := &store.SavedVersion{ID: "s1", ActionID: "saved", Definition: "{}", CodeHash: "c", Version: "v", ClientID: "c1", ExpiresAt: time.Now().Add(time.Hour)}
+	en.st.CreateSavedVersion(t.Context(), v)
+	if err := en.st.CloseSavedVersion(t.Context(), "s1", store.VersionDenied, "user:alice", "not this one"); err != nil {
+		t.Fatal(err)
+	}
+	en.d.Notify(engine.Event{Name: engine.EventSubmissionDenied, SubmissionID: "s1"})
+	if p := next(); p.Event != engine.EventSubmissionDenied || p.Comment != "not this one" {
+		t.Fatalf("submission denied: %+v", p)
+	}
+}

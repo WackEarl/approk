@@ -467,27 +467,37 @@ func (s *Server) webDocument(w http.ResponseWriter, r *http.Request, p *principa
 	if err != nil {
 		return err
 	}
-	data := map[string]any{"Doc": d, "Client": s.clientNames(r.Context())[d.ClientID]}
+	data, err := s.documentView(r.Context(), d)
+	if err != nil {
+		return err
+	}
+	s.render(w, r, p, 200, "document", d.Title, data)
+	return nil
+}
+
+// documentView prepares a document for its page and for the preview in an
+// approval: rendered Markdown (sanitised), plain text or an image.
+func (s *Server) documentView(ctx context.Context, d *store.Document) (map[string]any, error) {
+	data := map[string]any{"Doc": d, "Client": s.clientNames(ctx)[d.ClientID]}
 	switch d.Format {
 	case docs.FormatMarkdown:
 		b, err := s.docs.Content(d)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		h, err := docs.RenderMarkdown(b, d.Files, func(n string) string { return "/documents/" + d.ID + "/files/" + n })
 		if err != nil {
-			return err
+			return nil, err
 		}
 		data["HTML"] = h
 	case docs.FormatText:
 		b, err := s.docs.Content(d)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		data["Text"] = string(b)
 	}
-	s.render(w, r, p, 200, "document", d.Title, data)
-	return nil
+	return data, nil
 }
 
 // serveBytes sends stored document bytes so the browser never treats them
