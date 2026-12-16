@@ -178,7 +178,7 @@ func TestStandingRevocationNamesQueuedRuns(t *testing.T) {
 		t.Fatalf("revoke: %d %+v", st, out)
 	}
 	_, page := alice.page("/actions/auto")
-	if !strings.Contains(page, "Queued runs") || !strings.Contains(page, `action="/runs/`+q.ID+`/cancel"`) {
+	if !strings.Contains(page, "Open runs") || !strings.Contains(page, `action="/runs/`+q.ID+`/cancel"`) {
 		t.Errorf("the action page does not offer to cancel the queued run:\n%s", page)
 	}
 }
@@ -195,7 +195,21 @@ func TestStandingRestoreRefusedWithFourEyes(t *testing.T) {
 	if st := alice.do("POST", "/api/v1/actions/auto/standing/restore", nil, &e); st != 409 || !strings.Contains(fmt.Sprint(e), "min_approvals") {
 		t.Fatalf("restore: %d %v", st, e)
 	}
+	// The action comes from a file: the message does not point to a storage review.
+	if s := fmt.Sprint(e); !strings.Contains(s, "in its file") || strings.Contains(s, "storage review") {
+		t.Errorf("the way out of a YAML action: %v", e)
+	}
 	if st, _, _ := alice.form("/actions/auto/standing", url.Values{"op": {"restore"}}); st != 409 {
 		t.Fatalf("restore form: %d", st)
+	}
+	// The page does not offer a button that always ends in this 409.
+	_, page := alice.page("/actions/auto")
+	if strings.Contains(page, `value="restore"`) || !strings.Contains(page, "One person cannot restore it: approvals.min_approvals is 2") {
+		t.Errorf("the action page offers the restore with four eyes:\n%s", page)
+	}
+	// With one approval the button is there.
+	en.cfg.Approvals.MinApprovals = 1
+	if _, page := alice.page("/actions/auto"); !strings.Contains(page, `value="restore"`) {
+		t.Errorf("no restore button with min_approvals 1:\n%s", page)
 	}
 }

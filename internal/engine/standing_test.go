@@ -377,7 +377,7 @@ func TestRevokeStandingReturnsQueuedRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(runs) != 1 || runs[0].ID != q.ID {
+	if len(runs.Runs) != 1 || runs.Runs[0].ID != q.ID {
 		t.Fatalf("queued runs: %+v", runs)
 	}
 	if got, _ := en.st.GetRun(t.Context(), q.ID); got.State != store.StateQueued {

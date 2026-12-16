@@ -40,46 +40,72 @@ func orDefault(s, d string) string {
 // new version (an edited YAML file, a new saved version, another
 // approval_until) is a new standing approval that nobody revoked (audit
 // standing_revocation_lapsed). Runs that were already created are not
-// touched: they were decided when they were requested. The queued ones are
-// returned, so that the caller can offer to cancel them. It is undone with
+// touched: they were decided when they were requested. The open ones
+// (OpenRunStates) are returned, so that the caller can offer to cancel them.
+// The revocation is saved when the error is nil, also when the list is
+// Unknown. It is undone with
 // RestoreStanding. A standing approval that has run out (approval_until)
 // cannot be revoked: nothing is left to end.
-func (e *Engine) RevokeStanding(ctx context.Context, id string, u *store.User) ([]*store.Run, error) {
+func (e *Engine) RevokeStanding(ctx context.Context, id string, u *store.User) (OpenRuns, error) {
 	a, err := e.standingTarget(id, u)
 	if err != nil {
-		return nil, err
+		return OpenRuns{}, err
 	}
 	if st := e.Catalog().StandingState(a, time.Now()); st == StandingExpired {
-		return nil, fmt.Errorf("%w: the standing approval of %s ended already (approval_until has passed): a request needs an approval", ErrConflict, id)
+		return OpenRuns{}, fmt.Errorf("%w: the standing approval of %s ended already (approval_until has passed): a request needs an approval", ErrConflict, id)
 	}
 	if r := e.Catalog().Revocation(a); r != nil {
-		return nil, fmt.Errorf("%w: the standing approval of %s is revoked already (by %s)", ErrConflict, id, strings.TrimPrefix(r.RevokedBy, "user:"))
+		return OpenRuns{}, fmt.Errorf("%w: the standing approval of %s is revoked already (by %s)", ErrConflict, id, strings.TrimPrefix(r.RevokedBy, "user:"))
 	}
 	recorded, err := e.store.RevokeStanding(ctx, id, a.Version, "user:"+u.Username)
 	if err != nil {
-		return nil, err
+		return OpenRuns{}, err
 	}
 	if !recorded { // somebody revoked it between the check and now
-		return nil, fmt.Errorf("%w: the standing approval of %s is revoked already", ErrConflict, id)
+		return OpenRuns{}, fmt.Errorf("%w: the standing approval of %s is revoked already", ErrConflict, id)
 	}
 	e.audit(ctx, "user:"+u.Username, "standing_revoked", "", id, "version="+a.Version)
 	if _, err = e.rebuildCatalog(context.WithoutCancel(ctx)); err != nil {
-		return nil, err
+		return OpenRuns{}, err
 	}
 	// The revocation is saved. A list of the open runs that does not load is
 	// no reason to answer with an error (the caller would revoke again): the
-	// list is empty then and the failure is logged.
-	runs, err := e.store.ListRuns(ctx, store.RunFilter{ActionID: id, States: []string{store.StateQueued}, Limit: OpenRunsLimit + 1})
-	if err != nil {
-		e.log.Warn("list the queued runs after a revocation", "action", id, "err", err)
-		return nil, nil
-	}
-	return runs, nil
+	// answer says that the list is unknown, and the failure is logged.
+	return e.OpenRunsOf(ctx, id), nil
 }
 
-// OpenRunsLimit is how many queued runs RevokeStanding names. It returns one
-// more when there are more, so that the caller can say "and more".
+// OpenRunsLimit is how many open runs of an action a revocation names.
 const OpenRunsLimit = 50
+
+// OpenRunStates are the states of the runs a revocation does not stop: a
+// queued run waits for its locks and a restarting one waits for approk to
+// come back, and both go on as they were decided.
+func OpenRunStates() []string {
+	return []string{store.StateQueued, store.StateRestarting}
+}
+
+// OpenRuns is the answer to "which runs of the action does a revocation not
+// stop": at most OpenRunsLimit of them, More when there are others, and
+// Unknown when the list could not be read (then Runs is empty and More says
+// nothing: do not read an empty list as "none are open").
+type OpenRuns struct {
+	Runs    []*store.Run
+	More    bool
+	Unknown bool
+}
+
+// OpenRunsOf lists the open runs (OpenRunStates) of an action.
+func (e *Engine) OpenRunsOf(ctx context.Context, id string) OpenRuns {
+	runs, err := e.store.ListRuns(ctx, store.RunFilter{ActionID: id, States: OpenRunStates(), Limit: OpenRunsLimit + 1})
+	if err != nil {
+		e.log.Warn("list the open runs of an action", "action", id, "err", err)
+		return OpenRuns{Unknown: true}
+	}
+	if len(runs) > OpenRunsLimit {
+		return OpenRuns{Runs: runs[:OpenRunsLimit], More: true}
+	}
+	return OpenRuns{Runs: runs}
+}
 
 // RestoreStanding takes the revocation of the current version back, so that
 // the action runs without approval again as far as its definition says
@@ -103,7 +129,11 @@ func (e *Engine) RestoreStanding(ctx context.Context, id string, u *store.User, 
 	// approve. A new definition (a storage review with min_approvals votes)
 	// or a new approval_until does that.
 	if n := e.RequiredApprovals(); n > 1 {
-		return fmt.Errorf("%w: approvals.min_approvals is %d: one person cannot restore a standing approval; change the definition (a new storage review needs %d approvals) instead", ErrConflict, n, n)
+		instead := "change the definition in its file"
+		if e.Catalog().Saved[id] != nil {
+			instead = fmt.Sprintf("change the definition (a new storage review needs %d approvals)", n)
+		}
+		return fmt.Errorf("%w: approvals.min_approvals is %d: one person cannot restore a standing approval; %s instead", ErrConflict, n, instead)
 	}
 	switch e.Catalog().StandingState(a, time.Now()) {
 	case StandingExpired:

@@ -376,8 +376,8 @@ func (s *Server) apiSavedState(state string) apiHandler {
 	}
 }
 
-// openRun is a run that waits in the queue; the answer to a revocation names
-// them, because the revocation does not stop them.
+// openRun is a run that waits (queued or restarting); the answer to a
+// revocation names them, because the revocation does not stop them.
 type openRun struct {
 	ID        string    `json:"id"`
 	State     string    `json:"state"`
@@ -385,18 +385,16 @@ type openRun struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// openRuns lists the queued runs the answer of a revocation names, at most
-// engine.OpenRunsLimit; the second value says that there are more.
-func openRuns(runs []*store.Run) ([]openRun, bool) {
-	more := len(runs) > engine.OpenRunsLimit
-	if more {
-		runs = runs[:engine.OpenRunsLimit]
+// openRuns lists the open runs the answer of a revocation names, at most
+// engine.OpenRunsLimit. The first bool says that there are more. The second
+// says that the list could not be read: it is empty then, and more is true,
+// so that a client does not take it for "none are open".
+func openRuns(o engine.OpenRuns) (runs []openRun, more, unknown bool) {
+	runs = make([]openRun, 0, len(o.Runs))
+	for _, r := range o.Runs {
+		runs = append(runs, openRun{ID: r.ID, State: r.State, ClientID: r.ClientID, CreatedAt: r.CreatedAt})
 	}
-	out := make([]openRun, 0, len(runs))
-	for _, r := range runs {
-		out = append(out, openRun{ID: r.ID, State: r.State, ClientID: r.ClientID, CreatedAt: r.CreatedAt})
-	}
-	return out, more
+	return runs, o.More || o.Unknown, o.Unknown
 }
 
 // apiStanding ends (revoke) or takes back (restore) the standing approval of
@@ -407,11 +405,11 @@ func (s *Server) apiStanding(revoke bool) apiHandler {
 		id := r.PathValue("id")
 		out := map[string]any{}
 		if revoke {
-			runs, err := s.e.RevokeStanding(r.Context(), id, p.user)
+			open, err := s.e.RevokeStanding(r.Context(), id, p.user)
 			if err != nil {
 				return err
 			}
-			out["open_runs"], out["open_runs_more"] = openRuns(runs)
+			out["open_runs"], out["open_runs_more"], out["open_runs_unknown"] = openRuns(open)
 		} else {
 			var in struct {
 				Version string `json:"version"`
@@ -463,7 +461,7 @@ func (s *Server) apiSubmission(w http.ResponseWriter, r *http.Request, p *princi
 		return engine.ErrNotFound
 	}
 	out := map[string]any{"submission": v}
-	s.addSubmissionVotes(r.Context(), out, v.ID)
+	s.addSubmissionVotes(r.Context(), out, v)
 	if p.user != nil {
 		if a, err := engine.SubmissionAction(v); err == nil {
 			out["definition"] = a
@@ -501,23 +499,25 @@ func (s *Server) apiSubmissionDecide(approve bool) apiHandler {
 			return err
 		}
 		out := map[string]any{"submission": v}
-		s.addSubmissionVotes(r.Context(), out, id)
+		s.addSubmissionVotes(r.Context(), out, v)
 		writeJSON(w, 200, out)
 		return nil
 	}
 }
 
 // addSubmissionVotes adds the approvals a storage review has and needs
-// (approvals.min_approvals) to an API answer.
-func (s *Server) addSubmissionVotes(ctx context.Context, out map[string]any, id string) {
-	votes, err := s.st.SubmissionVotes(ctx, id)
+// (approvals.min_approvals) to an API answer. While the review is open only
+// the votes of active approvers count (a vote has counts: false when its
+// user is none any more), like on the page and in the inbox.
+func (s *Server) addSubmissionVotes(ctx context.Context, out map[string]any, sv *store.SavedVersion) {
+	votes, err := s.st.SubmissionVotes(ctx, sv.ID)
 	if err != nil {
-		s.log.Warn("submission votes", "submission", id, "error", err)
+		s.log.Warn("submission votes", "submission", sv.ID, "error", err)
 		return
 	}
 	given := 0
 	for _, v := range votes {
-		if v.Decision == "approve" {
+		if v.Decision == "approve" && (v.Counts || sv.State != store.VersionPending) {
 			given++
 		}
 	}

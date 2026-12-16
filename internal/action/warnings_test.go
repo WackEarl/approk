@@ -175,6 +175,13 @@ func TestDefaultSafePatterns(t *testing.T) {
 		"echo hi >&2.log":                "redirect >",
 		"echo hi >&10x":                  "redirect >",
 		"echo hi >&-x":                   "redirect >",
+		// A carriage return or a form feed is no blank for bash (RE2's \s has
+		// them): >&2<CR> writes the file "2\r", >&<CR> and ><CR> write "\r".
+		"echo hi >&2\r":                  "redirect >",
+		"echo hi >&2\f":                  "redirect >",
+		"echo hi >&10\r":                 "redirect >",
+		"echo hi >&\r":                   "redirect >",
+		"echo hi >\r":                    "redirect >",
 		"echo foo\\\n# c; rm victim":     "rm", // the # line is joined to the line before
 		"ls\\\n# a; rm victim":           "rm",
 		"echo \"a\n# $(rm victim)\nb\"":  "rm", // $( in a # line inside a quoted text runs
@@ -200,6 +207,9 @@ func TestDefaultSafePatterns(t *testing.T) {
 		"echo hi 1>&2",
 		"echo hi >&-",
 		"echo hi >&2;",
+		"echo hi >&2\n",
+		"echo hi >&2\t",
+		"echo hi >&2 \r", // a blank first: the CR is behind the word, nothing is written
 		"echo hi >&2 | cat",
 		"(echo hi >&2)",
 		"echo hi >&10",
