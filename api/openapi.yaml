@@ -664,6 +664,16 @@ paths:
                 properties:
                   submission:
                     $ref: "#/components/schemas/SavedVersion"
+                  approvals_given:
+                    type: integer
+                    description: How many different users approved so far.
+                  approvals_required:
+                    type: integer
+                    description: How many approvals the storage review needs (`approvals.min_approvals`).
+                  votes:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Vote"
                   definition:
                     $ref: "#/components/schemas/Action"
         "401":
@@ -1595,6 +1605,14 @@ paths:
         approve. The decision binds to the exact code and parameters that the
         approval showed; an approval whose isolation changed in between ends
         as `stale` and answers `409`.
+
+        When `approvals.min_approvals` is above 1 the approval is one vote:
+        the run starts when that many different users approved with the same
+        decision (categories, backup). Until then the answer is `200` with
+        the approval still `pending` and `approvals_given` below
+        `approvals_required`. The same user a second time, a vote for another
+        decision than an earlier one, and a late vote answer `409`; the
+        requester of the run gets `403`.
       x-approk-access: approver
       security:
         - cookieAuth: []
@@ -2638,7 +2656,9 @@ components:
                 type: string
                 enum: [active, disabled, deleted]
     SubmissionDecided:
-      description: The decided submission.
+      description: >-
+        The submission. After an approval that did not complete the set
+        (`approvals.min_approvals` above 1) it is still `pending`.
       content:
         application/json:
           schema:
@@ -2647,6 +2667,16 @@ components:
             properties:
               submission:
                 $ref: "#/components/schemas/SavedVersion"
+              approvals_given:
+                type: integer
+                description: How many different users approved so far.
+              approvals_required:
+                type: integer
+                description: How many approvals the storage review needs (`approvals.min_approvals`).
+              votes:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Vote"
     LoginRedirect:
       description: Not signed in. A redirect to `/login`.
       headers:
@@ -3413,6 +3443,45 @@ components:
         created_at:
           type: string
           format: date-time
+        approvals_given:
+          type: integer
+          description: How many different users approved so far.
+        approvals_required:
+          type: integer
+          description: >-
+            How many approvals the request needs (`approvals.min_approvals`,
+            default 1). It is a setting of the server; no request can change it.
+        votes:
+          type: array
+          description: The decisions of the users, oldest first. Present when the approval is read as a whole.
+          items:
+            $ref: "#/components/schemas/Vote"
+    Vote:
+      type: object
+      required: [user, decision, at]
+      properties:
+        user:
+          type: string
+          description: The user name.
+        decision:
+          type: string
+          enum: [approve, deny]
+        categories:
+          type: object
+          description: The categories this approval confirmed, by part ID (approvals of runs).
+          additionalProperties:
+            $ref: "#/components/schemas/Category"
+        backup:
+          type: boolean
+        comment:
+          type: string
+          description: The optional comment the user gave with this vote (an approval or a denial).
+        counts:
+          type: boolean
+          description: True when the vote is counted, that is when its user is still an active approver.
+        at:
+          type: string
+          format: date-time
     Review:
       type: object
       required: [id, run_id, reviewer_client_id, reviewer, state, code_hash, params_hash, requested_by, requested_at, decided_at]
@@ -3519,6 +3588,11 @@ components:
           format: date-time
         dry_run_state:
           type: string
+        approvals_given:
+          type: integer
+        approvals_required:
+          type: integer
+          description: "`approvals.min_approvals`."
     AuditEntry:
       type: object
       required: [id, at, actor, event]

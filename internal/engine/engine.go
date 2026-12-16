@@ -290,6 +290,7 @@ func (e *Engine) Start(ctx context.Context) error {
 		return err
 	}
 	e.warnReviewers(ctx)
+	e.warnApprovers(ctx)
 	ids, err := e.store.MarkInterrupted(ctx)
 	if err != nil {
 		return err
@@ -418,6 +419,10 @@ const (
 	EventDenied            = "denied"
 	EventExpired           = "expired"
 	EventRunFinished       = "run_finished"
+	// EventApprovalVoted: one user approved and more approvals are needed
+	// (approvals.min_approvals). For local listeners (push) only; it is not
+	// sent as a callback, the callback event is approved.
+	EventApprovalVoted = "approval_voted"
 	// EventReviewRequested asks a client for a review of a run. The callback
 	// goes to the reviewer client, not to the client that requested the run.
 	EventReviewRequested = "review_requested"
@@ -427,6 +432,8 @@ const (
 	EventSubmissionApproved  = "action_submission_approved"
 	EventSubmissionDenied    = "action_submission_denied"
 	EventSubmissionExpired   = "action_submission_expired"
+	// EventSubmissionVoted is EventApprovalVoted for a storage review.
+	EventSubmissionVoted = "action_submission_voted"
 )
 
 // Event tells listeners that a run or a storage review changed.
@@ -435,6 +442,9 @@ type Event struct {
 	RunID        string
 	SubmissionID string
 	ReviewID     string // review_requested
+	// Except lists IDs of users who must not be notified about the event
+	// (approval_voted: the voter and the requester).
+	Except []string
 }
 
 // OnEvent registers a listener. Register before Start to see events from
@@ -1000,6 +1010,10 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 	if r.State != store.StatePendingApproval || r.DryRunState == "running" {
 		return fmt.Errorf("%w: run is %s (dry run %s)", ErrConflict, r.State, r.DryRunState)
 	}
+	required := e.RequiredApprovals()
+	if required > 1 && r.UserID != "" && r.UserID == u.ID {
+		return e.errOwnRequest("run")
+	}
 	a, err := LoadArchivedAction(r)
 	if err != nil {
 		return err
@@ -1025,13 +1039,31 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 	if in.DoubleConfirm {
 		ap.DoubleConfirmedAt = time.Now()
 	}
-	if err := e.store.Approve(ctx, ap); err != nil {
+	// The comment belongs to this vote; the one of the vote that decides is
+	// the comment of the approval, the others stay readable in its votes.
+	voter := voteOf(u)
+	voter.Comment = ap.Comment
+	done, err := e.store.ApproveVote(ctx, ap, voter, required)
+	if err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
 	for _, n := range notes {
 		e.audit(ctx, "user:"+u.Username, "category_changed", r.ID, r.ActionID, n)
 	}
 	detail := fmt.Sprintf("binding=%s backup=%v", binding[:16], d.BackupEnabled)
+	if required > 1 {
+		detail += fmt.Sprintf(" approvals=%d/%d", ap.Given, required)
+	}
+	if !done {
+		if ap.Comment != "" {
+			detail += fmt.Sprintf(" comment=%q", ap.Comment)
+		}
+		// A vote, not yet the decision: nothing starts, the run waits for
+		// the other approvers (who get a notification).
+		e.audit(ctx, "user:"+u.Username, "approval_voted", r.ID, r.ActionID, detail)
+		e.emit(Event{Name: EventApprovalVoted, RunID: r.ID, Except: exceptVoters(u.ID, r.UserID)})
+		return nil
+	}
 	if sum := reviewSummary(reviews, r); sum != "" {
 		detail += " " + sum
 	}
@@ -1089,6 +1121,9 @@ func (e *Engine) Deny(ctx context.Context, approvalID string, u *store.User, rea
 	if err := e.store.CloseApproval(ctx, ap.ID, "denied", "user:"+u.Username, reason, store.StateDenied, reason); err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
+	voter := voteOf(u)
+	voter.Comment = reason
+	e.logStoreErr("record deny vote", ap.RunID, e.store.RecordDeny(ctx, ap.ID, voter))
 	r, _ := e.store.GetRun(ctx, ap.RunID)
 	e.audit(ctx, "user:"+u.Username, "denied", ap.RunID, r.ActionID, reason)
 	e.emit(Event{Name: EventDenied, RunID: ap.RunID})

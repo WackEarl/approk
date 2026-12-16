@@ -363,3 +363,43 @@ func requestWithDocument(t *testing.T, en *env) string {
 	}
 	return approvalID(t, rr.ApprovalURL)
 }
+
+// With two approvals needed the comment of the first approver stays visible:
+// in the votes of the API and on the approval page, after the second one decided.
+func TestCommentOfEarlierVoteIsKept(t *testing.T) {
+	en := newEnv(t, hello())
+	en.cfg.Approvals.MinApprovals = 2
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	var rr runResponse
+	if st := bot.do("POST", "/api/v1/actions/hello/runs", map[string]any{}, &rr); st != 201 {
+		t.Fatalf("request: %d", st)
+	}
+	apID := approvalID(t, rr.ApprovalURL)
+	alice, adm := webLogin(t, en, "alice"), en.session("admin")
+	if st := alice.do("POST", "/api/v1/approvals/"+apID+"/approve", map[string]any{"comment": "first: draft A"}, nil); st != 200 {
+		t.Fatalf("first: %d", st)
+	}
+	if st := adm.do("POST", "/api/v1/approvals/"+apID+"/approve", map[string]any{"comment": "second: agreed"}, nil); st != 200 {
+		t.Fatalf("second: %d", st)
+	}
+	var got struct {
+		Approval struct {
+			Comment string       `json:"comment"`
+			Votes   []store.Vote `json:"votes"`
+		} `json:"approval"`
+	}
+	if st := bot.do("GET", "/api/v1/runs/"+rr.RunID, nil, &got); st != 200 {
+		t.Fatalf("run: %d", st)
+	}
+	comments := map[string]string{}
+	for _, v := range got.Approval.Votes {
+		comments[v.Username] = v.Comment
+	}
+	if got.Approval.Comment != "second: agreed" || comments["alice"] != "first: draft A" || comments["admin"] != "second: agreed" {
+		t.Fatalf("comment %q votes %v", got.Approval.Comment, comments)
+	}
+	_, page := alice.page("/approvals/" + apID)
+	if !strings.Contains(page, "first: draft A") || !strings.Contains(page, "second: agreed") {
+		t.Errorf("the approval page lacks a comment:\n%s", page)
+	}
+}

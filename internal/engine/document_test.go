@@ -134,3 +134,68 @@ func TestClipCommentDropsControlCharacters(t *testing.T) {
 		t.Errorf("not cut: %d", len([]rune(got)))
 	}
 }
+
+// With several approvals needed every approver's comment is kept with the
+// vote: the comment of the approval is the one of the vote that decided, and
+// the earlier ones stay readable in the votes (they were lost before).
+func TestCommentsOfEveryVoteAreKept(t *testing.T) {
+	en := newEnv(t, fourEyes(2))
+	en.addSimple()
+	r := en.request("act", map[string]any{"n": "1"})
+	ap := en.approvalOf(r.ID)
+	if err := en.e.Approve(t.Context(), ap.ID, approver, ApprovalInput{Comment: "first: draft A"}); err != nil {
+		t.Fatal(err)
+	}
+	ap = en.approvalOf(r.ID)
+	if ap.State != "pending" || ap.Comment != "" || len(ap.Votes) != 1 || ap.Votes[0].Comment != "first: draft A" {
+		t.Fatalf("after the first vote: %+v votes %+v", ap, ap.Votes)
+	}
+	if err := en.e.Approve(t.Context(), ap.ID, carol, ApprovalInput{Comment: "second\x00 ok"}); err != nil {
+		t.Fatal(err)
+	}
+	ap = en.approvalOf(r.ID)
+	if ap.State != "approved" || ap.Comment != "second ok" {
+		t.Fatalf("approval %+v", ap)
+	}
+	got := map[string]string{}
+	for _, v := range ap.Votes {
+		got[v.Username] = v.Comment
+	}
+	if got["alice"] != "first: draft A" || got["carol"] != "second ok" {
+		t.Fatalf("comments of the votes: %v", got)
+	}
+	// A denial keeps its comment with the vote as well.
+	r2 := en.request("act", map[string]any{"n": "2"})
+	ap2 := en.approvalOf(r2.ID)
+	if err := en.e.Deny(t.Context(), ap2.ID, approver, "no, wrong draft"); err != nil {
+		t.Fatal(err)
+	}
+	ap2 = en.approvalOf(r2.ID)
+	if ap2.Comment != "no, wrong draft" || len(ap2.Votes) != 1 || ap2.Votes[0].Comment != "no, wrong draft" {
+		t.Fatalf("denied: %+v votes %+v", ap2, ap2.Votes)
+	}
+}
+
+// The same for a storage review: the version has the comment of the vote
+// that activated it, every vote keeps its own.
+func TestSubmissionVoteComments(t *testing.T) {
+	en := newEnv(t, fourEyes(2))
+	v, _, err := en.e.SubmitAction(t.Context(), bot, def(t, "saved-c", "echo c"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, approver, "looks fine"); err != nil {
+		t.Fatal(err)
+	}
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, carol, "same here"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := en.st.SavedVersionByID(t.Context(), v.ID)
+	if err != nil || got.State != store.VersionActive || got.Comment != "same here" {
+		t.Fatalf("version %+v %v", got, err)
+	}
+	votes, err := en.st.SubmissionVotes(t.Context(), v.ID)
+	if err != nil || len(votes) != 2 || votes[0].Comment != "looks fine" || votes[1].Comment != "same here" {
+		t.Fatalf("votes %+v %v", votes, err)
+	}
+}

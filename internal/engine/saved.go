@@ -182,15 +182,39 @@ func (e *Engine) ApproveSubmission(ctx context.Context, id string, u *store.User
 		}
 	}
 	e.catMu.Unlock()
+	required := e.RequiredApprovals()
+	if required > 1 {
+		// The person who saved a run as a template is its requester.
+		o, err := e.store.OriginOfVersion(ctx, id)
+		switch {
+		case errors.Is(err, store.ErrNotFound): // not saved from a run: no requester
+		case err != nil:
+			return err // never skip the check because the lookup failed
+		case o.CreatedBy == "user:"+u.Username:
+			return e.errOwnRequest("storage review")
+		}
+	}
+	// Every approver's comment is stored with the vote; the one of the vote
+	// that activates the version is the comment of the version.
 	comment = clipComment(comment)
-	if err := e.store.ActivateSavedVersionWithComment(ctx, id, "user:"+u.Username, comment); err != nil {
+	voter := voteOf(u)
+	voter.Comment = comment
+	done, err := e.store.ActivateVote(ctx, id, voter, required)
+	if err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
-	detail := fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash)
-	if comment != "" {
-		detail += fmt.Sprintf(" comment=%q", comment)
+	withComment := func(detail string) string {
+		if comment != "" {
+			detail += fmt.Sprintf(" comment=%q", comment)
+		}
+		return detail
 	}
-	e.audit(ctx, "user:"+u.Username, "action_submission_approved", "", v.ActionID, detail)
+	if !done {
+		e.audit(ctx, "user:"+u.Username, "action_submission_voted", "", v.ActionID, withComment(fmt.Sprintf("version=%d code_hash=%s required=%d", v.VersionNo, v.CodeHash, required)))
+		e.emit(Event{Name: EventSubmissionVoted, SubmissionID: v.ID, Except: []string{u.ID}})
+		return nil
+	}
+	e.audit(ctx, "user:"+u.Username, "action_submission_approved", "", v.ActionID, withComment(fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash)))
 	e.emit(Event{Name: EventSubmissionApproved, SubmissionID: v.ID})
 	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))
 	return err
@@ -211,6 +235,9 @@ func (e *Engine) DenySubmission(ctx context.Context, id string, u *store.User, r
 	if err := e.store.CloseSavedVersion(ctx, id, store.VersionDenied, "user:"+u.Username, reason); err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
+	voter := voteOf(u)
+	voter.Comment = reason
+	e.logStoreErr("record deny vote", "", e.store.RecordSubmissionDeny(ctx, id, voter))
 	e.audit(ctx, "user:"+u.Username, "action_submission_denied", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s %s", v.VersionNo, v.CodeHash, reason))
 	e.emit(Event{Name: EventSubmissionDenied, SubmissionID: v.ID})
 	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))

@@ -312,7 +312,7 @@ func (d *Dispatcher) build(ctx context.Context, ev engine.Event) (string, *Paylo
 }
 
 func (d *Dispatcher) handle(ctx context.Context, ev engine.Event) {
-	if ev.Name == engine.EventSubmissionRequested {
+	if ev.Name == engine.EventSubmissionRequested || ev.Name == engine.EventApprovalVoted || ev.Name == engine.EventSubmissionVoted {
 		return // for local listeners; the callback events are documented in docs/callbacks.md
 	}
 	clientID, p, r, err := d.build(ctx, ev)

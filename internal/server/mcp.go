@@ -466,7 +466,8 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 				return nil, err
 			}
 			return obj{"run_id": run.ID, "approval": obj{"id": ap.ID, "state": ap.State, "expires_at": ap.ExpiresAt,
-				"decided_by": ap.DecidedBy, "decided_at": ap.DecidedAt, "comment": ap.Comment, "deny_reason": ap.DenyReason},
+				"decided_by": ap.DecidedBy, "decided_at": ap.DecidedAt, "comment": ap.Comment, "deny_reason": ap.DenyReason,
+				"approvals_given": ap.Given, "approvals_required": s.e.RequiredApprovals()},
 				"approval_url": strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/approvals/" + ap.ID}, nil
 		})
 

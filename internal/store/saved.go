@@ -171,7 +171,8 @@ func (s *Store) CountPendingSaved(ctx context.Context, clientID string) (int, er
 
 // ActivateSavedVersion approves a pending version: it becomes active, the
 // previous active version is superseded. A disabled action stays
-// disabled; a deleted one becomes active again.
+// disabled; a deleted one becomes active again. It records no vote and is
+// only used by tests: the engine uses ActivateVote.
 func (s *Store) ActivateSavedVersion(ctx context.Context, id, by string) error {
 	return s.ActivateSavedVersionWithComment(ctx, id, by, "")
 }
@@ -184,6 +185,13 @@ func (s *Store) ActivateSavedVersionWithComment(ctx context.Context, id, by, com
 		return err
 	}
 	defer tx.Rollback()
+	if err := activateVersion(ctx, tx, id, by, comment); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func activateVersion(ctx context.Context, tx *sql.Tx, id, by, comment string) error {
 	t := now()
 	var actionID string
 	var no int
@@ -200,13 +208,11 @@ func (s *Store) ActivateSavedVersionWithComment(ctx context.Context, id, by, com
 	if _, err := tx.ExecContext(ctx, `UPDATE saved_action_versions SET state = ?, decided_by = ?, decided_at = ?, deny_reason = ? WHERE id = ?`, VersionActive, by, ts(t), comment, id); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO saved_actions (id, state, active_version_no, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+	_, err := tx.ExecContext(ctx, `INSERT INTO saved_actions (id, state, active_version_no, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET active_version_no = excluded.active_version_no, updated_at = excluded.updated_at,
 		state = CASE WHEN saved_actions.state = 'deleted' THEN 'active' ELSE saved_actions.state END`,
-		actionID, SavedActive, no, ts(t), ts(t)); err != nil {
-		return err
-	}
-	return tx.Commit()
+		actionID, SavedActive, no, ts(t), ts(t))
+	return err
 }
 
 // CloseSavedVersion ends a pending version as denied or expired.
