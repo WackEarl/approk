@@ -100,6 +100,7 @@ func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
 	s.routesStage1b()
 	s.routesPush()
 	s.routesReviews()
+	s.routesTemplates()
 	return s, nil
 }
 

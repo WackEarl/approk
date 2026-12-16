@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/WackEarl/approk/internal/store"
 )
 
 // The browser check (TestAccessibilityAxe) needs npm packages and a browser.
@@ -118,5 +120,36 @@ func TestReviewPagesHaveTheBasics(t *testing.T) {
 	}
 	if !strings.Contains(confirm, `<button class="danger big">`) {
 		t.Error("the confirmation page has no button")
+	}
+}
+
+// The hint about similar approvals and the form "Save as template" have the
+// basics: a heading, text next to the colour of the diff, a name for every
+// field of the form.
+func TestTemplatePagesHaveTheBasics(t *testing.T) {
+	en := newEnv(t)
+	bot, alice := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true})), en.session("alice")
+	var runID string
+	for i, w := range []string{"alpha", "beta", "gamma"} {
+		runID = approvedAdhoc(t, en, bot, alice, deploy(i+1, w))
+	}
+	var rr runResponse
+	bot.do("POST", "/api/v1/runs", deploy(7, "delta"), &rr)
+	web := webLogin(t, en, "alice")
+
+	_, approval := web.page("/approvals/" + approvalID(t, rr.ApprovalURL))
+	for _, want := range []string{`<h2 class="section" id="similar">`, `<pre class="diff" role="group" aria-labelledby="similar-diff-h"`, `<span class="ln add">+ `, `<span class="ln del">- `} {
+		if !strings.Contains(approval, want) {
+			t.Errorf("approval page lacks %q", want)
+		}
+	}
+	_, run := web.page("/runs/" + runID)
+	for _, field := range []string{"Action ID", "Title", "Description (optional)"} {
+		if !regexp.MustCompile(`<label>` + regexp.QuoteMeta(field) + ` <input name="[a-z]+"`).MatchString(run) {
+			t.Errorf("the form of the run page has no label around the field %q", field)
+		}
+	}
+	if !strings.Contains(run, `aria-labelledby="template-h"`) || !strings.Contains(run, `<h2 id="template-h">Save as template</h2>`) {
+		t.Error("the template form is not a labelled section")
 	}
 }

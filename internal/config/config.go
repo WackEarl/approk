@@ -80,6 +80,20 @@ type Config struct {
 		// the client right "review".
 		Reviewers []string `yaml:"reviewers"`
 	} `yaml:"review"`
+	// Templates controls the hints about ad-hoc scripts that a person
+	// approved several times. They are shown to the approver; they never
+	// approve, skip or weaken an approval.
+	Templates struct {
+		// Hints turns the hints off when it is set to false. It is on by
+		// default; a pointer tells an unset value from an explicit false.
+		Hints *bool `yaml:"hints"`
+		// MinSimilar is how many earlier approvals of a similar script of the
+		// same client make approk suggest a template (default 3).
+		MinSimilar int `yaml:"min_similar"`
+		// MaxDistance is the largest difference between two scripts, in bits
+		// of their 64-bit SimHash, that still counts as similar (default 8).
+		MaxDistance int `yaml:"max_distance"`
+	} `yaml:"templates"`
 	Locks struct {
 		WaitTimeout Duration `yaml:"wait_timeout"`
 	} `yaml:"locks"`
@@ -509,6 +523,8 @@ func (c *Config) defaults() {
 	dflt(&l.KillGrace, Duration(10*time.Second))
 	dflt(&l.RestartWait, Duration(5*time.Minute))
 	dflt(&c.Approvals.TTL, Duration(24*time.Hour))
+	dflt(&c.Templates.MinSimilar, 3)
+	dflt(&c.Templates.MaxDistance, 8)
 	dflt(&c.Locks.WaitTimeout, Duration(10*time.Minute))
 	dflt(&c.Retention.Archive, Duration(180*24*time.Hour))
 	dflt(&c.Retention.Audit, Duration(365*24*time.Hour))
@@ -650,6 +666,12 @@ func (c *Config) check() error {
 		problems = append(problems, checkCallbackClient(name, c.Callbacks.Clients[name])...)
 	}
 	problems = append(problems, c.checkReview()...)
+	if c.Templates.MinSimilar < 1 || c.Templates.MinSimilar > 1000 {
+		problems = append(problems, "templates.min_similar must be between 1 and 1000")
+	}
+	if c.Templates.MaxDistance < 1 || c.Templates.MaxDistance > 32 {
+		problems = append(problems, "templates.max_distance must be between 1 and 32 (bits of a 64-bit hash)")
+	}
 	problems = append(problems, c.checkProvision()...)
 	if c.Push.Attempts < 1 || c.Push.Attempts > 10 {
 		problems = append(problems, "push.attempts must be between 1 and 10")
@@ -770,6 +792,12 @@ func (c *Config) PushSubject() string {
 // default).
 func (c *Config) InstallExamplesEnabled() bool {
 	return c.Actions.InstallExamples == nil || *c.Actions.InstallExamples
+}
+
+// TemplateHintsEnabled reports whether approk shows hints about ad-hoc
+// scripts that were approved before (templates.hints, on by default).
+func (c *Config) TemplateHintsEnabled() bool {
+	return c.Templates.Hints == nil || *c.Templates.Hints
 }
 
 // UpdateCheckEnabled reports whether the status page asks GitHub for the

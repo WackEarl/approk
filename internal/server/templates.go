@@ -1,0 +1,104 @@
+package server
+
+import (
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/WackEarl/approk/internal/engine"
+	"github.com/WackEarl/approk/internal/store"
+)
+
+// Ad-hoc scripts as templates (docs/api.md, "Ad-hoc scripts as templates").
+// The hint about similar earlier approvals and the form "Save as template"
+// are for approvers; neither decides anything.
+
+func (s *Server) routesTemplates() {
+	m := s.mux
+	m.HandleFunc("GET /api/v1/runs/{id}/similar", s.api(approverReq, s.apiSimilar))
+	m.HandleFunc("POST /api/v1/runs/{id}/template", s.api(approverReq, s.apiSaveTemplate))
+	m.HandleFunc("POST /runs/{id}/template", s.web(approverReq, s.webSaveTemplate))
+}
+
+// apiSimilar shows what resembles a run that was approved before: the number
+// of similar approvals, the closest one and a diff against it. "similar" is
+// null when there is nothing to show.
+func (s *Server) apiSimilar(w http.ResponseWriter, r *http.Request, _ *principal) error {
+	run, err := s.st.GetRun(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	a, err := engine.LoadArchivedAction(run)
+	if err != nil {
+		return err
+	}
+	sim, err := s.e.SimilarApprovals(r.Context(), run, a)
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"similar": sim})
+	return nil
+}
+
+// templateRequest is the body of POST /runs/{id}/template.
+type templateRequest struct {
+	ID          string `json:"id"`
+	Title       string `json:"title"`
+	Description string `json:"description"`
+}
+
+// apiSaveTemplate creates the storage review of a template from an approved
+// ad-hoc run. It answers like POST /action-submissions.
+func (s *Server) apiSaveTemplate(w http.ResponseWriter, r *http.Request, p *principal) error {
+	var in templateRequest
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	v, dedup, err := s.e.SaveRunAsAction(r.Context(), p.user, r.PathValue("id"), engine.TemplateInput(in))
+	if err != nil {
+		return err
+	}
+	status := http.StatusCreated
+	if dedup {
+		status = http.StatusOK
+	}
+	writeJSON(w, status, map[string]any{"submission_id": v.ID, "action_id": v.ActionID, "state": v.State,
+		"version_no": v.VersionNo, "warnings": nonNil(v.Warnings), "deduped": dedup,
+		"approval_url": strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/submissions/" + v.ID})
+	return nil
+}
+
+// webSaveTemplate is the form "Save as template" of the run page. It leads to
+// the storage review, where a person reads the whole definition.
+func (s *Server) webSaveTemplate(w http.ResponseWriter, r *http.Request, p *principal) error {
+	in := engine.TemplateInput{ID: strings.TrimSpace(r.PostFormValue("id")), Title: strings.TrimSpace(r.PostFormValue("title")),
+		Description: strings.TrimSpace(r.PostFormValue("description"))}
+	v, dedup, err := s.e.SaveRunAsAction(r.Context(), p.user, r.PathValue("id"), in)
+	if err != nil {
+		return err
+	}
+	msg := "Storage review created. Nothing is saved before you approve it."
+	if dedup {
+		msg = "This template is already waiting for its storage review."
+	}
+	redirect(w, r, "/submissions/"+v.ID, msg)
+	return nil
+}
+
+// originView is where a storage review came from, for its page.
+type originView struct {
+	RunID     string
+	CreatedBy string
+}
+
+// originOf returns the origin of a storage review, nil for one that a
+// client submitted.
+func (s *Server) originOf(r *http.Request, versionID string) (*originView, error) {
+	o, err := s.st.OriginOfVersion(r.Context(), versionID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	return &originView{RunID: o.RunID, CreatedBy: o.CreatedBy}, nil
+}

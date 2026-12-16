@@ -47,6 +47,9 @@ type SavedVersion struct {
 	DecidedBy   string    `json:"decided_by,omitempty"`
 	DecidedAt   time.Time `json:"decided_at"`
 	DenyReason  string    `json:"deny_reason,omitempty"`
+	// Origin is set on a version that a person created from an approved
+	// ad-hoc run (CreateSavedVersion stores it with the version).
+	Origin *VersionOrigin `json:"-"`
 }
 
 const versionCols = `id, action_id, version_no, state, definition, code_hash, version, warnings, client_id, submitted_at, expires_at, decided_by, decided_at, deny_reason`
@@ -110,6 +113,13 @@ func (s *Store) CreateSavedVersion(ctx context.Context, v *SavedVersion) error {
 		ts(v.SubmittedAt), ts(v.ExpiresAt), "", "", "")
 	if err != nil {
 		return err
+	}
+	if o := v.Origin; o != nil {
+		o.VersionID, o.CreatedAt = v.ID, v.SubmittedAt
+		if _, err := tx.ExecContext(ctx, `INSERT INTO saved_version_origins (version_id, run_id, created_by, created_at) VALUES (?, ?, ?, ?)`,
+			o.VersionID, o.RunID, o.CreatedBy, ts(o.CreatedAt)); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }

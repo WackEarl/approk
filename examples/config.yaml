@@ -29,6 +29,12 @@ approvals:
 # review:
 #   required_for: [adhoc, "group:ops"]   # adhoc, fixed, revert, action ID patterns, group:<name>
 #   reviewers: [second]                  # client names
+# Hints about ad-hoc scripts that were approved before (SPEC 3.3, docs/api.md "Ad-hoc scripts as templates").
+# They never approve or skip anything; templates.hints: false turns them off.
+# templates:
+#   hints: true
+#   min_similar: 3      # similar earlier approvals before a template is suggested
+#   max_distance: 8     # largest SimHash distance (of 64 bits) that counts as similar
 locks:
   wait_timeout: 10m
 retention:
