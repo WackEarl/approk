@@ -402,6 +402,7 @@ func (s *Server) apiSubmission(w http.ResponseWriter, r *http.Request, p *princi
 		return engine.ErrNotFound
 	}
 	out := map[string]any{"submission": v}
+	s.addSubmissionVotes(r.Context(), out, v.ID)
 	if p.user != nil {
 		if a, err := engine.SubmissionAction(v); err == nil {
 			out["definition"] = a
@@ -433,9 +434,28 @@ func (s *Server) apiSubmissionDecide(approve bool) apiHandler {
 		if err != nil {
 			return err
 		}
-		writeJSON(w, 200, map[string]any{"submission": v})
+		out := map[string]any{"submission": v}
+		s.addSubmissionVotes(r.Context(), out, id)
+		writeJSON(w, 200, out)
 		return nil
 	}
+}
+
+// addSubmissionVotes adds the approvals a storage review has and needs
+// (approvals.min_approvals) to an API answer.
+func (s *Server) addSubmissionVotes(ctx context.Context, out map[string]any, id string) {
+	votes, err := s.st.SubmissionVotes(ctx, id)
+	if err != nil {
+		s.log.Warn("submission votes", "submission", id, "error", err)
+		return
+	}
+	given := 0
+	for _, v := range votes {
+		if v.Decision == "approve" {
+			given++
+		}
+	}
+	out["approvals_given"], out["approvals_required"], out["votes"] = given, s.e.RequiredApprovals(), votes
 }
 
 func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, p *principal) error {
@@ -496,6 +516,7 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, p *principal) er
 		}
 	}
 	if ap, err := s.st.ApprovalByRun(r.Context(), run.ID); err == nil {
+		ap.Required = s.e.RequiredApprovals()
 		out["approval"] = ap
 		out["approval_url"] = strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/approvals/" + ap.ID
 	}
@@ -593,6 +614,7 @@ func (s *Server) approvalDetail(ctx context.Context, id string) (*approvalDetail
 	if err != nil {
 		return nil, err
 	}
+	ap.Required = s.e.RequiredApprovals()
 	return &approvalDetail{Approval: ap, Run: run, Action: a, Blocked: blocked, Reviews: reviews}, nil
 }
 
@@ -623,6 +645,9 @@ func (s *Server) apiApprove(w http.ResponseWriter, r *http.Request, p *principal
 		return err
 	}
 	ap, _ := s.st.GetApproval(r.Context(), r.PathValue("id"))
+	if ap != nil {
+		ap.Required = s.e.RequiredApprovals()
+	}
 	writeJSON(w, 200, map[string]any{"approval": ap})
 	return nil
 }
@@ -638,6 +663,9 @@ func (s *Server) apiDeny(w http.ResponseWriter, r *http.Request, p *principal) e
 		return err
 	}
 	ap, _ := s.st.GetApproval(r.Context(), r.PathValue("id"))
+	if ap != nil {
+		ap.Required = s.e.RequiredApprovals()
+	}
 	writeJSON(w, 200, map[string]any{"approval": ap})
 	return nil
 }

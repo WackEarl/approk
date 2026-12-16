@@ -1,4 +1,4 @@
-{{define "content"}}{{$d := .Data.D}}{{$csrf := .CSRF}}{{$pending := .Data.Pending}}{{$blocked := .Data.Blocked}}{{$decide := and $pending (not $blocked) .Approve}}{{$parts := .Data.Parts}}{{$risk := str .Data.Risk}}
+{{define "content"}}{{$d := .Data.D}}{{$csrf := .CSRF}}{{$pending := .Data.Pending}}{{$blocked := .Data.Blocked}}{{$decide := and $pending (not $blocked) .Approve (not .Data.Own) (not .Data.Voted)}}{{$parts := .Data.Parts}}{{$risk := str .Data.Risk}}
 <section class="summary cat-{{$risk}}">
   <h1>{{$d.Run.Title}}</h1>
   {{template "riskline" (dict "Risk" $risk "Parts" (len $parts) "Confirm" $pending)}}
@@ -9,6 +9,7 @@
     {{with $d.Run.RevertOf}}<dt>Reverts</dt><dd><a href="/runs/{{.}}">run {{.}}</a></dd>{{end}}
     <dt>Deadline</dt><dd>{{when $d.Approval.ExpiresAt}}{{if $pending}} <span class="muted">({{left $d.Approval.ExpiresAt}})</span>{{end}}</dd>
     <dt>Status</dt><dd><span class="state {{$d.Run.State}}">{{$d.Run.State}}</span>{{if eq $d.Run.State "stale"}}{{with $d.Run.Message}} – {{.}}{{end}}{{else if ne $d.Approval.State "pending"}} · {{$d.Approval.State}}{{end}}</dd>
+    {{if gt $d.Approval.Required 1}}<dt>Approvals</dt><dd>{{$d.Approval.Given}} of {{$d.Approval.Required}} approved{{range $d.Approval.Votes}}<br>{{.Username}}: {{.Decision}}, {{when .At}}{{with .ConfirmedCategories}} (categories: {{range $k, $v := .}}{{$k}} {{$v}}; {{end}}){{end}}{{end}}</dd>{{end}}
   </dl>
   {{template "params" $d.Run.Params}}
   <details class="info">
@@ -26,6 +27,11 @@
 </section>
 {{if and (eq $d.Run.State "stale") .Approve}}{{template "again" (dict "ID" $d.Run.ID "CSRF" $csrf)}}{{end}}
 {{with $blocked}}<div class="warn" role="alert"><strong>This approval cannot be decided.</strong> {{.}}. approk could not record this in its database, so it refuses every decision on it. Check the logs and the database, then request the run again.</div>{{end}}
+{{if and $pending .Approve (gt $d.Approval.Required 1)}}
+{{if .Data.Own}}<p class="warn" role="note"><strong>You requested this run.</strong> It needs {{$d.Approval.Required}} approvals from other people (approvals.min_approvals); your own approval does not count.</p>
+{{else if .Data.Voted}}<p role="note"><strong>You approved this run.</strong> It needs {{$d.Approval.Required}} approvals; the others have to approve it.</p>
+{{else if $d.Approval.Given}}<p role="note"><strong>{{$d.Approval.Given}} of {{$d.Approval.Required}} approvals are in.</strong> Your approval must confirm the same categories and backup choice as the earlier one.</p>{{end}}
+{{end}}
 {{template "warnings" $d.Run.Warnings}}
 {{if or .Data.Reviews .Data.Reviewers}}
 <h2 class="section" id="reviews">Reviews</h2>

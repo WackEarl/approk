@@ -65,6 +65,10 @@ Every device is switched on by its owner, once, from the page: **Account → Not
 - **Still open:** an approval or a review is checked again before every attempt, so a retry or a late attempt never announces something that has been decided in the meantime.
 - **Freshness:** an approval notification is kept by the push service for the approval time to live (`approvals.ttl`), run notifications for 6 hours, a test for a minute. Notifications with the same `tag` replace each other on the device, and messages with the same `Topic` header (a value derived from the tag, RFC 8030) replace each other at the push service while they are undelivered.
 
+### Several approvals
+
+With `approvals.min_approvals` above 1, the first approval of a run (or storage review) sends the other approvers a new notification with the title "Another approval needed" (same tag, so it replaces the first one on their devices). The user who approved and the user who requested the run get none. The notification is withdrawn as described below when the request is decided.
+
 ### Withdrawing a notification
 
 When an approval is approved, denied, expires, is cancelled by its requester or becomes stale, and when a storage review is approved, denied or expires, approk sends every approver device a close message: the same `tag` and the same `Topic` as the announcement, with `"close": true`. At the push service it replaces an announcement that was not delivered yet (an offline device then only gets the close message). On the device the service worker closes the notification with that tag. The close message is sent in order with a delivery that is still on its way, so it is always the last one for that device.

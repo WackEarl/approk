@@ -57,7 +57,26 @@ func TestAccessibilityAxe(t *testing.T) {
 	if st := adhoc.do("POST", "/api/v1/runs", deploy(7, "delta"), &hint); st != 201 {
 		t.Fatalf("ad-hoc run for the hint: %d", st)
 	}
-	pages := []string{"/", "/actions", "/actions/mixed", "/approvals/" + apID, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
+	// With two approvals needed: a run and a storage review that one user
+	// approved already (progress, the list of approvals, the note).
+	en.cfg.Approvals.MinApprovals = 2
+	_, twoAp := requestHello(t, en.bearer(en.client("two", store.Permissions{Actions: []string{"*"}, SubmitAction: true})))
+	if st := alice.do("POST", "/api/v1/approvals/"+twoAp+"/approve", map[string]any{}, nil); st != 200 {
+		t.Fatalf("first approval: %d", st)
+	}
+	var twoSub struct {
+		ID string `json:"submission_id"`
+	}
+	twoDef := map[string]any{"id": "saved-two", "title": "Saved two", "parts": []any{map[string]any{
+		"id": "a", "title": "a", "purpose": "p", "category": "safe", "executor": "local", "language": "bash",
+		"code": "# --- a ---\necho saved", "test": map[string]any{"run": "true"}}}}
+	if st := en.bearer(en.client("two-sub", store.Permissions{Actions: []string{"*"}, SubmitAction: true})).do("POST", "/api/v1/action-submissions", twoDef, &twoSub); st != 201 {
+		t.Fatalf("submit: %d", st)
+	}
+	if st, _, _ := alice.form("/submissions/"+twoSub.ID+"/approve", nil); st != 303 {
+		t.Fatalf("first approval of the review: %d", st)
+	}
+	pages := []string{"/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/approvals/" + apID, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
 
 	// run checks the pages as the user with the given environment
 	// (APPROK_UI_USER and APPROK_UI_PASSWORD), or signed out without one.

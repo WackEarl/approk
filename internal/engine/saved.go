@@ -182,8 +182,21 @@ func (e *Engine) ApproveSubmission(ctx context.Context, id string, u *store.User
 		}
 	}
 	e.catMu.Unlock()
-	if err := e.store.ActivateSavedVersion(ctx, id, "user:"+u.Username); err != nil {
+	required := e.RequiredApprovals()
+	if required > 1 {
+		// The person who saved a run as a template is its requester.
+		if o, err := e.store.OriginOfVersion(ctx, id); err == nil && o.CreatedBy == "user:"+u.Username {
+			return e.errOwnRequest("storage review")
+		}
+	}
+	done, err := e.store.ActivateVote(ctx, id, voteOf(u), required)
+	if err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
+	}
+	if !done {
+		e.audit(ctx, "user:"+u.Username, "action_submission_voted", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s required=%d", v.VersionNo, v.CodeHash, required))
+		e.emit(Event{Name: EventSubmissionVoted, SubmissionID: v.ID, Except: []string{u.ID}})
+		return nil
 	}
 	e.audit(ctx, "user:"+u.Username, "action_submission_approved", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash))
 	e.emit(Event{Name: EventSubmissionApproved, SubmissionID: v.ID})
@@ -208,6 +221,7 @@ func (e *Engine) DenySubmission(ctx context.Context, id string, u *store.User, r
 	if err := e.store.CloseSavedVersion(ctx, id, store.VersionDenied, "user:"+u.Username, reason); err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
+	e.logStoreErr("record deny vote", "", e.store.RecordSubmissionDeny(ctx, id, voteOf(u)))
 	e.audit(ctx, "user:"+u.Username, "action_submission_denied", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s %s", v.VersionNo, v.CodeHash, reason))
 	e.emit(Event{Name: EventSubmissionDenied, SubmissionID: v.ID})
 	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))

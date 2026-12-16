@@ -310,6 +310,10 @@ func (s *Server) routesWeb() {
 		if err := s.e.ApproveSubmission(r.Context(), r.PathValue("id"), p.user); err != nil {
 			return err
 		}
+		if v, err := s.st.SavedVersionByID(r.Context(), r.PathValue("id")); err == nil && v.State == store.VersionPending {
+			redirect(w, r, "/submissions/"+v.ID, "Your approval is recorded. The action is saved when the others have approved.")
+			return nil
+		}
 		redirect(w, r, "/", "Action saved.")
 		return nil
 	}))
@@ -623,8 +627,17 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 			sim = nil
 		}
 	}
+	d.Approval.Required = s.e.RequiredApprovals()
+	voted, own := false, false
+	if p.user != nil {
+		for _, v := range d.Approval.Votes {
+			voted = voted || (v.UserID == p.user.ID && v.Decision == "approve")
+		}
+		// With several approvals needed the requester's own vote is refused.
+		own = d.Approval.Required > 1 && d.Run.UserID != "" && d.Run.UserID == p.user.ID
+	}
 	s.render(w, r, p, 200, "approval", "Approval", map[string]any{
-		"Reviews": d.Reviews, "Reviewers": reviewers, "Similar": sim,
+		"Voted": voted, "Own": own, "Reviews": d.Reviews, "Reviewers": reviewers, "Similar": sim,
 		"D": d, "Parts": parts, "Risk": overallRisk(parts, string(d.Action.Category())), "Requester": s.requesterName(r.Context(), d.Run.ClientID, d.Run.UserID),
 		"HasBackup": hasBackup(d.Action), "DryRunLog": dryLog, "CodeHash": d.Run.CodeHash,
 		"Pending": d.Approval.State == "pending", "Blocked": d.Blocked,
@@ -693,6 +706,11 @@ func (s *Server) webApprove(w http.ResponseWriter, r *http.Request, p *principal
 	if err := s.e.Approve(r.Context(), d.Approval.ID, p.user, in); err != nil {
 		return err
 	}
+	if ap, err := s.st.GetApproval(r.Context(), d.Approval.ID); err == nil && ap.State == "pending" {
+		// One approval of several: nothing runs yet.
+		redirect(w, r, "/approvals/"+ap.ID, fmt.Sprintf("Your approval is recorded (%d of %d). The run starts when the others have approved.", ap.Given, s.e.RequiredApprovals()))
+		return nil
+	}
 	redirect(w, r, "/runs/"+d.Run.ID, "Approved.")
 	return nil
 }
@@ -714,8 +732,22 @@ func (s *Server) webSubmission(w http.ResponseWriter, r *http.Request, p *princi
 	if err != nil {
 		return err
 	}
+	votes, err := s.st.SubmissionVotes(r.Context(), v.ID)
+	if err != nil {
+		return err
+	}
+	required, given, voted := s.e.RequiredApprovals(), 0, false
+	for _, vt := range votes {
+		if vt.Decision == "approve" {
+			given++
+			voted = voted || (p.user != nil && vt.UserID == p.user.ID)
+		}
+	}
+	// With several approvals needed the person who saved the run as a
+	// template cannot approve it.
+	own := required > 1 && p.user != nil && origin != nil && origin.CreatedBy == "user:"+p.user.Username
 	s.render(w, r, p, 200, "submission", "Storage review", map[string]any{
-		"Origin": origin, "V": v, "A": a, "Active": active, "Requester": s.requesterName(r.Context(), v.ClientID, ""),
+		"Votes": votes, "Given": given, "Required": required, "Voted": voted, "Own": own, "Origin": origin, "V": v, "A": a, "Active": active, "Requester": s.requesterName(r.Context(), v.ClientID, ""),
 		"Pending": v.State == store.VersionPending, "NoApproval": a.Approval == action.ApprovalNone,
 		"Irreversible": hasIrreversible(a),
 	})

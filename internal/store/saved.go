@@ -165,6 +165,13 @@ func (s *Store) ActivateSavedVersion(ctx context.Context, id, by string) error {
 		return err
 	}
 	defer tx.Rollback()
+	if err := activateVersion(ctx, tx, id, by); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func activateVersion(ctx context.Context, tx *sql.Tx, id, by string) error {
 	t := now()
 	var actionID string
 	var no int
@@ -181,13 +188,11 @@ func (s *Store) ActivateSavedVersion(ctx context.Context, id, by string) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE saved_action_versions SET state = ?, decided_by = ?, decided_at = ? WHERE id = ?`, VersionActive, by, ts(t), id); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO saved_actions (id, state, active_version_no, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+	_, err := tx.ExecContext(ctx, `INSERT INTO saved_actions (id, state, active_version_no, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET active_version_no = excluded.active_version_no, updated_at = excluded.updated_at,
 		state = CASE WHEN saved_actions.state = 'deleted' THEN 'active' ELSE saved_actions.state END`,
-		actionID, SavedActive, no, ts(t), ts(t)); err != nil {
-		return err
-	}
-	return tx.Commit()
+		actionID, SavedActive, no, ts(t), ts(t))
+	return err
 }
 
 // CloseSavedVersion ends a pending version as denied or expired.
