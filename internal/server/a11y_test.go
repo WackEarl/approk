@@ -39,10 +39,12 @@ func TestAccessibilityAxe(t *testing.T) {
 	// The status page with its update hint.
 	rel := releaseServer(t, `{"tag_name":"v99.0.0"}`, 200)
 	withBuild(t, Build{Version: "v1.0.0", Commit: testCommit, Date: "2026-12-13T10:20:30Z"}, rel.URL)
-	en := newEnv(t, mixedAction(), hello(), argsAction(), windowAction(time.Now().Add(30*24*time.Hour)))
+	en := newEnv(t, mixedAction(), hello(), argsAction(), cleanAction(), windowAction(time.Now().Add(30*24*time.Hour)))
 	runID, apID := requestMixed(t, en)
 	// The approval page with a failed review and the form to ask for another.
 	addFailedReview(t, en, runID, apID)
+	// An approval with the one-line warnings and the folded details.
+	warnApproval := requestClean(t, en)
 	// An approval and a run with long script arguments, shown as a structure.
 	callRun, callApproval := requestCall(t, en, map[string]any{"server": "box", "tool": "exec", "arguments": callArguments(longScript(40), "echo second")})
 	_, nestedApproval := requestCall(t, en, map[string]any{"server": "approk", "tool": "call_tool", "arguments": callToolArguments(submitScriptArgs(longScript(30)))})
@@ -57,7 +59,7 @@ func TestAccessibilityAxe(t *testing.T) {
 	if st := adhoc.do("POST", "/api/v1/runs", deploy(7, "delta"), &hint); st != 201 {
 		t.Fatalf("ad-hoc run for the hint: %d", st)
 	}
-	pages := []string{"/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
+	pages := []string{"/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
 
 	// run checks the pages as the user with the given environment
 	// (APPROK_UI_USER and APPROK_UI_PASSWORD), or signed out without one.

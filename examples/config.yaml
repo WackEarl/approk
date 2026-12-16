@@ -43,6 +43,7 @@ retention:
   workdir: 168h    # 7 days
 ui:
   warn_paths: ["/etc/", "/boot/"]
+  # safe_patterns: ['\brm\s', '>>']   # code patterns that show up in the risk line of every part (default: rm, mv, dd, sed -i, docker rm, > and >>)
   update_check: true   # default; false (also 0, no, off): do not ask GitHub for a newer release (the status page asks at most every 6 h)
 lint:
   shellcheck: true

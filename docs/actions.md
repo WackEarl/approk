@@ -151,6 +151,8 @@ An approver or admin can end a standing approval earlier with **Revoke** on the 
 
 On load, `approk validate` and on submission approk checks, among other things: part count and the character limit, known categories and executors, `test` and `revert` where the category requires them, parameter definitions, that `inputs` refer to `outputs` of earlier parts, and the syntax of the scripts (`bash -n`, `sh -n`, `python -m py_compile`). `shellcheck` findings are warnings and never block.
 
+The approval page condenses all warnings into one line at the top of the summary (for example "2 warnings: rm, protected path") and folds the details away. The patterns of `ui.safe_patterns` (by default `rm`, `mv`, `dd`, `sed -i`, `docker rm`, `>` and `>>`) are checked in the code of every part: in a safe part a hit is a warning that the part claims to change nothing, in any other part it only names what the code does. `ui.warn_paths` works the same way for protected paths.
+
 **Block headings.** Comments such as `# --- Restart the web container ---` in the
 code of a part help the approver read longer scripts, and the examples use them.
 This is a tip for readability only: validation does not check for headings and

@@ -44,7 +44,8 @@ func TestApprovalShowsThatAPartRestartsApprok(t *testing.T) {
 		`Restarts approk itself.`,
 		`only the test decides whether the restart worked`,
 		`<dt>Restarts approk</dt><dd>yes</dd>`,
-		`this part restarts approk itself; the run continues after the restart with the test of this part`,
+		`1 warning: restarts approk`,
+		`The run goes on after the restart; only its test decides whether it worked.`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("approval page lacks %q", want)
