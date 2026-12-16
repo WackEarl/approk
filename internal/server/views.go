@@ -108,6 +108,10 @@ type approvalItem struct {
 	CreatedAt  time.Time `json:"created_at"`
 	ExpiresAt  time.Time `json:"expires_at"`
 	DryRun     string    `json:"dry_run_state,omitempty"`
+	// Given and Required are the approvals so far and the approvals needed
+	// (approvals.min_approvals).
+	Given    int `json:"approvals_given"`
+	Required int `json:"approvals_required"`
 }
 
 func (s *Server) requesterName(ctx context.Context, clientID, userID string) string {
@@ -145,7 +149,8 @@ func (s *Server) inbox(ctx context.Context) ([]approvalItem, error) {
 		}
 		sort.Strings(list)
 		out = append(out, approvalItem{Type: "run", ID: ap.ID, RunID: r.ID, ActionID: r.ActionID, Title: r.Title, Kind: r.Kind,
-			Categories: list, Requester: s.requesterName(ctx, r.ClientID, r.UserID), CreatedAt: ap.CreatedAt, ExpiresAt: ap.ExpiresAt, DryRun: r.DryRunState})
+			Categories: list, Requester: s.requesterName(ctx, r.ClientID, r.UserID), CreatedAt: ap.CreatedAt, ExpiresAt: ap.ExpiresAt, DryRun: r.DryRunState,
+			Given: ap.Given, Required: s.e.RequiredApprovals()})
 	}
 	subs, err := s.st.PendingSavedVersions(ctx)
 	if err != nil {
@@ -153,7 +158,14 @@ func (s *Server) inbox(ctx context.Context) ([]approvalItem, error) {
 	}
 	for _, v := range subs {
 		it := approvalItem{Type: "action_submission", ID: v.ID, ActionID: v.ActionID, VersionNo: v.VersionNo,
-			Requester: s.requesterName(ctx, v.ClientID, ""), CreatedAt: v.SubmittedAt, ExpiresAt: v.ExpiresAt}
+			Requester: s.requesterName(ctx, v.ClientID, ""), CreatedAt: v.SubmittedAt, ExpiresAt: v.ExpiresAt, Required: s.e.RequiredApprovals()}
+		if votes, err := s.st.SubmissionVotes(ctx, v.ID); err == nil {
+			for _, vt := range votes {
+				if vt.Decision == "approve" && vt.Counts {
+					it.Given++
+				}
+			}
+		}
 		if a, err := engine.SubmissionAction(v); err == nil {
 			it.Title = a.Title
 			it.Categories = summarize(a, &engine.Catalog{}).Categories

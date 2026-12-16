@@ -666,6 +666,11 @@ Archived code and logs may contain sensitive content; shorten the periods if tha
 
 See [`examples/config.yaml`](../examples/config.yaml) for every option and its
 default. `limits.parts.max_count` sets how many parts an action may have.
+`approvals.min_approvals` (default 1) is how many different users must approve
+a run or a storage review (the four-eyes principle, see
+[Several approvals](api.md#several-approvals-four-eyes-principle)). Set it to 2
+only when at least two users can approve (role `approver` or `admin`); approk
+warns at start when fewer can. It counts accounts: give each person their own.
 `limits.restart_wait` (default 5m) sets how long a run waits for approk to come
 back when a part restarts approk itself; see
 [A part that restarts approk](actions.md#a-part-that-restarts-approk).

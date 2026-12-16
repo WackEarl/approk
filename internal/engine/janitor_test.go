@@ -116,9 +116,7 @@ func TestJanitorWorkdirCleanup(t *testing.T) {
 // deleted and valid ones stay.
 func TestJanitorPurgesExpiredSessions(t *testing.T) {
 	en, _ := newLoggedEnv(t)
-	if err := en.st.CreateUser(t.Context(), &store.User{ID: "u1", Username: "alice", PasswordHash: "h", Role: "admin"}); err != nil {
-		t.Fatal(err)
-	}
+	_ = en.st.CreateUser(t.Context(), &store.User{ID: "u1", Username: "alice", PasswordHash: "h", Role: "admin"}) // exists already in newEnv
 	for hash, exp := range map[string]time.Time{"expired": time.Now().Add(-time.Minute), "valid": time.Now().Add(time.Hour)} {
 		if err := en.st.CreateSession(t.Context(), &store.Session{TokenHash: hash, UserID: "u1", CSRF: "c", ExpiresAt: exp}); err != nil {
 			t.Fatal(err)

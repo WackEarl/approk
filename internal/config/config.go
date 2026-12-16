@@ -68,6 +68,12 @@ type Config struct {
 	} `yaml:"limits"`
 	Approvals struct {
 		TTL Duration `yaml:"ttl"`
+		// MinApprovals is how many different users must approve a request
+		// (a run or a storage review) before it counts as approved (the
+		// four-eyes principle). Only this setting decides: no request and no
+		// client can change it. 1 is the default; the requester's own vote
+		// does not count when it is above 1.
+		MinApprovals int `yaml:"min_approvals"`
 	} `yaml:"approvals"`
 	// Review asks API clients (bots) for a second opinion about a run before
 	// a person decides. The opinion is a hint; it never approves or blocks.
@@ -270,6 +276,9 @@ type Probe struct {
 
 // MaxCallbackLogLines is the most lines of the log that a callback can carry.
 const MaxCallbackLogLines = 200
+
+// MaxMinApprovals is the highest value of approvals.min_approvals.
+const MaxMinApprovals = 10
 
 // CallbackClient configures how approk delivers the callbacks of one API
 // client. Besides the signature, approk can send a fixed
@@ -523,6 +532,7 @@ func (c *Config) defaults() {
 	dflt(&l.KillGrace, Duration(10*time.Second))
 	dflt(&l.RestartWait, Duration(5*time.Minute))
 	dflt(&c.Approvals.TTL, Duration(24*time.Hour))
+	dflt(&c.Approvals.MinApprovals, 1)
 	dflt(&c.Templates.MinSimilar, 3)
 	dflt(&c.Templates.MaxDistance, 8)
 	dflt(&c.Locks.WaitTimeout, Duration(10*time.Minute))
@@ -666,6 +676,9 @@ func (c *Config) check() error {
 		problems = append(problems, checkCallbackClient(name, c.Callbacks.Clients[name])...)
 	}
 	problems = append(problems, c.checkReview()...)
+	if c.Approvals.MinApprovals < 1 || c.Approvals.MinApprovals > MaxMinApprovals {
+		problems = append(problems, fmt.Sprintf("approvals.min_approvals must be between 1 and %d", MaxMinApprovals))
+	}
 	if c.Templates.MinSimilar < 1 || c.Templates.MinSimilar > 1000 {
 		problems = append(problems, "templates.min_similar must be between 1 and 1000")
 	}
