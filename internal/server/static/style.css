@@ -303,6 +303,10 @@ h2.section { font-size: 1.05rem; margin: 1.4rem 0 .2rem; color: var(--muted); te
 .riskline > * { white-space: nowrap; }
 .docpreview .doc, .docpreview .doc-text { max-height: 28rem; overflow: auto; }
 .riskhint { margin: .2rem 0 .4rem; }
+.warnbox { margin: .4rem 0; padding: .4rem .7rem; }
+.warnline { margin: 0; overflow-wrap: anywhere; }
+.warndetails { margin-top: .25rem; }
+.warndetails ul { margin: .3rem 0 .1rem; padding-left: 1.2rem; }
 .cat-safe { --cat: var(--cat-safe); --cat-bg: var(--cat-safe-bg); }
 .cat-reversible { --cat: var(--cat-reversible); --cat-bg: var(--cat-reversible-bg); }
 .cat-irreversible { --cat: var(--cat-irreversible); --cat-bg: var(--cat-irreversible-bg); }

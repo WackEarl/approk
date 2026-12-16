@@ -2,6 +2,7 @@
 <section class="summary cat-{{$risk}}">
   <h1>{{$d.Run.Title}}</h1>
   {{template "riskline" (dict "Risk" $risk "Parts" (len $parts) "Confirm" $pending)}}
+  {{template "warnings" $d.Run.Warnings}}
   <dl class="kv">
     <dt>Requested by</dt><dd>{{.Data.Requester}}</dd>
     {{with $d.Run.Reason}}<dt>Reason</dt><dd>{{.}}</dd>{{end}}
@@ -27,7 +28,6 @@
 </section>
 {{if and (eq $d.Run.State "stale") .Approve}}{{template "again" (dict "ID" $d.Run.ID "CSRF" $csrf)}}{{end}}
 {{with $blocked}}<div class="warn" role="alert"><strong>This approval cannot be decided.</strong> {{.}}. approk could not record this in its database, so it refuses every decision on it. Check the logs and the database, then request the run again.</div>{{end}}
-{{template "warnings" $d.Run.Warnings}}
 {{template "attached" (dict "ID" $d.Run.DocumentID "Doc" .Data.Document "Gone" .Data.DocumentGone)}}
 {{if or .Data.Reviews .Data.Reviewers}}
 <h2 class="section" id="reviews">Reviews</h2>

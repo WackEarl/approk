@@ -110,6 +110,13 @@ A run request answers `{run_id, state, approval_url, warnings}` (HTTP 201,
 or 200 with `deduped: true` when an identical request is already pending).
 Rate limits and cooldowns answer HTTP 429.
 
+`warnings` is a list of texts. The approval page shows them as one line (for
+example "2 warnings: rm, protected path") with the details folded; the
+list itself does not change. The patterns of `ui.safe_patterns` now also apply
+to parts that are not safe, so a reversible or irreversible part that deletes
+or overwrites files has a warning such as `part x: code contains rm (deletes
+files)`.
+
 ### Shorter approval time per request
 
 A pending approval expires after `approvals.ttl` (24 h by default). A request

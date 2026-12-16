@@ -3054,6 +3054,7 @@ components:
           description: The page where a human decides. Empty when the run needs no approval.
         warnings:
           type: array
+          description: Texts about the run. The approval page shows them as one line with the details folded; the list does not change.
           items:
             type: string
         deduped:
