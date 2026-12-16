@@ -178,7 +178,7 @@ func TestStandingRevocationNamesQueuedRuns(t *testing.T) {
 		t.Fatalf("revoke: %d %+v", st, out)
 	}
 	_, page := alice.page("/actions/auto")
-	if !strings.Contains(page, "Queued runs") || !strings.Contains(page, `action="/runs/`+q.ID+`/cancel"`) {
+	if !strings.Contains(page, "Open runs") || !strings.Contains(page, `action="/runs/`+q.ID+`/cancel"`) {
 		t.Errorf("the action page does not offer to cancel the queued run:\n%s", page)
 	}
 }

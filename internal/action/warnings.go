@@ -39,11 +39,11 @@ const notDevNull = `(?:[^d]|d(?:[^e]|$)|de(?:[^v]|$)|dev(?:[^/]|$)|dev/(?:$|[^n]
 // end follows: >&2x writes the file 2x). A carriage return or a form feed is
 // no blank for bash (RE2's \s has them), so >&2<CR> writes the file "2\r" and
 // the patterns name the blanks (space, tab, newline) themselves. /dev/null is
-// exempt too. The target below / is a second pattern because RE2 has no look-ahead: it matches everything except
-// /dev/null. An arrow "->" is found like any >: echo x ->file writes file in
-// bash, and the pattern cannot tell it from the text of echo "a -> b", so the
-// text is a false alarm. A hint that is too loud costs a look, one that is
-// silent costs the warning.
+// exempt too. The target below / is a second pattern because RE2 has no
+// look-ahead: it matches everything except /dev/null. An arrow "->" is found
+// like any >: echo x ->file writes file in bash, and the pattern cannot tell it
+// from the text of echo "a -> b", so the text is a false alarm. A hint that is
+// too loud costs a look, one that is silent costs the warning.
 var DefaultSafePatterns = []SafePattern{
 	{`(?:^|[^\w-])rm\s`, "rm", "deletes files"},
 	{`\bmv\s`, "mv", "moves or renames files"},

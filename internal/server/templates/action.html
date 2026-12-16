@@ -26,8 +26,8 @@
   </details>
 </section>
 {{with $.Data.OpenRuns}}{{if and $.Approve (or .Runs .More .Unknown)}}
-<section class="card" aria-labelledby="queued-h">
-  <h2 id="queued-h">Queued runs</h2>
+<section class="card" aria-labelledby="open-runs-h">
+  <h2 id="open-runs-h">Open runs</h2>
   <p>The revocation does not stop runs that were queued (or are restarting) before it. They run as they were decided. Cancel the ones that should not.</p>
   {{if .Unknown}}<p class="muted">The list of these runs could not be read. Look for them in the run list.</p>{{end}}
   {{if .More}}<p class="muted">There are more than {{len .Runs}} of them: the newest are listed, cancel the others in the run list.</p>{{end}}
