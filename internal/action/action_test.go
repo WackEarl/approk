@@ -223,6 +223,15 @@ func TestUnrestrictedParams(t *testing.T) {
 		{Param{Name: "a", Type: "string", Pattern: "^[a-z$()]+$"}, true},
 		{Param{Name: "a", Type: "string", Pattern: "^[a-z|&>]+$"}, true},
 		{Param{Name: "a", Type: "string", Pattern: "(?m)^[a-z]+$"}, true},
+		// One metacharacter per row, so that dropping one probe is noticed.
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z\\r]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z|]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z&]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z>]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z<]+$"}, true},
+		// The probes see the pattern as the validation of a value does:
+		// wrapped, ^[a-z]+|;$ never matches a;b as a whole.
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z]+|;$"}, false},
 	}
 	for _, c := range cases {
 		got := len(UnrestrictedParams([]Param{c.p})) > 0
@@ -266,6 +275,49 @@ func TestParamPatternIsFullyAnchored(t *testing.T) {
 				t.Errorf("%q: %q accepted", c.pattern, v)
 			}
 		}
+	}
+}
+
+// The error of approk validate names the metacharacter the pattern allows.
+func TestUnrestrictedParamsNamesTheMetacharacter(t *testing.T) {
+	for pattern, want := range map[string]string{
+		"^[a-z;]+$":   "a semicolon",
+		"^[a-z\\n]+$": "a newline",
+		"^[a-z\\r]+$": "a carriage return",
+		"^[a-z`]+$":   "a backtick",
+		"^[a-z$()]+$": "$(",
+		"^[a-z|]+$":   "a pipe |",
+		"^[a-z&]+$":   "an ampersand &",
+		"^[a-z>]+$":   "a greater-than sign >",
+		"^[a-z<]+$":   "a less-than sign <",
+		"^[a-z ;]+$":  "a semicolon",
+		"^.{1,100}$":  "free text",
+		"^[^;]{1,5}$": "a newline",
+	} {
+		got := UnrestrictedParams([]Param{{Name: "a", Type: "string", Pattern: pattern}})
+		if len(got) != 1 || !strings.Contains(got[0], "shell metacharacters: "+want) {
+			t.Errorf("%q: got %q, want a message with %q", pattern, got, want)
+		}
+	}
+}
+
+// Validate and the check of a value use the same compiled pattern: an
+// action with approval: none passes Validate exactly when the wrapped
+// pattern is restricted, and the value check refuses what the wrapped
+// pattern refuses.
+func TestValidateUsesTheWrappedPattern(t *testing.T) {
+	a := loadExample(t)
+	a.Approval = ApprovalNone
+	a.Params = []Param{{Name: "p", Type: "string", Pattern: "^[a-z]+|;$"}}
+	if _, err := Validate(a, opts()); err != nil && strings.Contains(err.Error(), "metacharacters") {
+		t.Fatalf("Validate = %v, want the wrapped pattern to count as restricted", err)
+	}
+	if _, err := ResolveParams(a.Params, map[string]any{"p": "ab; id"}); err == nil {
+		t.Fatal("accepted a value that the wrapped pattern does not match as a whole")
+	}
+	a.Params = []Param{{Name: "p", Type: "string", Pattern: "^[a-z|]+$"}}
+	if _, err := Validate(a, opts()); err == nil || !strings.Contains(err.Error(), "shell metacharacters: a pipe") {
+		t.Fatalf("Validate = %v, want the pipe named", err)
 	}
 }
 

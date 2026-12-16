@@ -189,10 +189,16 @@ func compilePattern(p string) (*regexp.Regexp, error) {
 // allow a single one (^[^;]+$ allows everything but ;, ^[a-z\n]+$ lists a
 // newline) without allowing free text. Space is not in the list: it is
 // common in legitimate patterns.
-var probes = []string{
-	"a;b $(c) `d` 'e' \"f\" | g & h > i",
-	"a\nb", "a\rb", "a;b", "a`b`", "a$(b)", "a|b", "a&b", "a>b", "a<b",
+var probes = []probe{
+	{"a;b $(c) `d` 'e' \"f\" | g & h > i", "free text"},
+	{"a\nb", "a newline"}, {"a\rb", "a carriage return"}, {"a;b", "a semicolon"},
+	{"a`b`", "a backtick"}, {"a$(b)", "$("}, {"a|b", "a pipe |"},
+	{"a&b", "an ampersand &"}, {"a>b", "a greater-than sign >"}, {"a<b", "a less-than sign <"},
 }
+
+// probe is a value with a shell metacharacter and a name for it that
+// approk validate shows.
+type probe struct{ value, what string }
 
 // UnrestrictedParams lists parameters that do not limit their values to a
 // fixed set, as required for approval: none. choice and bool are always
@@ -222,8 +228,10 @@ func UnrestrictedParams(defs []Param) []string {
 					out = append(out, d.Name+" (invalid pattern)")
 					break
 				}
-				if slices.ContainsFunc(probes, re.MatchString) {
-					out = append(out, d.Name+" (pattern allows shell metacharacters)")
+				// Name the first probe the pattern accepts, so the author
+				// sees what to take out of the pattern.
+				if i := slices.IndexFunc(probes, func(pr probe) bool { return re.MatchString(pr.value) }); i >= 0 {
+					out = append(out, d.Name+" (pattern allows shell metacharacters: "+probes[i].what+")")
 				}
 			}
 		}

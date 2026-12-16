@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A parameter pattern can no longer be used to get shell metacharacters into an `approval: none` action: a pattern that starts with `^` and ends with `$` now has to match the whole value, also with an alternation (`^foo|bar$`) or an inline flag such as `(?m)`, and a pattern that accepts a newline, `;`, a backtick, `$(`, `|`, `&`, `<` or `>` is refused for `approval: none`.
+- A parameter pattern can no longer be used to get shell metacharacters into an `approval: none` action: a pattern that starts with `^` and ends with `$` now has to match the whole value, also with an alternation (`^foo|bar$`) or an inline flag such as `(?m)`, and a pattern that accepts a newline, `;`, a backtick, `$(`, `|`, `&`, `<` or `>` is refused for `approval: none`. `approk validate` now names the metacharacter that a pattern allows.
+
+  > **Upgrading:** a behaviour change that is easy to miss, also for actions that need an approval: a pattern that starts with `^` and ends with `$` is now matched against the whole value, so `^start|stop$` accepts only `start` and `stop`; before, it accepted every value that began with `start` or ended with `stop`. Look at your `pattern:` entries with an alternation. The whole-value matching applies to every run of every action. The refusal for `approval: none` is checked when a YAML action is loaded (`approk validate` names the offenders) and when a version of a saved action is stored; saved actions are not validated again when they are loaded, so an existing saved action with `approval: none` and a pattern that is refused now keeps running until a new version is stored (follow-up: https://vikunja.wack-earl.com/tasks/412). The check for shell metacharacters stays a heuristic over sample values; a check on the syntax tree of the pattern is planned (https://vikunja.wack-earl.com/tasks/411).
 
 ## [1.1.0-rc1] - 2026-12-16
 
