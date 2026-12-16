@@ -158,7 +158,8 @@ func (s *Store) CountPendingSaved(ctx context.Context, clientID string) (int, er
 
 // ActivateSavedVersion approves a pending version: it becomes active, the
 // previous active version is superseded. A disabled action stays
-// disabled; a deleted one becomes active again.
+// disabled; a deleted one becomes active again. It records no vote and is
+// only used by tests: the engine uses ActivateVote.
 func (s *Store) ActivateSavedVersion(ctx context.Context, id, by string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

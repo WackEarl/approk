@@ -161,7 +161,7 @@ func (s *Server) inbox(ctx context.Context) ([]approvalItem, error) {
 			Requester: s.requesterName(ctx, v.ClientID, ""), CreatedAt: v.SubmittedAt, ExpiresAt: v.ExpiresAt, Required: s.e.RequiredApprovals()}
 		if votes, err := s.st.SubmissionVotes(ctx, v.ID); err == nil {
 			for _, vt := range votes {
-				if vt.Decision == "approve" {
+				if vt.Decision == "approve" && vt.Counts {
 					it.Given++
 				}
 			}

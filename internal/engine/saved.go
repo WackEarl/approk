@@ -185,7 +185,12 @@ func (e *Engine) ApproveSubmission(ctx context.Context, id string, u *store.User
 	required := e.RequiredApprovals()
 	if required > 1 {
 		// The person who saved a run as a template is its requester.
-		if o, err := e.store.OriginOfVersion(ctx, id); err == nil && o.CreatedBy == "user:"+u.Username {
+		o, err := e.store.OriginOfVersion(ctx, id)
+		switch {
+		case errors.Is(err, store.ErrNotFound): // not saved from a run: no requester
+		case err != nil:
+			return err // never skip the check because the lookup failed
+		case o.CreatedBy == "user:"+u.Username:
 			return e.errOwnRequest("storage review")
 		}
 	}

@@ -432,7 +432,8 @@ func (s *Store) UpdatePart(ctx context.Context, runID string, p *RunPart) error 
 // ---- approvals ----
 
 const approvalCols = `id, run_id, state, binding_hash, confirmed_categories, backup_enabled, double_confirmed_at, decided_by, decided_at, deny_reason, expires_at, created_at,
-(SELECT COUNT(*) FROM approval_votes v WHERE v.approval_id = approvals.id AND v.decision = 'approve')`
+(SELECT COUNT(*) FROM approval_votes v WHERE v.approval_id = approvals.id AND v.decision = 'approve'
+ AND (approvals.state != 'pending' OR ` + voterActive + `))`
 
 func scanApproval(r interface{ Scan(...any) error }) (*Approval, error) {
 	var a Approval
@@ -488,7 +489,8 @@ func (s *Store) PendingApprovals(ctx context.Context) ([]*Approval, error) {
 
 // Approve records an approval and queues the run atomically. It fails if
 // the approval is no longer pending or has expired. It is the decision of a
-// single approver, without a vote row; ApproveVote is the one the engine uses.
+// single approver, without a vote row, and is only used by tests: the engine
+// uses ApproveVote.
 func (s *Store) Approve(ctx context.Context, a *Approval) error {
 	_, err := s.ApproveVote(ctx, a, nil, 1)
 	return err
@@ -522,20 +524,24 @@ func (s *Store) ApproveVote(ctx context.Context, a *Approval, voter *Vote, requi
 	}
 	decidedBy, given := a.DecidedBy, 1
 	if voter != nil && required > 1 {
-		rows, err := tx.QueryContext(ctx, `SELECT user_id, username, binding_hash FROM approval_votes WHERE approval_id = ? AND decision = 'approve' ORDER BY created_at, user_id`, a.ID)
+		rows, err := tx.QueryContext(ctx, `SELECT user_id, username, binding_hash, `+voterActive+` FROM approval_votes v WHERE approval_id = ? AND decision = 'approve' ORDER BY created_at, user_id`, a.ID)
 		if err != nil {
 			return false, err
 		}
 		var names []string
 		for rows.Next() {
 			var uid, name, hash string
-			if err := rows.Scan(&uid, &name, &hash); err != nil {
+			var counts bool
+			if err := rows.Scan(&uid, &name, &hash, &counts); err != nil {
 				rows.Close()
 				return false, err
 			}
 			if uid == voter.UserID {
 				rows.Close()
 				return false, ErrAlreadyVoted
+			}
+			if !counts {
+				continue // a vote of a user who is no longer an active approver
 			}
 			if hash != a.BindingHash {
 				rows.Close()
@@ -561,7 +567,7 @@ func (s *Store) ApproveVote(ctx context.Context, a *Approval, voter *Vote, requi
 			}
 			return false, err
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM approval_votes WHERE approval_id = ? AND decision = 'approve'`, a.ID).Scan(&given); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM approval_votes v WHERE approval_id = ? AND decision = 'approve' AND `+voterActive, a.ID).Scan(&given); err != nil {
 			return false, err
 		}
 		if given < required {

@@ -10,7 +10,7 @@
     <dt>Version</dt><dd>{{$v.VersionNo}}{{with .Data.Active}} <span class="muted">(active: version {{.VersionNo}})</span>{{end}}</dd>
     <dt>Deadline</dt><dd>{{when $v.ExpiresAt}}{{if .Data.Pending}} <span class="muted">({{left $v.ExpiresAt}})</span>{{end}}</dd>
     <dt>State</dt><dd>{{$v.State}}</dd>
-    {{if gt .Data.Required 1}}<dt>Approvals</dt><dd>{{.Data.Given}} of {{.Data.Required}} approved{{range .Data.Votes}}<br>{{.Username}}: {{.Decision}}, {{when .At}}{{end}}</dd>{{end}}
+    {{if gt .Data.Required 1}}<dt>Approvals</dt><dd>{{.Data.Given}} of {{.Data.Required}} approved{{range .Data.Votes}}<br>{{.Username}}: {{.Decision}}, {{when .At}}{{if and $pending (not .Counts) (eq .Decision "approve")}} <span class="muted">(does not count: not an active approver any more)</span>{{end}}{{end}}</dd>{{end}}
   </dl>
   {{if and $pending .Approve (gt .Data.Required 1)}}
   {{if .Data.Own}}<p class="warn" role="note"><strong>You saved this run as a template.</strong> It needs {{.Data.Required}} approvals from other people (approvals.min_approvals); your own approval does not count.</p>

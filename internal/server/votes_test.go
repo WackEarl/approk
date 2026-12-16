@@ -155,3 +155,38 @@ func TestMinApprovalsStorageReviewPage(t *testing.T) {
 		t.Fatalf("state %s", v.State)
 	}
 }
+
+// A vote of a user who is disabled afterwards does not count: the progress
+// goes back, the page says so, and the next approval does not complete it.
+func TestMinApprovalsDisabledVoterDoesNotCount(t *testing.T) {
+	en := newEnv(t, hello())
+	en.cfg.Approvals.MinApprovals = 2
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	runID, apID := requestHello(t, bot)
+	alice, adm := en.session("alice"), en.session("admin")
+	if st := alice.do("POST", "/api/v1/approvals/"+apID+"/approve", map[string]any{}, nil); st != 200 {
+		t.Fatalf("first approval: %d", st)
+	}
+	u, err := en.st.UserByName(t.Context(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := en.st.SetUserDisabled(t.Context(), u.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		Approval store.Approval `json:"approval"`
+	}
+	if st := adm.do("GET", "/api/v1/approvals/"+apID, nil, &out); st != 200 || out.Approval.Given != 0 || len(out.Approval.Votes) != 1 || out.Approval.Votes[0].Counts {
+		t.Fatalf("approval %d %+v", st, out.Approval)
+	}
+	if _, page := adm.page("/approvals/" + apID); !strings.Contains(page, "0 of 2 approved") || !strings.Contains(page, "does not count") {
+		t.Errorf("the approval page does not say that the vote does not count:\n%s", page)
+	}
+	if st := adm.do("POST", "/api/v1/approvals/"+apID+"/approve", map[string]any{}, nil); st != 200 {
+		t.Fatalf("second approval: %d", st)
+	}
+	if r, _ := en.st.GetRun(t.Context(), runID); r.State != store.StatePendingApproval {
+		t.Fatalf("run %s: one active approver started it", r.State)
+	}
+}

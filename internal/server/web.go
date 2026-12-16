@@ -739,7 +739,10 @@ func (s *Server) webSubmission(w http.ResponseWriter, r *http.Request, p *princi
 	required, given, voted := s.e.RequiredApprovals(), 0, false
 	for _, vt := range votes {
 		if vt.Decision == "approve" {
-			given++
+			// Of an open review only the votes of active approvers count.
+			if vt.Counts || v.State != store.VersionPending {
+				given++
+			}
 			voted = voted || (p.user != nil && vt.UserID == p.user.ID)
 		}
 	}

@@ -30,7 +30,18 @@ type Vote struct {
 	ConfirmedCategories map[string]string `json:"categories,omitempty"`
 	BackupEnabled       bool              `json:"backup,omitempty"`
 	At                  time.Time         `json:"at"`
+	// Counts says that the vote is counted: its user is still an active
+	// approver (see voterActive). Only set when the votes are read.
+	Counts bool `json:"counts"`
 }
+
+// voterActive is the SQL condition that a vote counts: its user still exists,
+// is not disabled and still has the approver or admin role. A vote of a user
+// who was disabled, deleted or demoted after voting stays in the history but
+// is not counted, so the approvals that decide a request are always the
+// current ones. The votes table must have the alias v. It is a constant so
+// that queries built from it stay constant.
+const voterActive = `EXISTS (SELECT 1 FROM users u WHERE u.id = v.user_id AND u.disabled = 0 AND u.role IN ('admin', 'approver'))`
 
 // isUnique reports a violated PRIMARY KEY or UNIQUE constraint.
 func isUnique(err error) bool {
@@ -39,8 +50,8 @@ func isUnique(err error) bool {
 
 // withVotes adds the votes of an approval that was just read.
 func (s *Store) withVotes(ctx context.Context, a *Approval) (*Approval, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT user_id, username, decision, binding_hash, confirmed_categories, backup_enabled, created_at
-		FROM approval_votes WHERE approval_id = ? ORDER BY created_at, user_id`, a.ID)
+	rows, err := s.db.QueryContext(ctx, `SELECT user_id, username, decision, binding_hash, confirmed_categories, backup_enabled, created_at, `+voterActive+`
+		FROM approval_votes v WHERE approval_id = ? ORDER BY created_at, user_id`, a.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +61,7 @@ func (s *Store) withVotes(ctx context.Context, a *Approval) (*Approval, error) {
 		var v Vote
 		var cats, at string
 		var backup int
-		if err := rows.Scan(&v.UserID, &v.Username, &v.Decision, &v.BindingHash, &cats, &backup, &at); err != nil {
+		if err := rows.Scan(&v.UserID, &v.Username, &v.Decision, &v.BindingHash, &cats, &backup, &at, &v.Counts); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(cats), &v.ConfirmedCategories)
@@ -76,7 +87,7 @@ func (s *Store) RecordDeny(ctx context.Context, approvalID string, voter *Vote) 
 
 // SubmissionVotes lists the votes of a storage review, oldest first.
 func (s *Store) SubmissionVotes(ctx context.Context, versionID string) ([]*Vote, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT user_id, username, decision, created_at FROM submission_votes WHERE version_id = ? ORDER BY created_at, user_id`, versionID)
+	rows, err := s.db.QueryContext(ctx, `SELECT user_id, username, decision, created_at, `+voterActive+` FROM submission_votes v WHERE version_id = ? ORDER BY created_at, user_id`, versionID)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +96,7 @@ func (s *Store) SubmissionVotes(ctx context.Context, versionID string) ([]*Vote,
 	for rows.Next() {
 		var v Vote
 		var at string
-		if err := rows.Scan(&v.UserID, &v.Username, &v.Decision, &at); err != nil {
+		if err := rows.Scan(&v.UserID, &v.Username, &v.Decision, &at, &v.Counts); err != nil {
 			return nil, err
 		}
 		v.At = pt(at)
@@ -120,7 +131,7 @@ func (s *Store) ActivateVote(ctx context.Context, id string, voter *Vote, requir
 		}
 		return false, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT username FROM submission_votes WHERE version_id = ? AND decision = 'approve' ORDER BY created_at, user_id`, id)
+	rows, err := tx.QueryContext(ctx, `SELECT username FROM submission_votes v WHERE version_id = ? AND decision = 'approve' AND `+voterActive+` ORDER BY created_at, user_id`, id)
 	if err != nil {
 		return false, err
 	}

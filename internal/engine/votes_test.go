@@ -388,3 +388,100 @@ func TestMinApprovalsStorageReviewOfATemplate(t *testing.T) {
 		t.Fatalf("%s", cur.State)
 	}
 }
+
+// Only votes of users who are still active approvers count. A vote of a user
+// who was disabled stays in the history, is not counted while the request is
+// open, and is not named as an approver.
+func TestMinApprovalsVoteOfADisabledUserDoesNotCount(t *testing.T) {
+	en := newEnv(t, fourEyes(2))
+	en.addSimple()
+	r := en.request("act", map[string]any{"n": "1"})
+	ap := en.approvalOf(r.ID)
+	if err := en.e.Approve(t.Context(), ap.ID, approver, ApprovalInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := en.st.SetUserDisabled(t.Context(), approver.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	// The second user alone is not two approvals any more.
+	if err := en.e.Approve(t.Context(), ap.ID, carol, ApprovalInput{}); err != nil {
+		t.Fatal(err)
+	}
+	ap = en.approvalOf(r.ID)
+	if ap.State != "pending" || ap.Given != 1 {
+		t.Fatalf("after carol: %s given %d", ap.State, ap.Given)
+	}
+	if cur, _ := en.st.GetRun(t.Context(), r.ID); cur.State != store.StatePendingApproval {
+		t.Fatalf("the run started with one active approver: %s", cur.State)
+	}
+	counts := map[string]bool{}
+	for _, v := range ap.Votes {
+		counts[v.Username] = v.Counts
+	}
+	if len(counts) != 2 || counts["alice"] || !counts["carol"] {
+		t.Fatalf("votes %+v", counts)
+	}
+	// A third, active approver completes it; the disabled one is not named.
+	if err := en.e.Approve(t.Context(), ap.ID, dave, ApprovalInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if r = en.wait(r.ID); r.State != store.StateSucceeded {
+		t.Fatalf("%s %s", r.State, r.Message)
+	}
+	if ap = en.approvalOf(r.ID); ap.DecidedBy != "user:carol,user:dave" {
+		t.Fatalf("decided_by %q", ap.DecidedBy)
+	}
+}
+
+// The same for a storage review and a deleted user.
+func TestMinApprovalsVoteOfADeletedUserDoesNotCountForAStorageReview(t *testing.T) {
+	en := newEnv(t, fourEyes(2))
+	v, _, err := en.e.SubmitAction(t.Context(), bot, def(t, "saved-del", "echo v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, approver); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := en.st.DeleteUser(t.Context(), approver.ID, dave.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, carol); err != nil {
+		t.Fatal(err)
+	}
+	if cur, _ := en.st.SavedVersionByID(t.Context(), v.ID); cur.State != store.VersionPending {
+		t.Fatalf("active with one active approver: %s", cur.State)
+	}
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, dave); err != nil {
+		t.Fatal(err)
+	}
+	cur, _ := en.st.SavedVersionByID(t.Context(), v.ID)
+	if cur.State != store.VersionActive || cur.DecidedBy != "user:carol,user:dave" {
+		t.Fatalf("%s decided by %q", cur.State, cur.DecidedBy)
+	}
+}
+
+// Lowering the setting does not re-count by itself: an open request that has
+// enough votes under the new number is approved by the next vote.
+func TestMinApprovalsLoweredSettingActsAtTheNextVote(t *testing.T) {
+	en := newEnv(t, fourEyes(3))
+	en.addSimple()
+	r := en.request("act", map[string]any{"n": "1"})
+	ap := en.approvalOf(r.ID)
+	for _, u := range []*store.User{approver, carol} {
+		if err := en.e.Approve(t.Context(), ap.ID, u, ApprovalInput{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	en.cfg.Approvals.MinApprovals = 2
+	en.e.ExpireApprovals(t.Context())
+	if cur, _ := en.st.GetRun(t.Context(), r.ID); cur.State != store.StatePendingApproval {
+		t.Fatalf("a lowered setting approved by itself: %s", cur.State)
+	}
+	if err := en.e.Approve(t.Context(), ap.ID, dave, ApprovalInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if r = en.wait(r.ID); r.State != store.StateSucceeded {
+		t.Fatalf("%s %s", r.State, r.Message)
+	}
+}
