@@ -170,7 +170,7 @@ func SubmissionAction(v *store.SavedVersion) (*action.Action, error) {
 }
 
 // ApproveSubmission stores a reviewed version as the active fixed action.
-func (e *Engine) ApproveSubmission(ctx context.Context, id string, u *store.User) error {
+func (e *Engine) ApproveSubmission(ctx context.Context, id string, u *store.User, comment string) error {
 	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
 		return ErrForbidden
 	}
@@ -204,16 +204,27 @@ func (e *Engine) ApproveSubmission(ctx context.Context, id string, u *store.User
 			return e.errOwnRequest("storage review")
 		}
 	}
-	done, err := e.store.ActivateVote(ctx, id, voteOf(u), required)
+	// Every approver's comment is stored with the vote; the one of the vote
+	// that activates the version is the comment of the version.
+	comment = clipComment(comment)
+	voter := voteOf(u)
+	voter.Comment = comment
+	done, err := e.store.ActivateVote(ctx, id, voter, required)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
+	withComment := func(detail string) string {
+		if comment != "" {
+			detail += fmt.Sprintf(" comment=%q", comment)
+		}
+		return detail
+	}
 	if !done {
-		e.audit(ctx, "user:"+u.Username, "action_submission_voted", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s required=%d", v.VersionNo, v.CodeHash, required))
+		e.audit(ctx, "user:"+u.Username, "action_submission_voted", "", v.ActionID, withComment(fmt.Sprintf("version=%d code_hash=%s required=%d", v.VersionNo, v.CodeHash, required)))
 		e.emit(Event{Name: EventSubmissionVoted, SubmissionID: v.ID, Except: []string{u.ID}})
 		return nil
 	}
-	e.audit(ctx, "user:"+u.Username, "action_submission_approved", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash))
+	e.audit(ctx, "user:"+u.Username, "action_submission_approved", "", v.ActionID, withComment(fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash)))
 	e.emit(Event{Name: EventSubmissionApproved, SubmissionID: v.ID})
 	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))
 	return err
@@ -230,13 +241,13 @@ func (e *Engine) DenySubmission(ctx context.Context, id string, u *store.User, r
 	} else if err != nil {
 		return err
 	}
-	if len(reason) > 2000 {
-		reason = reason[:2000]
-	}
+	reason = clipComment(reason)
 	if err := e.store.CloseSavedVersion(ctx, id, store.VersionDenied, "user:"+u.Username, reason); err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
-	e.logStoreErr("record deny vote", "", e.store.RecordSubmissionDeny(ctx, id, voteOf(u)))
+	voter := voteOf(u)
+	voter.Comment = reason
+	e.logStoreErr("record deny vote", "", e.store.RecordSubmissionDeny(ctx, id, voter))
 	e.audit(ctx, "user:"+u.Username, "action_submission_denied", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s %s", v.VersionNo, v.CodeHash, reason))
 	e.emit(Event{Name: EventSubmissionDenied, SubmissionID: v.ID})
 	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))

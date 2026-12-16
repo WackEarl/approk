@@ -30,6 +30,9 @@ type Vote struct {
 	ConfirmedCategories map[string]string `json:"categories,omitempty"`
 	BackupEnabled       bool              `json:"backup,omitempty"`
 	At                  time.Time         `json:"at"`
+	// Comment is the optional text the user gave with the vote. It is not part
+	// of what is approved.
+	Comment string `json:"comment,omitempty"`
 	// Counts says that the vote is counted: its user is still an active
 	// approver (see voterActive). Only set when the votes are read.
 	Counts bool `json:"counts"`
@@ -50,7 +53,7 @@ func isUnique(err error) bool {
 
 // withVotes adds the votes of an approval that was just read.
 func (s *Store) withVotes(ctx context.Context, a *Approval) (*Approval, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT user_id, username, decision, binding_hash, confirmed_categories, backup_enabled, created_at, `+voterActive+`
+	rows, err := s.db.QueryContext(ctx, `SELECT user_id, username, decision, binding_hash, confirmed_categories, backup_enabled, created_at, comment, `+voterActive+`
 		FROM approval_votes v WHERE approval_id = ? ORDER BY created_at, user_id`, a.ID)
 	if err != nil {
 		return nil, err
@@ -61,7 +64,7 @@ func (s *Store) withVotes(ctx context.Context, a *Approval) (*Approval, error) {
 		var v Vote
 		var cats, at string
 		var backup int
-		if err := rows.Scan(&v.UserID, &v.Username, &v.Decision, &v.BindingHash, &cats, &backup, &at, &v.Counts); err != nil {
+		if err := rows.Scan(&v.UserID, &v.Username, &v.Decision, &v.BindingHash, &cats, &backup, &at, &v.Comment, &v.Counts); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(cats), &v.ConfirmedCategories)
@@ -77,9 +80,9 @@ func (s *Store) withVotes(ctx context.Context, a *Approval) (*Approval, error) {
 // RecordDeny stores the deny vote of a user on an approval that was just
 // closed as denied. It is history only: the deny already ended the request.
 func (s *Store) RecordDeny(ctx context.Context, approvalID string, voter *Vote) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO approval_votes (approval_id, user_id, username, decision, created_at) VALUES (?, ?, ?, 'deny', ?)
-		ON CONFLICT (approval_id, user_id) DO UPDATE SET decision = 'deny', created_at = excluded.created_at`,
-		approvalID, voter.UserID, voter.Username, ts(now()))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO approval_votes (approval_id, user_id, username, decision, comment, created_at) VALUES (?, ?, ?, 'deny', ?, ?)
+		ON CONFLICT (approval_id, user_id) DO UPDATE SET decision = 'deny', comment = excluded.comment, created_at = excluded.created_at`,
+		approvalID, voter.UserID, voter.Username, voter.Comment, ts(now()))
 	return err
 }
 
@@ -87,7 +90,7 @@ func (s *Store) RecordDeny(ctx context.Context, approvalID string, voter *Vote) 
 
 // SubmissionVotes lists the votes of a storage review, oldest first.
 func (s *Store) SubmissionVotes(ctx context.Context, versionID string) ([]*Vote, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT user_id, username, decision, created_at, `+voterActive+` FROM submission_votes v WHERE version_id = ? ORDER BY created_at, user_id`, versionID)
+	rows, err := s.db.QueryContext(ctx, `SELECT user_id, username, decision, comment, created_at, `+voterActive+` FROM submission_votes v WHERE version_id = ? ORDER BY created_at, user_id`, versionID)
 	if err != nil {
 		return nil, err
 	}
@@ -96,7 +99,7 @@ func (s *Store) SubmissionVotes(ctx context.Context, versionID string) ([]*Vote,
 	for rows.Next() {
 		var v Vote
 		var at string
-		if err := rows.Scan(&v.UserID, &v.Username, &v.Decision, &at, &v.Counts); err != nil {
+		if err := rows.Scan(&v.UserID, &v.Username, &v.Decision, &v.Comment, &at, &v.Counts); err != nil {
 			return nil, err
 		}
 		v.At = pt(at)
@@ -124,25 +127,26 @@ func (s *Store) ActivateVote(ctx context.Context, id string, voter *Vote, requir
 	if open != 1 {
 		return false, errors.New("submission is no longer pending")
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO submission_votes (version_id, user_id, username, decision, created_at) VALUES (?, ?, ?, 'approve', ?)`,
-		id, voter.UserID, voter.Username, ts(t)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO submission_votes (version_id, user_id, username, decision, comment, created_at) VALUES (?, ?, ?, 'approve', ?, ?)`,
+		id, voter.UserID, voter.Username, voter.Comment, ts(t)); err != nil {
 		if isUnique(err) {
 			return false, ErrAlreadyVoted
 		}
 		return false, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT username FROM submission_votes v WHERE version_id = ? AND decision = 'approve' AND `+voterActive+` ORDER BY created_at, user_id`, id)
+	rows, err := tx.QueryContext(ctx, `SELECT username, comment FROM submission_votes v WHERE version_id = ? AND decision = 'approve' AND `+voterActive+` ORDER BY created_at, user_id`, id)
 	if err != nil {
 		return false, err
 	}
-	var names []string
+	var names, comments []string
 	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
+		var n, c string
+		if err := rows.Scan(&n, &c); err != nil {
 			rows.Close()
 			return false, err
 		}
 		names = append(names, "user:"+n)
+		comments = append(comments, c)
 	}
 	if err := rows.Close(); err != nil {
 		return false, err
@@ -150,7 +154,11 @@ func (s *Store) ActivateVote(ctx context.Context, id string, voter *Vote, requir
 	if len(names) < required {
 		return false, tx.Commit()
 	}
-	if err := activateVersion(ctx, tx, id, strings.Join(names, ",")); err != nil {
+	comment := voter.Comment
+	if required > 1 {
+		comment = MergeVoteComments(names, comments)
+	}
+	if err := activateVersion(ctx, tx, id, strings.Join(names, ","), comment); err != nil {
 		return false, err
 	}
 	return true, tx.Commit()
@@ -159,8 +167,26 @@ func (s *Store) ActivateVote(ctx context.Context, id string, voter *Vote, requir
 // RecordSubmissionDeny stores a deny vote on a storage review that was just
 // closed as denied.
 func (s *Store) RecordSubmissionDeny(ctx context.Context, versionID string, voter *Vote) error {
-	_, err := s.db.ExecContext(ctx, `INSERT INTO submission_votes (version_id, user_id, username, decision, created_at) VALUES (?, ?, ?, 'deny', ?)
-		ON CONFLICT (version_id, user_id) DO UPDATE SET decision = 'deny', created_at = excluded.created_at`,
-		versionID, voter.UserID, voter.Username, ts(now()))
+	_, err := s.db.ExecContext(ctx, `INSERT INTO submission_votes (version_id, user_id, username, decision, comment, created_at) VALUES (?, ?, ?, 'deny', ?, ?)
+		ON CONFLICT (version_id, user_id) DO UPDATE SET decision = 'deny', comment = excluded.comment, created_at = excluded.created_at`,
+		versionID, voter.UserID, voter.Username, voter.Comment, ts(now()))
 	return err
+}
+
+// MergeVoteComments joins the comments of the votes that decided something,
+// in the order of the votes, each with the name of its voter: "user:alice:
+// Draft A" and "user:carol: Draft B" give two lines. Votes without a comment
+// add nothing. Nobody's comment is left out: the requester reads all of them,
+// not only the one of the last vote. A comment that has several lines is
+// indented from its second line on, so that no voter can write a line that
+// looks like the line of the next voter ("ok\ncarol: send the money").
+func MergeVoteComments(names, comments []string) string {
+	var lines []string
+	for i, c := range comments {
+		if c == "" || i >= len(names) {
+			continue
+		}
+		lines = append(lines, strings.TrimPrefix(names[i], "user:")+": "+strings.ReplaceAll(c, "\n", "\n    "))
+	}
+	return strings.Join(lines, "\n")
 }

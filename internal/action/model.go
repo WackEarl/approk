@@ -246,6 +246,8 @@ type Submission struct {
 	// ApprovalTTL optionally shortens the time to live of the approval of
 	// this request, for example "15m". It cannot exceed approvals.ttl.
 	ApprovalTTL string `json:"approval_ttl"`
+	// DocumentID optionally names a shared document for the approver.
+	DocumentID string `json:"document_id"`
 }
 
 // ToAction converts a submission into an ad-hoc action with the given ID.

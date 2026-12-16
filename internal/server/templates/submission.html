@@ -10,7 +10,7 @@
     <dt>Version</dt><dd>{{$v.VersionNo}}{{with .Data.Active}} <span class="muted">(active: version {{.VersionNo}})</span>{{end}}</dd>
     <dt>Deadline</dt><dd>{{when $v.ExpiresAt}}{{if .Data.Pending}} <span class="muted">({{left $v.ExpiresAt}})</span>{{end}}</dd>
     <dt>State</dt><dd>{{$v.State}}</dd>
-    {{if gt .Data.Required 1}}<dt>Approvals</dt><dd>{{.Data.Given}} of {{.Data.Required}} approved{{range .Data.Votes}}<br>{{.Username}}: {{.Decision}}, {{when .At}}{{if and $pending (not .Counts) (eq .Decision "approve")}} <span class="muted">(does not count: not an active approver any more)</span>{{end}}{{end}}</dd>{{end}}
+    {{if gt .Data.Required 1}}<dt>Approvals</dt><dd>{{.Data.Given}} of {{.Data.Required}} approved{{range .Data.Votes}}<br>{{.Username}}: {{.Decision}}, {{when .At}}{{with .Comment}}: &ldquo;{{.}}&rdquo;{{end}}{{if and $pending (not .Counts) (eq .Decision "approve")}} <span class="muted">(does not count: not an active approver any more)</span>{{end}}{{end}}</dd>{{end}}
   </dl>
   {{if and $pending .Approve (gt .Data.Required 1)}}
   {{if .Data.Own}}<p class="warn" role="note"><strong>You saved this run as a template.</strong> It needs {{.Data.Required}} approvals from other people (approvals.min_approvals); your own approval does not count.</p>
@@ -36,13 +36,12 @@
 {{template "files" $a.Files}}
 {{if $decide}}
 <form method="post" action="/submissions/{{$v.ID}}/approve" id="approve"><input type="hidden" name="csrf" value="{{.CSRF}}"></form>
-<form method="post" action="/submissions/{{$v.ID}}/deny" id="deny" class="card">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <label>Reason for denying (optional) <input name="reason" maxlength="2000"></label>
-</form>
+<div class="card" id="decision">
+  <label>Comment for the requester (optional) <input name="comment" form="approve" maxlength="2000"></label>
+</div>
 <div class="actionbar" role="group" aria-label="Decision">
   <span class="bar-risk">{{template "chip" $risk}}</span>
-  <button class="danger" form="deny">Deny</button>
+  <button class="danger" form="approve" formaction="/submissions/{{$v.ID}}/deny">Deny</button>
   <button class="primary" form="approve">Save action</button>
 </div>
 {{end}}

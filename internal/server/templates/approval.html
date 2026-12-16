@@ -9,8 +9,9 @@
     {{with $d.Run.Ticket}}<dt>Ticket</dt><dd>{{.}}</dd>{{end}}
     {{with $d.Run.RevertOf}}<dt>Reverts</dt><dd><a href="/runs/{{.}}">run {{.}}</a></dd>{{end}}
     <dt>Deadline</dt><dd>{{when $d.Approval.ExpiresAt}}{{if $pending}} <span class="muted">({{left $d.Approval.ExpiresAt}})</span>{{end}}</dd>
+    {{with $d.Approval.Comment}}<dt>Comment</dt><dd class="comment-text">{{.}}</dd>{{end}}
     <dt>Status</dt><dd><span class="state {{$d.Run.State}}">{{$d.Run.State}}</span>{{if eq $d.Run.State "stale"}}{{with $d.Run.Message}} – {{.}}{{end}}{{else if ne $d.Approval.State "pending"}} · {{$d.Approval.State}}{{end}}</dd>
-    {{if gt $d.Approval.Required 1}}<dt>Approvals</dt><dd>{{$d.Approval.Given}} of {{$d.Approval.Required}} approved{{range $d.Approval.Votes}}<br>{{.Username}}: {{.Decision}}, {{when .At}}{{if and $pending (not .Counts) (eq .Decision "approve")}} <span class="muted">(does not count: not an active approver any more)</span>{{end}}{{with .ConfirmedCategories}} (categories: {{range $k, $v := .}}{{$k}} {{$v}}; {{end}}){{end}}{{end}}</dd>{{end}}
+    {{if gt $d.Approval.Required 1}}<dt>Approvals</dt><dd>{{$d.Approval.Given}} of {{$d.Approval.Required}} approved{{range $d.Approval.Votes}}<br>{{.Username}}: {{.Decision}}, {{when .At}}{{with .Comment}}: &ldquo;{{.}}&rdquo;{{end}}{{if and $pending (not .Counts) (eq .Decision "approve")}} <span class="muted">(does not count: not an active approver any more)</span>{{end}}{{with .ConfirmedCategories}} (categories: {{range $k, $v := .}}{{$k}} {{$v}}; {{end}}){{end}}{{end}}</dd>{{end}}
   </dl>
   {{template "params" $d.Run.Params}}
   <details class="info">
@@ -28,6 +29,7 @@
 </section>
 {{if and (eq $d.Run.State "stale") .Approve}}{{template "again" (dict "ID" $d.Run.ID "CSRF" $csrf)}}{{end}}
 {{with $blocked}}<div class="warn" role="alert"><strong>This approval cannot be decided.</strong> {{.}}. approk could not record this in its database, so it refuses every decision on it. Check the logs and the database, then request the run again.</div>{{end}}
+{{template "attached" (dict "ID" $d.Run.DocumentID "Doc" .Data.Document "Gone" .Data.DocumentGone)}}
 {{if and $pending .Approve (gt $d.Approval.Required 1)}}
 {{if .Data.Own}}<p class="warn" role="note"><strong>You requested this run.</strong> It needs {{$d.Approval.Required}} approvals from other people (approvals.min_approvals); your own approval does not count.</p>
 {{else if .Data.Voted}}<p role="note"><strong>You approved this run.</strong> It needs {{$d.Approval.Required}} approvals; the others have to approve it.</p>
@@ -43,7 +45,7 @@
     <strong>{{.ReviewerName}}</strong>
     {{if not .Valid}}<span class="state stale">invalid</span> – the run is not what was reviewed{{else if eq .State "ok"}}<span class="state succeeded">ok</span>{{else if eq .State "failed"}}<span class="state failed">failed</span>{{else}}<span class="state queued">no answer yet</span>{{end}}
     <span class="muted">asked {{when .RequestedAt}} by {{.RequestedBy}}{{if not .DecidedAt.IsZero}}, answered {{when .DecidedAt}}{{end}}</span>
-    {{with .Comment}}<blockquote>{{.}}</blockquote>{{end}}
+    {{with .Comment}}<blockquote class="comment-text">{{.}}</blockquote>{{end}}
   </li>
 {{end}}
 </ul>
@@ -90,13 +92,13 @@
 {{if and $decide .Data.HasBackup}}<label class="check"><input type="checkbox" name="backup" checked> Run the backup before irreversible parts</label>{{end}}
 </form>
 {{if $decide}}
-<form method="post" action="/approvals/{{$d.Approval.ID}}/deny" id="deny" class="card">
-  <input type="hidden" name="csrf" value="{{$csrf}}">
-  <label>Reason for denying (optional) <input name="reason" maxlength="2000"></label>
-</form>
+<div class="card" id="decision">
+  {{/* One comment for both buttons: it belongs to the approve form and Deny posts that form to the deny address. */}}
+  <label>Comment for the requester (optional) <input name="comment" form="approve" maxlength="2000"{{with $d.Run.DocumentID}} placeholder="for example which draft"{{end}}></label>
+</div>
 <div class="actionbar" role="group" aria-label="Decision">
   <span class="bar-risk">{{template "chip" $risk}}</span>
-  <button class="danger" form="deny">Deny</button>
+  <button class="danger" form="approve" formaction="/approvals/{{$d.Approval.ID}}/deny">Deny</button>
   <button class="primary" form="approve">Approve</button>
 </div>
 {{end}}

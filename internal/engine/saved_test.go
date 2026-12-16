@@ -39,10 +39,10 @@ func TestSavedActionLifecycle(t *testing.T) {
 	if _, _, err := en.e.SubmitAction(t.Context(), bot, def(t, "saved-one", "echo other")); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second open submission: %v", err)
 	}
-	if err := en.e.ApproveSubmission(t.Context(), v1.ID, viewer); !errors.Is(err, ErrForbidden) {
+	if err := en.e.ApproveSubmission(t.Context(), v1.ID, viewer, ""); !errors.Is(err, ErrForbidden) {
 		t.Fatal("viewer approved submission")
 	}
-	if err := en.e.ApproveSubmission(t.Context(), v1.ID, approver); err != nil {
+	if err := en.e.ApproveSubmission(t.Context(), v1.ID, approver, ""); err != nil {
 		t.Fatal(err)
 	}
 	a := en.e.Catalog().Actions["saved-one"]
@@ -78,7 +78,7 @@ func TestSavedActionLifecycle(t *testing.T) {
 	}
 	en.cfg.Approvals.TTL = action.Duration(time.Hour)
 	v4, _, _ := en.e.SubmitAction(t.Context(), bot, def(t, "saved-one", "echo v4"))
-	if err := en.e.ApproveSubmission(t.Context(), v4.ID, approver); err != nil {
+	if err := en.e.ApproveSubmission(t.Context(), v4.ID, approver, ""); err != nil {
 		t.Fatal(err)
 	}
 	if got := en.e.Catalog().Actions["saved-one"]; got.VersionNo != 4 {
@@ -97,7 +97,7 @@ func TestSavedActionLifecycle(t *testing.T) {
 		t.Fatalf("disabled action startable: %v", err)
 	}
 	v5, _, _ := en.e.SubmitAction(t.Context(), bot, def(t, "saved-one", "echo v5"))
-	en.e.ApproveSubmission(t.Context(), v5.ID, approver)
+	en.e.ApproveSubmission(t.Context(), v5.ID, approver, "")
 	if en.e.Catalog().Saved["saved-one"].State != store.SavedDisabled {
 		t.Fatal("new version changed the disabled state")
 	}
@@ -113,7 +113,7 @@ func TestSavedActionLifecycle(t *testing.T) {
 	if _, ok := en.e.Catalog().Actions["saved-one"]; ok {
 		t.Fatal("resubmitted deleted action active before review")
 	}
-	en.e.ApproveSubmission(t.Context(), v6.ID, approver)
+	en.e.ApproveSubmission(t.Context(), v6.ID, approver, "")
 	if en.e.Catalog().Saved["saved-one"].State != store.SavedActive {
 		t.Fatal("reviewed resubmission not active")
 	}
@@ -132,7 +132,7 @@ func TestSavedActionIDsAreUnique(t *testing.T) {
 		t.Fatalf("YAML id accepted: %v", err)
 	}
 	v, _, _ := en.e.SubmitAction(t.Context(), bot, def(t, "mine", "echo x"))
-	en.e.ApproveSubmission(t.Context(), v.ID, approver)
+	en.e.ApproveSubmission(t.Context(), v.ID, approver, "")
 	// A YAML file created later with the same id is disabled.
 	b, _ := yaml.Marshal(action.Action{ID: "mine", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 9")}})
 	os.WriteFile(filepath.Join(en.cfg.Paths.Actions, "mine.yaml"), b, 0o600)
@@ -157,7 +157,7 @@ func TestSavedActionTamperedVersionDoesNotStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	en.e.ApproveSubmission(t.Context(), v.ID, approver)
+	en.e.ApproveSubmission(t.Context(), v.ID, approver, "")
 	r := en.request("pinned", nil)
 	// Tamper with the stored definition after the review.
 	stored, _ := en.st.SavedVersionByID(t.Context(), v.ID)
@@ -190,7 +190,7 @@ func TestSavedSubmissionsSurviveRestart(t *testing.T) {
 	if err != nil || got.State != store.VersionPending {
 		t.Fatal(err)
 	}
-	if err := en.e.ApproveSubmission(t.Context(), v.ID, approver); err != nil {
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, approver, ""); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -208,7 +208,7 @@ func TestSavedApprovalNoneNeedsRestrictedParams(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	en.e.ApproveSubmission(t.Context(), v.ID, approver)
+	en.e.ApproveSubmission(t.Context(), v.ID, approver, "")
 	c, err := en.e.RequestFixed(t.Context(), bot, "auto", map[string]any{"x": "a"}, "", "", false)
 	if err != nil {
 		t.Fatal(err)

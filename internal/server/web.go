@@ -300,7 +300,7 @@ func (s *Server) routesWeb() {
 	m.HandleFunc("GET /approvals/{id}", s.web(userOnly, s.webApproval))
 	m.HandleFunc("POST /approvals/{id}/approve", s.web(approverReq, s.webApprove))
 	m.HandleFunc("POST /approvals/{id}/deny", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.Deny(r.Context(), r.PathValue("id"), p.user, r.PostFormValue("reason")); err != nil {
+		if err := s.e.Deny(r.Context(), r.PathValue("id"), p.user, decisionText(r.PostFormValue("comment"), r.PostFormValue("reason"))); err != nil {
 			return err
 		}
 		redirect(w, r, "/", "Denied.")
@@ -308,7 +308,7 @@ func (s *Server) routesWeb() {
 	}))
 	m.HandleFunc("GET /submissions/{id}", s.web(userOnly, s.webSubmission))
 	m.HandleFunc("POST /submissions/{id}/approve", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.ApproveSubmission(r.Context(), r.PathValue("id"), p.user); err != nil {
+		if err := s.e.ApproveSubmission(r.Context(), r.PathValue("id"), p.user, r.PostFormValue("comment")); err != nil {
 			return err
 		}
 		if v, err := s.st.SavedVersionByID(r.Context(), r.PathValue("id")); err == nil && v.State == store.VersionPending {
@@ -319,7 +319,7 @@ func (s *Server) routesWeb() {
 		return nil
 	}))
 	m.HandleFunc("POST /submissions/{id}/deny", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.DenySubmission(r.Context(), r.PathValue("id"), p.user, r.PostFormValue("reason")); err != nil {
+		if err := s.e.DenySubmission(r.Context(), r.PathValue("id"), p.user, decisionText(r.PostFormValue("comment"), r.PostFormValue("reason"))); err != nil {
 			return err
 		}
 		redirect(w, r, "/", "Submission denied.")
@@ -653,6 +653,24 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 			sim = nil
 		}
 	}
+	// The document that the requester attached. It may have been removed by
+	// the retention since; the approval then says so.
+	var docView map[string]any
+	docGone := false
+	if id := d.Run.DocumentID; id != "" {
+		doc, err := s.st.DocumentByID(r.Context(), id)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			docGone = true
+		case err != nil:
+			return err
+		default:
+			if docView, err = s.documentView(r.Context(), doc); err != nil {
+				s.log.Warn("document preview", "document", id, "error", err) // the link still works
+				docView = map[string]any{"Doc": doc, "Client": s.clientNames(r.Context())[doc.ClientID]}
+			}
+		}
+	}
 	d.Approval.Required = s.e.RequiredApprovals()
 	voted, own := false, false
 	if p.user != nil {
@@ -663,7 +681,7 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 		own = d.Approval.Required > 1 && d.Run.UserID != "" && d.Run.UserID == p.user.ID
 	}
 	s.render(w, r, p, 200, "approval", "Approval", map[string]any{
-		"Voted": voted, "Own": own, "Reviews": d.Reviews, "Reviewers": reviewers, "Similar": sim,
+		"Document": docView, "DocumentGone": docGone, "Voted": voted, "Own": own, "Reviews": d.Reviews, "Reviewers": reviewers, "Similar": sim,
 		"D": d, "Parts": parts, "Risk": overallRisk(parts, string(d.Action.Category())), "Requester": s.requesterName(r.Context(), d.Run.ClientID, d.Run.UserID),
 		"HasBackup": hasBackup(d.Action), "DryRunLog": dryLog, "CodeHash": d.Run.CodeHash,
 		"Pending": d.Approval.State == "pending", "Blocked": d.Blocked,
@@ -672,7 +690,8 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 }
 
 func approvalInput(r *http.Request, a *action.Action) engine.ApprovalInput {
-	in := engine.ApprovalInput{Categories: map[string]action.Category{}, BackupEnabled: r.PostFormValue("backup") == "on"}
+	in := engine.ApprovalInput{Categories: map[string]action.Category{}, BackupEnabled: r.PostFormValue("backup") == "on",
+		Comment: r.PostFormValue("comment")}
 	for _, p := range a.Parts {
 		if v := r.PostFormValue("cat_" + p.ID); v != "" {
 			in.Categories[p.ID] = action.Category(v)

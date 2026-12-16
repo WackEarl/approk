@@ -85,6 +85,9 @@ type Run struct {
 	// only on revert runs (kind "revert").
 	RevertOf string     `json:"revert_of,omitempty"`
 	Parts    []*RunPart `json:"parts"`
+	// DocumentID names a shared document that the requester attached for the
+	// approver. It is a pointer to read, not part of any hash.
+	DocumentID string `json:"document_id,omitempty"`
 }
 
 // RunPart is the state of one part of a run.
@@ -121,6 +124,12 @@ type Approval struct {
 	DenyReason          string            `json:"deny_reason,omitempty"`
 	ExpiresAt           time.Time         `json:"expires_at"`
 	CreatedAt           time.Time         `json:"created_at"`
+	// Comment is the optional text of the person who decided, for an approval
+	// as well as for a denial. It is stored in the column deny_reason, which
+	// is older than the comment on approvals. DenyReason is its old name, set
+	// as before whenever the approval did not end as approved (denied,
+	// cancelled, stale).
+	Comment string `json:"comment,omitempty"`
 	// Given is how many users approved so far; Required is how many the
 	// request needs (approvals.min_approvals). The store does not know the
 	// setting: the caller that hands the approval out sets Required.
@@ -133,7 +142,7 @@ type Approval struct {
 
 const runCols = `id, action_id, kind, action_version, title, category, client_id, user_id, params, params_sealed, params_hash,
 reason, ticket, state, message, dry_run_state, dry_run_result, code_hash, binding_hash, backup_enabled, warnings,
-archive_path, created_at, started_at, finished_at, workdir_cleanup_at, revert_of`
+archive_path, created_at, started_at, finished_at, workdir_cleanup_at, revert_of, document_id`
 
 func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 	var x Run
@@ -142,7 +151,7 @@ func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 	err := r.Scan(&x.ID, &x.ActionID, &x.Kind, &x.ActionVersion, &x.Title, &x.Category, &x.ClientID, &x.UserID,
 		&params, &x.ParamsSealed, &x.ParamsHash, &x.Reason, &x.Ticket, &x.State, &x.Message, &x.DryRunState,
 		&x.DryRunResult, &x.CodeHash, &x.BindingHash, &backup, &warnings, &x.ArchivePath, &created, &started,
-		&finished, &cleanup, &x.RevertOf)
+		&finished, &cleanup, &x.RevertOf, &x.DocumentID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
@@ -183,11 +192,11 @@ func (s *Store) CreateRun(ctx context.Context, r *Run, a *Approval) error {
 			return ErrRevertOpen
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err = tx.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.ID, r.ActionID, r.Kind, r.ActionVersion, r.Title, r.Category, r.ClientID, r.UserID, jsonText(r.Params),
 		r.ParamsSealed, r.ParamsHash, r.Reason, r.Ticket, r.State, r.Message, r.DryRunState, r.DryRunResult,
 		r.CodeHash, r.BindingHash, b2i(r.BackupEnabled), jsonText(r.Warnings), r.ArchivePath, ts(r.CreatedAt),
-		ts(r.StartedAt), ts(r.FinishedAt), ts(r.WorkdirCleanupAt), r.RevertOf)
+		ts(r.StartedAt), ts(r.FinishedAt), ts(r.WorkdirCleanupAt), r.RevertOf, r.DocumentID)
 	if err != nil {
 		return err
 	}
@@ -295,16 +304,18 @@ func runListQuery(f RunFilter) (string, []any) {
 }
 
 // FindPendingDuplicate returns an open run (pending approval or dry run)
-// with the same requester, parameters and code, for dedup. An empty
-// actionID matches any ad-hoc run.
-func (s *Store) FindPendingDuplicate(ctx context.Context, actionID, clientID, userID, paramsHash, codeHash string) (*Run, error) {
+// with the same requester, parameters, code and attached document (empty
+// for none), for dedup. An empty actionID matches any ad-hoc run. The
+// document is part of the match, not a check afterwards: with another
+// document open the oldest run would hide a later one with the same one.
+func (s *Store) FindPendingDuplicate(ctx context.Context, actionID, clientID, userID, paramsHash, codeHash, documentID string) (*Run, error) {
 	match, arg := `action_id = ?`, actionID
 	if actionID == "" {
 		match, arg = `kind = ?`, "adhoc"
 	}
 	return scanRun(s.db.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE `+match+` AND client_id = ? AND user_id = ?
-		AND params_hash = ? AND code_hash = ? AND state IN (?, ?) ORDER BY created_at LIMIT 1`,
-		arg, clientID, userID, paramsHash, codeHash, StatePendingApproval, StateDryRun))
+		AND params_hash = ? AND code_hash = ? AND document_id = ? AND state IN (?, ?) ORDER BY created_at LIMIT 1`,
+		arg, clientID, userID, paramsHash, codeHash, documentID, StatePendingApproval, StateDryRun))
 }
 
 // CountRunsSince counts runs of an action created after since. An empty
@@ -439,13 +450,16 @@ func scanApproval(r interface{ Scan(...any) error }) (*Approval, error) {
 	var a Approval
 	var cats, dbl, decided, expires, created string
 	var backup int
-	err := r.Scan(&a.ID, &a.RunID, &a.State, &a.BindingHash, &cats, &backup, &dbl, &a.DecidedBy, &decided, &a.DenyReason, &expires, &created, &a.Given)
+	err := r.Scan(&a.ID, &a.RunID, &a.State, &a.BindingHash, &cats, &backup, &dbl, &a.DecidedBy, &decided, &a.Comment, &expires, &created, &a.Given)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(cats), &a.ConfirmedCategories)
+	if a.State != "approved" {
+		a.DenyReason = a.Comment
+	}
 	a.BackupEnabled = backup == 1
 	a.DoubleConfirmedAt, a.DecidedAt, a.ExpiresAt, a.CreatedAt = pt(dbl), pt(decided), pt(expires), pt(created)
 	return &a, nil
@@ -523,16 +537,17 @@ func (s *Store) ApproveVote(ctx context.Context, a *Approval, voter *Vote, requi
 		return false, errors.New("approval is no longer pending")
 	}
 	decidedBy, given := a.DecidedBy, 1
+	mergedComment := a.Comment
 	if voter != nil && required > 1 {
-		rows, err := tx.QueryContext(ctx, `SELECT user_id, username, binding_hash, `+voterActive+` FROM approval_votes v WHERE approval_id = ? AND decision = 'approve' ORDER BY created_at, user_id`, a.ID)
+		rows, err := tx.QueryContext(ctx, `SELECT user_id, username, binding_hash, comment, `+voterActive+` FROM approval_votes v WHERE approval_id = ? AND decision = 'approve' ORDER BY created_at, user_id`, a.ID)
 		if err != nil {
 			return false, err
 		}
-		var names []string
+		var names, comments []string
 		for rows.Next() {
-			var uid, name, hash string
+			var uid, name, hash, comment string
 			var counts bool
-			if err := rows.Scan(&uid, &name, &hash, &counts); err != nil {
+			if err := rows.Scan(&uid, &name, &hash, &comment, &counts); err != nil {
 				rows.Close()
 				return false, err
 			}
@@ -548,19 +563,25 @@ func (s *Store) ApproveVote(ctx context.Context, a *Approval, voter *Vote, requi
 				return false, ErrVoteMismatch
 			}
 			names = append(names, "user:"+name)
+			comments = append(comments, comment)
 		}
 		if err := rows.Close(); err != nil {
 			return false, err
 		}
 		names = append(names, "user:"+voter.Username)
+		comments = append(comments, voter.Comment)
 		decidedBy = strings.Join(names, ",")
+		// The comment of the approval is what the requester reads: with
+		// several approvers it holds the comment of every vote, not only the
+		// last one.
+		mergedComment = MergeVoteComments(names, comments)
 	}
 	if voter != nil {
 		// A user can never vote twice: the primary key is the second line of
 		// defence behind the check above (and the only one for required 1).
-		_, err := tx.ExecContext(ctx, `INSERT INTO approval_votes (approval_id, user_id, username, decision, binding_hash, confirmed_categories, backup_enabled, created_at)
-			VALUES (?, ?, ?, 'approve', ?, ?, ?, ?)`,
-			a.ID, voter.UserID, voter.Username, a.BindingHash, jsonText(a.ConfirmedCategories), b2i(a.BackupEnabled), ts(t))
+		_, err := tx.ExecContext(ctx, `INSERT INTO approval_votes (approval_id, user_id, username, decision, binding_hash, confirmed_categories, backup_enabled, comment, created_at)
+			VALUES (?, ?, ?, 'approve', ?, ?, ?, ?, ?)`,
+			a.ID, voter.UserID, voter.Username, a.BindingHash, jsonText(a.ConfirmedCategories), b2i(a.BackupEnabled), voter.Comment, ts(t))
 		if err != nil {
 			if isUnique(err) {
 				return false, ErrAlreadyVoted
@@ -576,8 +597,8 @@ func (s *Store) ApproveVote(ctx context.Context, a *Approval, voter *Vote, requi
 		}
 	}
 	res, err := tx.ExecContext(ctx, `UPDATE approvals SET state = 'approved', binding_hash = ?, confirmed_categories = ?, backup_enabled = ?,
-		double_confirmed_at = ?, decided_by = ?, decided_at = ? WHERE id = ? AND state = 'pending' AND expires_at > ?`,
-		a.BindingHash, jsonText(a.ConfirmedCategories), b2i(a.BackupEnabled), ts(a.DoubleConfirmedAt), decidedBy, ts(t), a.ID, ts(t))
+		double_confirmed_at = ?, decided_by = ?, decided_at = ?, deny_reason = ? WHERE id = ? AND state = 'pending' AND expires_at > ?`,
+		a.BindingHash, jsonText(a.ConfirmedCategories), b2i(a.BackupEnabled), ts(a.DoubleConfirmedAt), decidedBy, ts(t), mergedComment, a.ID, ts(t))
 	if err != nil {
 		return false, err
 	}
@@ -606,7 +627,7 @@ func (s *Store) ApproveVote(ctx context.Context, a *Approval, voter *Vote, requi
 	if err := tx.Commit(); err != nil {
 		return false, err
 	}
-	a.State, a.DecidedAt, a.DecidedBy, a.Given = "approved", t, decidedBy, given
+	a.State, a.DecidedAt, a.DecidedBy, a.Given, a.Comment = "approved", t, decidedBy, given, mergedComment
 	return true, nil
 }
 

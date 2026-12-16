@@ -68,6 +68,11 @@ masked parameters, so it does not reveal a secret), the run fields
 `log_tail` and no `run_url` or `approval_url`: the reviewer reads the run
 through the review.
 
+`comment` is the optional text of the person who decided (see
+[A comment with the decision](api.md#a-comment-with-the-decision)). It is in the
+events `approved` and `denied` and in the storage review events
+`action_submission_approved` and `action_submission_denied`, when there is one.
+
 Storage review events carry `submission_id`, `action`, `version_no`,
 `state` and `approval_url` instead of run fields. Callbacks never contain
 code, parameter values or secrets.

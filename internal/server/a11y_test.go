@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,6 +44,8 @@ func TestAccessibilityAxe(t *testing.T) {
 	runID, apID := requestMixed(t, en)
 	// The approval page with a failed review and the form to ask for another.
 	addFailedReview(t, en, runID, apID)
+	// An approval with an attached document and its preview.
+	docApproval := requestWithDocument(t, en)
 	// An approval with the one-line warnings and the folded details.
 	warnApproval := requestClean(t, en)
 	// An approval and a run with long script arguments, shown as a structure.
@@ -63,7 +66,7 @@ func TestAccessibilityAxe(t *testing.T) {
 	// approved already (progress, the list of approvals, the note).
 	en.cfg.Approvals.MinApprovals = 2
 	_, twoAp := requestHello(t, en.bearer(en.client("two", store.Permissions{Actions: []string{"*"}, SubmitAction: true})))
-	if st := alice.do("POST", "/api/v1/approvals/"+twoAp+"/approve", map[string]any{}, nil); st != 200 {
+	if st := alice.do("POST", "/api/v1/approvals/"+twoAp+"/approve", map[string]any{"comment": "Draft A, please"}, nil); st != 200 {
 		t.Fatalf("first approval: %d", st)
 	}
 	var twoSub struct {
@@ -75,10 +78,10 @@ func TestAccessibilityAxe(t *testing.T) {
 	if st := en.bearer(en.client("two-sub", store.Permissions{Actions: []string{"*"}, SubmitAction: true})).do("POST", "/api/v1/action-submissions", twoDef, &twoSub); st != 201 {
 		t.Fatalf("submit: %d", st)
 	}
-	if st, _, _ := alice.form("/submissions/"+twoSub.ID+"/approve", nil); st != 303 {
+	if st, _, _ := alice.form("/submissions/"+twoSub.ID+"/approve", url.Values{"comment": {"ok for me"}}); st != 303 {
 		t.Fatalf("first approval of the review: %d", st)
 	}
-	pages := []string{"/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
+	pages := []string{"/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + docApproval, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
 
 	// run checks the pages as the user with the given environment
 	// (APPROK_UI_USER and APPROK_UI_PASSWORD), or signed out without one.

@@ -313,7 +313,7 @@ func TestMinApprovalsStorageReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := en.e.ApproveSubmission(t.Context(), v.ID, approver); err != nil {
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, approver, ""); err != nil {
 		t.Fatal(err)
 	}
 	if cur, _ := en.st.SavedVersionByID(t.Context(), v.ID); cur.State != store.VersionPending {
@@ -322,10 +322,10 @@ func TestMinApprovalsStorageReview(t *testing.T) {
 	if en.e.Catalog().Actions["saved-two"] != nil {
 		t.Fatal("the action is usable after one approval")
 	}
-	if err := en.e.ApproveSubmission(t.Context(), v.ID, approver); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "already voted") {
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, approver, ""); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "already voted") {
 		t.Fatalf("same user twice: %v", err)
 	}
-	if err := en.e.ApproveSubmission(t.Context(), v.ID, carol); err != nil {
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, carol, ""); err != nil {
 		t.Fatal(err)
 	}
 	cur, _ := en.st.SavedVersionByID(t.Context(), v.ID)
@@ -354,7 +354,7 @@ func TestMinApprovalsStorageReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := en.e.ApproveSubmission(t.Context(), v2.ID, approver); err != nil {
+	if err := en.e.ApproveSubmission(t.Context(), v2.ID, approver, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := en.e.DenySubmission(t.Context(), v2.ID, carol, "no"); err != nil {
@@ -375,13 +375,13 @@ func TestMinApprovalsStorageReviewOfATemplate(t *testing.T) {
 		t.Fatal(err)
 	}
 	en.cfg.Approvals.MinApprovals = 2
-	if err := en.e.ApproveSubmission(t.Context(), v.ID, approver); !errors.Is(err, ErrForbidden) {
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, approver, ""); !errors.Is(err, ErrForbidden) {
 		t.Fatalf("author approved the template: %v", err)
 	}
-	if err := en.e.ApproveSubmission(t.Context(), v.ID, carol); err != nil {
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, carol, ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := en.e.ApproveSubmission(t.Context(), v.ID, dave); err != nil {
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, dave, ""); err != nil {
 		t.Fatal(err)
 	}
 	if cur, _ := en.st.SavedVersionByID(t.Context(), v.ID); cur.State != store.VersionActive {
@@ -397,14 +397,14 @@ func TestMinApprovalsVoteOfADisabledUserDoesNotCount(t *testing.T) {
 	en.addSimple()
 	r := en.request("act", map[string]any{"n": "1"})
 	ap := en.approvalOf(r.ID)
-	if err := en.e.Approve(t.Context(), ap.ID, approver, ApprovalInput{}); err != nil {
+	if err := en.e.Approve(t.Context(), ap.ID, approver, ApprovalInput{Comment: "alice says ok"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := en.st.SetUserDisabled(t.Context(), approver.ID, true); err != nil {
 		t.Fatal(err)
 	}
 	// The second user alone is not two approvals any more.
-	if err := en.e.Approve(t.Context(), ap.ID, carol, ApprovalInput{}); err != nil {
+	if err := en.e.Approve(t.Context(), ap.ID, carol, ApprovalInput{Comment: "carol says ok"}); err != nil {
 		t.Fatal(err)
 	}
 	ap = en.approvalOf(r.ID)
@@ -422,7 +422,7 @@ func TestMinApprovalsVoteOfADisabledUserDoesNotCount(t *testing.T) {
 		t.Fatalf("votes %+v", counts)
 	}
 	// A third, active approver completes it; the disabled one is not named.
-	if err := en.e.Approve(t.Context(), ap.ID, dave, ApprovalInput{}); err != nil {
+	if err := en.e.Approve(t.Context(), ap.ID, dave, ApprovalInput{Comment: "dave says ok"}); err != nil {
 		t.Fatal(err)
 	}
 	if r = en.wait(r.ID); r.State != store.StateSucceeded {
@@ -430,6 +430,11 @@ func TestMinApprovalsVoteOfADisabledUserDoesNotCount(t *testing.T) {
 	}
 	if ap = en.approvalOf(r.ID); ap.DecidedBy != "user:carol,user:dave" {
 		t.Fatalf("decided_by %q", ap.DecidedBy)
+	}
+	// The comment the requester reads is the one of the votes that count: the
+	// disabled user's comment stays with the vote only.
+	if ap.Comment != "carol: carol says ok\ndave: dave says ok" {
+		t.Fatalf("comment %q", ap.Comment)
 	}
 }
 
@@ -440,24 +445,27 @@ func TestMinApprovalsVoteOfADeletedUserDoesNotCountForAStorageReview(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := en.e.ApproveSubmission(t.Context(), v.ID, approver); err != nil {
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, approver, "alice says ok"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := en.st.DeleteUser(t.Context(), approver.ID, dave.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := en.e.ApproveSubmission(t.Context(), v.ID, carol); err != nil {
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, carol, "carol says ok"); err != nil {
 		t.Fatal(err)
 	}
 	if cur, _ := en.st.SavedVersionByID(t.Context(), v.ID); cur.State != store.VersionPending {
 		t.Fatalf("active with one active approver: %s", cur.State)
 	}
-	if err := en.e.ApproveSubmission(t.Context(), v.ID, dave); err != nil {
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, dave, "dave says ok"); err != nil {
 		t.Fatal(err)
 	}
 	cur, _ := en.st.SavedVersionByID(t.Context(), v.ID)
 	if cur.State != store.VersionActive || cur.DecidedBy != "user:carol,user:dave" {
 		t.Fatalf("%s decided by %q", cur.State, cur.DecidedBy)
+	}
+	if cur.Comment != "carol: carol says ok\ndave: dave says ok" {
+		t.Fatalf("comment %q: the deleted user's comment is no part of it", cur.Comment)
 	}
 }
 

@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/auth"
@@ -46,6 +47,57 @@ type Requester struct {
 	// ApprovalTTL is an optional shorter time to live for the approval of
 	// this one request (see ParseApprovalTTL). Zero means approvals.ttl.
 	ApprovalTTL time.Duration
+	// DocumentID optionally names a shared document that the approver reads
+	// with the approval (see create). It is only a pointer.
+	DocumentID string
+}
+
+// MaxCommentLength is the longest comment of an approval or a denial, in
+// characters; a longer one is cut.
+const MaxCommentLength = 2000
+
+// invisibleFormat reports the characters that change how a text reads
+// without being seen: every format character (Unicode category Cf: the
+// direction overrides and isolates U+202A to U+202E and U+2066 to U+2069, the
+// marks U+200E, U+200F and U+061C, the zero-width space U+200B, the word
+// joiner U+2060, the invisible operators U+2061 to U+2064, the soft hyphen
+// U+00AD, the byte order mark U+FEFF, the tag characters U+E0001 to U+E007F
+// that a language model reads and a person does not), the fillers of Hangul
+// (U+115F, U+1160, U+3164, U+FFA0), the combining grapheme joiner U+034F and
+// the line and paragraph separators U+2028 and U+2029. They are removed from a
+// comment: the text of an approver is shown to the bot and to other approvers
+// and must read as it is written. The zero-width non-joiner and joiner
+// (U+200C, U+200D) stay on purpose: emoji sequences and several scripts need
+// them.
+func invisibleFormat(r rune) bool {
+	switch r {
+	case 0x200C, 0x200D:
+		return false
+	case 0x115F, 0x1160, 0x3164, 0xFFA0, 0x034F, 0x2028, 0x2029:
+		return true
+	}
+	return unicode.Is(unicode.Cf, r)
+}
+
+// clipComment trims a comment, drops control characters except new lines and
+// tabs (a NUL or a CR must not reach the log, a callback or a terminal),
+// drops invisible direction and zero-width characters (invisibleFormat) and
+// cuts it to MaxCommentLength characters.
+func clipComment(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		if invisibleFormat(r) {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > MaxCommentLength {
+		return string(r[:MaxCommentLength])
+	}
+	return s
 }
 
 // MinApprovalTTL is the shortest time to live a request can ask for.
@@ -587,6 +639,7 @@ func (e *Engine) SubmitAdhoc(ctx context.Context, req Requester, sub *action.Sub
 		return nil, err
 	}
 	req.ApprovalTTL = ttl
+	req.DocumentID = sub.DocumentID
 	id := "adhoc-" + ulid.New()
 	a := sub.ToAction(id)
 	res, err := action.Validate(a, e.opts)
@@ -694,6 +747,17 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	if err != nil {
 		return nil, err
 	}
+	if req.DocumentID != "" {
+		// A client attaches its own documents only. The message is the same
+		// for a document that does not exist and one of another client, so
+		// the answer does not tell a client which ids exist.
+		doc, err := e.store.DocumentByID(ctx, req.DocumentID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && req.ClientID != "" && doc.ClientID != req.ClientID) {
+			return nil, &action.ValidationError{Problems: []string{fmt.Sprintf("document_id %q: there is no such document of yours (share it first)", req.DocumentID)}}
+		} else if err != nil {
+			return nil, err
+		}
+	}
 	secret := a.SecretParams()
 	codeHash := action.CodeHash(a)
 	ph := paramsHash(params)
@@ -706,10 +770,12 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	// one action have the same revert code): the store allows one open revert
 	// per reverted run instead.
 	if a.Kind != action.KindRevert {
-		if dup, err := e.store.FindPendingDuplicate(ctx, dedupKey, req.ClientID, req.UserID, ph, codeHash); err == nil {
+		// The same request with another document is another request: the
+		// approver must see the document that this one names.
+		if dup, err := e.store.FindPendingDuplicate(ctx, dedupKey, req.ClientID, req.UserID, ph, codeHash, req.DocumentID); err == nil {
 			full, _ := e.store.GetRun(ctx, dup.ID)
 			return &Created{Run: full, Warnings: full.Warnings, Deduped: true}, nil
-		} else if !errors.Is(err, store.ErrNotFound) {
+		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
 			return nil, err
 		}
 	}
@@ -765,7 +831,7 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 		ID: runID, ActionID: a.ID, Kind: a.Kind, ActionVersion: a.Version, Title: a.Title,
 		Category: string(a.Category()), ClientID: req.ClientID, UserID: req.UserID,
 		Params: action.MaskParams(params, secret), ParamsSealed: sealed, ParamsHash: ph,
-		Reason: reason, Ticket: ticket, CodeHash: codeHash, ArchivePath: dir, Warnings: warnings,
+		Reason: reason, Ticket: ticket, CodeHash: codeHash, ArchivePath: dir, Warnings: warnings, DocumentID: req.DocumentID,
 	}
 	hasBackup := false
 	for i, p := range a.Parts {
@@ -913,6 +979,9 @@ type ApprovalInput struct {
 	// reviews of the run and approves anyway. Without it, Approve refuses
 	// while a valid review of the run failed.
 	ConfirmFailedReview bool
+	// Comment is the optional text of the approver (up to MaxCommentLength
+	// characters). The requester sees it in the approval, like a denial reason.
+	Comment string
 }
 
 // Decide computes the effective categories and the binding hash for an
@@ -1051,6 +1120,7 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 		return failedReviewError(failed)
 	}
 	ap.BindingHash, ap.BackupEnabled, ap.DecidedBy = binding, d.BackupEnabled, "user:"+u.Username
+	ap.Comment = clipComment(in.Comment)
 	ap.ConfirmedCategories = map[string]string{}
 	for k, v := range d.Categories {
 		ap.ConfirmedCategories[k] = string(v)
@@ -1058,7 +1128,11 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 	if in.DoubleConfirm {
 		ap.DoubleConfirmedAt = time.Now()
 	}
-	done, err := e.store.ApproveVote(ctx, ap, voteOf(u), required)
+	// The comment belongs to this vote; the one of the vote that decides is
+	// the comment of the approval, the others stay readable in its votes.
+	voter := voteOf(u)
+	voter.Comment = ap.Comment
+	done, err := e.store.ApproveVote(ctx, ap, voter, required)
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
@@ -1070,6 +1144,9 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 		detail += fmt.Sprintf(" approvals=%d/%d", ap.Given, required)
 	}
 	if !done {
+		if ap.Comment != "" {
+			detail += fmt.Sprintf(" comment=%q", ap.Comment)
+		}
 		// A vote, not yet the decision: nothing starts, the run waits for
 		// the other approvers (who get a notification).
 		e.audit(ctx, "user:"+u.Username, "approval_voted", r.ID, r.ActionID, detail)
@@ -1078,6 +1155,9 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 	}
 	if sum := reviewSummary(reviews, r); sum != "" {
 		detail += " " + sum
+	}
+	if ap.Comment != "" {
+		detail += fmt.Sprintf(" comment=%q", ap.Comment)
 	}
 	e.audit(ctx, "user:"+u.Username, "approved", r.ID, r.ActionID, detail)
 	if len(failed) > 0 {
@@ -1126,13 +1206,13 @@ func (e *Engine) Deny(ctx context.Context, approvalID string, u *store.User, rea
 	} else if err != nil {
 		return err
 	}
-	if len(reason) > 2000 {
-		reason = reason[:2000]
-	}
+	reason = clipComment(reason)
 	if err := e.store.CloseApproval(ctx, ap.ID, "denied", "user:"+u.Username, reason, store.StateDenied, reason); err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
-	e.logStoreErr("record deny vote", ap.RunID, e.store.RecordDeny(ctx, ap.ID, voteOf(u)))
+	voter := voteOf(u)
+	voter.Comment = reason
+	e.logStoreErr("record deny vote", ap.RunID, e.store.RecordDeny(ctx, ap.ID, voter))
 	r, _ := e.store.GetRun(ctx, ap.RunID)
 	e.audit(ctx, "user:"+u.Username, "denied", ap.RunID, r.ActionID, reason)
 	e.emit(Event{Name: EventDenied, RunID: ap.RunID})

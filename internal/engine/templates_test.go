@@ -422,7 +422,7 @@ func TestSaveRunAsAction(t *testing.T) {
 	}
 	// The review is a normal storage review: approve it, then every run of the
 	// template needs its own approval and is bound to the reviewed code.
-	if err := en.e.ApproveSubmission(ctx, v.ID, approver); err != nil {
+	if err := en.e.ApproveSubmission(ctx, v.ID, approver, ""); err != nil {
 		t.Fatal(err)
 	}
 	run := en.request("deploy-web", nil)
@@ -471,7 +471,7 @@ func TestSaveRunAsActionRefusals(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := en.e.ApproveSubmission(ctx, sv.ID, approver); err != nil {
+	if err := en.e.ApproveSubmission(ctx, sv.ID, approver, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, _, err := en.e.SaveRunAsAction(ctx, approver, ok.ID, TemplateInput{ID: "saved-one"}); !errors.Is(err, ErrConflict) {

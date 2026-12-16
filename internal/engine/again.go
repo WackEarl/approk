@@ -40,9 +40,23 @@ func (e *Engine) RequestAgain(ctx context.Context, runID string, u *store.User) 
 	if err != nil {
 		return nil, err
 	}
-	req := Requester{UserID: u.ID, Actor: "user:" + u.Username}
+	// The document of the old request may be gone (the retention removes
+	// documents): the new request then has none, it is not refused for it.
+	docID, docGone := r.DocumentID, false
+	if docID != "" {
+		if _, err := e.store.DocumentByID(ctx, docID); errors.Is(err, store.ErrNotFound) {
+			docID, docGone = "", true
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	req := Requester{UserID: u.ID, Actor: "user:" + u.Username, DocumentID: docID}
 	reason := r.Reason
-	if note := " (requested again from run " + r.ID + ")"; len(reason)+len(note) <= 2000 {
+	note := " (requested again from run " + r.ID + ")"
+	if docGone {
+		note = " (requested again from run " + r.ID + "; its document is gone)"
+	}
+	if len(reason)+len(note) <= 2000 {
 		reason += note
 	}
 

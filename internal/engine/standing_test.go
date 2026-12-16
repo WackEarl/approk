@@ -192,7 +192,7 @@ func TestSavedActionWithApprovalUntil(t *testing.T) {
 	if _, _, err := en.e.SubmitAction(t.Context(), bot, submitDef(t, other)); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second open submission: %v", err)
 	}
-	if err := en.e.ApproveSubmission(t.Context(), v.ID, approver); err != nil {
+	if err := en.e.ApproveSubmission(t.Context(), v.ID, approver, ""); err != nil {
 		t.Fatal(err)
 	}
 	a := en.e.Catalog().Actions["saved-window"]

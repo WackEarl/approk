@@ -327,11 +327,14 @@ func (s *Server) apiRequestRun(w http.ResponseWriter, r *http.Request, p *princi
 		DryRun bool           `json:"dry_run"`
 		// ApprovalTTL shortens the approval time to live, for example "15m".
 		ApprovalTTL string `json:"approval_ttl"`
+		// DocumentID names a shared document for the approver.
+		DocumentID string `json:"document_id"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
 	req := p.requester()
+	req.DocumentID = in.DocumentID
 	var err error
 	if req.ApprovalTTL, err = engine.ParseApprovalTTL(in.ApprovalTTL); err != nil {
 		return err
@@ -473,18 +476,23 @@ func (s *Server) apiSubmission(w http.ResponseWriter, r *http.Request, p *princi
 func (s *Server) apiSubmissionDecide(approve bool) apiHandler {
 	return func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		id := r.PathValue("id")
-		if approve {
-			if err := s.e.ApproveSubmission(r.Context(), id, p.user); err != nil {
-				return err
-			}
-		} else {
-			var in struct {
-				Reason string `json:"reason"`
-			}
+		var in struct {
+			Comment string `json:"comment"`
+			// Reason is the old name of comment (deny only).
+			Reason string `json:"reason"`
+		}
+		// Approving needed no body before the comment: an empty one is fine.
+		if r.ContentLength != 0 {
 			if err := decodeJSON(r, &in); err != nil {
 				return err
 			}
-			if err := s.e.DenySubmission(r.Context(), id, p.user, in.Reason); err != nil {
+		}
+		if approve {
+			if err := s.e.ApproveSubmission(r.Context(), id, p.user, in.Comment); err != nil {
+				return err
+			}
+		} else {
+			if err := s.e.DenySubmission(r.Context(), id, p.user, decisionText(in.Comment, in.Reason)); err != nil {
 				return err
 			}
 		}
@@ -692,6 +700,8 @@ func (s *Server) apiApprove(w http.ResponseWriter, r *http.Request, p *principal
 		DoubleConfirm bool                       `json:"double_confirm"`
 		// ConfirmFailedReview approves although a review of the run failed.
 		ConfirmFailedReview bool `json:"confirm_failed_review"`
+		// Comment is an optional text for the requester, up to 2000 characters.
+		Comment string `json:"comment"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		return err
@@ -699,7 +709,7 @@ func (s *Server) apiApprove(w http.ResponseWriter, r *http.Request, p *principal
 	if err := s.e.CheckApproval(r.Context(), r.PathValue("id")); err != nil {
 		return err
 	}
-	if err := s.e.Approve(r.Context(), r.PathValue("id"), p.user, engine.ApprovalInput{Categories: in.Categories, BackupEnabled: in.Backup, DoubleConfirm: in.DoubleConfirm, ConfirmFailedReview: in.ConfirmFailedReview}); err != nil {
+	if err := s.e.Approve(r.Context(), r.PathValue("id"), p.user, engine.ApprovalInput{Categories: in.Categories, BackupEnabled: in.Backup, DoubleConfirm: in.DoubleConfirm, ConfirmFailedReview: in.ConfirmFailedReview, Comment: in.Comment}); err != nil {
 		return err
 	}
 	ap, _ := s.st.GetApproval(r.Context(), r.PathValue("id"))
@@ -710,14 +720,24 @@ func (s *Server) apiApprove(w http.ResponseWriter, r *http.Request, p *principal
 	return nil
 }
 
+// decisionText is the comment of a decision: comment, or its old name reason.
+func decisionText(comment, reason string) string {
+	if comment != "" {
+		return comment
+	}
+	return reason
+}
+
 func (s *Server) apiDeny(w http.ResponseWriter, r *http.Request, p *principal) error {
 	var in struct {
+		Comment string `json:"comment"`
+		// Reason is the old name of comment.
 		Reason string `json:"reason"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	if err := s.e.Deny(r.Context(), r.PathValue("id"), p.user, in.Reason); err != nil {
+	if err := s.e.Deny(r.Context(), r.PathValue("id"), p.user, decisionText(in.Comment, in.Reason)); err != nil {
 		return err
 	}
 	ap, _ := s.st.GetApproval(r.Context(), r.PathValue("id"))

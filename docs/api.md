@@ -145,6 +145,41 @@ An action with `approval: none` can have an end, `approval_until` (see [actions]
 
 `POST /actions/{id}/standing/revoke` and `.../standing/restore` (user session of an approver or admin, CSRF token; clients get `403`) end and take back the standing approval of an action with `approval: none`, `409` for other actions, for restore when `approvals.min_approvals` is above 1 (one person cannot bring a standing approval back; a new definition does), when the standing approval has ended (`approval_until` has passed: nothing to revoke or restore) or when nothing was revoked. Revoke answers with `summary` and `open_runs` (the runs of the action that are queued; the revocation does not stop them, `POST /runs/{id}/cancel` does). Restore takes an optional JSON body `{"version": "<version of the summary>"}`: another current version is `409`. A revocation holds for the version of the definition that was active; a new version is a new standing approval (audit `standing_revocation_lapsed`; `summary.earlier_revocation_at` says that an earlier version was revoked), and the revocation of the old version holds again if that definition comes back. `revoked_by` is only shown to users; a client sees `standing_approval: revoked` and `revoked_at`. `approval_until: null` or the zero time in a definition is refused.
 
+### A document with the request
+
+A request can name a shared document with `document_id` (`POST /actions/{id}/runs`,
+`POST /runs`, and over MCP `action_<id>`, `approk_run_action`,
+`approk_submit_script`): a design draft, a spec, a text with images. Share it
+first with `POST /documents` (or `approk_share_document`); a client can only name
+a document of its own, and one that does not exist or belongs to another client is the same
+validation error (the answer does not tell which ids exist). A person requesting a run
+can name any document. The approval
+page says which client attached the document and that approk has not checked it, shows a link and, below the summary, a preview of the document (Markdown with
+tables and code blocks, text or an image) before the parts, the run page links it,
+and the push notification has a button that opens it. The run has
+`document_id`. It is only a pointer for the approver: it is not part of any
+hash, there is no new state and no document versioning. If the retention has
+removed the document by the time someone looks, the approval says so, and "Request
+again" of a stale run then leaves the document out. The same request with another
+document (or none) is a request of its own, not a duplicate; an open request is only
+returned again for the same document.
+
+### A comment with the decision
+
+`POST /approvals/{id}/approve` takes an optional `comment`, like the denial
+(`POST /approvals/{id}/deny`, `POST /action-submissions/{id}/approve|deny`): a few
+words for the requester, for example which draft was meant or what was changed.
+It is stored with the approval (up to 2000 characters, longer text is cut), shown
+on the approval and run pages, written to the audit log, and the requester gets it
+in `GET /runs/{id}` (`approval.comment`, for a stored action `comment` of the
+submission), in `approk_get_approval`, and in the callbacks `approved`, `denied`
+and `action_submission_approved|denied` (`comment`). `deny_reason` stays as the
+old name: the deny request still accepts `reason`, and `deny_reason` is still
+in the approval of a denied (or cancelled, stale) run, with the same text as
+`comment`. With several approvals needed (`approvals.min_approvals`, see above) every vote keeps its own comment: `comment` of the approval (for a stored action of the version) joins the comments of all approving votes, one line per vote with the name of the voter and in the order of the votes (`alice: Draft A`, `carol: Draft B`; votes without a comment add nothing), so a requester never sees only the last one; `votes[].comment` lists the comment of each vote on its own (a denial too). With one approval needed `comment` is the text as typed. `approval.comment` is the binding text: it holds the comments of the votes that count. A vote of a user who is no longer an active approver stays in `votes` with `counts: false` and its comment, for information only; it is not part of `approval.comment`. Every vote has up to 2000 characters, so the joined comment is up to `approvals.min_approvals` times that plus the names; a comment with several lines is indented from its second line on, so that it cannot look like the line of another voter. Format characters that are not seen (direction overrides, zero-width characters other than the joiners of emoji, tag characters) are removed. The comment never changes what is approved: it is not part of the
+binding hash, and a client cannot approve. In the web form one field serves both
+buttons.
+
 ## Live log
 
 ### Request the revert of a finished run

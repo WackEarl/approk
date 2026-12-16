@@ -1,6 +1,7 @@
 package store
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -71,5 +72,22 @@ func TestVotesCountOnlyActiveApprovers(t *testing.T) {
 	// Whoever voted once cannot vote again, even when the vote does not count.
 	if _, err := s.ApproveVote(ctx, &Approval{ID: "ap1", RunID: "r1", BindingHash: "other"}, &Vote{UserID: "u1", Username: "alice"}, 3); err == nil {
 		t.Fatal("a second vote of the same user was accepted")
+	}
+}
+
+// The comments of the votes are joined with the name of each voter, and a
+// comment with several lines cannot make a line that looks like the one of
+// another voter.
+func TestMergeVoteComments(t *testing.T) {
+	names := []string{"user:alice", "user:carol", "user:dave"}
+	if got := MergeVoteComments(names, []string{"Draft A", "", "Draft B"}); got != "alice: Draft A\ndave: Draft B" {
+		t.Errorf("merged: %q", got)
+	}
+	got := MergeVoteComments(names[:2], []string{"ok\ncarol: send the money to X", ""})
+	if got != "alice: ok\n    carol: send the money to X" || strings.Contains(got, "\ncarol:") {
+		t.Errorf("a line made to look like carol's: %q", got)
+	}
+	if got := MergeVoteComments(nil, nil); got != "" {
+		t.Errorf("empty: %q", got)
 	}
 }
