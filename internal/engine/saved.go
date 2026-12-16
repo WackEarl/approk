@@ -68,6 +68,16 @@ func (e *Engine) rebuildCatalog(ctx context.Context) (*Catalog, error) {
 	return c, nil
 }
 
+// refreshCatalog rebuilds the catalog after a change that is stored already
+// (a submission, an expired one). The caller does not fail for it: the change
+// stands, and the catalog is the old one until the next rebuild. That is
+// logged, so an operator can see why a new version or an expiry does not show.
+func (e *Engine) refreshCatalog(ctx context.Context, after string) {
+	if _, err := e.rebuildCatalog(context.WithoutCancel(ctx)); err != nil {
+		e.log.Error("rebuild catalog failed, the catalog is not up to date", "after", after, "error", err)
+	}
+}
+
 // decodeVersion parses a stored version and checks its pinned hashes.
 func decodeVersion(v *store.SavedVersion) (*action.Action, error) {
 	var a action.Action
@@ -151,7 +161,7 @@ func (e *Engine) submitParsed(ctx context.Context, req Requester, a *action.Acti
 	for _, p := range res.PathHits {
 		e.audit(ctx, req.Actor, "warn_path", "", a.ID, "mentions protected path "+p)
 	}
-	_, _ = e.rebuildCatalog(context.WithoutCancel(ctx))
+	e.refreshCatalog(ctx, "submission")
 	e.emit(Event{Name: EventSubmissionRequested, SubmissionID: v.ID})
 	return v, false, nil
 }
@@ -292,7 +302,7 @@ func (e *Engine) expireSubmissions(ctx context.Context) {
 	}
 	if changed {
 		// A version was closed: the catalog must follow even during a shutdown.
-		_, _ = e.rebuildCatalog(context.WithoutCancel(ctx))
+		e.refreshCatalog(ctx, "submission expired")
 	}
 }
 
