@@ -54,6 +54,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The navigation of every signed-in page has a visible "Status" link to the status page; on the status page it carries `aria-current="page"`. The sign-in page has neither the link nor the version.
 - Internal, nothing changes for users: the hash formats are pinned by golden tests (`Version`, `CodeHash`, `BindingHash`; a new field in a hashed structure that is not left out when empty would invalidate every stored version, approval and archive) and are described in SPEC 4.7, which now also names `action_version` and `restarts_approk` as part of the binding hash. When the catalog cannot be rebuilt after a submission or an expiry, or an open approval's run cannot be loaded at start, that is logged instead of dropped. The lint exception for `noctx` in `internal/store` is gone (every store call takes a context).
 
+### Fixed
+
+- The limits of a run request are now checked and the run is recorded in one step. Before, `rate_limit`, `cooldown`, `limits.max_pending_per_client` and the deduplication of identical open requests were checked first and the run was inserted later, so requests that arrived at the same moment all passed the check: against a cooldown of 1 h, 4 to 9 of 16 parallel requests got through instead of 1, and 16 identical requests made up to 15 separate runs instead of 1. For an action with `approval: none` that is more than one execution. The check now runs in the database transaction that inserts the run (SQLite allows one write transaction at a time, also between processes), so the first request wins and the others get the same answer as before (HTTP 429 and the audit entry `rate_limited`, or the open run for a duplicate). Messages and status codes are unchanged. See SPEC 9.4.
+
 ## [1.0.5] - 2026-12-13
 
 Feature release after 1.0.4: the running version in the footer, a status page with build information, checks and an update hint (on by default), and review fixes of the arguments view, the footer and the headings.

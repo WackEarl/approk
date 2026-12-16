@@ -686,37 +686,78 @@ func (e *Engine) resolveTargets(a *action.Action, params map[string]string) (map
 	return byPart, all, nil
 }
 
-func (e *Engine) checkRate(ctx context.Context, req Requester, a *action.Action) error {
-	t := time.Now()
-	if a.RateLimit != nil {
-		for _, client := range []string{req.ClientID, ""} {
-			n, err := e.store.CountRunsSince(ctx, a.ID, client, t.Add(-a.RateLimit.Per.D()))
-			if err != nil {
-				return err
+// createGuard is what create has to check before it records a run: the
+// store's guard and, for each of its limits, the refusal to answer with.
+type createGuard struct {
+	store.CreateGuard
+	refusals []func(n int) (detail string, err error)
+}
+
+// addLimit appends a limit with its refusal.
+func (g *createGuard) addLimit(l store.Limit, refuse func(n int) (string, error)) {
+	g.Limits = append(g.Limits, l)
+	g.refusals = append(g.refusals, refuse)
+}
+
+// newCreateGuard collects the conditions of a request: the dedup match (nil
+// for none), the rate limit and the cooldown of a fixed action (each for the
+// client, then for all clients) and the open approvals of the client. The
+// order is the order of the checks.
+func (e *Engine) newCreateGuard(req Requester, a *action.Action, dedup *store.DedupMatch, needsApproval bool) *createGuard {
+	g := &createGuard{}
+	g.Dedup = dedup
+	clients := []string{req.ClientID, ""}
+	if req.ClientID == "" {
+		clients = clients[1:]
+	}
+	if a.Kind == action.KindFixed {
+		if rl := a.RateLimit; rl != nil {
+			for _, client := range clients {
+				g.addLimit(store.Limit{Kind: store.LimitRuns, ActionID: a.ID, ClientID: client, Within: rl.Per.D(), Max: rl.Max},
+					func(int) (string, error) {
+						err := fmt.Errorf("%w: at most %d runs per %s", ErrRateLimited, rl.Max, rl.Per)
+						return err.Error(), err
+					})
 			}
-			if n >= a.RateLimit.Max {
-				return fmt.Errorf("%w: at most %d runs per %s", ErrRateLimited, a.RateLimit.Max, a.RateLimit.Per)
-			}
-			if req.ClientID == "" {
-				break
+		}
+		if a.Cooldown > 0 {
+			for _, client := range clients {
+				g.addLimit(store.Limit{Kind: store.LimitRuns, ActionID: a.ID, ClientID: client, Within: a.Cooldown.D(), Max: 1},
+					func(int) (string, error) {
+						err := fmt.Errorf("%w: cooldown of %s", ErrRateLimited, a.Cooldown)
+						return err.Error(), err
+					})
 			}
 		}
 	}
-	if a.Cooldown > 0 {
-		for _, client := range []string{req.ClientID, ""} {
-			n, err := e.store.CountRunsSince(ctx, a.ID, client, t.Add(-a.Cooldown.D()))
-			if err != nil {
-				return err
-			}
-			if n > 0 {
-				return fmt.Errorf("%w: cooldown of %s", ErrRateLimited, a.Cooldown)
-			}
-			if req.ClientID == "" {
-				break
-			}
-		}
+	if needsApproval && req.ClientID != "" {
+		g.addLimit(store.Limit{Kind: store.LimitOpen, ClientID: req.ClientID, Max: e.cfg.Limits.MaxPendingPerClient},
+			func(n int) (string, error) {
+				return "too many open approvals", fmt.Errorf("%w: too many open approvals (%d)", ErrRateLimited, n)
+			})
 	}
-	return nil
+	return g
+}
+
+// refused turns what the store reported for the guard (a duplicate, a limit
+// that is reached, or another error) into the answer of create. A limit
+// that is reached is audited.
+func (e *Engine) refused(ctx context.Context, req Requester, a *action.Action, g *createGuard, err error) (*Created, error) {
+	var dup *store.DuplicateError
+	var lim *store.LimitError
+	switch {
+	case errors.As(err, &dup):
+		full, err := e.store.GetRun(ctx, dup.RunID)
+		if err != nil {
+			return nil, err
+		}
+		return &Created{Run: full, Warnings: full.Warnings, Deduped: true}, nil
+	case errors.As(err, &lim) && lim.Index < len(g.refusals):
+		detail, refusal := g.refusals[lim.Index](lim.Count)
+		e.audit(ctx, req.Actor, "rate_limited", "", a.ID, detail)
+		return nil, refusal
+	}
+	return nil, err
 }
 
 // createOption changes the run that create is about to record.
@@ -766,35 +807,24 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	if a.Kind == action.KindAdhoc {
 		dedupKey = ""
 	}
+	needsApproval := !noApproval
 	// A revert run is never deduplicated by what it contains (two runs of
 	// one action have the same revert code): the store allows one open revert
 	// per reverted run instead.
+	var dedup *store.DedupMatch
 	if a.Kind != action.KindRevert {
 		// The same request with another document is another request: the
 		// approver must see the document that this one names.
-		if dup, err := e.store.FindPendingDuplicate(ctx, dedupKey, req.ClientID, req.UserID, ph, codeHash, req.DocumentID); err == nil {
-			full, _ := e.store.GetRun(ctx, dup.ID)
-			return &Created{Run: full, Warnings: full.Warnings, Deduped: true}, nil
-		} else if err != nil && !errors.Is(err, store.ErrNotFound) {
-			return nil, err
-		}
+		dedup = &store.DedupMatch{ActionID: dedupKey, ClientID: req.ClientID, UserID: req.UserID, ParamsHash: ph, CodeHash: codeHash, DocumentID: req.DocumentID}
 	}
-	if a.Kind == action.KindFixed {
-		if err := e.checkRate(ctx, req, a); err != nil {
-			e.audit(ctx, req.Actor, "rate_limited", "", a.ID, err.Error())
-			return nil, err
-		}
-	}
-	needsApproval := !noApproval
-	if needsApproval && req.ClientID != "" {
-		n, err := e.store.CountPending(ctx, req.ClientID)
-		if err != nil {
-			return nil, err
-		}
-		if n >= e.cfg.Limits.MaxPendingPerClient {
-			e.audit(ctx, req.Actor, "rate_limited", "", a.ID, "too many open approvals")
-			return nil, fmt.Errorf("%w: too many open approvals (%d)", ErrRateLimited, n)
-		}
+	// The guard is checked twice. Here, to refuse (or answer with the open
+	// run) before the checks of the calls, which can take seconds, and the
+	// archive. And when the run is recorded, in the same transaction as the
+	// insert: only that one holds against requests at the same moment, which
+	// all pass this check before any of them has recorded its run.
+	guard := e.newCreateGuard(req, a, dedup, needsApproval)
+	if err := e.store.CheckGuard(ctx, &guard.CreateGuard); err != nil {
+		return e.refused(ctx, req, a, guard, err)
 	}
 	targets, _, err := e.resolveTargets(a, params)
 	if err != nil {
@@ -857,9 +887,9 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 		r.State = store.StateDryRun
 		r.DryRunState = "running"
 	}
-	if err := e.store.CreateRun(ctx, r, ap); err != nil {
+	if err := e.store.CreateRunGuarded(ctx, r, ap, &guard.CreateGuard); err != nil {
 		os.RemoveAll(dir)
-		return nil, err
+		return e.refused(ctx, req, a, guard, err)
 	}
 	e.audit(ctx, req.Actor, "requested", runID, a.ID, fmt.Sprintf("kind=%s category=%s state=%s", a.Kind, r.Category, r.State))
 	for _, p := range res.PathHits {
