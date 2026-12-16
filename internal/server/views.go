@@ -22,24 +22,37 @@ import (
 // or "revoked" (a person ended it); an expired or revoked one needs an
 // approval again.
 type actionSummary struct {
-	ID              string         `json:"id"`
-	Title           string         `json:"title"`
-	Description     string         `json:"description,omitempty"`
-	Group           string         `json:"group,omitempty"`
-	Source          string         `json:"source"`
-	VersionNo       int            `json:"version_no,omitempty"`
-	Version         string         `json:"version"`
-	Approval        string         `json:"approval"`
-	Categories      []string       `json:"categories"`
-	Params          []action.Param `json:"params,omitempty"`
-	State           string         `json:"state"`
-	NoApproval      bool           `json:"no_approval"`
-	Standing        string         `json:"standing_approval,omitempty"`
-	ApprovalUntil   *time.Time     `json:"approval_until,omitempty"`
-	RevokedBy       string         `json:"revoked_by,omitempty"`
-	RevokedAt       *time.Time     `json:"revoked_at,omitempty"`
-	IrreversibleRun bool           `json:"irreversible_without_confirmation"`
-	PendingReview   string         `json:"pending_submission_id,omitempty"`
+	ID            string         `json:"id"`
+	Title         string         `json:"title"`
+	Description   string         `json:"description,omitempty"`
+	Group         string         `json:"group,omitempty"`
+	Source        string         `json:"source"`
+	VersionNo     int            `json:"version_no,omitempty"`
+	Version       string         `json:"version"`
+	Approval      string         `json:"approval"`
+	Categories    []string       `json:"categories"`
+	Params        []action.Param `json:"params,omitempty"`
+	State         string         `json:"state"`
+	NoApproval    bool           `json:"no_approval"`
+	Standing      string         `json:"standing_approval,omitempty"`
+	ApprovalUntil *time.Time     `json:"approval_until,omitempty"`
+	RevokedBy     string         `json:"revoked_by,omitempty"` // users only
+	RevokedAt     *time.Time     `json:"revoked_at,omitempty"`
+	// EarlierRevoked is when a person ended the standing approval of an
+	// earlier version of this action: the definition changed since, so the
+	// revocation does not apply to this version.
+	EarlierRevoked  *time.Time `json:"earlier_revocation_at,omitempty"`
+	IrreversibleRun bool       `json:"irreversible_without_confirmation"`
+	PendingReview   string     `json:"pending_submission_id,omitempty"`
+}
+
+// forCaller leaves out what only a person may read: who revoked a standing
+// approval. A client sees that it was revoked and when.
+func (s actionSummary) forCaller(p *principal) actionSummary {
+	if p.user == nil {
+		s.RevokedBy = ""
+	}
+	return s
 }
 
 // approvalLabel is the approval mode as a client should read it now: a
@@ -83,8 +96,12 @@ func summarize(a *action.Action, c *engine.Catalog) actionSummary {
 		until := a.ApprovalUntil
 		sum.ApprovalUntil = &until
 	}
-	if r := c.Revoked[a.ID]; r != nil && sum.Standing == engine.StandingRevoked {
+	if r := c.Revocation(a); r != nil && sum.Standing == engine.StandingRevoked {
 		sum.RevokedBy, sum.RevokedAt = r.RevokedBy, &r.RevokedAt
+	}
+	if r := c.EarlierRevocation(a); r != nil && a.Approval == action.ApprovalNone {
+		at := r.RevokedAt
+		sum.EarlierRevoked = &at
 	}
 	sum.IrreversibleRun = sum.NoApproval && seen[string(action.Irreversible)]
 	if info := c.Saved[a.ID]; info != nil {

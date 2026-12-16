@@ -274,7 +274,7 @@ func (s *Server) apiActions(w http.ResponseWriter, _ *http.Request, p *principal
 	c := s.e.Catalog()
 	var out []actionSummary
 	for _, a := range visibleActions(p, c) {
-		out = append(out, summarize(a, c))
+		out = append(out, summarize(a, c).forCaller(p))
 	}
 	writeJSON(w, 200, map[string]any{"actions": nonNil(out)})
 	return nil
@@ -285,7 +285,7 @@ func (s *Server) apiAction(w http.ResponseWriter, r *http.Request, p *principal)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, map[string]any{"summary": summarize(a, c), "definition": a, "code_hash": action.CodeHash(a)})
+	writeJSON(w, 200, map[string]any{"summary": summarize(a, c).forCaller(p), "definition": a, "code_hash": action.CodeHash(a)})
 	return nil
 }
 
@@ -373,22 +373,52 @@ func (s *Server) apiSavedState(state string) apiHandler {
 	}
 }
 
+// openRun is a run that waits in the queue; the answer to a revocation names
+// them, because the revocation does not stop them.
+type openRun struct {
+	ID        string    `json:"id"`
+	State     string    `json:"state"`
+	ClientID  string    `json:"client_id,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+func openRuns(runs []*store.Run) []openRun {
+	out := make([]openRun, 0, len(runs))
+	for _, r := range runs {
+		out = append(out, openRun{ID: r.ID, State: r.State, ClientID: r.ClientID, CreatedAt: r.CreatedAt})
+	}
+	return out
+}
+
 // apiStanding ends (revoke) or takes back (restore) the standing approval of
-// an action with approval: none. Users only; a client never can.
+// an action with approval: none. Users only; a client never can. Restore
+// takes an optional {"version": ...}: the version the caller saw.
 func (s *Server) apiStanding(revoke bool) apiHandler {
 	return func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		id := r.PathValue("id")
-		var err error
+		out := map[string]any{}
 		if revoke {
-			err = s.e.RevokeStanding(r.Context(), id, p.user)
+			runs, err := s.e.RevokeStanding(r.Context(), id, p.user)
+			if err != nil {
+				return err
+			}
+			out["open_runs"] = openRuns(runs)
 		} else {
-			err = s.e.RestoreStanding(r.Context(), id, p.user)
-		}
-		if err != nil {
-			return err
+			var in struct {
+				Version string `json:"version"`
+			}
+			if r.ContentLength != 0 {
+				if err := decodeJSON(r, &in); err != nil {
+					return err
+				}
+			}
+			if err := s.e.RestoreStanding(r.Context(), id, p.user, in.Version); err != nil {
+				return err
+			}
 		}
 		c := s.e.Catalog()
-		writeJSON(w, 200, map[string]any{"summary": summarize(c.Actions[id], c)})
+		out["summary"] = summarize(c.Actions[id], c)
+		writeJSON(w, 200, out)
 		return nil
 	}
 }

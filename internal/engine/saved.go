@@ -63,6 +63,7 @@ func (e *Engine) rebuildCatalog(ctx context.Context) (*Catalog, error) {
 		}
 		c.Loaded = append(c.Loaded, l)
 	}
+	e.auditLapsedRevocations(ctx, e.cat.Load(), c)
 	e.cat.Store(c)
 	return c, nil
 }

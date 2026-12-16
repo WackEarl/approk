@@ -103,3 +103,78 @@ func TestStandingApprovalExpired(t *testing.T) {
 		t.Fatalf("%d %+v", st, rr)
 	}
 }
+
+// Only a person reads who revoked; a client sees that it was revoked and when.
+// Restore takes the version the caller saw: another one is a conflict.
+func TestStandingRevocationDetails(t *testing.T) {
+	en := newEnv(t, windowAction(time.Now().Add(time.Hour)))
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	alice := en.session("alice")
+
+	var out struct {
+		Summary  actionSummary `json:"summary"`
+		OpenRuns []openRun     `json:"open_runs"`
+	}
+	if st := alice.do("POST", "/api/v1/actions/auto/standing/revoke", nil, &out); st != 200 || out.Summary.RevokedBy != "user:alice" || out.OpenRuns == nil || len(out.OpenRuns) != 0 {
+		t.Fatalf("revoke: %d %+v", st, out)
+	}
+	var one struct {
+		Summary actionSummary `json:"summary"`
+	}
+	if st := bot.do("GET", "/api/v1/actions/auto", nil, &one); st != 200 || one.Summary.Standing != "revoked" || one.Summary.RevokedAt == nil || one.Summary.RevokedBy != "" {
+		t.Fatalf("a client sees %d %+v", st, one.Summary)
+	}
+	var list struct {
+		Actions []actionSummary `json:"actions"`
+	}
+	if st := bot.do("GET", "/api/v1/actions", nil, &list); st != 200 || len(list.Actions) == 0 {
+		t.Fatalf("%d", st)
+	}
+	for _, a := range list.Actions {
+		if a.RevokedBy != "" {
+			t.Errorf("a client sees who revoked %s", a.ID)
+		}
+	}
+	if st := alice.do("POST", "/api/v1/actions/auto/standing/restore", map[string]any{"version": "not-the-version"}, nil); st != 409 {
+		t.Fatalf("restore of another version: %d, want 409", st)
+	}
+	if st := alice.do("POST", "/api/v1/actions/auto/standing/restore", map[string]any{"version": one.Summary.Version}, nil); st != 200 {
+		t.Fatalf("restore of the version that was seen: %d", st)
+	}
+	if st := alice.do("POST", "/api/v1/actions/auto/standing/restore", nil, nil); st != 409 {
+		t.Fatalf("second restore: %d, want 409", st)
+	}
+	// The page form carries the version it showed.
+	if st, _, _ := alice.form("/actions/auto/standing", url.Values{"op": {"revoke"}}); st != 303 {
+		t.Fatalf("revoke form: %d", st)
+	}
+	if _, page := alice.page("/actions/auto"); !strings.Contains(page, `name="version" value="`+one.Summary.Version+`"`) {
+		t.Errorf("the restore form does not carry the version:\n%s", page)
+	}
+	if st, _, _ := alice.form("/actions/auto/standing", url.Values{"op": {"restore"}, "version": {"old"}}); st != 409 {
+		t.Fatalf("restore form with another version: %d, want 409", st)
+	}
+}
+
+// A revocation does not stop a run that was queued before it: the answer and
+// the action page name it and offer to cancel it.
+func TestStandingRevocationNamesQueuedRuns(t *testing.T) {
+	en := newEnv(t, windowAction(time.Now().Add(time.Hour)))
+	alice := en.session("alice")
+	q := &store.Run{ID: "queued-run-1", ActionID: "auto", Kind: "fixed", ActionVersion: "v", Title: "Auto check", Category: "safe",
+		ClientID: "c1", Params: map[string]string{}, ParamsHash: "ph", State: store.StateQueued, CodeHash: "ch", ArchivePath: t.TempDir(),
+		Parts: []*store.RunPart{{Idx: 0, PartID: "check", Category: "safe", Executor: "local", State: "pending"}}}
+	if err := en.st.CreateRun(t.Context(), q, nil); err != nil {
+		t.Fatal(err)
+	}
+	var out struct {
+		OpenRuns []openRun `json:"open_runs"`
+	}
+	if st := alice.do("POST", "/api/v1/actions/auto/standing/revoke", nil, &out); st != 200 || len(out.OpenRuns) != 1 || out.OpenRuns[0].ID != q.ID || out.OpenRuns[0].State != store.StateQueued {
+		t.Fatalf("revoke: %d %+v", st, out)
+	}
+	_, page := alice.page("/actions/auto")
+	if !strings.Contains(page, "Queued runs") || !strings.Contains(page, `action="/runs/`+q.ID+`/cancel"`) {
+		t.Errorf("the action page does not offer to cancel the queued run:\n%s", page)
+	}
+}

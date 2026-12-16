@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/auth"
@@ -36,36 +37,78 @@ func orDefault(s, d string) string {
 // from now on a request for it needs an approval, like with approval:
 // required. It binds to the version of the definition that is active now; a
 // new version (an edited YAML file, a new saved version, another
-// approval_until) is a new standing approval. Runs that were already created
-// are not touched: they were decided when they were requested. It is
-// undone with RestoreStanding.
-func (e *Engine) RevokeStanding(ctx context.Context, id string, u *store.User) error {
+// approval_until) is a new standing approval that nobody revoked (audit
+// standing_revocation_lapsed). Runs that were already created are not
+// touched: they were decided when they were requested. The queued ones are
+// returned, so that the caller can offer to cancel them. It is undone with
+// RestoreStanding. A standing approval that has run out (approval_until)
+// cannot be revoked: nothing is left to end.
+func (e *Engine) RevokeStanding(ctx context.Context, id string, u *store.User) ([]*store.Run, error) {
+	a, err := e.standingTarget(id, u)
+	if err != nil {
+		return nil, err
+	}
+	if st := e.Catalog().StandingState(a, time.Now()); st == StandingExpired {
+		return nil, fmt.Errorf("%w: the standing approval of %s ended already (approval_until has passed): a request needs an approval", ErrConflict, id)
+	}
+	if err := e.store.RevokeStanding(ctx, id, a.Version, "user:"+u.Username); err != nil {
+		return nil, err
+	}
+	e.audit(ctx, "user:"+u.Username, "standing_revoked", "", id, "version="+a.Version)
+	if _, err = e.rebuildCatalog(context.WithoutCancel(ctx)); err != nil {
+		return nil, err
+	}
+	return e.store.ListRuns(ctx, store.RunFilter{ActionID: id, States: []string{store.StateQueued}, Limit: 50})
+}
+
+// RestoreStanding takes the revocation of the current version back, so that
+// the action runs without approval again as far as its definition says
+// (approval_until included). version, when given, is the version the caller
+// saw: a definition that changed in the meantime is a conflict, not a restore
+// of something else. A revocation of an older version stays as it is.
+func (e *Engine) RestoreStanding(ctx context.Context, id string, u *store.User, version string) error {
 	a, err := e.standingTarget(id, u)
 	if err != nil {
 		return err
 	}
-	if err := e.store.RevokeStanding(ctx, id, a.Version, "user:"+u.Username); err != nil {
-		return err
+	if version != "" && version != a.Version {
+		return fmt.Errorf("%w: the definition of %s changed (now version %s, not %s): look at it again", ErrConflict, id, a.Version, version)
 	}
-	e.audit(ctx, "user:"+u.Username, "standing_revoked", "", id, "version="+a.Version)
-	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))
-	return err
-}
-
-// RestoreStanding takes a revocation back, so that the action runs without
-// approval again as far as its definition says (approval_until included).
-func (e *Engine) RestoreStanding(ctx context.Context, id string, u *store.User) error {
-	if _, err := e.standingTarget(id, u); err != nil {
-		return err
+	switch e.Catalog().StandingState(a, time.Now()) {
+	case StandingExpired:
+		return fmt.Errorf("%w: the standing approval of %s ended already (approval_until has passed): there is nothing to restore", ErrConflict, id)
+	case StandingRevoked:
+	default:
+		return fmt.Errorf("%w: the standing approval of %s is not revoked", ErrConflict, id)
 	}
-	had, err := e.store.RestoreStanding(ctx, id)
+	had, err := e.store.RestoreStanding(ctx, id, a.Version)
 	if err != nil {
 		return err
 	}
 	if !had {
-		return fmt.Errorf("%w: the standing approval of %s was not revoked", ErrConflict, id)
+		return fmt.Errorf("%w: the standing approval of %s is not revoked", ErrConflict, id)
 	}
-	e.audit(ctx, "user:"+u.Username, "standing_restored", "", id, "")
+	e.audit(ctx, "user:"+u.Username, "standing_restored", "", id, "version="+a.Version)
 	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))
 	return err
+}
+
+// auditLapsedRevocations writes standing_revocation_lapsed for every action
+// whose standing approval was revoked in the old catalog and whose new
+// definition is another version that nobody revoked: the change lifted the
+// revocation (a new standing approval), and the audit log says so.
+func (e *Engine) auditLapsedRevocations(ctx context.Context, old, c *Catalog) {
+	if old == nil {
+		return
+	}
+	now := time.Now()
+	for id, oa := range old.Actions {
+		na, ok := c.Actions[id]
+		if !ok || na.Version == oa.Version || old.StandingState(oa, now) != StandingRevoked || c.Revocation(na) != nil {
+			continue
+		}
+		r := old.Revocation(oa)
+		e.audit(ctx, "system", "standing_revocation_lapsed", "", id,
+			fmt.Sprintf("version %s -> %s, revoked by %s at %s", oa.Version, na.Version, r.RevokedBy, r.RevokedAt.UTC().Format(time.RFC3339)))
+	}
 }

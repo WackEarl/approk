@@ -11,6 +11,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/WackEarl/approk/internal/yamlerr"
 )
 
@@ -22,6 +24,9 @@ func ParseYAML(data []byte, baseDir string) (*Action, error) {
 		return nil, fmt.Errorf("parse: %w", err)
 	}
 	a.Kind = KindFixed
+	if err := requireApprovalUntilTime(data, &a); err != nil {
+		return nil, err
+	}
 	if err := resolveFiles(&a, baseDir); err != nil {
 		return nil, err
 	}
@@ -36,6 +41,9 @@ func ParseDefinition(data []byte) (*Action, error) {
 		return nil, fmt.Errorf("parse: %w", err)
 	}
 	a.Kind = KindFixed
+	if err := requireApprovalUntilTime(data, &a); err != nil {
+		return nil, err
+	}
 	if len(a.Status) > 0 {
 		return nil, errors.New("status is not allowed in submissions: live status probes are set in YAML actions")
 	}
@@ -45,6 +53,22 @@ func ParseDefinition(data []byte) (*Action, error) {
 		}
 	}
 	return &a, nil
+}
+
+// requireApprovalUntilTime refuses an approval_until that is there but empty:
+// null, or the zero time 0001-01-01T00:00:00Z. The zero time is how Go says
+// "no end", so such a key would silently mean a standing approval that never
+// ends. A standing approval without an end leaves the key out.
+func requireApprovalUntilTime(data []byte, a *Action) error {
+	if !a.ApprovalUntil.IsZero() {
+		return nil
+	}
+	var top map[string]yaml.Node
+	err := yaml.Unmarshal(data, &top)
+	if _, ok := top["approval_until"]; ok && err == nil {
+		return errors.New("approval_until is empty or the zero time: give a time such as 2030-01-31T18:00:00Z, or leave the key out for a standing approval without an end")
+	}
+	return nil
 }
 
 func resolveFiles(a *Action, baseDir string) error {

@@ -237,7 +237,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			c := s.e.Catalog()
 			var out []actionSummary
 			for _, a := range visibleActions(p, c) {
-				out = append(out, summarize(a, c))
+				out = append(out, summarize(a, c).forCaller(p))
 			}
 			return obj{"actions": nonNil(out)}, nil
 		})

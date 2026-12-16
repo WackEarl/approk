@@ -86,8 +86,9 @@ type Catalog struct {
 	Loaded  []action.Loaded // YAML files and saved actions (Path "saved:<id>")
 	Saved   map[string]*SavedInfo
 	// Revoked are the standing approvals (approval: none) that a person
-	// ended, by action ID. A revocation only counts for the version it names.
-	Revoked map[string]*store.Revocation
+	// ended, by action ID, the newest first. A revocation only counts for the
+	// version it names (see Revocation).
+	Revoked map[string][]*store.Revocation
 	At      time.Time
 }
 
@@ -109,10 +110,34 @@ func (c *Catalog) StandingState(a *action.Action, t time.Time) string {
 	case !a.NoApprovalAt(t):
 		return StandingExpired
 	}
-	if r := c.Revoked[a.ID]; r != nil && r.Version == a.Version {
+	if c.Revocation(a) != nil {
 		return StandingRevoked
 	}
 	return StandingActive
+}
+
+// Revocation is the revocation of the current version of a, or nil.
+func (c *Catalog) Revocation(a *action.Action) *store.Revocation {
+	for _, r := range c.Revoked[a.ID] {
+		if r.Version == a.Version {
+			return r
+		}
+	}
+	return nil
+}
+
+// EarlierRevocation is the newest revocation of another version of a, when
+// the current version is not revoked: the definition changed since a person
+// ended the standing approval, so it does not apply to this version. Nil if
+// there is none.
+func (c *Catalog) EarlierRevocation(a *action.Action) *store.Revocation {
+	if c.Revocation(a) != nil {
+		return nil
+	}
+	if l := c.Revoked[a.ID]; len(l) > 0 {
+		return l[0]
+	}
+	return nil
 }
 
 // NoApproval reports whether a request for a at t runs without an approval.
