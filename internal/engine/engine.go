@@ -232,6 +232,11 @@ type Engine struct {
 	catMu   sync.Mutex
 	probes  *probes
 
+	// beforeSubmitInsert is a hook for tests: submitParsed calls it after its
+	// early checks and before it records the version, the moment at which a
+	// competing submission can overtake it. Nil in production.
+	beforeSubmitInsert func()
+
 	// Tunables (tests shorten them). They are read by run and background
 	// goroutines without locking, so change them only while none is active.
 	LockPoll      time.Duration
