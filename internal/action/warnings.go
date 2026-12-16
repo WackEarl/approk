@@ -25,6 +25,9 @@ type SafePattern struct {
 	Expr, Name, What string
 }
 
+// notDevNull matches what follows a "/" that is not "dev/null".
+const notDevNull = `(?:[^d]|d(?:[^e]|$)|de(?:[^v]|$)|dev(?:[^/]|$)|dev/(?:$|[^n]|n(?:[^u]|$)|nu(?:[^l]|$)|nul(?:[^l]|$)|null[\w.\-/]))`
+
 // DefaultSafePatterns are the patterns of ui.safe_patterns when the
 // configuration has none. A pattern is a hint and not a parser: it can name
 // something that is only text (a quoted "a -> b", a heredoc) and can miss
@@ -32,17 +35,22 @@ type SafePattern struct {
 // Full-line comments are left out before the patterns are applied.
 //
 // The redirect patterns find a write to a file (> file, 2> file, &> file,
-// >| file) and exempt >&N and /dev/null. The target below / is a second
-// pattern because RE2 has no look-ahead: it matches everything except
-// /dev/null.
+// >| file, >&file) and exempt >&N, >&- and /dev/null. The target below / is a
+// second pattern because RE2 has no look-ahead: it matches everything except
+// /dev/null. An arrow "->" is no redirect inside a quoted text (echo "a -> b")
+// but is one when no quote comes before it on the line (echo x ->file): a
+// third and fourth pattern look for that. A line that has a quote before a
+// real "->" redirect is not found.
 var DefaultSafePatterns = []SafePattern{
 	{`(?:^|[^\w-])rm\s`, "rm", "deletes files"},
 	{`\bmv\s`, "mv", "moves or renames files"},
 	{`\bdd\s`, "dd", "writes raw data"},
 	{`\bsed\b[^|;&\n]*\s(?:-[a-zA-Z]*i|--in-place)`, "sed -i", "edits files in place"},
 	{`docker\s+(?:\w+\s+)?(?:rm|rmi|prune)\b`, "docker rm", "removes containers, images or volumes"},
-	{`(?m)(?:^|[^>\-])>[ \t]*[^&/>\s]`, "redirect >", "writes to a file and replaces it"},
-	{`(?m)(?:^|[^>\-])>[ \t]*/(?:[^d]|d(?:[^e]|$)|de(?:[^v]|$)|dev(?:[^/]|$)|dev/(?:$|[^n]|n(?:[^u]|$)|nu(?:[^l]|$)|nul(?:[^l]|$)|null[\w.\-/]))`, "redirect >", "writes to a file and replaces it"},
+	{`(?m)(?:^|[^>\-])>(?:[ \t]*[^&/>\s]|&[ \t]*[^\d\-\s/])`, "redirect >", "writes to a file and replaces it"},
+	{`(?m)(?:^|[^>\-])>&?[ \t]*/` + notDevNull, "redirect >", "writes to a file and replaces it"},
+	{`(?m)^[^"'\n]*->(?:[ \t]*[^&/>\s]|&[ \t]*[^\d\-\s/])`, "redirect >", "writes to a file and replaces it"},
+	{`(?m)^[^"'\n]*->&?[ \t]*/` + notDevNull, "redirect >", "writes to a file and replaces it"},
 	{`>>`, "append >>", "appends to a file"},
 	{`\btee\s+[^|;&\s]`, "tee", "writes to a file"},
 	{`\b(?:shred|truncate)\s`, "shred/truncate", "destroys or cuts file content"},

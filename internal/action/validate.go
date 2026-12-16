@@ -627,7 +627,12 @@ func (v *validator) dockerTargets(label string, p *Part) {
 
 // withoutCommentLines drops the lines that only hold a comment (# ...): they
 // do not run, so a pattern in them is no finding. A comment behind code on
-// the same line stays; there a # can also be part of a string.
+// the same line stays; there a # can also be part of a string. A line that
+// starts with # is only a comment when it has no quote, backtick or $( in it:
+// it can be the middle of a quoted string that goes over several lines
+// (echo 'a<newline># b'; rm x), and then the rest of the line runs. Only blanks
+// and tabs are skipped before the #: other white space (a no-break space)
+// is part of a word in bash, so the # is no comment there.
 func withoutCommentLines(code string) string {
 	if !strings.Contains(code, "#") {
 		return code
@@ -635,9 +640,11 @@ func withoutCommentLines(code string) string {
 	lines := strings.Split(code, "\n")
 	out := lines[:0]
 	for _, l := range lines {
-		if !strings.HasPrefix(strings.TrimSpace(l), "#") {
-			out = append(out, l)
+		t := strings.Trim(l, " \t")
+		if strings.HasPrefix(t, "#") && !strings.ContainsAny(t, "'\"`") && !strings.Contains(t, "$(") {
+			continue
 		}
+		out = append(out, l)
 	}
 	return strings.Join(out, "\n")
 }

@@ -113,46 +113,59 @@ func TestDefaultSafePatterns(t *testing.T) {
 	}
 	for code, want := range map[string]string{
 		// A write to a file, relative or absolute.
-		"echo hi > out.txt":             "redirect >",
-		"echo hi >out.txt":              "redirect >",
-		"echo hi > /etc/passwd":         "redirect >",
-		"echo hi >/tmp/x":               "redirect >",
-		"echo hi > /d":                  "redirect >",
-		"echo hi > /dev/sda":            "redirect >",
-		"echo hi > /dev/null.txt":       "redirect >",
-		"echo hi > /dev/nullx":          "redirect >",
-		"echo hi > /dev/":               "redirect >",
-		"cmd 2> err.log":                "redirect >",
-		"cmd 2>/tmp/err.log":            "redirect >",
-		"cmd &> all.log":                "redirect >",
-		"cmd >| out":                    "redirect >",
-		"echo a\n> out.txt":             "redirect >",
-		"cat x >> log":                  "append >>",
-		"echo hi | tee out.txt":         "tee",
-		"echo hi | tee -a out.txt":      "tee",
-		"shred -u secret":               "shred/truncate",
-		"truncate -s 0 log":             "shred/truncate",
-		"find /tmp -name x -delete":     "find -delete",
-		"rsync -a --delete a/ b/":       "rsync --delete",
-		"chmod 600 key":                 "chmod/chown",
-		"chown root file":               "chmod/chown",
-		"systemctl restart nginx":       "systemctl",
-		"systemctl --user stop x":       "systemctl",
-		"docker rmi image":              "docker rm",
-		"docker system prune -f":        "docker rm",
-		"docker container rm web":       "docker rm",
-		"mkfs.ext4 /dev/sdb1":           "mkfs",
-		"kill -9 123":                   "kill -9",
-		"sed -i s/a/b/ f":               "sed -i",
-		"sed -ni s/a/b/p f":             "sed -i",
-		"sed -n -i s/a/b/p f":           "sed -i",
-		"sed --in-place s/a/b/ f":       "sed -i",
-		"rm -f x":                       "rm",
-		"dd if=/dev/zero of=x":          "dd",
-		"mv a b":                        "mv",
-		"echo hi > ../up.txt":           "redirect >",
-		"echo hi >/tmp/a >/dev/null":    "redirect >",
-		"[ \"$a\" > \"$b\" ] && echo x": "redirect >", // in [ ] the > is a real redirect
+		"echo hi > out.txt":              "redirect >",
+		"echo hi >out.txt":               "redirect >",
+		"echo hi > /etc/passwd":          "redirect >",
+		"echo hi >/tmp/x":                "redirect >",
+		"echo hi > /d":                   "redirect >",
+		"echo hi > /dev/sda":             "redirect >",
+		"echo hi > /dev/null.txt":        "redirect >",
+		"echo hi > /dev/nullx":           "redirect >",
+		"echo hi > /dev/":                "redirect >",
+		"cmd 2> err.log":                 "redirect >",
+		"cmd 2>/tmp/err.log":             "redirect >",
+		"cmd &> all.log":                 "redirect >",
+		"cmd >| out":                     "redirect >",
+		"echo a\n> out.txt":              "redirect >",
+		"cat x >> log":                   "append >>",
+		"echo hi | tee out.txt":          "tee",
+		"echo hi | tee -a out.txt":       "tee",
+		"shred -u secret":                "shred/truncate",
+		"truncate -s 0 log":              "shred/truncate",
+		"find /tmp -name x -delete":      "find -delete",
+		"rsync -a --delete a/ b/":        "rsync --delete",
+		"chmod 600 key":                  "chmod/chown",
+		"chown root file":                "chmod/chown",
+		"systemctl restart nginx":        "systemctl",
+		"systemctl --user stop x":        "systemctl",
+		"docker rmi image":               "docker rm",
+		"docker system prune -f":         "docker rm",
+		"docker container rm web":        "docker rm",
+		"mkfs.ext4 /dev/sdb1":            "mkfs",
+		"kill -9 123":                    "kill -9",
+		"sed -i s/a/b/ f":                "sed -i",
+		"sed -ni s/a/b/p f":              "sed -i",
+		"sed -n -i s/a/b/p f":            "sed -i",
+		"sed --in-place s/a/b/ f":        "sed -i",
+		"rm -f x":                        "rm",
+		"dd if=/dev/zero of=x":           "dd",
+		"mv a b":                         "mv",
+		"echo hi > ../up.txt":            "redirect >",
+		"echo pwned ->out.txt":           "redirect >", // "-" and then a redirect: writes out.txt
+		"echo a->b":                      "redirect >",
+		"echo pwned ->/etc/x":            "redirect >",
+		"echo pwned --> out.txt":         "redirect >",
+		"echo hi >&datei":                "redirect >",
+		"echo hi >& datei":               "redirect >",
+		"echo hi >&/tmp/datei":           "redirect >",
+		"echo 'foo\n# bar'; rm victim":   "rm", // the # line is inside the quote
+		"echo \"foo\n# bar\"; rm victim": "rm",
+		"echo $(\n# c\nrm victim)":       "rm",
+		"echo\u00a0#; rm victim2":        "rm", // a no-break space is no blank: no comment
+		"\u00a0# x\nrm victim3":          "rm",
+		"\u2003# x; rm victim4":          "rm",
+		"echo hi >/tmp/a >/dev/null":     "redirect >",
+		"[ \"$a\" > \"$b\" ] && echo x":  "redirect >", // in [ ] the > is a real redirect
 	} {
 		if !slices.Contains(names(code), want) {
 			t.Errorf("%q: %v, want %q among them", code, names(code), want)
@@ -170,6 +183,10 @@ func TestDefaultSafePatterns(t *testing.T) {
 		"echo hi 2>&1",
 		"echo hi 1>&2",
 		"echo \"a -> b\"",
+		"echo 'a -> b'",
+		"echo hi >&-",
+		"echo hi 2>&-",
+		"echo hi >&/dev/null",
 		"echo 'x' | sed s/a/b/",
 		"sed -n 5p file",
 		"sed -e s/a/b/ file",
@@ -336,6 +353,49 @@ func TestEveryValidatorWarningIsDescribed(t *testing.T) {
 	for _, want := range []string{`pattern "\\brm\\b"`, kindPath, kindSize} {
 		if !kinds[want] {
 			t.Errorf("no %q among %v (warnings %q)", want, kinds, res.Warnings)
+		}
+	}
+}
+
+// The comment lines are left out in Validate itself (not only in the helper of
+// the table test above): a pattern in a full-line comment is no warning, but
+// a # line that is the middle of a quoted string, or that starts with a
+// character that is no blank, still runs.
+func TestCommentLinesInValidate(t *testing.T) {
+	o := opts()
+	o.SafePatterns = nil
+	for _, p := range DefaultSafePatterns {
+		o.SafePatterns = append(o.SafePatterns, regexp.MustCompile(p.Expr))
+	}
+	warns := func(code string) []string {
+		a := loadExample(t)
+		a.Parts[0].Code += "\n" + code + "\n"
+		res, err := Validate(a, o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, w := range res.Warnings {
+			if strings.Contains(w, "rm") || strings.Contains(w, "redirect") {
+				out = append(out, w)
+			}
+		}
+		return out
+	}
+	base := warns("") // the example has findings of its own
+	for _, code := range []string{"# rm -rf old\n  # echo x > file", "\t#rm x"} {
+		if w := warns(code); !slices.Equal(w, base) {
+			t.Errorf("%q: a comment line was found: %q (without it %q)", code, w, base)
+		}
+	}
+	for _, code := range []string{
+		"echo 'foo\n# bar'; rm victim",
+		"echo \"foo\n# bar\"; rm victim",
+		"echo\u00a0#; rm victim2",
+		"\u00a0# x\nrm victim3",
+	} {
+		if w := warns(code); !strings.Contains(strings.Join(w, ""), "contains rm (") {
+			t.Errorf("%q: not found: %q", code, w)
 		}
 	}
 }
