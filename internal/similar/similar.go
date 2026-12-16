@@ -190,20 +190,37 @@ func Group(a *action.Action) (executors, languages string) {
 	return key(ex), key(lang)
 }
 
+// targetList writes the targets of a part for a heading; "-" for none.
+func targetList(t []string) string {
+	if len(t) == 0 {
+		return "-"
+	}
+	return strings.Join(t, ",")
+}
+
 func key(list []string) string {
 	slices.Sort(list)
 	return strings.Join(slices.Compact(list), ",")
 }
 
-// Document is the text a diff compares: for every script a heading with the
+// Document is the text a diff compares: a heading for every part with what
+// the approver confirms besides the code (executor, category, targets, time
+// limit, dry run, restart of approk); for every script a heading with the
 // part, the kind of script and the language, then its lines unchanged;
 // then the files of the action with a short hash of their content. It
-// holds exactly what the code hash of the action covers, except the file
-// content, which is represented by its hash.
+// holds what the code hash of the action covers, except the file content,
+// which is represented by its hash, and the settings above. The sandbox
+// of an executor is configured per executor, not in the action, and is not
+// part of it.
 func Document(a *action.Action) []string {
 	var out []string
 	for _, p := range a.Parts {
-		out = append(out, fmt.Sprintf("== part %s: executor %s, category %s", p.ID, p.Executor, p.Category))
+		h := fmt.Sprintf("== part %s: executor %s, category %s, targets %s, timeout %s, dry run %t",
+			p.ID, p.Executor, p.Category, targetList(p.Targets), p.Timeout, p.DryRunEnabled())
+		if p.RestartsApprok {
+			h += ", restarts approk"
+		}
+		out = append(out, h)
 	}
 	for _, s := range scripts(a) {
 		out = append(out, fmt.Sprintf("-- %s %s (%s)", s.part.ID, s.field, s.part.Language))

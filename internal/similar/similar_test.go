@@ -1,8 +1,10 @@
 package similar
 
 import (
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/WackEarl/approk/internal/action"
 )
@@ -121,6 +123,23 @@ func TestDocumentCoversEveryScript(t *testing.T) {
 	for _, want := range []string{"one", "two", "pre", "tst", "rev", "revtst", "bak", "baktst", "x", "-- p code (bash)", "-- p revert-test (bash)", "-- q code (sh)", "-- file f.txt (sha256 "} {
 		if !strings.Contains(doc, want) {
 			t.Errorf("document lacks %q:\n%s", want, doc)
+		}
+	}
+	// The settings that the approver confirms are part of the document.
+	if !strings.Contains(doc, "targets -, timeout 0s, dry run true") {
+		t.Errorf("document lacks the part settings:\n%s", doc)
+	}
+	for name, change := range map[string]func(*action.Part){
+		"targets":  func(p *action.Part) { p.Targets = []string{"prod"} },
+		"timeout":  func(p *action.Part) { p.Timeout = action.Duration(time.Minute) },
+		"dry run":  func(p *action.Part) { f := false; p.DryRun = &f },
+		"restarts": func(p *action.Part) { p.RestartsApprok = true },
+	} {
+		c := *a
+		c.Parts = slices.Clone(a.Parts)
+		change(&c.Parts[0])
+		if strings.Join(Document(&c), "\n") == doc {
+			t.Errorf("a changed %s must change the document", name)
 		}
 	}
 	// A change in a script, in a file or in a category changes the document.

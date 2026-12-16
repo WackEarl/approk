@@ -80,22 +80,30 @@ func (e *Engine) recordFingerprint(ctx context.Context, r *store.Run, a *action.
 	if r.Kind != action.KindAdhoc || !e.cfg.TemplateHintsEnabled() {
 		return
 	}
-	h, ok := similar.SimHash(a)
-	if !ok {
-		return
+	f := &store.Fingerprint{RunID: r.ID, Requester: requesterKey(r), CodeHash: r.CodeHash, ApprovedAt: at}
+	if h, ok := similar.SimHash(a); ok {
+		f.Executors, f.Languages = similar.Group(a)
+		f.SimHash = similar.Hex(h)
 	}
-	ex, lang := similar.Group(a)
-	f := &store.Fingerprint{RunID: r.ID, Requester: requesterKey(r), Executors: ex, Languages: lang,
-		SimHash: similar.Hex(h), CodeHash: r.CodeHash, ApprovedAt: at}
+	// A script without comparable lines gets a row with an empty SimHash: it
+	// is never a candidate, and the backfill does not try it again.
+	e.saveFingerprint(ctx, f)
+}
+
+// saveFingerprint stores f; a failure is logged.
+func (e *Engine) saveFingerprint(ctx context.Context, f *store.Fingerprint) {
 	if err := e.store.SaveFingerprint(context.WithoutCancel(ctx), f); err != nil {
-		e.logStoreErr("save fingerprint", r.ID, err)
+		e.logStoreErr("save fingerprint", f.RunID, err)
 	}
 }
 
 // backfillFingerprints gives the fingerprint to approved ad-hoc runs that
 // have none, such as the runs approved before approk had this feature. It
-// reads the archive (checked against the code hash of the run); a run whose
-// archive is gone or does not match is skipped.
+// reads the archive (checked against the code hash of the run). A run whose
+// archive is gone or does not match is marked (a row with an empty SimHash,
+// see recordFingerprint) so the next pass does not try it again and the newest
+// 200 such runs cannot keep the older ones from being caught up. Only a
+// failure that may pass (the archive is not readable) is tried again.
 func (e *Engine) backfillFingerprints(ctx context.Context) {
 	if !e.cfg.TemplateHintsEnabled() {
 		return
@@ -106,15 +114,17 @@ func (e *Engine) backfillFingerprints(ctx context.Context) {
 		return
 	}
 	for _, r := range runs {
-		a, err := LoadArchivedAction(r)
-		if err != nil {
-			// Such a run is tried again in the next pass; the newest come first.
-			e.log.Debug("fingerprints: skip run", "run", r.ID, "error", err)
-			continue
-		}
 		at := r.CreatedAt
 		if ap, err := e.store.ApprovalByRun(ctx, r.ID); err == nil && !ap.DecidedAt.IsZero() {
 			at = ap.DecidedAt
+		}
+		a, err := LoadArchivedAction(r)
+		if err != nil {
+			e.log.Debug("fingerprints: skip run", "run", r.ID, "error", err)
+			if !errors.Is(err, fs.ErrPermission) {
+				e.saveFingerprint(ctx, &store.Fingerprint{RunID: r.ID, Requester: requesterKey(r), CodeHash: r.CodeHash, ApprovedAt: at})
+			}
+			continue
 		}
 		e.recordFingerprint(ctx, r, a, at)
 	}
@@ -167,9 +177,12 @@ func (e *Engine) SimilarApprovals(ctx context.Context, r *store.Run, a *action.A
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		out.DiffNote = "The archive of that run is gone (retention.archive), so there is no diff."
-	case err != nil:
+	case errors.Is(err, ErrArchiveMismatch):
 		e.log.Warn("similar approvals: archive of the earlier run", "run", old.ID, "error", err)
 		out.DiffNote = "The archive of that run does not match its code hash any more, so no diff is shown."
+	case err != nil:
+		e.log.Warn("similar approvals: archive of the earlier run", "run", old.ID, "error", err)
+		out.DiffNote = "The archive of that run cannot be read, so no diff is shown."
 	default:
 		if lines, same, fits := similar.Diff(similar.Document(oa), similar.Document(a), 3); fits {
 			out.Diff, out.Same = lines, same
@@ -184,7 +197,8 @@ func (e *Engine) SimilarApprovals(ctx context.Context, r *store.Run, a *action.A
 type TemplateInput struct {
 	// ID is the ID of the new fixed action ([a-z0-9-]+).
 	ID string
-	// Title and Description default to those of the run.
+	// Title defaults to the title of the run, Description to the reason that
+	// was given for the run (an ad-hoc script has no description of its own).
 	Title       string
 	Description string
 }
@@ -226,7 +240,7 @@ func (e *Engine) SaveRunAsAction(ctx context.Context, u *store.User, runID strin
 	if _, err := e.store.SavedActionByID(ctx, in.ID); err == nil {
 		return nil, false, fmt.Errorf("%w: id %q belongs to a saved action", ErrConflict, in.ID)
 	}
-	t, err := templateOf(a, in)
+	t, err := templateOf(a, r.Reason, in)
 	if err != nil {
 		return nil, false, err
 	}
@@ -246,8 +260,10 @@ func (e *Engine) SaveRunAsAction(ctx context.Context, u *store.User, runID strin
 }
 
 // templateOf copies an ad-hoc action into the definition of a fixed action.
-// The copy is made through JSON, so nothing is shared with the archive.
-func templateOf(a *action.Action, in TemplateInput) (*action.Action, error) {
+// The copy is made through JSON, so nothing is shared with the archive. An
+// empty Title or Description in in is replaced by the one of the action, the
+// description by the reason of the run if the action has none.
+func templateOf(a *action.Action, reason string, in TemplateInput) (*action.Action, error) {
 	b, err := json.Marshal(a)
 	if err != nil {
 		return nil, err
@@ -261,6 +277,11 @@ func templateOf(a *action.Action, in TemplateInput) (*action.Action, error) {
 	if in.Title != "" {
 		t.Title = in.Title
 	}
-	t.Description = in.Description
+	switch {
+	case in.Description != "":
+		t.Description = in.Description
+	case t.Description == "":
+		t.Description = reason
+	}
 	return &t, nil
 }

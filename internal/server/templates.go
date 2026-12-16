@@ -2,6 +2,7 @@ package server
 
 import (
 	"errors"
+	"io/fs"
 	"net/http"
 	"strings"
 
@@ -22,7 +23,9 @@ func (s *Server) routesTemplates() {
 
 // apiSimilar shows what resembles a run that was approved before: the number
 // of similar approvals, the closest one and a diff against it. "similar" is
-// null when there is nothing to show.
+// null when there is nothing to show; "note" then says why if the run cannot
+// be compared at all: its archive is gone (retention.archive) or does not
+// match its code hash. That is an expected state, not a server error.
 func (s *Server) apiSimilar(w http.ResponseWriter, r *http.Request, _ *principal) error {
 	run, err := s.st.GetRun(r.Context(), r.PathValue("id"))
 	if err != nil {
@@ -30,7 +33,20 @@ func (s *Server) apiSimilar(w http.ResponseWriter, r *http.Request, _ *principal
 	}
 	a, err := engine.LoadArchivedAction(run)
 	if err != nil {
-		return err
+		// Only these two are expected states. Anything else (permissions,
+		// broken JSON) is a failure that the operator has to see.
+		var note string
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			note = "The archive of this run is gone (retention.archive), so it cannot be compared."
+		case errors.Is(err, engine.ErrArchiveMismatch):
+			s.log.Warn("similar: archive of the run", "run", run.ID, "error", err)
+			note = "The archive of this run does not match its code hash, so it cannot be compared."
+		default:
+			return err
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"similar": nil, "note": note})
+		return nil
 	}
 	sim, err := s.e.SimilarApprovals(r.Context(), run, a)
 	if err != nil {

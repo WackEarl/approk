@@ -16,7 +16,7 @@ type Fingerprint struct {
 	Requester  string    `json:"requester"`
 	Executors  string    `json:"executors"`
 	Languages  string    `json:"languages"`
-	SimHash    string    `json:"simhash"`   // 16 hexadecimal digits
+	SimHash    string    `json:"simhash"`   // 16 hexadecimal digits; empty: nothing to compare (a marker, never a candidate)
 	CodeHash   string    `json:"code_hash"` // exact hash of the run's code
 	ApprovedAt time.Time `json:"approved_at"`
 }
@@ -41,7 +41,7 @@ func (s *Store) HasFingerprint(ctx context.Context, runID string) (bool, error) 
 // exclude is left out.
 func (s *Store) FingerprintCandidates(ctx context.Context, requester, executors, languages, exclude string, limit int) ([]*Fingerprint, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT run_id, requester, executors, languages, simhash, code_hash, approved_at FROM run_fingerprints
-		WHERE requester = ? AND executors = ? AND languages = ? AND run_id != ? ORDER BY approved_at DESC, run_id DESC LIMIT ?`,
+		WHERE requester = ? AND executors = ? AND languages = ? AND run_id != ? AND simhash != '' ORDER BY approved_at DESC, run_id DESC LIMIT ?`,
 		requester, executors, languages, exclude, limit)
 	if err != nil {
 		return nil, err

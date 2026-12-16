@@ -264,6 +264,115 @@ func TestFingerprintBackfillAndRetention(t *testing.T) {
 	}
 }
 
+// A run whose archive is gone (or does not match) gets a marker once: the
+// janitor does not try it again, so such runs cannot keep the older ones from
+// being caught up. The marker is never a candidate for a hint.
+func TestFingerprintBackfillMarksUnreadableRuns(t *testing.T) {
+	en := newEnv(t, nil)
+	ctx := t.Context()
+	good := en.approved(bot, scriptOf(1, "a"))
+	gone := en.approved(bot, scriptOf(2, "b"))
+	bad := en.approved(bot, scriptOf(3, "c"))
+	if _, err := en.st.PurgeFingerprints(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(gone.ArchivePath); err != nil {
+		t.Fatal(err)
+	}
+	p := bad.ArchivePath + "/action.json"
+	b, _ := os.ReadFile(p)
+	os.Chmod(p, 0o600)
+	if err := os.WriteFile(p, []byte(strings.Replace(string(b), "docker stop web", "docker stop db", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	en.e.backfillFingerprints(ctx)
+	for _, r := range []*store.Run{good, gone, bad} {
+		if has, _ := en.st.HasFingerprint(ctx, r.ID); !has {
+			t.Fatalf("run %s has neither a fingerprint nor a marker", r.ID)
+		}
+	}
+	// Nothing is left for the next pass.
+	left, err := en.st.UnfingerprintedAdhocRuns(ctx, time.Now().Add(-time.Hour), backfillLimit)
+	if err != nil || len(left) != 0 {
+		t.Fatalf("still to try: %d %v", len(left), err)
+	}
+	// Only the readable run can be a candidate.
+	cands, err := en.st.FingerprintCandidates(ctx, "client:c1", "fake", "bash", "none", 10)
+	if err != nil || len(cands) != 1 || cands[0].RunID != good.ID || cands[0].SimHash == "" {
+		t.Fatalf("candidates %+v %v", cands, err)
+	}
+	if s := en.similarTo(en.adhoc(bot, scriptOf(4, "d"))); s == nil || s.Count != 1 || s.Best.RunID != good.ID {
+		t.Fatalf("hint %+v", s)
+	}
+}
+
+// An archive that cannot be read for now (permissions) is no reason to give up
+// on a run: no marker, so the next pass tries it again.
+func TestFingerprintBackfillRetriesUnreadableArchive(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	en := newEnv(t, nil)
+	ctx := t.Context()
+	r := en.approved(bot, scriptOf(1, "a"))
+	if _, err := en.st.PurgeFingerprints(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	p := r.ArchivePath + "/action.json"
+	if err := os.Chmod(p, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	en.e.backfillFingerprints(ctx)
+	if has, _ := en.st.HasFingerprint(ctx, r.ID); has {
+		t.Fatal("a run with an archive that cannot be read got a marker")
+	}
+	left, err := en.st.UnfingerprintedAdhocRuns(ctx, time.Now().Add(-time.Hour), backfillLimit)
+	if err != nil || len(left) != 1 {
+		t.Fatalf("not left for the next pass: %d %v", len(left), err)
+	}
+	if err := os.Chmod(p, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	en.e.backfillFingerprints(ctx)
+	cands, err := en.st.FingerprintCandidates(ctx, "client:c1", "fake", "bash", "none", 10)
+	if err != nil || len(cands) != 1 || cands[0].RunID != r.ID || cands[0].SimHash == "" {
+		t.Fatalf("the next pass did not fingerprint it: %+v %v", cands, err)
+	}
+}
+
+// Targets, time limit and dry run are in the document the diff compares: the
+// hint does not show "the same" for a script that moved to another target.
+func TestSimilarDiffShowsPartSettings(t *testing.T) {
+	en := newEnv(t, nil)
+	first := en.approved(bot, scriptOf(1, "a"))
+	r := en.adhoc(bot, scriptOf(1, "a"))
+	a, err := LoadArchivedAction(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Parts[0].Targets = []string{"prod"}
+	a.Parts[0].Timeout = action.Duration(time.Hour)
+	f := false
+	a.Parts[0].DryRun = &f
+	s, err := en.e.SimilarApprovals(t.Context(), r, a)
+	if err != nil || s == nil || s.Best == nil || s.Best.RunID != first.ID || s.Same || len(s.Diff) == 0 {
+		t.Fatalf("hint %+v %v", s, err)
+	}
+	var lines []string
+	for _, l := range s.Diff {
+		if l.Op == similar.OpAdded {
+			lines = append(lines, l.Text)
+		}
+	}
+	added := strings.Join(lines, "\n")
+	for _, want := range []string{"targets prod", "timeout 1h0m0s", "dry run false"} {
+		if !strings.Contains(added, want) {
+			t.Errorf("diff lacks %q:\n%s", want, added)
+		}
+	}
+}
+
 func TestSaveRunAsAction(t *testing.T) {
 	en := newEnv(t, nil)
 	ctx := t.Context()
@@ -384,5 +493,32 @@ func TestSaveRunAsActionRefusals(t *testing.T) {
 	}
 	if _, err := en.st.PendingSavedVersion(ctx, "tpl2"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("a refused template left a review: %v", err)
+	}
+}
+
+// Without a description of its own the template gets the reason of the run
+// (an ad-hoc script has no description), and the title of the run.
+func TestSaveRunAsActionDefaults(t *testing.T) {
+	en := newEnv(t, nil)
+	ctx := t.Context()
+	r := en.approved(bot, scriptOf(1, "a"))
+	v, _, err := en.e.SaveRunAsAction(ctx, approver, r.ID, TemplateInput{ID: "deploy-web"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := SubmissionAction(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Title != r.Title || a.Description != r.Reason || r.Reason == "" {
+		t.Fatalf("title %q description %q, run %q / %q", a.Title, a.Description, r.Title, r.Reason)
+	}
+	// What the person typed wins.
+	v, _, err = en.e.SaveRunAsAction(ctx, approver, r.ID, TemplateInput{ID: "deploy-web2", Description: "mine"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, _ = SubmissionAction(v); a.Description != "mine" {
+		t.Fatalf("description %q", a.Description)
 	}
 }
