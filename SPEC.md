@@ -98,6 +98,7 @@ Flow:
 A client with the permission `share_document` submits a document for viewing: Markdown (rendered safely), plain text or an image. Nothing in it is executable; there is no approval and no run.
 
 - Submission over MCP (`approk_share_document`) or REST (`POST /documents`) with title, format and content. The answer contains `document_id` and `view_url`. The size limit is configurable (`documents.max_bytes`, default 1 MiB per document); larger documents are refused.
+- A request names a document with `document_id`; a client can only name a document of its own (a document of another client is refused like a missing one, without telling which ids exist). The approval says who attached it and that approk has not checked it. A person requesting a run can name any document.
 - Every document has its own URL in the UI, visible only to signed-in users. The UI lists the documents with title, submitting client and time.
 - Storage: metadata in SQLite, content in the archive directory. Retention is configurable (`documents.retention`, default 180 days).
 - Markdown rendering sanitizes HTML: no scripts, no event handlers, no `javascript:` or `data:` links. Images only when they are delivered with the document; external image URLs are not loaded. The page runs under the strict Content Security Policy (section 16).

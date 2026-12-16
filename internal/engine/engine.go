@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/auth"
@@ -55,8 +56,16 @@ type Requester struct {
 // characters; a longer one is cut.
 const MaxCommentLength = 2000
 
-// clipComment trims a comment and cuts it to MaxCommentLength characters.
+// clipComment trims a comment, drops control characters except new lines and
+// tabs (a NUL or a CR must not reach the log, a callback or a terminal) and
+// cuts it to MaxCommentLength characters.
 func clipComment(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		return r
+	}, s)
 	s = strings.TrimSpace(s)
 	if r := []rune(s); len(r) > MaxCommentLength {
 		return string(r[:MaxCommentLength])
@@ -644,8 +653,12 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 		return nil, err
 	}
 	if req.DocumentID != "" {
-		if _, err := e.store.DocumentByID(ctx, req.DocumentID); errors.Is(err, store.ErrNotFound) {
-			return nil, &action.ValidationError{Problems: []string{fmt.Sprintf("document_id %q: there is no such document (share it first)", req.DocumentID)}}
+		// A client attaches its own documents only. The message is the same
+		// for a document that does not exist and one of another client, so
+		// the answer does not tell a client which ids exist.
+		doc, err := e.store.DocumentByID(ctx, req.DocumentID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && req.ClientID != "" && doc.ClientID != req.ClientID) {
+			return nil, &action.ValidationError{Problems: []string{fmt.Sprintf("document_id %q: there is no such document of yours (share it first)", req.DocumentID)}}
 		} else if err != nil {
 			return nil, err
 		}
@@ -664,7 +677,7 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	if a.Kind != action.KindRevert {
 		// The same request with another document is another request: the
 		// approver must see the document that this one names.
-		if dup, err := e.store.FindPendingDuplicate(ctx, dedupKey, req.ClientID, req.UserID, ph, codeHash); err == nil && dup.DocumentID == req.DocumentID {
+		if dup, err := e.store.FindPendingDuplicate(ctx, dedupKey, req.ClientID, req.UserID, ph, codeHash, req.DocumentID); err == nil {
 			full, _ := e.store.GetRun(ctx, dup.ID)
 			return &Created{Run: full, Warnings: full.Warnings, Deduped: true}, nil
 		} else if err != nil && !errors.Is(err, store.ErrNotFound) {

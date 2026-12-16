@@ -524,8 +524,9 @@ paths:
                   type: string
                   description: |
                     Optional ID of a shared document (see `POST /api/v1/documents`) that the
-                    approver reads with the approval, for example a design or a spec. It must
-                    exist, otherwise the request is a validation error. The approval page links it and
+                    approver reads with the approval, for example a design or a spec. A client can only
+                    name a document of its own; one that does not exist and one of another client
+                    give the same validation error. The approval page links it and
                     shows a preview, the push notification has a button for it. It is a
                     pointer: it is not part of any hash. The same request with another
                     document is a request of its own.
@@ -3040,7 +3041,8 @@ components:
           type: string
           description: |
             Optional ID of a shared document for the approver (see `document_id` of
-            `POST /actions/{id}/runs`). It must exist.
+            `POST /actions/{id}/runs`). A client can only name a document of its own;
+            a missing one and one of another client give the same validation error.
     RunResponse:
       type: object
       required: [run_id, state, warnings]

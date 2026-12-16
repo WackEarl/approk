@@ -296,16 +296,18 @@ func runListQuery(f RunFilter) (string, []any) {
 }
 
 // FindPendingDuplicate returns an open run (pending approval or dry run)
-// with the same requester, parameters and code, for dedup. An empty
-// actionID matches any ad-hoc run.
-func (s *Store) FindPendingDuplicate(ctx context.Context, actionID, clientID, userID, paramsHash, codeHash string) (*Run, error) {
+// with the same requester, parameters, code and attached document (empty
+// for none), for dedup. An empty actionID matches any ad-hoc run. The
+// document is part of the match, not a check afterwards: with another
+// document open the oldest run would hide a later one with the same one.
+func (s *Store) FindPendingDuplicate(ctx context.Context, actionID, clientID, userID, paramsHash, codeHash, documentID string) (*Run, error) {
 	match, arg := `action_id = ?`, actionID
 	if actionID == "" {
 		match, arg = `kind = ?`, "adhoc"
 	}
 	return scanRun(s.db.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE `+match+` AND client_id = ? AND user_id = ?
-		AND params_hash = ? AND code_hash = ? AND state IN (?, ?) ORDER BY created_at LIMIT 1`,
-		arg, clientID, userID, paramsHash, codeHash, StatePendingApproval, StateDryRun))
+		AND params_hash = ? AND code_hash = ? AND document_id = ? AND state IN (?, ?) ORDER BY created_at LIMIT 1`,
+		arg, clientID, userID, paramsHash, codeHash, documentID, StatePendingApproval, StateDryRun))
 }
 
 // CountRunsSince counts runs of an action created after since. An empty

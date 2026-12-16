@@ -10,10 +10,11 @@ import (
 	"github.com/WackEarl/approk/internal/store"
 )
 
-// shareDoc stores a Markdown document for the test and returns its id.
-func shareDoc(t *testing.T, en *env, content string) string {
+// shareDoc stores a Markdown document of the client bot (which needs the
+// right share_document) and returns its id. A client can only attach its own
+// documents to a request.
+func shareDoc(t *testing.T, bot *caller, content string) string {
 	t.Helper()
-	bot := en.bearer(en.client("sharer", store.Permissions{ShareDocument: true}))
 	var created map[string]string
 	if st := bot.do("POST", "/api/v1/documents", map[string]any{"title": "Draft A or B", "format": "markdown", "content": content}, &created); st != 201 {
 		t.Fatalf("share: %d %v", st, created)
@@ -25,9 +26,9 @@ func shareDoc(t *testing.T, en *env, content string) string {
 // a preview, and the same request with another document is another request.
 func TestRunRequestWithDocument(t *testing.T) {
 	en := newEnv(t, action.Action{ID: "hello", Title: "Hello", Parts: []action.Part{part("p", action.Safe, "echo hi\n")}})
-	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}, ShareDocument: true}))
 	alice := webLogin(t, en, "alice")
-	docID := shareDoc(t, en, "# Spec\n\n| draft | choice |\n|---|---|\n| A | yes |\n\n```go\nfunc main() {}\n```\n")
+	docID := shareDoc(t, bot, "# Spec\n\n| draft | choice |\n|---|---|\n| A | yes |\n\n```go\nfunc main() {}\n```\n")
 
 	var e map[string]any
 	if st := bot.do("POST", "/api/v1/actions/hello/runs", map[string]any{"document_id": "nope"}, &e); st != 400 || e["code"] != "validation_failed" || !strings.Contains(fmt.Sprint(e), "no such document") {
@@ -68,6 +69,23 @@ func TestRunRequestWithDocument(t *testing.T) {
 	var other runResponse
 	if st := bot.do("POST", "/api/v1/actions/hello/runs", map[string]any{"reason": "pick a draft"}, &other); st != 201 || other.RunID == rr.RunID {
 		t.Fatalf("request without the document: %d %+v", st, other)
+	}
+
+	// The approval says who attached the document and that approk did not check it.
+	for _, want := range []string{"Attached by client", "approk has not checked it"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("approval page lacks %q", want)
+		}
+	}
+
+	// Another client cannot attach it: the answer is the one for a missing document.
+	thief := en.bearer(en.client("thief", store.Permissions{Actions: []string{"*"}}))
+	var foreign, missing map[string]any
+	if st := thief.do("POST", "/api/v1/actions/hello/runs", map[string]any{"document_id": docID}, &foreign); st != 400 || !strings.Contains(fmt.Sprint(foreign), "no such document") {
+		t.Fatalf("foreign document: %d %v", st, foreign)
+	}
+	if st := thief.do("POST", "/api/v1/actions/hello/runs", map[string]any{"document_id": "nope"}, &missing); st != 400 || strings.ReplaceAll(fmt.Sprint(foreign), docID, "ID") != strings.ReplaceAll(fmt.Sprint(missing), "nope", "ID") {
+		t.Fatalf("the answers differ:\n%v\n%v", foreign, missing)
 	}
 
 	// The retention may have removed the document: the approval says so.
@@ -291,8 +309,9 @@ func TestSubmissionDecisionComment(t *testing.T) {
 // An ad-hoc request and the MCP tools take the document as well.
 func TestAdhocAndMCPRequestsWithDocument(t *testing.T) {
 	en := newEnv(t, hello())
-	docID := shareDoc(t, en, "# Design\n")
-	cs := en.mcp(en.client("bot", store.Permissions{Actions: []string{"*"}, SubmitAdhoc: true}))
+	tok := en.client("bot", store.Permissions{Actions: []string{"*"}, SubmitAdhoc: true, ShareDocument: true})
+	docID := shareDoc(t, en.bearer(tok), "# Design\n")
+	cs := en.mcp(tok)
 	out, isErr, text := call(t, cs, "approk_run_action", map[string]any{"action": "hello", "document_id": docID})
 	if isErr {
 		t.Fatal(text)
@@ -315,8 +334,9 @@ func TestAdhocAndMCPRequestsWithDocument(t *testing.T) {
 		t.Fatalf("ad-hoc over MCP: %+v %v", run, err)
 	}
 
-	bot := en.bearer(en.client("rest", store.Permissions{SubmitAdhoc: true}))
+	bot := en.bearer(tok) // the client that shared the document
 	sub["title"] = "Check disk again"
+	sub["parts"].([]any)[0].(map[string]any)["code"] = "df -h /" // not a duplicate of the MCP request above
 	var rr runResponse
 	if st := bot.do("POST", "/api/v1/runs", sub, &rr); st != 201 {
 		t.Fatalf("ad-hoc over REST: %d", st)
@@ -335,8 +355,8 @@ func TestAdhocAndMCPRequestsWithDocument(t *testing.T) {
 // for the action "hello" with it and returns the id of the approval.
 func requestWithDocument(t *testing.T, en *env) string {
 	t.Helper()
-	docID := shareDoc(t, en, "# Design\n\n| draft | choice |\n|---|---|\n| A | no |\n| B | yes |\n\n```sh\nmake release\n```\n")
-	bot := en.bearer(en.client("doc-bot", store.Permissions{Actions: []string{"hello"}}))
+	bot := en.bearer(en.client("doc-bot", store.Permissions{Actions: []string{"hello"}, ShareDocument: true}))
+	docID := shareDoc(t, bot, "# Design\n\n| draft | choice |\n|---|---|\n| A | no |\n| B | yes |\n\n```sh\nmake release\n```\n")
 	var rr runResponse
 	if st := bot.do("POST", "/api/v1/actions/hello/runs", map[string]any{"document_id": docID, "reason": "pick a draft"}, &rr); st != 201 {
 		t.Fatalf("request with a document: %d", st)

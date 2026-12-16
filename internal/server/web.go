@@ -638,7 +638,7 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 		default:
 			if docView, err = s.documentView(r.Context(), doc); err != nil {
 				s.log.Warn("document preview", "document", id, "error", err) // the link still works
-				docView = map[string]any{"Doc": doc}
+				docView = map[string]any{"Doc": doc, "Client": s.clientNames(r.Context())[doc.ClientID]}
 			}
 		}
 	}

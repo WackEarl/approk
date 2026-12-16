@@ -134,15 +134,19 @@ open is returned unchanged (`deduped: true`), with the deadline it has.
 A request can name a shared document with `document_id` (`POST /actions/{id}/runs`,
 `POST /runs`, and over MCP `action_<id>`, `approk_run_action`,
 `approk_submit_script`): a design draft, a spec, a text with images. Share it
-first with `POST /documents` (or `approk_share_document`); the field must name a
-document that exists, otherwise the request is a validation error. The approval
-page shows a link and, below the summary, a preview of the document (Markdown with
+first with `POST /documents` (or `approk_share_document`); a client can only name
+a document of its own, and one that does not exist or belongs to another client is the same
+validation error (the answer does not tell which ids exist). A person requesting a run
+can name any document. The approval
+page says which client attached the document and that approk has not checked it, shows a link and, below the summary, a preview of the document (Markdown with
 tables and code blocks, text or an image) before the parts, the run page links it,
 and the push notification has a button that opens it. The run has
 `document_id`. It is only a pointer for the approver: it is not part of any
 hash, there is no new state and no document versioning. If the retention has
-removed the document by the time someone looks, the approval says so. The same
-request with another document (or none) is a request of its own, not a duplicate.
+removed the document by the time someone looks, the approval says so, and "Request
+again" of a stale run then leaves the document out. The same request with another
+document (or none) is a request of its own, not a duplicate; an open request is only
+returned again for the same document.
 
 ### A comment with the decision
 
