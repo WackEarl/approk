@@ -222,11 +222,8 @@ func UnrestrictedParams(defs []Param) []string {
 					out = append(out, d.Name+" (invalid pattern)")
 					break
 				}
-				for _, pr := range probes {
-					if re.MatchString(pr) {
-						out = append(out, d.Name+" (pattern allows shell metacharacters)")
-						break
-					}
+				if slices.ContainsFunc(probes, re.MatchString) {
+					out = append(out, d.Name+" (pattern allows shell metacharacters)")
 				}
 			}
 		}
