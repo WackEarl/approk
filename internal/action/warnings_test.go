@@ -166,6 +166,22 @@ func TestDefaultSafePatterns(t *testing.T) {
 		"\u2003# x; rm victim4":          "rm",
 		"echo hi >/tmp/a >/dev/null":     "redirect >",
 		"[ \"$a\" > \"$b\" ] && echo x":  "redirect >", // in [ ] the > is a real redirect
+		"echo 'a' ->out.txt":             "redirect >", // an arrow behind a quote on the line writes out.txt too
+		"echo \"a\" ->out.txt":           "redirect >",
+		"x='a'; echo pwned ->out.txt":    "redirect >",
+		"echo \"a -> b\"":                "redirect >", // a false alarm: the text of an echo looks like a redirect
+		"echo hi >&2x":                   "redirect >", // writes the file 2x
+		"echo hi >&1file":                "redirect >",
+		"echo hi >&2.log":                "redirect >",
+		"echo hi >&10x":                  "redirect >",
+		"echo hi >&-x":                   "redirect >",
+		"echo foo\\\n# c; rm victim":     "rm", // the # line is joined to the line before
+		"ls\\\n# a; rm victim":           "rm",
+		"echo \"a\n# $(rm victim)\nb\"":  "rm", // $( in a # line inside a quoted text runs
+		"cat <<EOF\n# $(rm victim)\nEOF": "rm",
+		"echo \"a\n# `rm victim`\nb\"":   "rm", // a backtick does too
+		"echo \"a\n# rm it's\nb\"":       "rm", // a quote in a # line: not dropped (an apostrophe in a real comment is found too)
+		"echo foo \\\n# c; rm victim":    "rm", // with a blank before the backslash it is a comment in bash; it is found anyway (a hint is not quieter than needed)
 	} {
 		if !slices.Contains(names(code), want) {
 			t.Errorf("%q: %v, want %q among them", code, names(code), want)
@@ -182,9 +198,12 @@ func TestDefaultSafePatterns(t *testing.T) {
 		"echo hi >&2",
 		"echo hi 2>&1",
 		"echo hi 1>&2",
-		"echo \"a -> b\"",
-		"echo 'a -> b'",
 		"echo hi >&-",
+		"echo hi >&2;",
+		"echo hi >&2 | cat",
+		"(echo hi >&2)",
+		"echo hi >&10",
+		"echo hi >&-;",
 		"echo hi 2>&-",
 		"echo hi >&/dev/null",
 		"echo 'x' | sed s/a/b/",
@@ -392,6 +411,9 @@ func TestCommentLinesInValidate(t *testing.T) {
 		"echo 'foo\n# bar'; rm victim",
 		"echo \"foo\n# bar\"; rm victim",
 		"echo\u00a0#; rm victim2",
+		"echo foo\\\n# c; rm victim",
+		"echo \"a\n# $(rm victim)\nb\"",
+		"echo \"a\n# `rm victim`\nb\"",
 		"\u00a0# x\nrm victim3",
 	} {
 		if w := warns(code); !strings.Contains(strings.Join(w, ""), "contains rm (") {
