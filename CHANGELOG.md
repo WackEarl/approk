@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0-rc1] - 2026-12-16
+
+First release candidate of 1.1.0, the feature release after 1.0.5: four eyes (`approvals.min_approvals`), a standing approval with an end and a revocation (`approval_until`), a risk line in the approval view, a document link and an optional comment on approve, review by a second client, ad-hoc scripts as templates, parts that restart approk itself, example actions, and the limits of a run request and of a submission checked in one step with the insert (races fixed).
+
+> **Upgrading from 1.0.5:** take a backup first (`approk backup <file>`). There are six database migrations (`0010` to `0015`); they run at the start and cannot be undone (see "Downgrading" below). Every new configuration key has a default that keeps the behaviour of 1.0.5: `approvals.min_approvals` (1), `templates`, `actions.install_examples`, `limits.restart_wait`, `review`. With the default `ui.safe_patterns`, existing safe parts can now show new warnings (see the note under "Safe patterns"); they still load and run. An instance that ran an intermediate build of the standing approval (commit `1e49013` or `ac586b0`) must be repaired by hand, see the note under migration `0014`. This is a release candidate: test it, do not promote it to production.
+
 ### Added
 
 - A run request can name a document, `document_id` (`POST /actions/{id}/runs`, ad-hoc `POST /runs`, the MCP tools `action_<id>`, `approk_run_action` and `approk_submit_script`). A client can only name a document of its own: an id of another client is refused with the same message as an id that does not exist (a person requesting a run can name any). The approval page says which client attached it and that approk has not checked it, links it and shows a preview before the parts (Markdown with tables and code blocks, text or an image), the run page links it, and the push notification has a read-only "Document" button (`doc` in the push message). It is only a pointer for the approver: not part of any hash, no new state, no versioning. The same request with another document is a request of its own (no deduplication): an open request is only taken for a duplicate when the document is the same. "Request again" of a stale run keeps the document, or leaves it out if it was removed since. Database migration `0015`: column `runs.document_id`. The service worker cache is `approk-ui-v25`.
@@ -497,7 +503,8 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
-[Unreleased]: https://github.com/WackEarl/approk/compare/v1.0.5...HEAD
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.1.0-rc1...HEAD
+[1.1.0-rc1]: https://github.com/WackEarl/approk/compare/v1.0.5...v1.1.0-rc1
 [1.0.5]: https://github.com/WackEarl/approk/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/WackEarl/approk/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/WackEarl/approk/compare/v1.0.2...v1.0.3
