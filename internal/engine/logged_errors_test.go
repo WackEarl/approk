@@ -199,3 +199,50 @@ func TestUnlockRetryDoesNotDelayShutdown(t *testing.T) {
 		t.Fatalf("release locks took %s after shutdown began", d)
 	}
 }
+
+// breakCatalogRebuild makes the catalog rebuild fail the way a broken table
+// would: it reads the revocations, which are gone.
+func breakCatalogRebuild(t *testing.T, en *env) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(en.dbDir, "approk.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	if _, err := db.Exec(`DROP TABLE standing_revocations`); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A catalog that cannot be rebuilt after a submission or an expiry does not
+// fail the caller (the change is stored), but it is logged: the catalog is the
+// old one until the next rebuild.
+func TestCatalogRebuildErrorIsLogged(t *testing.T) {
+	en, rec := newLoggedEnv(t)
+	en.cfg.Approvals.TTL = action.Duration(time.Millisecond)
+	v, _, err := en.e.SubmitAction(t.Context(), bot, def(t, "logged-one", "echo v1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := rec.find("rebuild catalog failed"); len(got) != 0 {
+		t.Fatalf("logged before the failure was injected: %v", got)
+	}
+	breakCatalogRebuild(t, en)
+
+	time.Sleep(5 * time.Millisecond)
+	en.e.ExpireApprovals(t.Context())
+	if got, _ := en.st.SavedVersionByID(t.Context(), v.ID); got.State != store.VersionExpired {
+		t.Fatalf("the submission is %s, want expired (the expiry stands when the rebuild fails)", got.State)
+	}
+	if len(rec.find("ERROR", "rebuild catalog failed", "after=submission expired", "standing_revocations")) == 0 {
+		t.Errorf("expiry: catalog rebuild error not logged: %q", rec.recs)
+	}
+
+	en.cfg.Approvals.TTL = action.Duration(time.Hour)
+	if _, _, err := en.e.SubmitAction(t.Context(), bot, def(t, "logged-two", "echo v1")); err != nil {
+		t.Fatalf("a failed rebuild must not fail the submission: %v", err)
+	}
+	if len(rec.find("ERROR", "rebuild catalog failed", "after=submission error", "standing_revocations")) == 0 {
+		t.Errorf("submission: catalog rebuild error not logged: %q", rec.recs)
+	}
+}
