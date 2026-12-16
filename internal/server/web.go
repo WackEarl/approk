@@ -615,7 +615,9 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 		}
 	}
 	var sim *engine.Similar
-	if d.Approval.State == "pending" && d.Blocked == "" {
+	// The hint is for approvers (SPEC 3.3, docs/api.md); a viewer sees the
+	// approval but not what was approved before.
+	if d.Approval.State == "pending" && d.Blocked == "" && p.canApprove() {
 		if sim, err = s.e.SimilarApprovals(r.Context(), d.Run, d.Action); err != nil {
 			s.log.Warn("similar approvals", "run", d.Run.ID, "error", err) // a hint: the page works without it
 			sim = nil

@@ -38,7 +38,8 @@
     <label>Action ID <input name="id" required maxlength="64" pattern="[a-z0-9\-]+" autocomplete="off" aria-describedby="template-id-help"></label>
     <p class="muted" id="template-id-help">Lower-case letters, digits and hyphens. It must not be the ID of an existing action.</p>
     <label>Title <input name="title" required maxlength="200" value="{{.Data.TemplateTitle}}"></label>
-    <label>Description (optional) <input name="description" maxlength="1000"></label>
+    <label>Description (optional) <input name="description" maxlength="1000" aria-describedby="template-description-help"></label>
+    <p class="muted" id="template-description-help">Empty: the reason that was given for the run.</p>
     <button>Create storage review</button>
   </form>
 </section>

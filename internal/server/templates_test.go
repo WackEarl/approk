@@ -2,6 +2,8 @@ package server
 
 import (
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -95,6 +97,79 @@ func TestSimilarHintOnApprovalPage(t *testing.T) {
 	_, page = web.page("/approvals/" + approvalID(t, rr2.ApprovalURL))
 	if strings.Contains(page, "Similar earlier approvals") {
 		t.Fatal("the approval page of another client shows a hint")
+	}
+}
+
+// A viewer may open the approval page, but the hint (it shows the code of
+// earlier runs) is for approvers, like GET /runs/{id}/similar.
+func TestSimilarHintNotForViewers(t *testing.T) {
+	en := newEnv(t)
+	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
+	alice := en.session("alice")
+	for i, w := range []string{"alpha", "beta", "gamma"} {
+		approvedAdhoc(t, en, bot, alice, deploy(i+1, w))
+	}
+	var rr runResponse
+	if st := bot.do("POST", "/api/v1/runs", deploy(7, "delta"), &rr); st != 201 {
+		t.Fatal(st)
+	}
+	path := "/approvals/" + approvalID(t, rr.ApprovalURL)
+
+	_, page := webLogin(t, en, "alice").page(path)
+	if !strings.Contains(page, "Similar earlier approvals") {
+		t.Fatal("the approver does not get the hint")
+	}
+	st, page := webLogin(t, en, "victor").page(path)
+	if st != 200 || !strings.Contains(page, "deploying delta") {
+		t.Fatalf("a viewer cannot open the approval page: %d", st)
+	}
+	for _, leak := range []string{"Similar earlier approvals", "deploying gamma", "Save it as a template"} {
+		if strings.Contains(page, leak) {
+			t.Errorf("a viewer sees %q on the approval page", leak)
+		}
+	}
+}
+
+// After retention.archive the archive of a run is gone: that is an expected
+// state, not a server error.
+func TestSimilarWithoutArchive(t *testing.T) {
+	en := newEnv(t)
+	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
+	alice := en.session("alice")
+	runID := approvedAdhoc(t, en, bot, alice, deploy(1, "alpha"))
+	run, err := en.st.GetRun(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(run.ArchivePath, "action.json")
+	os.Chmod(p, 0o600) // archives are read-only
+	good, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		Similar *engine.Similar `json:"similar"`
+		Note    string          `json:"note"`
+	}
+	// Changed archive: the code hash does not match.
+	if err := os.WriteFile(p, []byte(strings.Replace(string(good), "deploying", "deployed", 1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st := alice.do("GET", "/api/v1/runs/"+runID+"/similar", nil, &got); st != 200 || got.Similar != nil || !strings.Contains(got.Note, "code hash") {
+		t.Fatalf("changed archive: %d %+v %q", st, got.Similar, got.Note)
+	}
+	// Gone archive.
+	os.Chmod(run.ArchivePath, 0o700)
+	if err := os.RemoveAll(run.ArchivePath); err != nil {
+		t.Fatal(err)
+	}
+	got.Note = ""
+	if st := alice.do("GET", "/api/v1/runs/"+runID+"/similar", nil, &got); st != 200 || got.Similar != nil || !strings.Contains(got.Note, "gone") {
+		t.Fatalf("gone archive: %d %+v %q", st, got.Similar, got.Note)
+	}
+	// An unknown run is still a 404.
+	if st := alice.do("GET", "/api/v1/runs/nope/similar", nil, nil); st != 404 {
+		t.Fatalf("unknown run: %d", st)
 	}
 }
 
