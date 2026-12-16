@@ -611,7 +611,7 @@ paths:
         new standing approval that nobody revoked (audit
         `standing_revocation_lapsed`); the revocation of the old version stays
         and holds again if that definition comes back. Runs that already exist
-        are not touched: the queued ones are listed in `open_runs`, and
+        are not touched: the queued or restarting ones are listed in `open_runs`, and
         `POST /runs/{id}/cancel` stops one. `409` when the action does not
         have `approval: none`, its standing approval has ended
         (`approval_until` has passed) or is revoked already (nothing is
@@ -628,16 +628,19 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [summary, open_runs, open_runs_more]
+                required: [summary, open_runs, open_runs_more, open_runs_unknown]
                 properties:
                   open_runs_more:
                     type: boolean
-                    description: There are more queued runs than `open_runs` lists (it holds at most 50).
+                    description: There are more queued or restarting runs than `open_runs` lists (it holds at most 50), or the list could not be read (`open_runs_unknown`).
+                  open_runs_unknown:
+                    type: boolean
+                    description: The open runs could not be listed. `open_runs` is empty then, which does not mean that none is open. The revocation holds anyway.
                   summary:
                     $ref: "#/components/schemas/ActionSummary"
                   open_runs:
                     type: array
-                    description: The queued runs of the action. The revocation does not stop them.
+                    description: The queued or restarting runs of the action, the newest first. The revocation does not stop them.
                     items:
                       type: object
                       required: [id, state, created_at]
