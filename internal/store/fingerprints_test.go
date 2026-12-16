@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -82,7 +83,7 @@ func TestVersionOriginIsStoredWithTheVersion(t *testing.T) {
 	if err := s.CreateSavedVersion(ctx, plain); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.OriginOfVersion(ctx, "v2"); err != ErrNotFound {
+	if _, err := s.OriginOfVersion(ctx, "v2"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("a submission of a client has an origin: %v", err)
 	}
 	// An origin that cannot be stored (unknown run) leaves no version behind.
@@ -91,7 +92,7 @@ func TestVersionOriginIsStoredWithTheVersion(t *testing.T) {
 	if err := s.CreateSavedVersion(ctx, bad); err == nil {
 		t.Fatal("an origin without a run was stored")
 	}
-	if _, err := s.SavedVersionByID(ctx, "v3"); err != ErrNotFound {
+	if _, err := s.SavedVersionByID(ctx, "v3"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("the version stayed: %v", err)
 	}
 }

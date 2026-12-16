@@ -370,8 +370,7 @@ func TestSaveRunAsActionRefusals(t *testing.T) {
 	}
 	for _, bad := range []string{"", "Has Space", "UPPER", "../x", strings.Repeat("a", 80)} {
 		_, _, err := en.e.SaveRunAsAction(ctx, approver, ok.ID, TemplateInput{ID: bad})
-		var ve *action.ValidationError
-		if !errors.As(err, &ve) {
+		if _, ok := errors.AsType[*action.ValidationError](err); !ok {
 			t.Errorf("id %q: %v", bad, err)
 		}
 	}
