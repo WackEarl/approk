@@ -307,6 +307,40 @@ func TestFingerprintBackfillMarksUnreadableRuns(t *testing.T) {
 	}
 }
 
+// An archive that cannot be read for now (permissions) is no reason to give up
+// on a run: no marker, so the next pass tries it again.
+func TestFingerprintBackfillRetriesUnreadableArchive(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root reads every file")
+	}
+	en := newEnv(t, nil)
+	ctx := t.Context()
+	r := en.approved(bot, scriptOf(1, "a"))
+	if _, err := en.st.PurgeFingerprints(ctx, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	p := r.ArchivePath + "/action.json"
+	if err := os.Chmod(p, 0o000); err != nil {
+		t.Fatal(err)
+	}
+	en.e.backfillFingerprints(ctx)
+	if has, _ := en.st.HasFingerprint(ctx, r.ID); has {
+		t.Fatal("a run with an archive that cannot be read got a marker")
+	}
+	left, err := en.st.UnfingerprintedAdhocRuns(ctx, time.Now().Add(-time.Hour), backfillLimit)
+	if err != nil || len(left) != 1 {
+		t.Fatalf("not left for the next pass: %d %v", len(left), err)
+	}
+	if err := os.Chmod(p, 0o400); err != nil {
+		t.Fatal(err)
+	}
+	en.e.backfillFingerprints(ctx)
+	cands, err := en.st.FingerprintCandidates(ctx, "client:c1", "fake", "bash", "none", 10)
+	if err != nil || len(cands) != 1 || cands[0].RunID != r.ID || cands[0].SimHash == "" {
+		t.Fatalf("the next pass did not fingerprint it: %+v %v", cands, err)
+	}
+}
+
 // Targets, time limit and dry run are in the document the diff compares: the
 // hint does not show "the same" for a script that moved to another target.
 func TestSimilarDiffShowsPartSettings(t *testing.T) {

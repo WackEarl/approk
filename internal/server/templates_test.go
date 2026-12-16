@@ -167,6 +167,25 @@ func TestSimilarWithoutArchive(t *testing.T) {
 	if st := alice.do("GET", "/api/v1/runs/"+runID+"/similar", nil, &got); st != 200 || got.Similar != nil || !strings.Contains(got.Note, "gone") {
 		t.Fatalf("gone archive: %d %+v %q", st, got.Similar, got.Note)
 	}
+	// Anything else is a real failure, not a note: broken JSON and a file the
+	// server cannot read (the archive has to be put back first).
+	os.Mkdir(run.ArchivePath, 0o700)
+	if err := os.WriteFile(p, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if st := alice.do("GET", "/api/v1/runs/"+runID+"/similar", nil, nil); st != 500 {
+		t.Fatalf("broken archive: %d, want 500", st)
+	}
+	if os.Geteuid() != 0 { // root reads anything
+		if err := os.WriteFile(p, good, 0o000); err != nil {
+			t.Fatal(err)
+		}
+		os.Chmod(p, 0o000)
+		if st := alice.do("GET", "/api/v1/runs/"+runID+"/similar", nil, nil); st != 500 {
+			t.Fatalf("unreadable archive: %d, want 500", st)
+		}
+		os.Chmod(p, 0o600)
+	}
 	// An unknown run is still a 404.
 	if st := alice.do("GET", "/api/v1/runs/nope/similar", nil, nil); st != 404 {
 		t.Fatalf("unknown run: %d", st)

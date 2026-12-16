@@ -177,9 +177,12 @@ func (e *Engine) SimilarApprovals(ctx context.Context, r *store.Run, a *action.A
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		out.DiffNote = "The archive of that run is gone (retention.archive), so there is no diff."
-	case err != nil:
+	case errors.Is(err, ErrArchiveMismatch):
 		e.log.Warn("similar approvals: archive of the earlier run", "run", old.ID, "error", err)
 		out.DiffNote = "The archive of that run does not match its code hash any more, so no diff is shown."
+	case err != nil:
+		e.log.Warn("similar approvals: archive of the earlier run", "run", old.ID, "error", err)
+		out.DiffNote = "The archive of that run cannot be read, so no diff is shown."
 	default:
 		if lines, same, fits := similar.Diff(similar.Document(oa), similar.Document(a), 3); fits {
 			out.Diff, out.Same = lines, same

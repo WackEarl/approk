@@ -1207,7 +1207,8 @@ paths:
         ones). The comparison is a SimHash over the normalised lines of the
         code; comments, white space, quoted text and numbers do not count.
         `similar` is `null` when hints are off (`templates.hints: false`), the
-        run is not ad-hoc, or nothing is within `templates.max_distance`. It is
+        run is not ad-hoc, or nothing is within `templates.max_distance`; then
+        `note` says so if the archive of the run is gone or does not match. It is
         a hint only: it never approves, skips or shortens an approval, and the
         approval stays bound to the exact code of the run.
       x-approk-access: approver
@@ -1226,6 +1227,12 @@ paths:
                     oneOf:
                       - $ref: "#/components/schemas/Similar"
                       - type: "null"
+                  note:
+                    type: string
+                    description: |
+                      Only present with `similar: null` when the run cannot be
+                      compared because its archive is gone (`retention.archive`)
+                      or does not match its code hash. That is no error.
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":

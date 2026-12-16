@@ -33,11 +33,17 @@ func (s *Server) apiSimilar(w http.ResponseWriter, r *http.Request, _ *principal
 	}
 	a, err := engine.LoadArchivedAction(run)
 	if err != nil {
-		note := "The archive of this run does not match its code hash, so it cannot be compared."
-		if errors.Is(err, fs.ErrNotExist) {
+		// Only these two are expected states. Anything else (permissions,
+		// broken JSON) is a failure that the operator has to see.
+		var note string
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
 			note = "The archive of this run is gone (retention.archive), so it cannot be compared."
-		} else {
+		case errors.Is(err, engine.ErrArchiveMismatch):
 			s.log.Warn("similar: archive of the run", "run", run.ID, "error", err)
+			note = "The archive of this run does not match its code hash, so it cannot be compared."
+		default:
+			return err
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"similar": nil, "note": note})
 		return nil
