@@ -519,6 +519,8 @@ Rate limit and cooldown per action (`rate_limit: {max, per}`, `cooldown`) apply 
 
 The checks and the recording of the run are one step: when a request creates a run, the identical-request check (deduplication), the rate limit, the cooldown and the limit of open approvals are evaluated in the database transaction that inserts the run, not before it. Requests at the same moment are therefore decided one after the other: of any number of parallel requests against a cooldown exactly one creates a run, against `rate_limit: {max: n}` exactly `n`, against the limit of open approvals exactly as many as are still free, and identical requests share one open run. This holds for every process that uses the database, since SQLite runs one write transaction at a time. A request that is refused leaves no run, approval or archive. (The first check, before the transaction, only refuses early, before the checks of the calls.)
 
+The submission of an action (3.1, also saving a run as a template) is one step in the same way: the check for an open version of the same action and the limit of open approvals, which counts the open runs and the open storage reviews of the client together, are evaluated in the transaction that records the version. Parallel submissions of different actions against a limit of `n` open approvals leave exactly as many versions as were still free, identical submissions of one action share one open version, and another definition of an action with an open version is refused (409). A submission that is refused records nothing.
+
 ## 10. Executor plugins
 
 An executor runs the code of a part on a target. The interface is cut so that new executors can be added without changing the core.

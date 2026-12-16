@@ -7,11 +7,12 @@ import (
 	"time"
 )
 
-// A CreateGuard holds the conditions under which a new run may be recorded:
-// not a duplicate of an open run, and below every limit. CreateRunGuarded
-// checks it in the transaction that inserts the run. The checks and the
+// A CreateGuard holds the conditions under which a new run (or a new version
+// of a saved action) may be recorded: not a duplicate of an open run, and
+// below every limit. CreateRunGuarded and CreateSavedVersionGuarded check it
+// in the transaction that inserts the run or the version. The checks and the
 // insert are therefore one step: of many requests at once, the ones after
-// the first see its run and are refused, which a check before the insert
+// the first see its row and are refused, which a check before the insert
 // (CheckGuard) cannot promise. CheckGuard exists to refuse early, before the
 // request does work that the guard then makes useless.
 //
@@ -43,6 +44,10 @@ const (
 	LimitRuns LimitKind = iota
 	// LimitOpen counts the open approvals of ClientID, see CountPending.
 	LimitOpen
+	// LimitOpenWithReviews counts the open approvals of ClientID (as
+	// LimitOpen) and its open storage reviews, see CountPendingSaved. A
+	// submission of an action is held to this one.
+	LimitOpenWithReviews
 )
 
 // Limit is reached when its count is Max or more. A cooldown is a Limit of
@@ -108,6 +113,13 @@ func checkGuard(ctx context.Context, q queryer, g *CreateGuard) error {
 			n, err = countRunsSince(ctx, q, l.ActionID, l.ClientID, t.Add(-l.Within))
 		case LimitOpen:
 			n, err = countPending(ctx, q, l.ClientID)
+		case LimitOpenWithReviews:
+			n, err = countPending(ctx, q, l.ClientID)
+			if err == nil {
+				var reviews int
+				reviews, err = countPendingSaved(ctx, q, l.ClientID)
+				n += reviews
+			}
 		default:
 			err = fmt.Errorf("unknown limit kind %d", l.Kind)
 		}

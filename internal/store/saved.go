@@ -99,20 +99,41 @@ func (s *Store) queryVersions(ctx context.Context, q string, args ...any) ([]*Sa
 	return out, rows.Err()
 }
 
+// PendingVersionError is returned when another version of the same action is
+// waiting for review. Pending is that version, so the caller can tell an
+// identical submission (which gets that version as its answer) from another one.
+type PendingVersionError struct{ Pending *SavedVersion }
+
+func (e *PendingVersionError) Error() string {
+	return "another version of this action is waiting for review"
+}
+
 // CreateSavedVersion inserts a pending version with the next version
-// number. It fails if another version of the same action is pending.
+// number. It fails with a *PendingVersionError if another version of the
+// same action is pending.
 func (s *Store) CreateSavedVersion(ctx context.Context, v *SavedVersion) error {
+	return s.CreateSavedVersionGuarded(ctx, v, nil)
+}
+
+// CreateSavedVersionGuarded is CreateSavedVersion with g checked in the same
+// transaction, after the check for a pending version and before the insert;
+// see CreateGuard. With a *LimitError (or the *PendingVersionError) nothing is
+// recorded. A nil g checks nothing.
+func (s *Store) CreateSavedVersionGuarded(ctx context.Context, v *SavedVersion, g *CreateGuard) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var pending int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM saved_action_versions WHERE action_id = ? AND state = ?`, v.ActionID, VersionPending).Scan(&pending); err != nil {
+	p, err := scanVersion(tx.QueryRowContext(ctx, `SELECT `+versionCols+` FROM saved_action_versions WHERE action_id = ? AND state = ?`, v.ActionID, VersionPending))
+	switch {
+	case err == nil:
+		return &PendingVersionError{Pending: p}
+	case !errors.Is(err, ErrNotFound):
 		return err
 	}
-	if pending > 0 {
-		return errors.New("another version of this action is waiting for review")
+	if err := checkGuard(ctx, tx, g); err != nil {
+		return err
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version_no), 0) + 1 FROM saved_action_versions WHERE action_id = ?`, v.ActionID).Scan(&v.VersionNo); err != nil {
 		return err
@@ -164,8 +185,12 @@ func (s *Store) ExpiredSavedVersions(ctx context.Context, at time.Time) ([]*Save
 
 // CountPendingSaved counts pending versions submitted by a client.
 func (s *Store) CountPendingSaved(ctx context.Context, clientID string) (int, error) {
+	return countPendingSaved(ctx, s.db, clientID)
+}
+
+func countPendingSaved(ctx context.Context, q queryer, clientID string) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM saved_action_versions WHERE client_id = ? AND state = ?`, clientID, VersionPending).Scan(&n)
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM saved_action_versions WHERE client_id = ? AND state = ?`, clientID, VersionPending).Scan(&n)
 	return n, err
 }
 

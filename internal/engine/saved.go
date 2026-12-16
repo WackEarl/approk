@@ -127,24 +127,25 @@ func (e *Engine) submitParsed(ctx context.Context, req Requester, a *action.Acti
 		return nil, false, err
 	}
 	codeHash := action.CodeHash(a)
+	// The open submission of the action and the limit of open approvals are
+	// checked twice, like the guard of create: here, to refuse early, and when
+	// the version is recorded, in the same transaction as the insert. Only
+	// that one holds against submissions at the same moment, which all pass
+	// this check before any of them has recorded its version.
+	guard := &store.CreateGuard{}
+	if req.ClientID != "" {
+		guard.Limits = []store.Limit{{Kind: store.LimitOpenWithReviews, ClientID: req.ClientID, Max: e.cfg.Limits.MaxPendingPerClient}}
+	}
 	if p, err := e.store.PendingSavedVersion(ctx, a.ID); err == nil {
-		if p.CodeHash == codeHash && p.Version == a.Version {
-			return p, true, nil
-		}
-		return nil, false, fmt.Errorf("%w: version %d of %s is still waiting for review", ErrConflict, p.VersionNo, a.ID)
+		return openSubmission(p, a, codeHash)
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, false, err
 	}
-	if req.ClientID != "" {
-		n1, err1 := e.store.CountPending(ctx, req.ClientID)
-		n2, err2 := e.store.CountPendingSaved(ctx, req.ClientID)
-		if err := errors.Join(err1, err2); err != nil {
-			return nil, false, err
+	if err := e.store.CheckGuard(ctx, guard); err != nil {
+		if refusal := e.limitRefusal(ctx, req, a, err); refusal != nil {
+			err = refusal
 		}
-		if n1+n2 >= e.cfg.Limits.MaxPendingPerClient {
-			e.audit(ctx, req.Actor, "rate_limited", "", a.ID, "too many open approvals")
-			return nil, false, fmt.Errorf("%w: too many open approvals (%d)", ErrRateLimited, n1+n2)
-		}
+		return nil, false, err
 	}
 	def, err := json.Marshal(a)
 	if err != nil {
@@ -154,8 +155,11 @@ func (e *Engine) submitParsed(ctx context.Context, req Requester, a *action.Acti
 		ID: ulid.New(), ActionID: a.ID, Definition: string(def), CodeHash: codeHash, Version: a.Version,
 		Warnings: res.Warnings, ClientID: req.ClientID, ExpiresAt: time.Now().Add(e.cfg.Approvals.TTL.D()), Origin: origin,
 	}
-	if err := e.store.CreateSavedVersion(ctx, v); err != nil {
-		return nil, false, fmt.Errorf("%w: %w", ErrConflict, err)
+	if e.beforeSubmitInsert != nil {
+		e.beforeSubmitInsert()
+	}
+	if err := e.store.CreateSavedVersionGuarded(ctx, v, guard); err != nil {
+		return e.recordRefused(ctx, req, a, codeHash, err)
 	}
 	e.audit(ctx, req.Actor, "action_submitted", "", a.ID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, codeHash))
 	for _, p := range res.PathHits {
@@ -164,6 +168,42 @@ func (e *Engine) submitParsed(ctx context.Context, req Requester, a *action.Acti
 	e.refreshCatalog(ctx, "submission")
 	e.emit(Event{Name: EventSubmissionRequested, SubmissionID: v.ID})
 	return v, false, nil
+}
+
+// openSubmission answers a submission while version p of the same action is
+// waiting for review: the identical submission gets p (deduplicated), another
+// one is a conflict.
+func openSubmission(p *store.SavedVersion, a *action.Action, codeHash string) (*store.SavedVersion, bool, error) {
+	if p.CodeHash == codeHash && p.Version == a.Version {
+		return p, true, nil
+	}
+	return nil, false, fmt.Errorf("%w: version %d of %s is still waiting for review", ErrConflict, p.VersionNo, a.ID)
+}
+
+// limitRefusal is the refusal for a reached limit of open approvals, or nil
+// if err is something else. The refusal is audited. The early check and the
+// transaction of the insert give the same answer.
+func (e *Engine) limitRefusal(ctx context.Context, req Requester, a *action.Action, err error) error {
+	var lim *store.LimitError
+	if !errors.As(err, &lim) {
+		return nil
+	}
+	e.audit(ctx, req.Actor, "rate_limited", "", a.ID, "too many open approvals")
+	return fmt.Errorf("%w: too many open approvals (%d)", ErrRateLimited, lim.Count)
+}
+
+// recordRefused turns what the transaction of the insert reported into the
+// answer of submitParsed: another version of the action that was recorded in
+// the meantime (an identical submission gets it as its answer), a limit that
+// is reached in the meantime, or a failed insert. Nothing was recorded.
+func (e *Engine) recordRefused(ctx context.Context, req Requester, a *action.Action, codeHash string, err error) (*store.SavedVersion, bool, error) {
+	if pending, ok := errors.AsType[*store.PendingVersionError](err); ok {
+		return openSubmission(pending.Pending, a, codeHash)
+	}
+	if refusal := e.limitRefusal(ctx, req, a, err); refusal != nil {
+		return nil, false, refusal
+	}
+	return nil, false, fmt.Errorf("%w: %w", ErrConflict, err)
 }
 
 // SubmissionAction decodes the definition of a submission for display.
