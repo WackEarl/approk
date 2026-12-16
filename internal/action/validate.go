@@ -396,11 +396,17 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 	// The patterns are checked in every category. In a safe part a hit
 	// contradicts the category; in the others it is a fact the approver sees
 	// in the risk line.
+	shown := map[string]bool{} // two patterns can have the same name
+	text := withoutCommentLines(p.Code)
 	for _, re := range v.o.SafePatterns {
-		if !re.MatchString(p.Code) {
+		if !re.MatchString(text) {
 			continue
 		}
 		name, what := patternName(re.String())
+		if shown[name] {
+			continue
+		}
+		shown[name] = true
 		if p.Category == Safe {
 			v.warn(warnSafeContains, label, name, what)
 		} else {
@@ -623,4 +629,32 @@ func (v *validator) dockerTargets(label string, p *Part) {
 			v.bad("%s: target %q names a container that the code does not touch (code touches: %s)", label, "container:"+c, strings.Join(slices.Sorted(maps.Keys(touched)), ", "))
 		}
 	}
+}
+
+// withoutCommentLines drops the lines that only hold a comment (# ...): they
+// do not run, so a pattern in them is no finding. A comment behind code on
+// the same line stays; there a # can also be part of a string. A line that
+// starts with # is only a comment when it has no quote, backtick or $( in it:
+// it can be the middle of a quoted string that goes over several lines
+// (echo 'a<newline># b'; rm x), and then the rest of the line runs. Only blanks
+// and tabs are skipped before the #: other white space (a no-break space)
+// is part of a word in bash, so the # is no comment there. After a line that
+// ends with a backslash the # line is no comment either: bash joins the two
+// lines (echo foo\<newline># c; rm x runs the rm).
+func withoutCommentLines(code string) string {
+	if !strings.Contains(code, "#") {
+		return code
+	}
+	lines := strings.Split(code, "\n")
+	out := lines[:0]
+	continued := false // the line before ends with a backslash
+	for _, l := range lines {
+		t := strings.Trim(l, " \t")
+		isComment := strings.HasPrefix(t, "#") && !continued && !strings.ContainsAny(t, "'\"`") && !strings.Contains(t, "$(")
+		continued = strings.HasSuffix(l, "\\")
+		if !isComment {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
 }

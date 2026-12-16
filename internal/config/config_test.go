@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/WackEarl/approk/internal/action"
 )
 
 func TestDefaults(t *testing.T) {
@@ -686,6 +688,36 @@ func TestTemplatesSettings(t *testing.T) {
 		if _, err := Parse([]byte(bad)); err == nil {
 			t.Errorf("%q was accepted", bad)
 		}
+	}
+}
+
+// The default ui.safe_patterns are the table of the action package, every one
+// with a plain name for the risk line, and they all compile (a bad default
+// would stop approk from starting).
+func TestDefaultSafePatternsAreNamedAndCompile(t *testing.T) {
+	c, err := Parse([]byte(`server: { base_url: "https://approk.example" }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.UI.SafePatterns) == 0 || len(c.SafeRegexps) != len(c.UI.SafePatterns) {
+		t.Fatalf("patterns %d, compiled %d", len(c.UI.SafePatterns), len(c.SafeRegexps))
+	}
+	for i, expr := range DefaultSafePatterns {
+		if c.UI.SafePatterns[i] != expr {
+			t.Errorf("pattern %d: %q, want %q", i, c.UI.SafePatterns[i], expr)
+		}
+		named := false
+		for _, p := range action.DefaultSafePatterns {
+			named = named || (p.Expr == expr && p.Name != "" && p.What != "")
+		}
+		if !named {
+			t.Errorf("%q has no plain name in action.DefaultSafePatterns", expr)
+		}
+	}
+	// A configuration that sets its own list keeps it, with names by expression.
+	own, err := Parse([]byte("server: { base_url: \"https://approk.example\" }\nui: { safe_patterns: ['foo'] }\n"))
+	if err != nil || len(own.UI.SafePatterns) != 1 || own.UI.SafePatterns[0] != "foo" {
+		t.Fatalf("own list: %v %+v", err, own.UI.SafePatterns)
 	}
 }
 

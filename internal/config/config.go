@@ -408,11 +408,11 @@ type DockerCommand struct {
 	WorkDir   string   `yaml:"work_dir"`
 }
 
-// DefaultSafePatterns are hints for safe parts that look like they change
-// something.
-var DefaultSafePatterns = []string{
-	`\brm\s`, `\bmv\s`, `\bdd\s`, `sed\s+-i`, `docker\s+rm\b`, `[^0-9&2]>\s*[^&/ ]`, `>>`,
-}
+// DefaultSafePatterns are the expressions of ui.safe_patterns when the file
+// has none: hints for code that looks like it changes something. They are
+// defined in the action package together with the plain words for them, so
+// that a pattern without a name cannot exist.
+var DefaultSafePatterns = action.DefaultPatternExprs()
 
 // Load reads and checks a configuration file.
 func Load(path string) (*Config, error) {

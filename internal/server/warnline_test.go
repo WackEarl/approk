@@ -37,7 +37,7 @@ func TestApprovalCondensesWarningsToOneLine(t *testing.T) {
 		t.Fatalf("no risk line in the summary (at %d, summary ends at %d)", line, summaryEnd)
 	}
 	for _, want := range []string{
-		`<details class="warndetails"><summary>Details</summary>`,
+		`<details class="warndetails"><summary>Warning details</summary>`,
 		`The code deletes files (rm).`,
 	} {
 		if !strings.Contains(page, want) {
