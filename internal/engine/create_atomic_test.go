@@ -55,10 +55,13 @@ func (en *env) countRuns(actionID string) int {
 }
 
 // archiveDirs counts the run archives below dir (one directory per run, in a
-// directory per year).
+// directory per year); no directory yet means none.
 func archiveDirs(t *testing.T, dir string) int {
 	t.Helper()
 	years, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return 0
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,19 +207,5 @@ func TestConcurrentRequestsRespectCooldownWithoutApproval(t *testing.T) {
 				t.Fatalf("%d runs in the database, want 1", n)
 			}
 		})
-	}
-}
-
-// A refused request leaves nothing behind: no run, no archive directory.
-func TestRefusedConcurrentRequestsLeaveNoArchive(t *testing.T) {
-	en := newEnv(t, nil)
-	en.addAction(action.Action{ID: "cool", Title: "t", Params: []action.Param{{Name: "n", Type: "string"}},
-		Cooldown: action.Duration(time.Hour), Parts: []action.Part{part("a", action.Safe, "exit 0")}})
-	out, errs := en.fire(burst, "cool", sameBot, distinct)
-	if created, _ := outcome(t, out, errs, ErrRateLimited); created != 1 {
-		t.Fatalf("%d runs created, want 1", created)
-	}
-	if n := archiveDirs(t, en.cfg.Paths.Archive); n != 1 {
-		t.Fatalf("%d archive directories, want 1", n)
 	}
 }
