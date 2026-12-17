@@ -322,6 +322,11 @@ func (e *Engine) SetSavedState(ctx context.Context, id, state string, u *store.U
 	}
 	event := map[string]string{store.SavedActive: "saved_action_enabled", store.SavedDisabled: "saved_action_disabled", store.SavedDeleted: "saved_action_deleted"}[state]
 	e.audit(ctx, "user:"+u.Username, event, "", id, fmt.Sprintf("version=%d", h.ActiveVersionNo))
+	if state != store.SavedActive {
+		// Open approvals of the action cannot be given any more: close them
+		// now, not when somebody opens one.
+		e.staleApprovals(context.WithoutCancel(ctx), id)
+	}
 	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))
 	return err
 }

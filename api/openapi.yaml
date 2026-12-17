@@ -1737,8 +1737,9 @@ paths:
       description: |
         Needs a user session of an approver or admin. API tokens can never
         approve. The decision binds to the exact code and parameters that the
-        approval showed; an approval whose isolation changed in between ends
-        as `stale` and answers `409`.
+        approval showed; an approval whose isolation changed in between, or
+        whose fixed action was disabled or deleted, ends as `stale` and
+        answers `409` (the message says why).
 
         When `approvals.min_approvals` is above 1 the approval is one vote:
         the run starts when that many different users approved with the same

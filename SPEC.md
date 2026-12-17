@@ -82,7 +82,7 @@ Flow:
 
 **List, disable, delete:**
 - The action list in the UI and `GET /actions` show fixed actions from both sources, with source (`yaml` or `saved`), active version number, approval mode and a hint about an open storage review. Deleted saved actions do not appear there.
-- A human disables and re-enables a saved action in the UI (role `approver` or `admin`). A disabled action cannot be started: an open approval of it can no longer be approved and ends as `stale`, and an approved run that has not started yet halts. New versions do not change the `disabled` state. YAML actions are still blocked through the file (`approval: disabled`).
+- A human disables and re-enables a saved action in the UI (role `approver` or `admin`). A disabled action cannot be started: an open approval of it is closed as `stale` at once and cannot be approved, and an approved run that has not started yet halts. The start of a run checks the state of a saved action once more in the statement that sets the run to `running`, so a run never starts after the action was disabled or deleted (a check before the start would leave a window). New versions do not change the `disabled` state. YAML actions are still blocked through the file (`approval: disabled`).
 - Only a human deletes, in the UI (role `approver` or `admin`). Clients have no endpoint for it. Deleting is a soft delete: the action disappears from the list and cannot be started (open approvals and queued runs of it are stopped like those of a disabled action); versions and audit entries are kept. If the same `id` is submitted again later, it needs a new storage review.
 
 **States:**
@@ -357,7 +357,7 @@ stateDiagram-v2
     submitted --> queued: approval = none
     pending_approval --> denied: denied
     pending_approval --> expired: deadline passed
-    pending_approval --> stale: sandbox configuration changed before the decision
+    pending_approval --> stale: sandbox configuration changed, or the action was disabled or deleted, before the decision
     pending_approval --> queued: approved
     queued --> running: locks acquired
     queued --> queued_timeout: lock not free in time
@@ -677,7 +677,7 @@ Push notifications to the phone: **Web Push for the PWA** (12.3). There is no na
 
 ### 12.2 Request again after `stale`
 
-An approval is closed as `stale` when the configured isolation changed before the decision (4.7). The status line says it once ("sandbox configuration changed since the request, request the run again"). On the approval page and the run page, an approver or admin gets the button **Request again**: it creates a **new request** for the same action, parameters (secret ones too), ticket and reason (with a note that names the stale run), checked and recorded under the **current** configuration. It is a new run in `pending_approval`; **it is never approved or started by this step**, and a human has to decide on it like on any request. A request that is already open for the same action and parameters is returned instead of a second one. It is refused (409) when the run is not `stale`, when the fixed action no longer exists or needs no approval any more (it can then be started from the action page), and when the ad-hoc script no longer validates. It needs a signed-in approver or admin (user session with CSRF token; API tokens of clients cannot) and is written to the audit log (`requested_again`). The old run stays `stale`.
+An approval is closed as `stale` when the configured isolation changed before the decision (4.7), or when its fixed action was disabled or deleted. The status line says it once ("sandbox configuration changed since the request, request the run again", or "action <id> is disabled since the request, request the run again"; "deleted" for a deleted action). A saved action closes its open approvals when it is disabled or deleted and at the start of approk; a YAML action with `approval: disabled` closes them at the start of approk and when somebody opens the approval or decides on it. On the approval page and the run page, an approver or admin gets the button **Request again**: it creates a **new request** for the same action, parameters (secret ones too), ticket and reason (with a note that names the stale run), checked and recorded under the **current** configuration. It is a new run in `pending_approval`; **it is never approved or started by this step**, and a human has to decide on it like on any request. A request that is already open for the same action and parameters is returned instead of a second one. It is refused (409) when the run is not `stale`, when the fixed action no longer exists or needs no approval any more (it can then be started from the action page), and when the ad-hoc script no longer validates. It needs a signed-in approver or admin (user session with CSRF token; API tokens of clients cannot) and is written to the audit log (`requested_again`). The old run stays `stale`.
 
 ### 12.3 Web Push
 
