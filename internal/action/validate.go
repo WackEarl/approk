@@ -260,7 +260,7 @@ func (v *validator) params(a *Action) {
 			v.bad("parameter %q: unknown type %q", p.Name, p.Type)
 		}
 		if p.Pattern != "" {
-			if _, err := regexp.Compile(p.Pattern); err != nil {
+			if _, err := compilePattern(p.Pattern); err != nil {
 				v.bad("parameter %q: invalid pattern", p.Name)
 			}
 		}

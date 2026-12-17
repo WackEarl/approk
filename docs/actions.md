@@ -128,7 +128,7 @@ Parameters reach the code only as environment variables, never spliced into the 
 | `min`, `max` | Range of an `int` or `number`. |
 | `values` | The allowed values of a `choice`. |
 
-With `approval: none` every parameter must restrict its values: `choice` and `bool` always do, an `int` or `number` needs `min` and `max`, and a `string` needs an anchored pattern (`^…$`) that does not allow arbitrary text. `approk validate` names the offenders.
+With `approval: none` every parameter must restrict its values: `choice` and `bool` always do, an `int` or `number` needs `min` and `max`, and a `string` needs an anchored pattern (`^…$`) that does not allow arbitrary text or shell metacharacters (a newline, `;`, a backtick, `$(`, `|`, `&`, `<`, `>`). A pattern that starts with `^` and ends with `$` always has to match the whole value, also with an alternation (`^foo|bar$`) or an inline flag such as `(?m)`. `approk validate` names the offenders.
 
 ### Standing approval with an end (`approval_until`)
 
