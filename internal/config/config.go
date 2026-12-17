@@ -85,6 +85,17 @@ type Config struct {
 		// Reviewers are the names of the clients that are asked. Each needs
 		// the client right "review".
 		Reviewers []string `yaml:"reviewers"`
+		// HoldUntilAnswered keeps a request that asked for reviews (the
+		// policy above) away from the approvers, in the inbox and as a
+		// notification, until every asked review is answered or HoldTimeout
+		// has passed. On by default; a pointer tells an unset value from an
+		// explicit false, which shows the request at once as before. It
+		// does nothing without RequiredFor and Reviewers.
+		HoldUntilAnswered *bool `yaml:"hold_until_answered"`
+		// HoldTimeout is the longest time a request is held (default 10m,
+		// between MinHoldTimeout and MaxHoldTimeout). The deadline of the
+		// approval does not move: the hold counts against it.
+		HoldTimeout Duration `yaml:"hold_timeout"`
 	} `yaml:"review"`
 	// Templates controls the hints about ad-hoc scripts that a person
 	// approved several times. They are shown to the approver; they never
@@ -533,6 +544,7 @@ func (c *Config) defaults() {
 	dflt(&l.RestartWait, Duration(5*time.Minute))
 	dflt(&c.Approvals.TTL, Duration(24*time.Hour))
 	dflt(&c.Approvals.MinApprovals, 1)
+	dflt(&c.Review.HoldTimeout, Duration(10*time.Minute))
 	dflt(&c.Templates.MinSimilar, 3)
 	dflt(&c.Templates.MaxDistance, 8)
 	dflt(&c.Locks.WaitTimeout, Duration(10*time.Minute))
@@ -807,6 +819,19 @@ func (c *Config) InstallExamplesEnabled() bool {
 	return c.Actions.InstallExamples == nil || *c.Actions.InstallExamples
 }
 
+// Bounds of review.hold_timeout.
+const (
+	MinHoldTimeout = 10 * time.Second
+	MaxHoldTimeout = time.Hour
+)
+
+// HoldReviews reports whether a request that asked for reviews stays hidden
+// from the approvers until they are answered (review.hold_until_answered, on
+// by default).
+func (c *Config) HoldReviews() bool {
+	return c.Review.HoldUntilAnswered == nil || *c.Review.HoldUntilAnswered
+}
+
 // TemplateHintsEnabled reports whether approk shows hints about ad-hoc
 // scripts that were approved before (templates.hints, on by default).
 func (c *Config) TemplateHintsEnabled() bool {
@@ -843,6 +868,9 @@ func (c *Config) checkReview() []string {
 		} else if _, err := path.Match(pat, ""); err != nil {
 			out = append(out, fmt.Sprintf("review.required_for: %q is not a valid pattern", p))
 		}
+	}
+	if h := c.Review.HoldTimeout.D(); h < MinHoldTimeout || h > MaxHoldTimeout {
+		out = append(out, fmt.Sprintf("review.hold_timeout must be between %s and %s", MinHoldTimeout, MaxHoldTimeout))
 	}
 	if len(c.Review.RequiredFor) > 0 && len(c.Review.Reviewers) == 0 {
 		out = append(out, "review.required_for: needs review.reviewers (the clients that are asked)")

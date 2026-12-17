@@ -32,6 +32,9 @@ type env struct {
 	// opened lists every engine and store this env opened, including ones a
 	// simulated crash replaced, so the cleanup can stop all of them.
 	opened []openedEngine
+	// sweep is the interval of the background sweeper of an opened engine;
+	// zero means an hour, so that no sweep runs during a test.
+	sweep time.Duration
 }
 
 type openedEngine struct {
@@ -88,6 +91,9 @@ func (en *env) open() {
 	en.e = New(en.cfg, st, execs, nil, secretbox.New("test-key"), log)
 	en.e.LockPoll = 20 * time.Millisecond
 	en.e.SweepInterval = time.Hour
+	if en.sweep > 0 {
+		en.e.SweepInterval = en.sweep
+	}
 	en.e.ReloadPoll = time.Hour
 	if err := en.e.Start(context.Background()); err != nil {
 		en.t.Fatal(err)

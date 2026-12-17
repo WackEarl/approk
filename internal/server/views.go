@@ -172,7 +172,9 @@ func (s *Server) requesterName(ctx context.Context, clientID, userID string) str
 	return ""
 }
 
-// inbox lists open run approvals and storage reviews, oldest first.
+// inbox lists open run approvals and storage reviews, oldest first. An
+// approval that is held for its reviews is not listed (the API, the page and
+// the counter all use this list).
 func (s *Server) inbox(ctx context.Context) ([]approvalItem, error) {
 	aps, err := s.st.PendingApprovals(ctx)
 	if err != nil {
@@ -180,6 +182,9 @@ func (s *Server) inbox(ctx context.Context) ([]approvalItem, error) {
 	}
 	var out []approvalItem
 	for _, ap := range aps {
+		if ap.Held() {
+			continue // waits for its reviews, announced when they are answered (SPEC 9.5)
+		}
 		r, err := s.st.GetRun(ctx, ap.RunID)
 		if err != nil {
 			continue
