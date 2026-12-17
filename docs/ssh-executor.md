@@ -94,7 +94,9 @@ docker exec approk approk validate      # every file must say ok
 
 The variants have the ids of the examples that approk installs. Two files with the same id do not work side by side: approk keeps the first file by path and reports the other as `duplicate action id`. If an earlier start installed the docker examples, delete those files first (and keep only one variant of each action).
 
-This applies to a new installation too: with `config.container-ssh.yaml` the docker examples are skipped (the executor `docker` is missing), and approk installs `check-disk-space` and `check-sandbox` (the versions for the executor `local`) into an empty directory but none of the variants, so the actions directory holds no `host-root` action until you copy them. `check-disk-space` exists in both forms with one id: keep the variant for the host or the example for the container volumes, not both.
+This applies to a new installation too: with `config.container-ssh.yaml` the docker examples are skipped (the executor `docker` is missing), and approk installs `check-disk-space` and `check-sandbox` (the versions for the executor `local`) into an empty directory but none of the variants, so the actions directory holds no `host-root` action until you copy them. `check-disk-space` exists in both forms with one id.
+
+**One variant per id.** If you want both forms of `check-disk-space` (the host and the volumes of the container), rename one of them: change its `id:` and its file name, for example to `check-disk-space-container` for the example on the executor `local`. Example: the ssh variant stays `check-disk-space` and reads the host, the `local` example runs as `check-disk-space-container`, and the five other actions are the host variants of this directory (the docker examples are not installed). A client that may run an action by its id needs the new id in its `--actions` too.
 
 ### What `host-root` means
 

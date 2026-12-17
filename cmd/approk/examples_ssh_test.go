@@ -105,7 +105,10 @@ func TestContainerSSHConfigExtendsTheContainerConfig(t *testing.T) {
 		}
 		return strings.Join(keep, "\n")
 	}
-	plain, withSSH := code("config.container.yaml"), code("config.container-ssh.yaml")
+	// The one deliberate difference: the executor local of the ssh file
+	// takes no ad-hoc scripts (the image configuration allows them to try).
+	plain := strings.Replace(code("config.container.yaml"), "allow_adhoc: true", "allow_adhoc: false", 1)
+	withSSH := code("config.container-ssh.yaml")
 	head, _, ok := strings.Cut(withSSH, "\n  host-root:\n")
 	if !ok || strings.TrimSpace(head) != strings.TrimSpace(plain) {
 		t.Errorf("config.container-ssh.yaml must start with the content of config.container.yaml, then add the executor host-root.\nplain:\n%s\nwith ssh:\n%s", plain, withSSH)

@@ -22,13 +22,15 @@ paths:
   archive: /archive
 executors:
   # The name "local" is what the example actions check-disk-space and check-sandbox
-  # use (examples/actions); without this executor they do not load. In a production
-  # configuration set allow_adhoc: false (no ad-hoc scripts here); the two are fixed
-  # actions and run all the same. See "Example actions" in docs/deployment.md.
+  # use (examples/actions); without this executor they do not load. Unlike in
+  # config.container.yaml, allow_adhoc is false here: this file is for an
+  # installation with root access to the host, so no ad-hoc scripts on this
+  # executor either; the two examples are fixed actions and run all the same.
+  # See "Example actions" in docs/deployment.md.
   local:
     type: script
     work_dir: /work   # outside /data, which stays private to approk (see docs/deployment.md)
-    allow_adhoc: true
+    allow_adhoc: false
   host-root:
     type: ssh
     allow_adhoc: false                    # never ad-hoc scripts as root on the host
