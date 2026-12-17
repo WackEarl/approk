@@ -55,6 +55,7 @@ func partState(t *testing.T, en *env, runID, part string) string {
 }
 
 func TestRunPageOffersTheRemainingRevertToApprovers(t *testing.T) {
+	needLandlock(t)
 	en := newEnv(t, haltingAction("true"), hello())
 	id := haltedRun(t, en)
 	alice := webLogin(t, en, "alice")
@@ -85,6 +86,7 @@ func TestRunPageOffersTheRemainingRevertToApprovers(t *testing.T) {
 }
 
 func TestRemainingRevertWebNeedsConfirmationAndStartsOnce(t *testing.T) {
+	needLandlock(t)
 	en := newEnv(t, haltingAction("sleep 0.4"))
 	id := haltedRun(t, en)
 	alice := webLogin(t, en, "alice")
@@ -166,6 +168,7 @@ func TestRemainingRevertWebNeedsConfirmationAndStartsOnce(t *testing.T) {
 }
 
 func TestRemainingRevertAPI(t *testing.T) {
+	needLandlock(t)
 	en := newEnv(t, haltingAction("true"))
 	id := haltedRun(t, en)
 	alice := en.session("alice")
@@ -223,6 +226,7 @@ func TestRemainingRevertAPI(t *testing.T) {
 }
 
 func TestRemainingRevertIsRefusedAfterConfigChange(t *testing.T) {
+	needLandlock(t)
 	en := newEnv(t, haltingAction("true"))
 	id := haltedRun(t, en)
 	alice := webLogin(t, en, "alice")

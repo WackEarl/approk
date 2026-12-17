@@ -20,6 +20,7 @@ func windowAction(until time.Time) action.Action {
 // The window and its end show in the API and the pages; a person can revoke
 // the standing approval and restore it, a client can do neither.
 func TestStandingApprovalRevokeAndRestore(t *testing.T) {
+	needLandlock(t)
 	en := newEnv(t, windowAction(time.Now().Add(time.Hour)))
 	tok := en.client("bot", store.Permissions{Actions: []string{"*"}})
 	bot := en.bearer(tok)

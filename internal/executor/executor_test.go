@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/WackEarl/approk/internal/config"
+	"github.com/WackEarl/approk/internal/sandbox"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 )
@@ -72,7 +73,12 @@ func waitGone(t *testing.T, pid int) {
 
 func TestExecutors(t *testing.T) {
 	for name, ex := range executors(t) {
-		t.Run(name, func(t *testing.T) { suite(t, ex) })
+		t.Run(name, func(t *testing.T) {
+			if name == "script" {
+				sandbox.RequireLandlock(t) // approk refuses scripts that nothing confines
+			}
+			suite(t, ex)
+		})
 	}
 }
 
@@ -368,6 +374,7 @@ func startSSHD(t *testing.T, forced func(base string) string) *sshdHarness {
 // A relative data directory must not break the script executor: the code file
 // path must not be resolved a second time relative to the working directory.
 func TestScriptExecutorWithRelativeDataDir(t *testing.T) {
+	sandbox.RequireLandlock(t)
 	t.Chdir(t.TempDir())
 	ex, err := New("local", config.Executor{Type: "script"}, Options{DataDir: "data", KillGrace: grace})
 	if err != nil {

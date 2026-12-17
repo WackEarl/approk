@@ -24,12 +24,21 @@ import (
 	"github.com/WackEarl/approk/internal/config"
 	"github.com/WackEarl/approk/internal/engine"
 	"github.com/WackEarl/approk/internal/executor"
+	"github.com/WackEarl/approk/internal/sandbox"
 	"github.com/WackEarl/approk/internal/secretbox"
 	"github.com/WackEarl/approk/internal/store"
 	"gopkg.in/yaml.v3"
 )
 
 const password = "correct horse battery"
+
+// needLandlock is for a test that runs a script of an action as the user of
+// the test binary: without Landlock approk refuses to run it, and the run
+// ends reverted. The test skips there, and fails in CI.
+func needLandlock(t *testing.T) {
+	t.Helper()
+	sandbox.RequireLandlock(t)
+}
 
 // extraExecutors, when set, adds executor aliases to the configuration and
 // returns their executors.
@@ -298,6 +307,7 @@ func TestLogoMatchesAssets(t *testing.T) {
 }
 
 func TestClientFlow(t *testing.T) {
+	needLandlock(t)
 	other := hello()
 	other.ID, other.Title = "other", "Other"
 	en := newEnv(t, hello(), other)
@@ -583,6 +593,7 @@ func webLogin(t *testing.T, en *env, user string) *caller {
 }
 
 func TestWebApprovalFlow(t *testing.T) {
+	needLandlock(t)
 	irr := action.Action{ID: "wipe", Title: "Wipe cache", Parts: []action.Part{part("wipe", action.Irreversible, "echo wiped")}}
 	en := newEnv(t, hello(), irr)
 	anon := &caller{en: en, hc: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
@@ -668,6 +679,7 @@ func TestWebApprovalFlow(t *testing.T) {
 }
 
 func TestWebActionsAndSubmissions(t *testing.T) {
+	needLandlock(t)
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAction: true}))
 	def := map[string]any{"id": "auto-restart", "title": "Auto restart", "approval": "none",

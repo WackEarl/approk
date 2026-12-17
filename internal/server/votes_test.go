@@ -22,6 +22,7 @@ func requestHello(t *testing.T, c *caller) (runID, apID string) {
 // approvals.min_approvals 2: one approval leaves the run waiting, the page
 // and the API say how many are in, the second user's approval starts it.
 func TestMinApprovalsWebAndAPI(t *testing.T) {
+	needLandlock(t)
 	en := newEnv(t, hello())
 	en.cfg.Approvals.MinApprovals = 2
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
