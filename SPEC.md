@@ -496,7 +496,8 @@ A review lets another client look at a run before the human decides. It is **a h
 - **What the reviewer sees.** The same as the approver: the run with masked parameters and the archived action with its complete code (`GET /reviews/{id}`). The callback `review_requested` (section 15) tells it that a review is waiting.
 - **Binding.** The answer (`ok` or `failed`; `failed` needs a comment) has to repeat the `code_hash` and `params_hash` the reviewer looked at (`params_hash` of a review is the hash of the **masked** parameters, what the reviewer sees; the hash of the real values, `Run.ParamsHash`, is never given to a client, because with it a short secret could be guessed offline); a mismatch with the review or with the run is refused with `409`. When code or parameters of a run change later (which makes its approval stale anyway), its reviews are shown as `invalid` and do not count. Decisions of reviews cannot be taken back after the run was decided; before that the reviewer can change its answer (audit `review_submitted` for every answer).
 - **Effect.** Pending, `ok` and invalid reviews change nothing. A valid `failed` review means that approving needs one more confirmation after the comment was shown (web: own page; API: `confirm_failed_review`). Then `approved_despite_failed_review` is written in addition to `approved`, whose details count the reviews.
-- **What is not done.** Reviews are not available as MCP tools, and approvers get no Web Push when an answer arrives; both can be added later.
+- **MCP tools.** A client with the permission `review` also gets three MCP tools: `approk_list_reviews` (its open reviews, or `all`, or a `state` filter), `approk_get_review` (one review with `valid`, the run with masked parameters, the archived action with its complete code, the deadline of the approval `approval.expires_at` and the dry-run log with masked secrets, but not the hint about similar approvals, 3.3, which is for approvers) and `approk_answer_review` (`{review_id, result, comment, code_hash, params_hash}`). They call the same functions as `GET /reviews`, `GET /reviews/{id}` and `POST /reviews/{id}`: same data, same masking (a secret parameter is `***`, the hash of the real values is never shown), same binding to the hashes with `409`, same audit entry `review_submitted`, and a client sees and answers only its own reviews (anything else is `not_found`). A client without the right does not get the tools listed. No tool approves, denies or cancels anything: an answer stays a hint.
+- **What is not done.** Approvers get no Web Push when an answer arrives; it can be added later.
 
 ### 9.4 Permissions, rate limit, cooldown
 
@@ -710,6 +711,7 @@ Tools (each only when the client's permissions allow it):
 | `approk_get_logs` | log of a run or part (excerpt, line limit) |
 | `approk_list_runs` | own runs, filter by state and action |
 | `approk_get_approval` | state of the approval of a run |
+| `approk_list_reviews`, `approk_get_review`, `approk_answer_review` | list, read and answer the reviews that are asked of the client (permission `review`, 9.5); the same data and rules as `GET /reviews`, `GET /reviews/{id}`, `POST /reviews/{id}` |
 | `approk_cancel_run` | cancel a run (permission `cancel`) |
 | `approk_search_audit` | search the audit log (permission `read_audit`) |
 | `approk_share_document` | share a document for viewing (permission `share_document`, 3.2). Answers with `document_id`, `view_url` |
