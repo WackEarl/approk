@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- "Save as template" on the run page of an approved ad-hoc run is no longer a card above the buttons, parts and log. It is a closed box "Save as template…" at the very end of the page, after the log, and its button says "Continue to review" instead of "Create storage review". The link "Save it as a template" in the hint on the approval page opens the box and scrolls to it (`static/app.js`; without JavaScript the link ends at the closed box). The form proposes the action ID from the title when that ID is free. Nothing else changed: only approvers see the box, and the request, its fields and its checks are the same. The cache of the service worker is `approk-ui-v26`.
+
 ## [1.1.0] - 2026-12-17
 
 Feature release after 1.0.5: four eyes (`approvals.min_approvals`), a standing approval with an end and a revocation (`approval_until`), a risk line in the approval view, a document link and an optional comment on approve, review by a second client, ad-hoc scripts as templates, parts that restart approk itself, example actions, and the limits of a run request and of a submission checked in one step with the insert (races fixed). It also contains the fixes found when the release candidates were reviewed: a parameter pattern could let shell metacharacters into an `approval: none` action, a disabled or deleted action could still have open approvals run, a successful sign-in counted against the sign-in limits, and the start log, `approk validate` and `approk doctor` now warn about a plain `http://` `server.base_url`. Tests that need Landlock are skipped where the kernel has none, and fail in CI. The code is that of 1.1.0-rc2: only the version number and this changelog changed.
