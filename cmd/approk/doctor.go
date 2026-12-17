@@ -207,14 +207,24 @@ func dockerWarnings(cfg *config.Config) []string {
 // default http://localhost:8080, localhost, a loopback or an unspecified
 // address. approk puts it into every approval, run and document link it hands
 // out (also to clients and in callbacks), so those links would only open on
-// the approk host itself. It is a warning, not an error: a local trial on one
-// machine is a normal setup.
+// the approk host itself. It also flags a plain http:// address on another
+// machine: the sign-in cookie is only marked Secure (and HSTS is only sent)
+// when base_url starts with https://, so a TLS-terminating proxy in front of
+// approk needs the https:// address here, and without a proxy the passwords
+// and tokens cross the network in clear text. These are warnings, not errors:
+// a local trial on one machine or a plain-HTTP lab network is a normal setup.
 func baseURLWarning(cfg *config.Config) string {
 	u, err := url.Parse(cfg.Server.BaseURL)
-	if err != nil || !thisMachine(u.Hostname()) {
+	if err != nil {
 		return ""
 	}
-	return fmt.Sprintf("server.base_url %s points at this machine, so approval and run links (also those handed to clients and sent in callbacks) only open on the approk host; set it to the address that approvers open (docs/deployment.md)", cfg.Server.BaseURL)
+	if thisMachine(u.Hostname()) {
+		return fmt.Sprintf("server.base_url %s points at this machine, so approval and run links (also those handed to clients and sent in callbacks) only open on the approk host; set it to the address that approvers open (docs/deployment.md)", cfg.Server.BaseURL)
+	}
+	if strings.EqualFold(u.Scheme, "http") {
+		return fmt.Sprintf("server.base_url %s is plain http://: the sign-in cookie is not marked Secure and no HSTS header is sent, so passwords and session cookies cross the network in clear text; put TLS in front of approk and set base_url to its https:// address (docs/deployment.md)", cfg.Server.BaseURL)
+	}
+	return ""
 }
 
 // thisMachine reports whether host names the local machine.
