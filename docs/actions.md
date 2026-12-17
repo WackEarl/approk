@@ -89,6 +89,7 @@ What happens:
 
 Rules and advice:
 
+- Ready-made examples: [`restart-approk`](../examples/actions/restart-approk.yaml) for the `docker` executor and [its ssh variant](../examples/templates/ssh-host-root/restart-approk.yaml) for an `ssh` executor on the Docker host (see [ssh executor](ssh-executor.md#actions-for-the-approk-container-through-ssh-host-root)).
 - A restart is allowed in any part. Put it **last** in `code`; what runs after the restart in the same script is not seen.
 - **The test must prove the new instance**, for example a changed version or a short uptime. A test that also passes on the old instance defeats the purpose: it is the only thing that decides success.
 - The resumed run executes exactly the approved parts. approk checks the binding hash again before every part. On a mismatch the run is `halted` **without any revert**: the archived revert scripts would run against a configuration that was not approved. The parts that changed something are marked `not_reverted`, and a person decides about the remaining revert (which checks the binding again). A self-update that changes how the hash is computed therefore halts the run: keep the binding stable between the two versions.

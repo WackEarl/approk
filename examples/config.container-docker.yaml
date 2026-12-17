@@ -18,6 +18,10 @@ paths:
   actions: /actions
   archive: /archive
 executors:
+  # The name "local" is what the example actions check-disk-space and check-sandbox
+  # use (examples/actions). In a production configuration set allow_adhoc: false
+  # (no ad-hoc scripts here); the two are fixed actions and run all the same.
+  # See "Example actions" in docs/deployment.md.
   local:
     type: script
     work_dir: /work   # outside /data, which stays private to approk (see docs/deployment.md)

@@ -29,7 +29,7 @@ func seedFile(f *testing.F, path string) {
 // and a definition that validated still parses and hashes the same after it
 // was written out again (this is what a saved action goes through).
 func FuzzParseYAML(f *testing.F) {
-	for _, pattern := range []string{"../../examples/actions/*.yaml", "../../examples/templates/*.yaml"} {
+	for _, pattern := range []string{"../../examples/actions/*.yaml", "../../examples/templates/*.yaml", "../../examples/templates/*/*.yaml"} {
 		files, _ := filepath.Glob(pattern)
 		for _, p := range files {
 			seedFile(f, p)

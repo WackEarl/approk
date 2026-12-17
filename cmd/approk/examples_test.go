@@ -2,12 +2,17 @@ package main
 
 import (
 	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"golang.org/x/crypto/ssh"
 )
 
 // needDocker are the example actions that act on the approk container
@@ -16,19 +21,68 @@ import (
 // examples/config.container.yaml, the configuration of the image.
 var needDocker = []string{"approk-doctor.yaml", "approk-logs.yaml", "backup-database.yaml", "restart-approk.yaml", "validate-config.yaml"}
 
+// writeSSHKeys writes a new ed25519 key (id_ed25519) and a known_hosts file
+// that trusts its public key for the host of the example configuration.
+func writeSSHKeys(t *testing.T, dir string) {
+	t.Helper()
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blk, err := ssh.MarshalPrivateKey(priv, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sshPub, err := ssh.NewPublicKey(pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "id_ed25519"), pem.EncodeToMemory(blk), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "known_hosts"), []byte("172.17.0.1 "+string(ssh.MarshalAuthorizedKey(sshPub))), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // validateExamples copies the example actions into an actions directory of a
 // copy of the configuration (the container paths moved below a temporary
 // directory) and returns what `approk validate` reports per file.
 func validateExamples(t *testing.T, config string) (loaded, failed []string) {
 	t.Helper()
-	dir := t.TempDir()
 	conf, err := os.ReadFile(filepath.Join("..", "..", "examples", config))
 	if err != nil {
 		t.Fatal(err)
 	}
+	return validateActions(t, conf, filepath.Join("..", "..", "examples", "actions", "*.yaml"))
+}
+
+// validateActions puts the files that match glob into an actions directory
+// of a copy of conf (the container paths moved below a temporary directory)
+// and returns what `approk validate` reports per file.
+func validateActions(t *testing.T, conf []byte, glob string) (loaded, failed []string) {
+	t.Helper()
+	loaded, failed, _ = validateActionsOutput(t, conf, glob)
+	return loaded, failed
+}
+
+// validateActionsOutput is validateActions that also returns the output of
+// `approk validate`, with its warnings.
+func validateActionsOutput(t *testing.T, conf []byte, glob string) (loaded, failed []string, out string) {
+	t.Helper()
+	dir := t.TempDir()
 	for _, p := range []string{"/data", "/actions", "/archive", "/work"} {
 		conf = bytes.ReplaceAll(conf, []byte(": "+p+"\n"), []byte(": "+filepath.Join(dir, p)+"\n"))
 		conf = bytes.ReplaceAll(conf, []byte(": "+p+" "), []byte(": "+filepath.Join(dir, p)+" "))
+	}
+	if bytes.Contains(conf, []byte("/keys/")) {
+		// An ssh executor reads its key and known_hosts file when the
+		// configuration loads: give it a key pair of its own.
+		conf = bytes.ReplaceAll(conf, []byte("/keys/"), []byte(filepath.Join(dir, "keys")+"/"))
+		writeSSHKeys(t, filepath.Join(dir, "keys"))
 	}
 	cfg := filepath.Join(dir, "config.yaml")
 	if err := os.WriteFile(cfg, conf, 0o600); err != nil {
@@ -37,9 +91,9 @@ func validateExamples(t *testing.T, config string) (loaded, failed []string) {
 	if err := os.MkdirAll(filepath.Join(dir, "actions"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	files, err := filepath.Glob(filepath.Join("..", "..", "examples", "actions", "*.yaml"))
+	files, err := filepath.Glob(glob)
 	if err != nil || len(files) == 0 {
-		t.Fatalf("no example actions: %v", err)
+		t.Fatalf("no actions match %s: %v", glob, err)
 	}
 	for _, f := range files {
 		b, err := os.ReadFile(f)
@@ -50,7 +104,8 @@ func validateExamples(t *testing.T, config string) (loaded, failed []string) {
 			t.Fatal(err)
 		}
 	}
-	_, out, _ := cli(t, "", "-config", cfg, "validate")
+	_, out, _ = cli(t, "", "-config", cfg, "validate")
+	t.Logf("approk validate:\n%s", out)
 	for _, m := range regexp.MustCompile(`(?m)^(ok  |FAIL) (\S+?)[: ]`).FindAllStringSubmatch(out, -1) {
 		if m[1] == "FAIL" {
 			failed = append(failed, m[2])
@@ -61,7 +116,7 @@ func validateExamples(t *testing.T, config string) (loaded, failed []string) {
 	if len(loaded)+len(failed) != len(files) {
 		t.Fatalf("validate reported %d of %d files:\n%s", len(loaded)+len(failed), len(files), out)
 	}
-	return loaded, failed
+	return loaded, failed, out
 }
 
 // No example action may be one that does not load: with the configuration of
