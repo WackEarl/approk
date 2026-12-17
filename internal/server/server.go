@@ -12,11 +12,14 @@ import (
 	"net/netip"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/admin"
 	"github.com/WackEarl/approk/internal/auth"
 	"github.com/WackEarl/approk/internal/config"
 	"github.com/WackEarl/approk/internal/docs"
@@ -364,31 +367,84 @@ func (s *Server) reserveLogin(keyUser, keyIP string) bool {
 	return true
 }
 
+// releaseLogin takes back what reserveLogin counted for an attempt that did
+// not fail: otherwise every login of a user counts as one attempt, and the
+// 50th login within a day from one address (a proxy, an office) or for one
+// name would lock it for 15 minutes. It returns the attempt's own slot only,
+// never the failures of other attempts (a user who signs in cannot clear what
+// guesses against that name or from that address have built up). After a
+// complete login the pair is cleared as before (it holds only this user's own
+// attempts from this address); when the second factor is still missing it
+// gives back its slot like the others.
+func (s *Server) releaseLogin(keyUser, keyIP string, done bool) {
+	s.loginMu.Lock()
+	defer s.loginMu.Unlock()
+	if done {
+		s.limiter.Reset(keyUser + "|" + keyIP)
+	} else {
+		s.limiter.Release(keyUser + "|" + keyIP)
+	}
+	s.userLimit.Release(keyUser)
+	s.ipLimit.Release(keyIP)
+}
+
+// invalidNameKey is the user key of every login name that cannot belong to a
+// user. A valid name starts with a letter or a digit (admin.ValidName), so no
+// real user can have the key: with "user:invalid" the name "invalid" would
+// share the limit that attempts with names of all kinds fill.
+const invalidNameKey = "user:!invalid"
+
+// auditName shortens a user name from a login request for the audit log. A
+// real name has at most 64 characters; a longer one is cut and marked.
+func auditName(name string) string {
+	const limit = 64
+	if len(name) <= limit {
+		return name
+	}
+	cut := limit
+	for cut > 0 && !utf8.RuneStart(name[cut]) {
+		cut--
+	}
+	return name[:cut] + "... (" + strconv.Itoa(len(name)) + " bytes)"
+}
+
 // login checks credentials with throttling and creates a session. Every
 // audit entry it writes names the resolved client address.
 func (s *Server) login(w http.ResponseWriter, r *http.Request, username, password, code string) (*store.User, string, error) {
-	keyUser, keyIP := "user:"+strings.ToLower(username), "ip:"+s.loginIP(r)
+	// The name is chosen by somebody who is not signed in. One that cannot
+	// belong to a user shares one limiter key and is written to the audit
+	// log in a short form, so it cannot fill the log or the limiter.
+	validName := admin.ValidName(username)
+	keyUser, keyIP := invalidNameKey, "ip:"+s.loginIP(r)
+	if validName {
+		keyUser = "user:" + strings.ToLower(username)
+	}
+	actor := "user:" + auditName(username)
 	client := "client=" + s.clientAddr(r)
 	if !s.reserveLogin(keyUser, keyIP) {
-		s.audit(r.Context(), "user:"+username, "login_throttled", "", "", client)
+		s.audit(r.Context(), actor, "login_throttled", "", "", client)
 		s.loginResult("throttled")
 		return nil, "", errThrottled
 	}
 	if len(password) > auth.MaxPasswordLen {
 		// Too long to be a password: refused without hashing it.
-		s.audit(r.Context(), "user:"+username, "login_failed", "", "", "password too long; "+client)
+		s.audit(r.Context(), actor, "login_failed", "", "", "password too long; "+client)
 		s.loginResult("failed")
 		return nil, "", errBadLogin
 	}
-	u, err := s.st.UserByName(r.Context(), username)
+	var u *store.User
+	err := errBadLogin
+	if validName {
+		u, err = s.st.UserByName(r.Context(), username)
+	}
 	if err != nil || u.Disabled || u.Deleted {
 		auth.DummyCheck(password)
-		s.audit(r.Context(), "user:"+username, "login_failed", "", "", client)
+		s.audit(r.Context(), actor, "login_failed", "", "", client)
 		s.loginResult("failed")
 		return nil, "", errBadLogin
 	}
 	if !auth.CheckPassword(u.PasswordHash, password) {
-		s.audit(r.Context(), "user:"+username, "login_failed", "", "", client)
+		s.audit(r.Context(), actor, "login_failed", "", "", client)
 		s.loginResult("failed")
 		return nil, "", errBadLogin
 	}
@@ -399,10 +455,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 			s.ipLimit.Fail(keyIP)
 			s.audit(r.Context(), "user:"+u.Username, "login_failed", "", "", "invalid second factor; "+client)
 			s.loginResult("failed")
+		} else if errors.Is(err, errNeedCode) {
+			// The password was right: not a failed guess. The pair is not
+			// cleared: it also holds the wrong codes of earlier attempts.
+			s.releaseLogin(keyUser, keyIP, false)
 		}
 		return nil, "", err
 	}
-	s.limiter.Reset(keyUser + "|" + keyIP)
+	s.releaseLogin(keyUser, keyIP, true)
 	tok, csrf := auth.NewSessionToken()
 	exp := time.Now().Add(s.cfg.Auth.SessionTTL.D())
 	if err := s.st.CreateSession(r.Context(), &store.Session{TokenHash: auth.SHA256(tok), UserID: u.ID, CSRF: csrf, ExpiresAt: exp}); err != nil {

@@ -485,7 +485,7 @@ out from the user's own address, while a guess that is spread over many
 addresses still stops at the limit per user name. Attempts that are refused
 because the name is locked for the address count against the address too,
 so a client cannot go on with one account after the other. Every attempt is counted before the password is checked, so
-parallel attempts cannot get past the limit. Passwords are at most 1024
+parallel attempts cannot get past the limit. A successful sign-in (and one that only lacks the second factor) takes back its own count from the name and the address limit, so many users behind one address do not lock it; the failures of other attempts stay counted. A user name that is not a valid name (longer than 64 characters, or with other characters than letters, digits, `.`, `_` and `-`) is answered like an unknown user and written to the audit log in a shortened form. Passwords are at most 1024
 bytes; a longer one is refused without checking it. At most 4 password
 checks run at the same time (each needs 64 MiB), further ones wait.
 
