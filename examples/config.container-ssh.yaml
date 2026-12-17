@@ -1,7 +1,7 @@
 # approk configuration for the container image with an ssh executor on the
 # Docker host, for the variants of the example actions in
 # examples/templates/ssh-host-root (approk-doctor, validate-config,
-# backup-database, restart-approk, approk-logs). It is config.container.yaml
+# backup-database, restart-approk, approk-logs, check-disk-space). It is config.container.yaml
 # plus the executor "host-root". Those actions are never installed by approk:
 # copy the ones you want into your actions directory (docs/ssh-executor.md,
 # "Actions for the approk container through ssh").

@@ -1,0 +1,54 @@
+id: check-disk-space
+title: Check the free disk space of the Unraid host
+description: Shows size, use and free space (df -h) and the inode use (df -i) of /, /boot, /mnt/cache and /mnt/user, plus every array disk (/mnt/disk1, /mnt/disk2, ...) and every other pool that is mounted below /mnt. A path that is not there is named. It fails when a file system has less free space than the limit. It only reads, so it is safe. Variant of the example action of the same name in examples/actions, which checks the volumes of the approk container through the executor local; this one runs through the ssh executor host-root and reads the host (examples/config.container-ssh.yaml). The paths are those of an Unraid host; adapt them for another host.
+group: setup
+approval: required
+
+params:
+  - name: min_free_percent
+    type: int
+    description: Fail when less than this percentage of a file system is free
+    min: 1
+    max: 90
+    default: 10
+
+parts:
+  - id: check
+    title: Read space and inodes of the host file systems
+    purpose: Find a file system that is nearly full before a container or a backup fails because of it
+    category: safe
+    executor: host-root
+    language: bash
+    targets: ["file:/", "file:/boot", "file:/mnt"]
+    timeout: 30s
+    code: |
+      # --- The limit (the default is used when the parameter does not arrive) ---
+      min=${APPROK_PARAM_MIN_FREE_PERCENT:-10}
+      # --- Fixed paths, then the array disks and the other pools below /mnt (missing ones are named) ---
+      shopt -s nullglob
+      paths=(/ /boot /mnt/cache /mnt/user)
+      for p in /mnt/disk[0-9]*; do paths+=("$p"); done
+      while read -r p; do
+        case "$p" in
+          /mnt/cache|/mnt/user|/mnt/user0|/mnt/disks|/mnt/remotes|/mnt/addons|/mnt/rootshare|/mnt/disk[0-9]*) ;;
+          *) paths+=("$p") ;;
+        esac
+      done < <(awk '$2 ~ /^\/mnt\/[^\/]+$/ { print $2 }' /proc/mounts | sort -u)
+      list=()
+      for p in "${paths[@]}"; do
+        if [ -d "$p" ]; then list+=("$p"); else echo "not present: $p"; fi
+      done
+      # --- Space ---
+      echo "== Space (df -h)"
+      df -hP "${list[@]}"
+      # --- Inodes (file systems without inodes, such as /boot, show 0) ---
+      echo "== Inodes (df -i)"
+      df -iP "${list[@]}"
+      # --- Fail when a file system is nearly full ---
+      echo "== Limit: at least ${min}% free"
+      df -kP "${list[@]}" | awk -v min="$min" '
+        NR > 1 && $2 > 0 {
+          free = int($4 * 100 / $2)
+          if (free < min) { printf "LOW: %s has only %d%% free\n", $6, free; low = 1 }
+        }
+        END { if (!low) print "ok: every file system has enough free space"; exit low }'

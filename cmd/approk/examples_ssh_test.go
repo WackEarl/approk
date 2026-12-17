@@ -19,9 +19,11 @@ import (
 var needLocal = []string{"check-disk-space.yaml", "check-sandbox.yaml"}
 
 // sshVariants are the files of examples/templates/ssh-host-root: the ssh
-// variants of the docker examples. They are templates, so approk never
-// installs them (they run as root on the Docker host).
-var sshVariants = []string{"approk-doctor.yaml", "approk-logs.yaml", "backup-database.yaml", "restart-approk.yaml", "validate-config.yaml"}
+// variants of the five docker examples and of check-disk-space (which reads
+// the file systems of the host instead of the volumes of the container).
+// They are templates, so approk never installs them (they run as root on the
+// Docker host).
+var sshVariants = []string{"approk-doctor.yaml", "approk-logs.yaml", "backup-database.yaml", "check-disk-space.yaml", "restart-approk.yaml", "validate-config.yaml"}
 
 const sshVariantsGlob = "../../examples/templates/ssh-host-root/*.yaml"
 
@@ -127,8 +129,10 @@ func TestSSHVariantsAreTemplatesOfTheDockerExamples(t *testing.T) {
 		names = append(names, filepath.Base(f))
 	}
 	slices.Sort(names)
-	if !slices.Equal(names, sshVariants) || !slices.Equal(sshVariants, needDocker) {
-		t.Fatalf("variants %v, docker examples %v: one variant per docker example", names, needDocker)
+	want := slices.Concat(needDocker, []string{"check-disk-space.yaml"})
+	slices.Sort(want)
+	if !slices.Equal(names, sshVariants) || !slices.Equal(sshVariants, want) {
+		t.Fatalf("variants %v, want %v: one variant per docker example and one for check-disk-space", names, want)
 	}
 	idRE := regexp.MustCompile(`(?m)^id: (\S+)$`)
 	for _, name := range names {
