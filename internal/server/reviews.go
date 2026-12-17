@@ -80,22 +80,22 @@ func (s *Server) apiReviews(w http.ResponseWriter, r *http.Request, p *principal
 
 // reviewList is what GET /reviews and the MCP tool approk_list_reviews
 // answer with: the reviews asked of the calling client, open ones only unless
-// all is set. A non-empty state keeps the reviews in that state. Only a client
-// with the right review gets a list, and only its own reviews.
+// all is set (newest first, at most 100). A non-empty state (MCP only; REST
+// passes "") keeps the reviews in that state, and the limit counts those: it
+// is part of the query, so an old answered review is found with its state
+// even when there are more than 100 newer ones. Only a client with the right
+// review gets a list, and only its own reviews.
 func (s *Server) reviewList(ctx context.Context, p *principal, all bool, state string) ([]reviewItem, error) {
 	c, err := reviewer(p)
 	if err != nil {
 		return nil, err
 	}
-	list, err := s.st.ReviewsOfClient(ctx, c.ID, !all, 100)
+	list, err := s.st.ReviewsOfClientState(ctx, c.ID, !all, state, 100)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]reviewItem, 0, len(list))
 	for _, v := range list {
-		if state != "" && v.State != state {
-			continue
-		}
 		run, err := s.st.GetRun(ctx, v.RunID)
 		if err != nil {
 			return nil, err

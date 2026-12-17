@@ -17,6 +17,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Documentation only: `docs/deployment.md` ("Example actions") says how `check-disk-space` and `check-sandbox` run in a configuration of your own: they need an executor named `local` of type `script`, for example `local: {type: script, work_dir: /work, allow_adhoc: false}`, and what that executor needs (Landlock or a script user, a writable `/work`). The comments of `examples/config.container*.yaml` say so too. No code and no configuration key changed.
 - Tests: every ssh variant loads with `config.container-ssh.yaml` through `approk validate` (and not with the plain container configuration), the two script examples load with the documented `local` executor and not without it, and nothing that approk installs names `host-root`.
 
+### Changed
+
+- The descriptions of the review tools say what the answers hold and what an error means: `approk_get_review` names `approval` (`state`, `expires_at`) and `dry_run_log` with `dry_run_log_truncated`, and `approk_answer_review` calls the tool error `conflict` (not `409`) the normal signal that the review is decided or expired, or that the hashes do not match. The docs say that a comment is limited in characters, not bytes, and that the sweeper expires an approval up to 30 seconds after `expires_at`, so an answer can still be accepted until then.
+
+### Fixed
+
+- The `state` filter of `approk_list_reviews` is part of the query now. Before it was applied to the newest 100 reviews, so with more than 100 newer reviews an old answered one was not found by `state: ok` or `state: failed`. `GET /reviews` has no such filter and answers as before.
+
 ## [1.1.0] - 2026-12-17
 
 Feature release after 1.0.5: four eyes (`approvals.min_approvals`), a standing approval with an end and a revocation (`approval_until`), a risk line in the approval view, a document link and an optional comment on approve, review by a second client, ad-hoc scripts as templates, parts that restart approk itself, example actions, and the limits of a run request and of a submission checked in one step with the insert (races fixed). It also contains the fixes found when the release candidates were reviewed: a parameter pattern could let shell metacharacters into an `approval: none` action, a disabled or deleted action could still have open approvals run, a successful sign-in counted against the sign-in limits, and the start log, `approk validate` and `approk doctor` now warn about a plain `http://` `server.base_url`. Tests that need Landlock are skipped where the kernel has none, and fail in CI. The code is that of 1.1.0-rc2: only the version number and this changelog changed.
