@@ -65,6 +65,14 @@ func validateExamples(t *testing.T, config string) (loaded, failed []string) {
 // and returns what `approk validate` reports per file.
 func validateActions(t *testing.T, conf []byte, glob string) (loaded, failed []string) {
 	t.Helper()
+	loaded, failed, _ = validateActionsOutput(t, conf, glob)
+	return loaded, failed
+}
+
+// validateActionsOutput is validateActions that also returns the output of
+// `approk validate`, with its warnings.
+func validateActionsOutput(t *testing.T, conf []byte, glob string) (loaded, failed []string, out string) {
+	t.Helper()
 	dir := t.TempDir()
 	for _, p := range []string{"/data", "/actions", "/archive", "/work"} {
 		conf = bytes.ReplaceAll(conf, []byte(": "+p+"\n"), []byte(": "+filepath.Join(dir, p)+"\n"))
@@ -96,7 +104,7 @@ func validateActions(t *testing.T, conf []byte, glob string) (loaded, failed []s
 			t.Fatal(err)
 		}
 	}
-	_, out, _ := cli(t, "", "-config", cfg, "validate")
+	_, out, _ = cli(t, "", "-config", cfg, "validate")
 	t.Logf("approk validate:\n%s", out)
 	for _, m := range regexp.MustCompile(`(?m)^(ok  |FAIL) (\S+?)[: ]`).FindAllStringSubmatch(out, -1) {
 		if m[1] == "FAIL" {
@@ -108,7 +116,7 @@ func validateActions(t *testing.T, conf []byte, glob string) (loaded, failed []s
 	if len(loaded)+len(failed) != len(files) {
 		t.Fatalf("validate reported %d of %d files:\n%s", len(loaded)+len(failed), len(files), out)
 	}
-	return loaded, failed
+	return loaded, failed, out
 }
 
 // No example action may be one that does not load: with the configuration of

@@ -1,6 +1,6 @@
 id: check-disk-space
 title: Check the free disk space of the Unraid host
-description: Shows size, use and free space (df -h) and the inode use (df -i) of /, /boot, /mnt/cache and /mnt/user, plus every array disk (/mnt/disk1, /mnt/disk2, ...) and every other pool that is mounted below /mnt. A path that is not there is named. It fails when a file system has less free space than the limit. It only reads, so it is safe. Variant of the example action of the same name in examples/actions, which checks the volumes of the approk container through the executor local; this one runs through the ssh executor host-root and reads the host (examples/config.container-ssh.yaml). The paths are those of an Unraid host; adapt them for another host.
+description: Shows size, use and free space (df -h) and the inode use (df -i) of /, /boot, /mnt/cache and /mnt/user, plus every array disk (/mnt/disk1, /mnt/disk2, ...) and every other pool that is mounted below /mnt. A path that is not there is named. It fails when a file system has less free space than the limit, and when df cannot read one of them. It only reads, so it is safe. Variant of the example action of the same name in examples/actions, which checks the volumes of the approk container through the executor local; this one runs through the ssh executor host-root and reads the host (examples/config.container-ssh.yaml). The paths are those of an Unraid host; adapt them for another host.
 group: setup
 approval: required
 
@@ -24,6 +24,7 @@ parts:
     code: |
       # --- The limit (the default is used when the parameter does not arrive) ---
       min=${APPROK_PARAM_MIN_FREE_PERCENT:-10}
+      rc=0
       # --- Fixed paths, then the array disks and the other pools below /mnt (missing ones are named) ---
       shopt -s nullglob
       paths=(/ /boot /mnt/cache /mnt/user)
@@ -38,17 +39,19 @@ parts:
       for p in "${paths[@]}"; do
         if [ -d "$p" ]; then list+=("$p"); else echo "not present: $p"; fi
       done
-      # --- Space ---
+      # --- Space (a file system that df cannot read fails the run) ---
       echo "== Space (df -h)"
-      df -hP "${list[@]}"
+      df -hP "${list[@]}" || rc=1
       # --- Inodes (file systems without inodes, such as /boot, show 0) ---
       echo "== Inodes (df -i)"
-      df -iP "${list[@]}"
+      df -iP "${list[@]}" || rc=1
       # --- Fail when a file system is nearly full ---
       echo "== Limit: at least ${min}% free"
-      df -kP "${list[@]}" | awk -v min="$min" '
-        NR > 1 && $2 > 0 {
+      space=$(df -kP "${list[@]}") || rc=1
+      awk -v min="$min" '
+        NR != 1 && $2 != 0 {
           free = int($4 * 100 / $2)
           if (free < min) { printf "LOW: %s has only %d%% free\n", $6, free; low = 1 }
         }
-        END { if (!low) print "ok: every file system has enough free space"; exit low }'
+        END { if (!low) print "ok: every file system has enough free space"; exit low }' <<<"$space" || rc=1
+      exit "$rc"

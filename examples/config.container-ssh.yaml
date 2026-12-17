@@ -1,15 +1,21 @@
 # approk configuration for the container image with an ssh executor on the
 # Docker host, for the variants of the example actions in
 # examples/templates/ssh-host-root (approk-doctor, validate-config,
-# backup-database, restart-approk, approk-logs, check-disk-space). It is config.container.yaml
-# plus the executor "host-root". Those actions are never installed by approk:
-# copy the ones you want into your actions directory (docs/ssh-executor.md,
-# "Actions for the approk container through ssh").
+# backup-database, restart-approk, approk-logs, check-disk-space). It is
+# config.container.yaml plus the executor "host-root", and its executor "local"
+# takes no ad-hoc scripts (allow_adhoc: false). Those actions are never
+# installed by approk: copy the ones you want into your actions directory
+# (docs/ssh-executor.md, "Actions for the approk container through ssh").
 #
 # "host-root" runs approved code as root on the Docker host. Read what that
 # means before you set it up (docs/ssh-executor.md), and give its key to nobody
 # else. The container must be named "approk" (container_name in Compose); change
 # the name in the actions if it is not.
+#
+# The values of host-root (host, user, key_file, known_hosts, wrapper) are
+# placeholders: adapt them to your host. The file is only tested by loading it
+# with `approk validate` (with a test key); it has not been checked against a
+# real host.
 #
 # Mount the key and the known_hosts file read-only, for example
 # `./keys:/keys:ro`, owned by the user approk runs as (65532 in the image).
