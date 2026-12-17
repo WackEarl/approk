@@ -1,0 +1,1 @@
+Screenshots for the UI change "Save as template" at the end of the run page (branch ui/save-as-template-collapsed). Only a review aid; this branch is not meant to be merged and can be deleted once the PR is decided.
