@@ -69,72 +69,111 @@ func reviewer(p *principal) (*store.Client, error) {
 // without an answer whose run still waits for a decision, or with ?all=true
 // every review of the client (newest first, at most 100).
 func (s *Server) apiReviews(w http.ResponseWriter, r *http.Request, p *principal) error {
-	c, err := reviewer(p)
+	out, err := s.reviewList(r.Context(), p, r.URL.Query().Get("all") == "true", "")
 	if err != nil {
 		return err
-	}
-	list, err := s.st.ReviewsOfClient(r.Context(), c.ID, r.URL.Query().Get("all") != "true", 100)
-	if err != nil {
-		return err
-	}
-	out := make([]reviewItem, 0, len(list))
-	for _, v := range list {
-		run, err := s.st.GetRun(r.Context(), v.RunID)
-		if err != nil {
-			return err
-		}
-		out = append(out, newReviewItem(v, run))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"reviews": out})
 	return nil
+}
+
+// reviewList is what GET /reviews and the MCP tool approk_list_reviews
+// answer with: the reviews asked of the calling client, open ones only unless
+// all is set. A non-empty state keeps the reviews in that state. Only a client
+// with the right review gets a list, and only its own reviews.
+func (s *Server) reviewList(ctx context.Context, p *principal, all bool, state string) ([]reviewItem, error) {
+	c, err := reviewer(p)
+	if err != nil {
+		return nil, err
+	}
+	list, err := s.st.ReviewsOfClient(ctx, c.ID, !all, 100)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]reviewItem, 0, len(list))
+	for _, v := range list {
+		if state != "" && v.State != state {
+			continue
+		}
+		run, err := s.st.GetRun(ctx, v.RunID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, newReviewItem(v, run))
+	}
+	return out, nil
 }
 
 // apiReview shows one review of the calling client with what it is about:
 // the run (parameters masked) and the action with its code, as the approver
 // sees them. Another client's review does not exist.
 func (s *Server) apiReview(w http.ResponseWriter, r *http.Request, p *principal) error {
+	out, err := s.reviewDetail(r.Context(), p, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, out)
+	return nil
+}
+
+// reviewDetail is what GET /reviews/{id} and the MCP tool approk_get_review
+// answer with: the review, whether it is still valid, the run with masked
+// parameters and the archived action with its code. The review of another
+// client does not exist for the caller.
+func (s *Server) reviewDetail(ctx context.Context, p *principal, id string) (map[string]any, error) {
 	c, err := reviewer(p)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	v, err := s.st.ReviewByID(r.Context(), r.PathValue("id"))
+	v, err := s.st.ReviewByID(ctx, id)
 	if err != nil || v.ReviewerClientID != c.ID {
-		return engine.ErrNotFound
+		return nil, engine.ErrNotFound
 	}
-	run, err := s.st.GetRun(r.Context(), v.RunID)
+	run, err := s.st.GetRun(ctx, v.RunID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	a, err := engine.LoadArchivedAction(run)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"review": newReviewItem(v, run), "valid": v.ValidFor(run), "run": run, "action": a})
-	return nil
+	return map[string]any{"review": newReviewItem(v, run), "valid": v.ValidFor(run), "run": run, "action": a}, nil
 }
 
 // apiSubmitReview records the answer of the reviewer:
 // {"result": "ok"|"failed", "comment": "...", "code_hash": "...", "params_hash": "..."}.
 func (s *Server) apiSubmitReview(w http.ResponseWriter, r *http.Request, p *principal) error {
-	c, err := reviewer(p)
-	if err != nil {
-		return err
-	}
 	var in struct {
 		Result     string `json:"result"`
 		Comment    string `json:"comment"`
 		CodeHash   string `json:"code_hash"`
 		ParamsHash string `json:"params_hash"`
 	}
+	// The right is checked before the body is read, as it always was.
+	if _, err := reviewer(p); err != nil {
+		return err
+	}
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	v, err := s.e.SubmitReview(r.Context(), c, r.PathValue("id"), engine.ReviewInput{Result: in.Result, Comment: in.Comment, CodeHash: in.CodeHash, ParamsHash: in.ParamsHash})
+	v, err := s.reviewAnswer(r.Context(), p, r.PathValue("id"), engine.ReviewInput{Result: in.Result, Comment: in.Comment, CodeHash: in.CodeHash, ParamsHash: in.ParamsHash})
 	if err != nil {
 		return err
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"review": v})
 	return nil
+}
+
+// reviewAnswer records the answer of the calling client to a review: the one
+// path of POST /reviews/{id} and the MCP tool approk_answer_review. The engine
+// holds every rule (own review only, right, hashes, comment, run waiting) and
+// writes the audit entry review_submitted.
+func (s *Server) reviewAnswer(ctx context.Context, p *principal, id string, in engine.ReviewInput) (*store.Review, error) {
+	c, err := reviewer(p)
+	if err != nil {
+		return nil, err
+	}
+	return s.e.SubmitReview(ctx, c, id, in)
 }
 
 // apiRequestReview lets an approver ask a client for a review:

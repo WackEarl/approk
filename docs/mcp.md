@@ -18,6 +18,9 @@ The tool list depends on the client's permissions:
 | `approk_get_logs` | – | run or part log: `{run_id, part, max_lines, dry_run}` |
 | `approk_list_runs` | – | own runs (all runs with `read_all_runs`) |
 | `approk_get_approval` | – | approval state of a run with the decision `comment` (and `deny_reason`, its old name; read only) |
+| `approk_list_reviews` | `review` | the reviews asked of this client: the open ones, `all` for every one, or a `state` (`requested`, `ok`, `failed`); same as `GET /reviews` (see [Reviews](api.md#reviews)) |
+| `approk_get_review` | `review` | one review: `{review_id}`; the review with `code_hash` and `params_hash`, `valid`, the run with masked parameters and the archived action with its complete code; same as `GET /reviews/{id}` |
+| `approk_answer_review` | `review` | answer a review: `{review_id, result, comment, code_hash, params_hash}`; `result` is `ok` or `failed`, a `failed` needs a `comment` (at most 2000 characters), the hashes are those of `approk_get_review`; `conflict` when they do not match or the run no longer waits; same as `POST /reviews/{id}` |
 | `approk_cancel_run` | `cancel` | cancel an own run |
 | `approk_search_audit` | `read_audit` | search the audit log |
 | `approk_share_document` | `share_document` | share a read-only document: `{title, format, content, mime, attachments}` |
