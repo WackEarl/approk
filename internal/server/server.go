@@ -388,6 +388,12 @@ func (s *Server) releaseLogin(keyUser, keyIP string, done bool) {
 	s.ipLimit.Release(keyIP)
 }
 
+// invalidNameKey is the user key of every login name that cannot belong to a
+// user. A valid name starts with a letter or a digit (admin.ValidName), so no
+// real user can have the key: with "user:invalid" the name "invalid" would
+// share the limit that attempts with names of all kinds fill.
+const invalidNameKey = "user:!invalid"
+
 // auditName shortens a user name from a login request for the audit log. A
 // real name has at most 64 characters; a longer one is cut and marked.
 func auditName(name string) string {
@@ -409,7 +415,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 	// belong to a user shares one limiter key and is written to the audit
 	// log in a short form, so it cannot fill the log or the limiter.
 	validName := admin.ValidName(username)
-	keyUser, keyIP := "user:invalid", "ip:"+s.loginIP(r)
+	keyUser, keyIP := invalidNameKey, "ip:"+s.loginIP(r)
 	if validName {
 		keyUser = "user:" + strings.ToLower(username)
 	}
