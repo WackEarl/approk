@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0-rc2] - 2026-12-17
+
+Second release candidate of 1.1.0. It contains everything of [1.1.0-rc1] and fixes found when it was reviewed: a parameter pattern could let shell metacharacters into an `approval: none` action, a disabled or deleted action could still have open approvals run, a successful sign-in counted against the sign-in limits, and the start log, `approk validate` and `approk doctor` now warn about a plain `http://` `server.base_url`. Tests that need Landlock are skipped where the kernel has none, and fail in CI.
+
+> **Upgrading from rc1:** there is no database migration and no new configuration key. Look at the `pattern:` entries of your actions that have an alternation, because a pattern that starts with `^` and ends with `$` is now matched against the whole value (see the first entry under "Fixed", it applies to every action, also those that need an approval), and at the `server.base_url` of your instance: with a plain `http://` address on another machine, `approk validate`, `approk doctor` and the start log now warn. The upgrade notes of rc1 still apply when you come from 1.0.5 (backup first, migrations `0010` to `0015`). This is a release candidate: test it, do not promote it to production.
+
 ### Fixed
 
 - A parameter pattern can no longer be used to get shell metacharacters into an `approval: none` action: a pattern that starts with `^` and ends with `$` now has to match the whole value, also with an alternation (`^foo|bar$`) or an inline flag such as `(?m)`, and a pattern that accepts a newline, `;`, a backtick, `$(`, `|`, `&`, `<` or `>` is refused for `approval: none`. `approk validate` now names the metacharacter that a pattern allows.
@@ -513,7 +519,8 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
-[Unreleased]: https://github.com/WackEarl/approk/compare/v1.1.0-rc1...HEAD
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.1.0-rc2...HEAD
+[1.1.0-rc2]: https://github.com/WackEarl/approk/compare/v1.1.0-rc1...v1.1.0-rc2
 [1.1.0-rc1]: https://github.com/WackEarl/approk/compare/v1.0.5...v1.1.0-rc1
 [1.0.5]: https://github.com/WackEarl/approk/compare/v1.0.4...v1.0.5
 [1.0.4]: https://github.com/WackEarl/approk/compare/v1.0.3...v1.0.4
