@@ -54,10 +54,13 @@ type serveSink struct {
 func (s *serveSink) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// The line goes into the buffer of the test first: a test that sees the
+	// gate open must find the line in the log.
+	n, err := s.w.Write(p)
 	if bytes.Contains(p, []byte("approk listening")) {
 		s.once.Do(func() { close(s.listening) })
 	}
-	return s.w.Write(p)
+	return n, err
 }
 
 // serveSinks maps the writer that a test gave to startServe (a pointer, so
@@ -112,13 +115,14 @@ func startServe(t *testing.T, errb io.Writer, args ...string) (<-chan int, func(
 	sink := &serveSink{w: errb, listening: make(chan struct{})}
 	serveSinks.Store(errb, sink)
 	t.Cleanup(func() { serveSinks.Delete(errb) })
-	go func() {
-		done <- run(ctx, append(append([]string{}, args...), "serve"), strings.NewReader(""), io.Discard, sink)
-	}()
 	exited := make(chan struct{})
 	go func() {
-		code := <-done
-		done <- code // leave it for a test that reads the exit code
+		// The goroutine that runs serve publishes the exit code and closes
+		// exited itself. A second goroutine that read done to find out when
+		// serve ends would compete with a test that reads the exit code: if
+		// the test got the value first, exited stayed open and stop waited
+		// for 20 s. done has room for one value, so the send does not block.
+		done <- run(ctx, append(append([]string{}, args...), "serve"), strings.NewReader(""), io.Discard, sink)
 		close(exited)
 	}()
 	var once sync.Once
