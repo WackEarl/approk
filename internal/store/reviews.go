@@ -117,8 +117,19 @@ func (s *Store) ReviewsOfRun(ctx context.Context, runID string) ([]*Review, erro
 // first. With open set, only reviews without an answer whose run still waits
 // for approval are returned. At most limit reviews are returned.
 func (s *Store) ReviewsOfClient(ctx context.Context, clientID string, open bool, limit int) ([]*Review, error) {
+	return s.ReviewsOfClientState(ctx, clientID, open, "", limit)
+}
+
+// ReviewsOfClientState is ReviewsOfClient with a state (requested, ok or
+// failed; "" for any). The state is part of the query, so the limit counts
+// the reviews in that state, not the newest ones of any state.
+func (s *Store) ReviewsOfClientState(ctx context.Context, clientID string, open bool, state string, limit int) ([]*Review, error) {
 	q := `SELECT ` + reviewCols + reviewFrom + ` JOIN runs r ON r.id = v.run_id WHERE v.reviewer_client_id = ?`
 	args := []any{clientID}
+	if state != "" {
+		q += ` AND v.state = ?`
+		args = append(args, state)
+	}
 	if open {
 		q += ` AND v.state = ? AND r.state IN (?, ?)`
 		args = append(args, ReviewRequested, StatePendingApproval, StateDryRun)

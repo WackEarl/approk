@@ -29,7 +29,7 @@ func (s *Server) addReviewTools(srv *mcp.Server, p *principal) {
 			"Read one with approk_get_review and answer it with approk_answer_review. A review is a hint for the approver; it never approves.",
 		InputSchema: schema(obj{
 			"state": obj{"type": "string", "enum": []string{store.ReviewRequested, store.ReviewOK, store.ReviewFailed},
-				"description": "only reviews in this state; ok and failed look at every answered review, also of runs that are decided"},
+				"description": "only reviews in this state (newest first, at most 100 of them); ok and failed look at every answered review, also of runs that are decided"},
 			"all": obj{"type": "boolean", "description": "every review of this client, also answered ones and those of runs that are decided"},
 		}), Annotations: ro},
 		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
@@ -57,7 +57,9 @@ func (s *Server) addReviewTools(srv *mcp.Server, p *principal) {
 	s.add(srv, &mcp.Tool{Name: "approk_get_review",
 		Description: "One review of this client with what it is about, exactly as GET /api/v1/reviews/{id}: the review (with code_hash and params_hash to repeat in the answer), " +
 			"valid (false when the run no longer has this code and these parameters), the run with masked parameters (a secret one is ***; the real values are never shown), " +
-			"and the archived action with its complete code. Review the code, not only the title.",
+			"the archived action with its complete code, approval (state and expires_at: until when the run waits; after that an answer is refused with conflict), " +
+			"and dry_run_log (the last 300 lines of the plan of the dry run, secret values masked) with dry_run_log_truncated (true when older lines were left out). " +
+			"Review the code, not only the title.",
 		InputSchema: schema(obj{"review_id": str("review ID (id of approk_list_reviews)")}, "review_id"), Annotations: ro},
 		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 			var in struct {
@@ -72,7 +74,8 @@ func (s *Server) addReviewTools(srv *mcp.Server, p *principal) {
 	s.add(srv, &mcp.Tool{Name: "approk_answer_review",
 		Description: fmt.Sprintf("Answer a review asked of this client: result ok or failed, a comment (required for failed, at most %d characters), ", engine.MaxReviewComment) +
 			"and the code_hash and params_hash of the review you looked at (from approk_get_review). " +
-			"A 409 means the run no longer waits or the hashes are not those of the review and the run: read it again. " +
+			"The error conflict is the signal that the review is decided or expired (the run no longer waits) or that the hashes are not those of the review and the run: " +
+			"it is not a fault of the call. Read the review again with approk_get_review (run.state and approval show which case it is) and answer again only if the run still waits. " +
 			"You can change your answer while the run waits. This is a hint for the approver and never approves or blocks a run.",
 		InputSchema: schema(obj{
 			"review_id":   str("review ID"),
