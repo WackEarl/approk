@@ -625,7 +625,7 @@ func (e *Engine) requestFixed(ctx context.Context, req Requester, actionID strin
 			return nil, fmt.Errorf("%w: action %s is disabled", ErrForbidden, a.ID)
 		}
 		if err := e.checkSavedPin(ctx, a.ID, a.VersionNo, action.CodeHash(a), a.Version, true); err != nil {
-			e.audit(ctx, req.Actor, "hash_mismatch", "", a.ID, err.Error())
+			e.audit(ctx, req.Actor, pinEvent(err), "", a.ID, err.Error())
 			return nil, fmt.Errorf("%w: %w", ErrConflict, err)
 		}
 	}

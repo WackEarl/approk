@@ -32,16 +32,28 @@ func (e *Engine) rebuildCatalog(ctx context.Context) (*Catalog, error) {
 		return nil, err
 	}
 	c := &Catalog{Actions: map[string]*action.Action{}, Saved: map[string]*SavedInfo{}, Revoked: revoked, At: time.Now().UTC()}
+	old := e.cat.Load()
 	for i, h := range heads {
 		v := versions[i]
 		info := &SavedInfo{State: h.State}
 		c.Saved[h.ID] = info
 		a, err := decodeVersion(v)
+		// A version that was stored when the check was not as strict as it
+		// is now is not offered, like a YAML file that does not validate any
+		// more. A disabled action is looked at when it is enabled again.
+		var refused error
+		if err == nil && h.State == store.SavedActive {
+			refused = revalidateSaved(a)
+		}
 		l := action.Loaded{Path: "saved:" + h.ID, Action: a, Err: err}
-		if err == nil {
-			c.Actions[h.ID] = a
-		} else {
+		switch {
+		case err != nil:
 			e.audit(ctx, "system", "hash_mismatch", "", h.ID, fmt.Sprintf("version %d: %v", v.VersionNo, err))
+		case refused != nil:
+			l.Err = refused
+			e.refuseSaved(ctx, old, l.Path, h.ID, v.VersionNo, refused)
+		default:
+			c.Actions[h.ID] = a
 		}
 		c.Loaded = append(c.Loaded, l)
 	}
@@ -92,6 +104,56 @@ func decodeVersion(v *store.SavedVersion) (*action.Action, error) {
 	}
 	a.Kind, a.Source, a.VersionNo = action.KindFixed, action.SourceSaved, v.VersionNo
 	return &a, nil
+}
+
+// revalidateSaved applies to a stored version the rules that decide whether
+// an action may run without a human. A stored version was checked when it
+// was submitted, with the check of that time; a later release can be
+// stricter (a pattern that now lets a metacharacter through), and the version
+// stays as reviewed. approval: none is the one place where the check decides
+// whether anybody looks at a run, so it is checked again whenever a version is
+// read back: when the catalog is built, before a run starts, and when a
+// pending version is approved. The error is the one that a YAML file gets
+// from Validate.
+func revalidateSaved(a *action.Action) error {
+	if a.Approval != action.ApprovalNone {
+		return nil
+	}
+	var problems []string
+	for _, p := range action.UnrestrictedParams(a.Params) {
+		problems = append(problems, "approval: none needs restricted parameters: "+p)
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return &action.ValidationError{Problems: problems}
+}
+
+// refuseSaved logs and audits that a stored version is not offered any more,
+// once: the catalog is built again after every change, and an entry per build
+// would bury the one that matters. old is the catalog before this build (nil
+// at the start): a version that was refused there with the same reason is not
+// written again.
+func (e *Engine) refuseSaved(ctx context.Context, old *Catalog, path, id string, versionNo int, err error) {
+	e.log.Warn("saved action disabled", "action", id, "version", versionNo, "error", err)
+	if old != nil {
+		for _, l := range old.Loaded {
+			if l.Path == path && l.Err != nil && l.Err.Error() == err.Error() {
+				return
+			}
+		}
+	}
+	e.audit(ctx, "system", "saved_action_refused", "", id, fmt.Sprintf("version %d: %v", versionNo, err))
+}
+
+// pinEvent is the audit event for a stored version that checkSavedPin does
+// not accept: a version that no longer passes the check is not a hash
+// mismatch.
+func pinEvent(err error) string {
+	if _, ok := errors.AsType[*action.ValidationError](err); ok {
+		return "saved_action_refused"
+	}
+	return "hash_mismatch"
 }
 
 // SubmitAction records a client's action definition for review. Nothing
@@ -230,8 +292,15 @@ func (e *Engine) ApproveSubmission(ctx context.Context, id string, u *store.User
 	} else if err != nil {
 		return err
 	}
-	if _, err := SubmissionAction(v); err != nil {
+	sa, err := SubmissionAction(v)
+	if err != nil {
 		e.audit(ctx, "user:"+u.Username, "hash_mismatch", "", v.ActionID, err.Error())
+		return err
+	}
+	// A version that was submitted before the check got stricter: approving
+	// it would only make it active and not offered at once.
+	if err := revalidateSaved(sa); err != nil {
+		e.audit(ctx, "user:"+u.Username, "validation_failed", "", v.ActionID, err.Error())
 		return err
 	}
 	e.catMu.Lock()
@@ -368,7 +437,13 @@ func (e *Engine) checkSavedPin(ctx context.Context, actionID string, versionNo i
 	if err != nil {
 		return fmt.Errorf("saved action %s version %d not found", actionID, versionNo)
 	}
-	if _, err := decodeVersion(v); err != nil {
+	a, err := decodeVersion(v)
+	if err != nil {
+		return err
+	}
+	// A run that was created before an upgrade can still be waiting for its
+	// turn: it does not start on a version that the check refuses now.
+	if err := revalidateSaved(a); err != nil {
 		return err
 	}
 	if v.VersionNo != versionNo || v.CodeHash != codeHash || v.Version != version {
