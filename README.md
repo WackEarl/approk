@@ -289,7 +289,7 @@ services:
   approk:
     build: .
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"   # a reverse proxy with HTTPS goes in front
     volumes:
       - ./config:/config:ro      # config.yaml, secret.key, bootstrap.password
       - ./actions:/actions:ro    # fixed actions (*.yaml); without :ro, and owned by 65532, an empty folder gets the example actions

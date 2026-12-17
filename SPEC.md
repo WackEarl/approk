@@ -82,8 +82,8 @@ Flow:
 
 **List, disable, delete:**
 - The action list in the UI and `GET /actions` show fixed actions from both sources, with source (`yaml` or `saved`), active version number, approval mode and a hint about an open storage review. Deleted saved actions do not appear there.
-- A human disables and re-enables a saved action in the UI (role `approver` or `admin`). A disabled action cannot be started. New versions do not change the `disabled` state. YAML actions are still blocked through the file (`approval: disabled`).
-- Only a human deletes, in the UI (role `approver` or `admin`). Clients have no endpoint for it. Deleting is a soft delete: the action disappears from the list and cannot be started; versions and audit entries are kept. If the same `id` is submitted again later, it needs a new storage review.
+- A human disables and re-enables a saved action in the UI (role `approver` or `admin`). A disabled action cannot be started: an open approval of it can no longer be approved and ends as `stale`, and an approved run that has not started yet halts. New versions do not change the `disabled` state. YAML actions are still blocked through the file (`approval: disabled`).
+- Only a human deletes, in the UI (role `approver` or `admin`). Clients have no endpoint for it. Deleting is a soft delete: the action disappears from the list and cannot be started (open approvals and queued runs of it are stopped like those of a disabled action); versions and audit entries are kept. If the same `id` is submitted again later, it needs a new storage review.
 
 **States:**
 
