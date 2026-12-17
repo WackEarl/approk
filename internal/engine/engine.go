@@ -405,6 +405,9 @@ func (e *Engine) Start(ctx context.Context) error {
 		return err
 	}
 	e.staleApprovals(ctx)
+	// A hold that ended while approk was down (or whose reviews were answered)
+	// is released now, not at the first sweep.
+	e.releaseHolds(ctx)
 	e.bg.Add(1)
 	go e.background(e.ctx)
 	e.started.Store(true)
@@ -486,6 +489,7 @@ func (e *Engine) background(ctx context.Context) {
 			return
 		case <-sweep.C:
 			e.ExpireApprovals(ctx)
+			e.releaseHolds(ctx)
 			if time.Since(lastJanitor) > time.Hour {
 				e.Janitor(ctx)
 				lastJanitor = time.Now()
@@ -512,6 +516,12 @@ const (
 	// (approvals.min_approvals). For local listeners (push) only; it is not
 	// sent as a callback, the callback event is approved.
 	EventApprovalVoted = "approval_voted"
+	// EventApprovalHeld: an approval that asked for reviews is held back from
+	// the approvers (review.hold_until_answered). For local listeners (metrics)
+	// only: nobody is told about the approval yet, so push and callbacks send
+	// nothing. The announcement is EventApprovalRequested with Released set,
+	// when the hold ends.
+	EventApprovalHeld = "approval_held"
 	// EventReviewRequested asks a client for a review of a run. The callback
 	// goes to the reviewer client, not to the client that requested the run.
 	EventReviewRequested = "review_requested"
@@ -531,6 +541,15 @@ type Event struct {
 	RunID        string
 	SubmissionID string
 	ReviewID     string // review_requested
+	// Review is the result of the reviews for an approval_requested that was
+	// held until they were answered (review.hold_until_answered): HoldOK,
+	// HoldFailed or HoldTimeout. Empty when the approval was not held or
+	// had no valid review. Local listeners (push) use it; callbacks do not
+	// carry it.
+	Review string
+	// Released marks an approval_requested that ends a hold: the approval
+	// was counted when it was held (EventApprovalHeld).
+	Released bool
 	// Except lists IDs of users who must not be notified about the event
 	// (approval_voted: the voter and the requester).
 	Except []string
@@ -883,6 +902,11 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	case needsApproval:
 		r.State = store.StatePendingApproval
 		ap = &store.Approval{ID: ulid.New(), State: "pending", BackupEnabled: hasBackup, ExpiresAt: created.Add(ttl)}
+		if hold := e.holdFor(a, ttl); hold > 0 {
+			// Until create has asked all reviews (ReviewsAskedAt), no sweep
+			// or answer may decide that they are all answered.
+			ap.HoldUntil = created.Add(hold)
+		}
 	default:
 		r.State = store.StateQueued
 		r.BackupEnabled = hasBackup
@@ -902,8 +926,16 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	}
 	if ap != nil {
 		e.audit(ctx, "system", "approval_requested", runID, a.ID, "expires "+ap.ExpiresAt.UTC().Format(time.RFC3339))
-		e.emit(Event{Name: EventApprovalRequested, RunID: runID})
-		e.requestPolicyReviews(ctx, r, a)
+		if ap.Held() {
+			// Visible to the approvers (inbox, push, callback) only when the
+			// asked reviews are answered or the hold has timed out.
+			e.audit(ctx, "system", "approval_held", runID, a.ID, "until "+ap.HoldUntil.UTC().Format(time.RFC3339)+": waits for the asked reviews")
+			e.emit(Event{Name: EventApprovalHeld, RunID: runID})
+			e.settleHold(ctx, ap.ID, e.requestPolicyReviews(ctx, r, a))
+		} else {
+			e.emit(Event{Name: EventApprovalRequested, RunID: runID})
+			e.requestPolicyReviews(ctx, r, a)
+		}
 	} else {
 		detail := "approval: none, category " + r.Category
 		if !a.ApprovalUntil.IsZero() {

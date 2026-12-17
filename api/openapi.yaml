@@ -3261,6 +3261,13 @@ components:
         deduped:
           type: boolean
           description: True when an identical request was already open and no new run was created.
+        review_hold_until:
+          type: string
+          format: date-time
+          description: >-
+            Set while the approval is held for its reviews (`review.hold_until_answered`):
+            it is not in the inbox and sends no notification before the asked reviews are
+            answered or this time has passed. The page of `approval_url` opens anyway.
     Similar:
       type: object
       description: Earlier approved ad-hoc runs of the same client that resemble a run.
@@ -3620,6 +3627,18 @@ components:
           description: >-
             How many approvals the request needs (`approvals.min_approvals`,
             default 1). It is a setting of the server; no request can change it.
+        review_hold_until:
+          type: string
+          format: date-time
+          description: >-
+            The end of the review hold (`review.hold_until_answered`): the approval is not in the
+            inbox and sends no notification before the asked reviews are answered or this time
+            has passed. Present only for an approval that was held; the deadline `expires_at` is
+            not changed by it.
+        review_released_at:
+          type: string
+          format: date-time
+          description: When the hold ended (the approvers were told). Missing while the approval is held, and for one that was decided while held.
         votes:
           type: array
           description: The decisions of the users, oldest first. Present when the approval is read as a whole.

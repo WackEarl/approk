@@ -702,6 +702,7 @@ a run or a storage review (the four-eyes principle, see
 [Several approvals](api.md#several-approvals-four-eyes-principle)). Set it to 2
 only when at least two users can approve (role `approver` or `admin`); approk
 warns at start when fewer can. It counts accounts: give each person their own.
+`review.hold_until_answered` (default true) holds a request that asked for reviews back from the inbox and the push notification until they are answered, at most `review.hold_timeout` (default 10m, 10s to 1h); `false` announces it at once. Without `review.required_for` and `review.reviewers` it does nothing (see [Reviews](api.md#reviews)).
 `limits.restart_wait` (default 5m) sets how long a run waits for approk to come
 back when a part restarts approk itself; see
 [A part that restarts approk](actions.md#a-part-that-restarts-approk).

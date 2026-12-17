@@ -135,6 +135,17 @@ type Approval struct {
 	// setting: the caller that hands the approval out sets Required.
 	Given    int `json:"approvals_given"`
 	Required int `json:"approvals_required"`
+	// HoldUntil is the end of the review hold (review.hold_until_answered):
+	// the approval is not announced to the approvers before the asked reviews
+	// are answered or this time has passed. It is zero for an approval that
+	// was never held, and it is kept after the hold ended (ReleasedAt).
+	HoldUntil  time.Time `json:"review_hold_until,omitzero"`
+	ReleasedAt time.Time `json:"review_released_at,omitzero"`
+	// ReviewsAskedAt is when create had asked all reviews of a held approval.
+	// Before that, the review rows do not tell whether every review is
+	// answered: some are answered, the others are not asked yet (or never
+	// will be, after a crash). It is internal.
+	ReviewsAskedAt time.Time `json:"-"`
 	// Votes are the decisions of the users, oldest first. They are loaded by
 	// GetApproval and ApprovalByRun only.
 	Votes []*Vote `json:"votes,omitempty"`
@@ -217,8 +228,8 @@ func (s *Store) createRun(ctx context.Context, r *Run, a *Approval, g *CreateGua
 	}
 	if a != nil {
 		a.CreatedAt = now()
-		if _, err := tx.ExecContext(ctx, `INSERT INTO approvals (id, run_id, state, expires_at, created_at, backup_enabled) VALUES (?, ?, ?, ?, ?, ?)`,
-			a.ID, r.ID, a.State, ts(a.ExpiresAt), ts(a.CreatedAt), b2i(a.BackupEnabled)); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO approvals (id, run_id, state, expires_at, created_at, backup_enabled, hold_until) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			a.ID, r.ID, a.State, ts(a.ExpiresAt), ts(a.CreatedAt), b2i(a.BackupEnabled), ts(a.HoldUntil)); err != nil {
 			return err
 		}
 	}
@@ -463,15 +474,15 @@ func (s *Store) UpdatePart(ctx context.Context, runID string, p *RunPart) error 
 
 // ---- approvals ----
 
-const approvalCols = `id, run_id, state, binding_hash, confirmed_categories, backup_enabled, double_confirmed_at, decided_by, decided_at, deny_reason, expires_at, created_at,
+const approvalCols = `id, run_id, state, binding_hash, confirmed_categories, backup_enabled, double_confirmed_at, decided_by, decided_at, deny_reason, expires_at, created_at, hold_until, released_at, reviews_asked_at,
 (SELECT COUNT(*) FROM approval_votes v WHERE v.approval_id = approvals.id AND v.decision = 'approve'
  AND (approvals.state != 'pending' OR ` + voterActive + `))`
 
 func scanApproval(r interface{ Scan(...any) error }) (*Approval, error) {
 	var a Approval
-	var cats, dbl, decided, expires, created string
+	var cats, dbl, decided, expires, created, hold, released, asked string
 	var backup int
-	err := r.Scan(&a.ID, &a.RunID, &a.State, &a.BindingHash, &cats, &backup, &dbl, &a.DecidedBy, &decided, &a.Comment, &expires, &created, &a.Given)
+	err := r.Scan(&a.ID, &a.RunID, &a.State, &a.BindingHash, &cats, &backup, &dbl, &a.DecidedBy, &decided, &a.Comment, &expires, &created, &hold, &released, &asked, &a.Given)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
@@ -483,6 +494,7 @@ func scanApproval(r interface{ Scan(...any) error }) (*Approval, error) {
 	}
 	a.BackupEnabled = backup == 1
 	a.DoubleConfirmedAt, a.DecidedAt, a.ExpiresAt, a.CreatedAt = pt(dbl), pt(decided), pt(expires), pt(created)
+	a.HoldUntil, a.ReleasedAt, a.ReviewsAskedAt = pt(hold), pt(released), pt(asked)
 	return &a, nil
 }
 
@@ -520,6 +532,58 @@ func (s *Store) PendingApprovals(ctx context.Context) ([]*Approval, error) {
 		out = append(out, a)
 	}
 	return out, rows.Err()
+}
+
+// Held reports whether the approval is held back from the approvers: it asked
+// for reviews, the hold has not ended and nobody released it. A held approval
+// is not in the inbox and sends no notification (SPEC 9.5).
+func (a *Approval) Held() bool {
+	return a.State == "pending" && a.Unannounced()
+}
+
+// Unannounced reports whether the approval was held and never released: the
+// approvers were never told about it, whatever state it is in now.
+func (a *Approval) Unannounced() bool {
+	return !a.HoldUntil.IsZero() && a.ReleasedAt.IsZero()
+}
+
+// HeldApprovals lists the open approvals that are held, oldest first.
+func (s *Store) HeldApprovals(ctx context.Context) ([]*Approval, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+approvalCols+` FROM approvals WHERE state = 'pending' AND hold_until != '' AND released_at = '' ORDER BY created_at`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Approval
+	for rows.Next() {
+		a, err := scanApproval(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// MarkReviewsAsked records that all reviews of a held approval are asked, so
+// that "every review is answered" can end its hold from now on. It does
+// nothing when it was recorded before.
+func (s *Store) MarkReviewsAsked(ctx context.Context, id string, at time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE approvals SET reviews_asked_at = ? WHERE id = ? AND reviews_asked_at = ''`, ts(at), id)
+	return err
+}
+
+// ReleaseHold ends the hold of an open approval. It reports whether this call
+// did it: false when the approval was not held, was released before or is no
+// longer open, so that of several callers at the same moment only one goes on
+// to announce the approval.
+func (s *Store) ReleaseHold(ctx context.Context, id string, at time.Time) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE approvals SET released_at = ? WHERE id = ? AND state = 'pending' AND hold_until != '' AND released_at = ''`, ts(at), id)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
 }
 
 // Approve records an approval and queues the run atomically. It fails if

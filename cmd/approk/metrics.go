@@ -100,6 +100,10 @@ func newApprokMetrics(version string, st *store.Store) *approkMetrics {
 func (m *approkMetrics) onEvent(ev engine.Event) {
 	switch ev.Name {
 	case engine.EventApprovalRequested:
+		if !ev.Released { // after a hold it was counted when it was held
+			m.created.Inc()
+		}
+	case engine.EventApprovalHeld:
 		m.created.Inc()
 	case engine.EventApproved:
 		m.decided.Inc("approved")

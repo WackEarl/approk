@@ -215,10 +215,14 @@ func (s *Server) created(ctx context.Context, c *engine.Created, wait int) (any,
 	}
 	if ap, err := s.st.ApprovalByRun(ctx, c.Run.ID); err == nil {
 		resp.ApprovalURL = strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/approvals/" + ap.ID
+		resp.ReviewHoldUntil = holdUntil(ap)
 	}
 	out["run_id"], out["state"], out["warnings"] = resp.RunID, resp.State, resp.Warnings
 	if resp.ApprovalURL != "" {
 		out["approval_url"] = resp.ApprovalURL
+	}
+	if resp.ReviewHoldUntil != nil {
+		out["review_hold_until"] = resp.ReviewHoldUntil
 	}
 	if resp.Deduped {
 		out["deduped"] = true
@@ -465,9 +469,15 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			if err != nil {
 				return nil, err
 			}
-			return obj{"run_id": run.ID, "approval": obj{"id": ap.ID, "state": ap.State, "expires_at": ap.ExpiresAt,
+			out := obj{"id": ap.ID, "state": ap.State, "expires_at": ap.ExpiresAt,
 				"decided_by": ap.DecidedBy, "decided_at": ap.DecidedAt, "comment": ap.Comment, "deny_reason": ap.DenyReason,
-				"approvals_given": ap.Given, "approvals_required": s.e.RequiredApprovals()},
+				"approvals_given": ap.Given, "approvals_required": s.e.RequiredApprovals()}
+			if t := holdUntil(ap); t != nil {
+				out["review_hold_until"] = t
+			} else if !ap.ReleasedAt.IsZero() {
+				out["review_released_at"] = ap.ReleasedAt // the approvers were told then
+			}
+			return obj{"run_id": run.ID, "approval": out,
 				"approval_url": strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/approvals/" + ap.ID}, nil
 		})
 
