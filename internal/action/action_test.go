@@ -229,9 +229,19 @@ func TestUnrestrictedParams(t *testing.T) {
 		{Param{Name: "a", Type: "string", Pattern: "^[a-z&]+$"}, true},
 		{Param{Name: "a", Type: "string", Pattern: "^[a-z>]+$"}, true},
 		{Param{Name: "a", Type: "string", Pattern: "^[a-z<]+$"}, true},
-		// The probes see the pattern as the validation of a value does:
-		// wrapped, ^[a-z]+|;$ never matches a;b as a whole.
-		{Param{Name: "a", Type: "string", Pattern: "^[a-z]+|;$"}, false},
+		// The check reads the pattern as the validation of a value does:
+		// wrapped, ^[a-z]+|[0-9]$ is a whole value of letters or a digit.
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z]+|[0-9]$"}, false},
+		// ... and a whole value of ^[a-z]+|;$ can be a single ;, which the
+		// sample values of 1.1.0 (a;b) did not find.
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z]+|;$"}, true},
+		// The patterns of the review of 1.1.0 (#411).
+		{Param{Name: "a", Type: "string", Pattern: "^(a|b|c.*)$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^id:.+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^/srv/.+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^backup-.*$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^.{7}$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z]+;[0-9]+$"}, true},
 	}
 	for _, c := range cases {
 		got := len(UnrestrictedParams([]Param{c.p})) > 0
@@ -285,14 +295,15 @@ func TestUnrestrictedParamsNamesTheMetacharacter(t *testing.T) {
 		"^[a-z\\n]+$": "a newline",
 		"^[a-z\\r]+$": "a carriage return",
 		"^[a-z`]+$":   "a backtick",
-		"^[a-z$()]+$": "$(",
+		"^[a-z$()]+$": "a dollar sign $",
 		"^[a-z|]+$":   "a pipe |",
 		"^[a-z&]+$":   "an ampersand &",
 		"^[a-z>]+$":   "a greater-than sign >",
 		"^[a-z<]+$":   "a less-than sign <",
 		"^[a-z ;]+$":  "a semicolon",
-		"^.{1,100}$":  "free text",
-		"^[^;]{1,5}$": "a newline",
+		"^.{1,100}$":  "a carriage return, a semicolon, a backtick and 5 more",
+		"^[^;]{1,5}$": "a newline, a carriage return, a backtick and 5 more",
+		"^(?s).+$":    "a newline, a carriage return, a semicolon and 6 more",
 	} {
 		got := UnrestrictedParams([]Param{{Name: "a", Type: "string", Pattern: pattern}})
 		if len(got) != 1 || !strings.Contains(got[0], "shell metacharacters: "+want) {
@@ -308,7 +319,7 @@ func TestUnrestrictedParamsNamesTheMetacharacter(t *testing.T) {
 func TestValidateUsesTheWrappedPattern(t *testing.T) {
 	a := loadExample(t)
 	a.Approval = ApprovalNone
-	a.Params = []Param{{Name: "p", Type: "string", Pattern: "^[a-z]+|;$"}}
+	a.Params = []Param{{Name: "p", Type: "string", Pattern: "^[a-z]+|[0-9]$"}}
 	if _, err := Validate(a, opts()); err != nil && strings.Contains(err.Error(), "metacharacters") {
 		t.Fatalf("Validate = %v, want the wrapped pattern to count as restricted", err)
 	}
