@@ -211,12 +211,136 @@ func TestUnrestrictedParams(t *testing.T) {
 		{Param{Name: "a", Type: "string", Pattern: `^[a-z]+\$`}, true},
 		{Param{Name: "a", Type: "int", Min: &one}, true},
 		{Param{Name: "a", Type: "number"}, true},
+		// Legitimate patterns stay restricted.
+		{Param{Name: "a", Type: "string", Pattern: "^(start|stop|restart)$"}, false},
+		{Param{Name: "a", Type: "string", Pattern: "^[A-Za-z0-9 .,:-]{1,120}$"}, false},
+		// These accept shell metacharacters and are refused. The newline
+		// cases also pass a probe without one: a class that lists \n.
+		{Param{Name: "a", Type: "string", Pattern: `^[a-z;]+$`}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z\\n]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[^;]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z`]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z$()]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z|&>]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "(?m)^[a-z]+$"}, true},
+		// One metacharacter per row, so that dropping one probe is noticed.
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z\\r]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z|]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z&]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z>]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z<]+$"}, true},
+		// The probes see the pattern as the validation of a value does:
+		// wrapped, ^[a-z]+|;$ never matches a;b as a whole.
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z]+|;$"}, false},
 	}
 	for _, c := range cases {
 		got := len(UnrestrictedParams([]Param{c.p})) > 0
 		if got != c.free {
 			t.Errorf("%+v: unrestricted=%v, want %v", c.p, got, c.free)
 		}
+	}
+}
+
+// The pattern of a parameter is anchored as a whole before it is compiled:
+// an alternation or an inline flag must not break out of ^ and $, because
+// the values end up in the environment of a script that runs without a
+// human for approval: none.
+func TestParamPatternIsFullyAnchored(t *testing.T) {
+	evil := []string{"foo; rm -rf /", "abc\n; rm -rf /", "abc\n", "\nabc", "bar; id"}
+	cases := []struct {
+		pattern string
+		good    []string
+		bad     []string
+	}{
+		{"^foo|bar$", []string{"foo", "bar"}, append([]string{"xfoo", "barx"}, evil...)},
+		{"^(?m)[a-z]+$", []string{"abc"}, evil},
+		{"^[a-z]+(?m)$", []string{"abc"}, evil},
+		{"^(?s)[a-z]+$", []string{"abc"}, evil},
+		{"^a$|^b$", []string{"a", "b"}, []string{"a\nb", "a; b", "ab"}},
+		{"^[a-z0-9-]+$", []string{"web-1", "a"}, []string{"a b", "a\n", "A", ""}},
+		{"^(start|stop|restart)$", []string{"start", "stop", "restart"}, []string{"start\n", "starts", "stop; id", "xstart"}},
+	}
+	for _, c := range cases {
+		d := Param{Name: "p", Type: "string", Pattern: c.pattern}
+		if u := UnrestrictedParams([]Param{d}); len(u) > 0 {
+			t.Errorf("%q: legitimate pattern reported as unrestricted: %v", c.pattern, u)
+		}
+		for _, v := range c.good {
+			if _, err := ResolveParams([]Param{d}, map[string]any{"p": v}); err != nil {
+				t.Errorf("%q: %q refused: %v", c.pattern, v, err)
+			}
+		}
+		for _, v := range c.bad {
+			if _, err := ResolveParams([]Param{d}, map[string]any{"p": v}); err == nil {
+				t.Errorf("%q: %q accepted", c.pattern, v)
+			}
+		}
+	}
+}
+
+// The error of approk validate names the metacharacter the pattern allows.
+func TestUnrestrictedParamsNamesTheMetacharacter(t *testing.T) {
+	for pattern, want := range map[string]string{
+		"^[a-z;]+$":   "a semicolon",
+		"^[a-z\\n]+$": "a newline",
+		"^[a-z\\r]+$": "a carriage return",
+		"^[a-z`]+$":   "a backtick",
+		"^[a-z$()]+$": "$(",
+		"^[a-z|]+$":   "a pipe |",
+		"^[a-z&]+$":   "an ampersand &",
+		"^[a-z>]+$":   "a greater-than sign >",
+		"^[a-z<]+$":   "a less-than sign <",
+		"^[a-z ;]+$":  "a semicolon",
+		"^.{1,100}$":  "free text",
+		"^[^;]{1,5}$": "a newline",
+	} {
+		got := UnrestrictedParams([]Param{{Name: "a", Type: "string", Pattern: pattern}})
+		if len(got) != 1 || !strings.Contains(got[0], "shell metacharacters: "+want) {
+			t.Errorf("%q: got %q, want a message with %q", pattern, got, want)
+		}
+	}
+}
+
+// Validate and the check of a value use the same compiled pattern: an
+// action with approval: none passes Validate exactly when the wrapped
+// pattern is restricted, and the value check refuses what the wrapped
+// pattern refuses.
+func TestValidateUsesTheWrappedPattern(t *testing.T) {
+	a := loadExample(t)
+	a.Approval = ApprovalNone
+	a.Params = []Param{{Name: "p", Type: "string", Pattern: "^[a-z]+|;$"}}
+	if _, err := Validate(a, opts()); err != nil && strings.Contains(err.Error(), "metacharacters") {
+		t.Fatalf("Validate = %v, want the wrapped pattern to count as restricted", err)
+	}
+	if _, err := ResolveParams(a.Params, map[string]any{"p": "ab; id"}); err == nil {
+		t.Fatal("accepted a value that the wrapped pattern does not match as a whole")
+	}
+	a.Params = []Param{{Name: "p", Type: "string", Pattern: "^[a-z|]+$"}}
+	if _, err := Validate(a, opts()); err == nil || !strings.Contains(err.Error(), "shell metacharacters: a pipe") {
+		t.Fatalf("Validate = %v, want the pipe named", err)
+	}
+}
+
+// A pattern that is broken on its own stays invalid even when wrapping it
+// would make it compile (^a)(b$).
+func TestParamPatternBrokenStaysInvalid(t *testing.T) {
+	d := Param{Name: "p", Type: "string", Pattern: "^a)(b$"}
+	if _, err := ResolveParams([]Param{d}, map[string]any{"p": "ab"}); err == nil {
+		t.Fatal("accepted a value for an invalid pattern")
+	}
+	a := loadExample(t)
+	a.Params = []Param{d}
+	if _, err := Validate(a, opts()); err == nil || !strings.Contains(err.Error(), "invalid pattern") {
+		t.Fatalf("Validate = %v, want invalid pattern", err)
+	}
+}
+
+// An unanchored pattern keeps its search semantics for actions that need
+// an approval (the human sees the value); only approval: none refuses it.
+func TestParamPatternUnanchoredStillSearches(t *testing.T) {
+	d := Param{Name: "p", Type: "string", Pattern: "[a-z]+"}
+	if _, err := ResolveParams([]Param{d}, map[string]any{"p": "123 abc"}); err != nil {
+		t.Fatal(err)
 	}
 }
 
