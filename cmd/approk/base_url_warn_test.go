@@ -21,8 +21,9 @@ func TestBaseURLWarning(t *testing.T) {
 		{"http://[::1]:8080", true},
 		{"http://0.0.0.0:8080", true},
 		{"https://approk.example.com", false},
-		{"http://100.95.249.57:18181", false},
-		{"http://192.168.0.10:8080/approk", false},
+		{"http://100.95.249.57:18181", true},
+		{"http://192.168.0.10:8080/approk", true},
+		{"HTTP://approk.example.com", true},
 		{"https://localhost.example.com", false},
 	}
 	for _, tt := range tests {
@@ -63,5 +64,29 @@ func TestValidateAndDoctorWarnAboutALoopbackBaseURL(t *testing.T) {
 	}
 	if _, out, e := cli(t, "", "-config", cfg, "doctor"); strings.Contains(out, "base_url") {
 		t.Errorf("doctor with a public base_url: stdout %q, stderr %q; want no base_url warning", out, e)
+	}
+}
+
+// A plain http:// base_url on another machine gets its own warning: the cookie
+// is not Secure and nothing is encrypted. The loopback warning must not be
+// repeated for it, and an https:// address stays quiet.
+func TestBaseURLWarningNamesThePlainHTTPRisk(t *testing.T) {
+	for _, tt := range []struct {
+		baseURL, want string
+	}{
+		{"http://approk.example.com", "not marked Secure"},
+		{"http://192.168.0.10:8080", "https://"},
+		{"http://localhost:8080", "points at this machine"},
+	} {
+		cfg := &config.Config{}
+		cfg.Server.BaseURL = tt.baseURL
+		if got := baseURLWarning(cfg); !strings.Contains(got, tt.want) {
+			t.Errorf("baseURLWarning(%q) = %q, want it to contain %q", tt.baseURL, got, tt.want)
+		}
+	}
+	cfg := &config.Config{}
+	cfg.Server.BaseURL = "http://approk.example.com"
+	if got := baseURLWarning(cfg); strings.Contains(got, "points at this machine") {
+		t.Errorf("baseURLWarning(%q) = %q, must not claim the address points at this machine", cfg.Server.BaseURL, got)
 	}
 }
