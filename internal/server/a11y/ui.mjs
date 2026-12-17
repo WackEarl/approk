@@ -1,9 +1,10 @@
 // Browser checks of the web UI in a real browser: the sun/moon theme toggle,
 // the users table on the admin page (desktop and 390 px) and the structured
-// arguments of an approval, and the status link in the navigation with the status page.
+// arguments of an approval, the status link in the navigation with the status page,
+// and the closed "Save as template…" box of the run page.
 // Called by TestThemeToggleBrowser, TestUsersTableMobile,
-// TestArgumentsViewBrowser and TestStatusPageBrowser:
-//   node ui.mjs <base url> <theme|users|args|status> [path]
+// TestArgumentsViewBrowser, TestStatusPageBrowser and TestSaveAsTemplateBrowser:
+//   node ui.mjs <base url> <theme|users|args|status|template> [path]
 // Needs APPROK_UI_USER and APPROK_UI_PASSWORD: an admin to sign in as.
 // Exit code 1 when a check fails. Screenshots go to APPROK_UI_SHOTS when set.
 import { chromium } from "playwright";
@@ -12,8 +13,8 @@ import { join } from "node:path";
 import { newContext } from "./signin.mjs";
 
 const [base, suite, suitePath, nestedPath, decidedPath] = process.argv.slice(2);
-if (!base || !["theme", "users", "args", "status"].includes(suite) || (suite === "args" && (!suitePath || !nestedPath || !decidedPath))) {
-  console.error("usage: node ui.mjs <base url> <theme|users|args [approval path]|status>");
+if (!base || !["theme", "users", "args", "status", "template"].includes(suite) || (suite === "args" && (!suitePath || !nestedPath || !decidedPath)) || (suite === "template" && (!suitePath || !nestedPath))) {
+  console.error("usage: node ui.mjs <base url> <theme|users|args [approval path]|status|template [approval path] [run path]>");
   process.exit(2);
 }
 if (!process.env.APPROK_UI_USER) {
@@ -423,8 +424,102 @@ async function statusSuite() {
   }
 }
 
+// templateSuite: "Save as template…" on the run page of an approved ad-hoc
+// run is a closed box at the end of the page. suitePath is the approval page
+// with the hint (and its link #template), nestedPath the run page of the
+// closest approved run. The link opens the box and scrolls to it; the
+// keyboard opens and closes it; without JavaScript the link ends at the
+// closed box and the box still opens.
+async function templateSuite() {
+  for (const width of [390, 1280]) {
+    const tag = `[${width}px]`;
+    const height = width < 500 ? 844 : 800;
+    const ctx = await newContext(browser, base, { viewport: { width, height } });
+    const page = await ctx.newPage();
+    const state = () => page.evaluate(() => {
+      const d = document.getElementById("template");
+      const log = document.querySelector("pre.log");
+      const r = d && d.getBoundingClientRect();
+      return {
+        tag: d?.tagName, open: !!d?.open,
+        formShown: !!d && d.querySelector("form").checkVisibility(),
+        summaryShown: !!d && d.querySelector("summary").checkVisibility(),
+        top: r ? r.top : -1, bottom: r ? r.bottom : -1,
+        belowLog: !!(d && log) && d.getBoundingClientRect().top + scrollY > log.getBoundingClientRect().bottom + scrollY,
+        last: !!d && !d.nextElementSibling,
+        proposal: d?.querySelector('input[name="id"]')?.value,
+        scrollWidth: document.documentElement.scrollWidth, innerWidth, innerHeight,
+      };
+    });
+
+    // The run page: a closed box below the log, one summary line.
+    await page.goto(new URL(nestedPath, base).href, { waitUntil: "load" });
+    let s = await state();
+    check(s.tag === "DETAILS" && !s.open && s.summaryShown && !s.formShown, `${tag} the box is a closed <details> with a visible summary`);
+    check(s.belowLog && s.last, `${tag} the box comes after the log, as the last element of the page`);
+    check(s.proposal === "deploy", `${tag} the Action ID is proposed from the title ("${s.proposal}")`);
+    check(s.scrollWidth <= s.innerWidth, `${tag} no horizontal page scroll (${s.scrollWidth} > ${s.innerWidth})`);
+    await shot(page, `template-closed-${width}`);
+
+    // Keyboard: Enter on the summary opens it, Space closes it again.
+    await page.focus("#template > summary");
+    await page.keyboard.press("Enter");
+    s = await state();
+    check(s.open && s.formShown, `${tag} Enter on the summary opens the box`);
+    await page.keyboard.press("Space");
+    s = await state();
+    check(!s.open && !s.formShown, `${tag} Space on the summary closes the box`);
+
+    // The link of the hint opens the box and scrolls to it.
+    await page.goto(new URL(suitePath, base).href, { waitUntil: "load" });
+    if (await click(page, 'a:has-text("Save it as a template")', tag)) {
+      await page.waitForURL("**/runs/*#template");
+      await page.waitForFunction(() => document.getElementById("template")?.open === true, null, { timeout: 3000 }).catch(() => {});
+      s = await state();
+      check(s.open && s.formShown, `${tag} the link opens the box`);
+      check(s.top >= 0 && s.top < s.innerHeight, `${tag} the link scrolls the box into view (top ${Math.round(s.top)} of ${s.innerHeight})`);
+      check(await page.locator('#template input[name="id"]').isVisible(), `${tag} the fields are in reach after the link`);
+      await shot(page, `template-link-${width}`);
+      // The same page again, address already set: the box is open on load.
+      await page.reload({ waitUntil: "load" });
+      s = await state();
+      check(s.open, `${tag} a page loaded with #template has the box open`);
+    }
+
+    // The address changes on the page itself: the box opens as well. (A page
+    // of its own: the run of the link may be this one, with the box open.)
+    await page.goto("about:blank");
+    await page.goto(new URL(nestedPath + "#log", base).href, { waitUntil: "load" });
+    s = await state();
+    check(!s.open, `${tag} #log leaves the box closed`);
+    await page.evaluate(() => { location.hash = "#template"; });
+    await page.waitForFunction(() => document.getElementById("template")?.open === true, null, { timeout: 3000 }).catch(() => {});
+    s = await state();
+    check(s.open && s.top < s.innerHeight, `${tag} a change of the hash to #template opens the box`);
+    // An address that is no element, or no <details>, does nothing and breaks nothing.
+    for (const hash of ["#nothing-here", "#log", "#%E0%A4%A"]) {
+      await page.evaluate((h) => { location.hash = h; }, hash);
+    }
+    check(await page.locator("#live-note, pre.log").first().isVisible(), `${tag} odd hashes leave the page alone`);
+    await ctx.close();
+  }
+
+  // Without JavaScript the link ends at the closed box, and the box opens on a click.
+  const plain = await newContext(browser, base, { viewport: { width: 390, height: 844 }, javaScriptEnabled: false });
+  const page = await plain.newPage();
+  await page.goto(new URL(nestedPath + "#template", base).href, { waitUntil: "load" });
+  const box = page.locator("#template");
+  check((await box.getAttribute("open")) === null, "[no JS] the box stays closed");
+  check(await box.locator("summary").isVisible(), "[no JS] the summary is at the end of the page");
+  check(!(await box.locator("form").isVisible()), "[no JS] the form is hidden while the box is closed");
+  await box.locator("summary").click();
+  check(await box.locator('input[name="id"]').isVisible(), "[no JS] a click on the summary opens the box");
+  await plain.close();
+}
+
 if (suite === "theme") await themeSuite();
 else if (suite === "status") await statusSuite();
+else if (suite === "template") await templateSuite();
 else if (suite === "args") {
   await argsSuite();
   await nestedSuite();

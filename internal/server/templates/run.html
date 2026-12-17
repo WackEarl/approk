@@ -30,21 +30,6 @@
 </section>
 {{template "params" $r.Params}}
 {{if and (eq $r.State "stale") .Approve}}{{template "again" (dict "ID" $r.ID "CSRF" .CSRF)}}{{end}}
-{{if and .Approve .Data.CanTemplate}}
-<section class="card" id="template" aria-labelledby="template-h">
-  <h2 id="template-h">Save as template</h2>
-  <p>This creates a storage review for a fixed action with exactly the code of this run. You read the whole definition on the next page, and nothing is saved before you approve it there. The approval of this run does not carry over: every run of the template needs its own approval.</p>
-  <form method="post" action="/runs/{{$r.ID}}/template">
-    <input type="hidden" name="csrf" value="{{.CSRF}}">
-    <label>Action ID <input name="id" required maxlength="64" pattern="[a-z0-9\-]+" autocomplete="off" aria-describedby="template-id-help"></label>
-    <p class="muted" id="template-id-help">Lower-case letters, digits and hyphens. It must not be the ID of an existing action.</p>
-    <label>Title <input name="title" required maxlength="200" value="{{.Data.TemplateTitle}}"></label>
-    <label>Description (optional) <input name="description" maxlength="1000" aria-describedby="template-description-help"></label>
-    <p class="muted" id="template-description-help">Empty: the reason that was given for the run.</p>
-    <button>Create storage review</button>
-  </form>
-</section>
-{{end}}
 {{with .Data.ArchiveError}}<p class="error">{{.}}</p>{{end}}
 {{if .Approve}}
 <div class="row">
@@ -88,4 +73,19 @@
 {{if and (not .Data.Part) (not (final $r.State))}}<pre class="log" id="live-log" role="log" aria-live="off" aria-label="Live log" tabindex="0" data-stream="/api/v1/runs/{{$r.ID}}/stream">{{.Data.Log}}</pre>
 <p class="muted" id="live-note">Live log</p>{{else}}<pre class="log">{{.Data.Log}}</pre>{{end}}
 {{if .Data.Part}}<p><a href="/runs/{{$r.ID}}#log">Whole run log</a></p>{{end}}
+{{if and .Approve .Data.CanTemplate}}
+<details id="template" class="card">
+  <summary>Save as template…</summary>
+  <p>This creates a storage review for a fixed action with exactly the code of this run. You read the whole definition on the next page, and nothing is saved before you approve it there. The approval of this run does not carry over: every run of the template needs its own approval.</p>
+  <form method="post" action="/runs/{{$r.ID}}/template">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>Action ID <input name="id" required maxlength="64" pattern="[a-z0-9\-]+" autocomplete="off" aria-describedby="template-id-help"{{with .Data.TemplateID}} value="{{.}}"{{end}}></label>
+    <p class="muted" id="template-id-help">Lower-case letters, digits and hyphens. It must not be the ID of an existing action.</p>
+    <label>Title <input name="title" required maxlength="200" value="{{.Data.TemplateTitle}}"></label>
+    <label>Description (optional) <input name="description" maxlength="1000" aria-describedby="template-description-help"></label>
+    <p class="muted" id="template-description-help">Empty: the reason that was given for the run.</p>
+    <button>Continue to review</button>
+  </form>
+</details>
+{{end}}
 {{end}}
