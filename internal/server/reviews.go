@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -118,7 +119,8 @@ func (s *Server) apiReview(w http.ResponseWriter, r *http.Request, p *principal)
 
 // reviewDetail is what GET /reviews/{id} and the MCP tool approk_get_review
 // answer with: the review, whether it is still valid, the run with masked
-// parameters and the archived action with its code. The review of another
+// parameters, the archived action with its code, the deadline of the approval
+// and the dry-run log. The review of another
 // client does not exist for the caller.
 func (s *Server) reviewDetail(ctx context.Context, p *principal, id string) (map[string]any, error) {
 	c, err := reviewer(p)
@@ -137,7 +139,26 @@ func (s *Server) reviewDetail(ctx context.Context, p *principal, id string) (map
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"review": newReviewItem(v, run), "valid": v.ValidFor(run), "run": run, "action": a}, nil
+	out := map[string]any{"review": newReviewItem(v, run), "valid": v.ValidFor(run), "run": run, "action": a}
+
+	// What the approver reads with the approval and the reviewer needs to
+	// judge the run: until when it waits, and the plan of the dry run (the log
+	// has the secret values masked, as on the approval page). Only data of
+	// this run. The hint about similar earlier approvals is not given: it
+	// shows other runs of the requester and is for approvers only (SPEC 3.3).
+	ap, err := s.st.ApprovalByRun(ctx, run.ID)
+	switch {
+	case err == nil:
+		out["approval"] = map[string]any{"state": ap.State, "expires_at": ap.ExpiresAt}
+	case !errors.Is(err, store.ErrNotFound):
+		return nil, err
+	}
+	log, truncated, err := readLog(run, a, "", 300, true)
+	if err != nil {
+		s.log.Warn("review: dry-run log", "run", run.ID, "error", err) // the plan is a help, the review works without it
+	}
+	out["dry_run_log"], out["dry_run_log_truncated"] = log, truncated
+	return out, nil
 }
 
 // apiSubmitReview records the answer of the reviewer:

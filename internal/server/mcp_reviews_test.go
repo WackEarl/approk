@@ -4,9 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -15,13 +18,16 @@ import (
 	"github.com/WackEarl/approk/internal/store"
 )
 
-const secretPin = "s3cr3t-pin-4711"
+const (
+	secretPin  = "s3cr3t-pin-4711"
+	dryRunPlan = "[open/dryrun] plan: would open the vault"
+)
 
 // vault has a secret parameter: no tool may ever show its value.
 func vault() action.Action {
 	return action.Action{ID: "vault", Title: "Open the vault",
 		Params: []action.Param{{Name: "who", Type: "string"}, {Name: "pin", Type: "string", Secret: true}},
-		Parts:  []action.Part{part("open", action.Safe, "echo opening")}}
+		Parts:  []action.Part{part("open", action.Safe, `echo "opening with $APPROK_PARAM_PIN"`)}}
 }
 
 // mcpReviews has a run of the client "bot" (secret parameter) that waits for
@@ -52,6 +58,15 @@ func newMCPReviews(t *testing.T) *mcpReviews {
 		t.Fatal(st)
 	}
 	m.runID, m.apID = rr.RunID, approvalID(t, rr.ApprovalURL)
+	// The plan of the dry run, as the executor leaves it in the archive. It is
+	// written here so that the test does not depend on a sandbox (Landlock).
+	run, err := en.st.GetRun(t.Context(), m.runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(run.ArchivePath, "dryrun.log"), []byte(dryRunPlan+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	var made reviewResp
 	if st := en.session("alice").do("POST", "/api/v1/runs/"+m.runID+"/reviews", map[string]any{"reviewer": "second"}, &made); st != 201 {
 		t.Fatal(st)
@@ -207,8 +222,31 @@ func TestMCPReviewListAndGetMatchREST(t *testing.T) {
 	}
 	// The reviewer sees the complete code of the archived action and the hashes
 	// to repeat.
-	if !strings.Contains(dtext, "echo opening") {
+	if !strings.Contains(dtext, "opening with") {
 		t.Errorf("the code of the action is missing:\n%s", dtext)
+	}
+
+	// What the approver reads with the approval: the reason, the deadline and
+	// the plan of the dry run. The hint about similar earlier approvals is for
+	// approvers only and is not part of it.
+	if rev := detail["review"].(map[string]any); rev["reason"] != "test" {
+		t.Errorf("reason %v", rev["reason"])
+	}
+	ap, err := m.en.st.ApprovalByRun(t.Context(), m.runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app, _ := detail["approval"].(map[string]any)
+	if app["state"] != "pending" || app["expires_at"] != ap.ExpiresAt.UTC().Format(time.RFC3339Nano) {
+		t.Errorf("approval %v, deadline of the approval %s", app, ap.ExpiresAt)
+	}
+	if log, _ := detail["dry_run_log"].(string); !strings.Contains(log, dryRunPlan) || detail["dry_run_log_truncated"] != false {
+		t.Errorf("dry-run log %q %v", detail["dry_run_log"], detail["dry_run_log_truncated"])
+	}
+	for k := range detail {
+		if strings.Contains(k, "similar") {
+			t.Errorf("a reviewer got %s", k)
+		}
 	}
 	rev := detail["review"].(map[string]any)
 	if rev["code_hash"] != m.review.CodeHash || rev["params_hash"] != m.review.ParamsHash {
