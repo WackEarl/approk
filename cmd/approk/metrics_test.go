@@ -164,6 +164,7 @@ func TestMetricsAreOffByDefault(t *testing.T) {
 }
 
 func TestMetricsWithToken(t *testing.T) {
+	needLandlock(t) // the test runs an action
 	m := startMetricsServe(t, map[string]string{"APPROK_METRICS_TOKEN": testMetricsSecret})
 	c, csrf, code := m.login("metrics test password")
 	if code != http.StatusOK {
