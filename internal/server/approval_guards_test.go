@@ -81,6 +81,7 @@ func TestSignedInPagesOfferSignOut(t *testing.T) {
 
 // The second confirmation for irreversible parts still applies.
 func TestApprovalNeedsSecondConfirmation(t *testing.T) {
+	needLandlock(t)
 	en := newEnv(t, mixedAction(), hello())
 	tc := en.session("alice")
 	runID, apID := requestMixed(t, en)

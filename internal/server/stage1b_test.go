@@ -155,6 +155,7 @@ func TestMCPToolsFollowRights(t *testing.T) {
 }
 
 func TestMCPRunFlow(t *testing.T) {
+	needLandlock(t)
 	en := newEnv(t, hello(), auto())
 	cs := en.mcp(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 
@@ -274,6 +275,7 @@ func readSSE(t *testing.T, body io.Reader) []sseEvent {
 }
 
 func TestLiveLogStream(t *testing.T) {
+	needLandlock(t)
 	slow := action.Action{ID: "slow", Title: "Slow", Approval: action.ApprovalNone,
 		Parts: []action.Part{part("s", action.Safe, "echo one; sleep 0.6; echo two")}}
 	en := newEnv(t, slow)
@@ -657,6 +659,7 @@ func TestCallbackAdmin(t *testing.T) {
 }
 
 func TestCallbacksEndToEnd(t *testing.T) {
+	needLandlock(t)
 	var mu sync.Mutex
 	var got []callback.Payload
 	var secret string

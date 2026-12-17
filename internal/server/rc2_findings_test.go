@@ -3,6 +3,7 @@ package server
 import (
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -88,6 +89,11 @@ func TestSandboxLineShowsEnforcedIsolationBeforeRun(t *testing.T) {
 		{"6", "landlock ABI 6: files enforced"},
 	} {
 		t.Run("abi "+tc.abi, func(t *testing.T) {
+			if tc.abi != "0" {
+				// The variable only lowers the ABI: the kernel must offer it.
+				abi, _ := strconv.Atoi(tc.abi)
+				sandbox.RequireLandlockABI(t, abi)
+			}
 			t.Setenv(sandbox.TestABIEnv, tc.abi)
 			en := newEnv(t, hello())
 			bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
