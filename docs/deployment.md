@@ -689,7 +689,7 @@ A cleanup job removes old data. The periods are in the `retention` and `document
 | `retention.audit` | 8760 h (365 days) | audit log entries |
 | `retention.workdir` | 168 h (7 days) | work directories that were kept for inspection after a reverted, halted or interrupted run |
 | `documents.retention` | 4320 h (180 days) | shared documents |
-| `auth.session_ttl` | 12 h | sign-in sessions, once they have expired |
+| `auth.session_ttl` | 12 h | sign-in sessions, once they have expired (a user also keeps at most 20 sessions: the 21st sign-in ends the oldest, audit entry `sessions_ended`) |
 
 Archived code and logs may contain sensitive content; shorten the periods if that matters to you.
 
