@@ -1,6 +1,8 @@
 package store
 
 import (
+	"database/sql"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -108,5 +110,64 @@ func TestReleaseHoldHasOneWinner(t *testing.T) {
 	wg.Wait()
 	if won.Load() != 1 {
 		t.Fatalf("%d callers released the hold, want 1", won.Load())
+	}
+}
+
+// create records when it has asked all reviews of a held approval, once.
+func TestMarkReviewsAsked(t *testing.T) {
+	s := open(t)
+	holdRun(t, s, "r1", 10*time.Minute)
+	ap, _ := s.GetApproval(t.Context(), "ap-r1")
+	if !ap.ReviewsAskedAt.IsZero() {
+		t.Fatalf("a new hold has its reviews asked: %v", ap.ReviewsAskedAt)
+	}
+	first := time.Now().Add(-time.Minute).Truncate(time.Second)
+	if err := s.MarkReviewsAsked(t.Context(), "ap-r1", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkReviewsAsked(t.Context(), "ap-r1", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	ap, _ = s.GetApproval(t.Context(), "ap-r1")
+	if !ap.ReviewsAskedAt.Equal(first) {
+		t.Errorf("reviews asked at %v, want the first record %v", ap.ReviewsAskedAt, first)
+	}
+}
+
+// A hold that exists before migration 17 counts its reviews as asked, so
+// upgrading does not change when it ends; an approval without a hold has no
+// time.
+func TestMigration0017ReviewsOfAnOldHoldCountAsAsked(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "approk.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(t.Context(), db, upTo(t, 16)); err != nil {
+		t.Fatal(err)
+	}
+	const at = "2026-01-01T00:00:00.000000000Z"
+	for _, q := range []string{
+		`INSERT INTO runs (id, action_id, kind, action_version, title, category, params, params_hash, state, code_hash, archive_path, created_at)
+			VALUES ('r1', 'a', 'action', '1', 'T', 'safe', '{}', 'h', 'pending_approval', 'h', '/a/r1', '` + at + `'),
+			       ('r2', 'a', 'action', '1', 'T', 'safe', '{}', 'h', 'pending_approval', 'h', '/a/r2', '` + at + `')`,
+		`INSERT INTO approvals (id, run_id, state, expires_at, created_at, hold_until) VALUES
+			('ap-held', 'r1', 'pending', '2999-01-01T00:00:00Z', '` + at + `', '2999-01-01T00:00:00Z'),
+			('ap-plain', 'r2', 'pending', '2999-01-01T00:00:00Z', '` + at + `', '')`,
+	} {
+		if _, err := db.Exec(q); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	db.Close()
+	s, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	held, _ := s.GetApproval(t.Context(), "ap-held")
+	plain, _ := s.GetApproval(t.Context(), "ap-plain")
+	if held.ReviewsAskedAt.IsZero() || !plain.ReviewsAskedAt.IsZero() {
+		t.Fatalf("reviews asked at: held %v, plain %v", held.ReviewsAskedAt, plain.ReviewsAskedAt)
 	}
 }

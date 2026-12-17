@@ -48,6 +48,13 @@ var bot = Requester{ClientID: "c1", Actor: "client:bot"}
 
 func newEnv(t *testing.T, tweak func(c *config.Config)) *env {
 	t.Helper()
+	return newEnvSweep(t, 0, tweak)
+}
+
+// newEnvSweep is newEnv with the interval of the background sweeper of the
+// engine (zero: an hour, no sweep during a test).
+func newEnvSweep(t *testing.T, sweep time.Duration, tweak func(c *config.Config)) *env {
+	t.Helper()
 	dir := t.TempDir()
 	cfg, err := config.Parse([]byte(`
 executors:
@@ -64,7 +71,7 @@ executors:
 		tweak(cfg)
 	}
 	os.MkdirAll(cfg.Paths.Data, 0o700)
-	en := &env{t: t, cfg: cfg, fake: newFake(), dbDir: cfg.Paths.Data}
+	en := &env{t: t, cfg: cfg, fake: newFake(), dbDir: cfg.Paths.Data, sweep: sweep}
 	en.open()
 	return en
 }

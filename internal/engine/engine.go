@@ -231,10 +231,6 @@ type Engine struct {
 	lmu     sync.RWMutex
 	catMu   sync.Mutex
 	probes  *probes
-	// opening holds the IDs of held approvals whose reviews are still being
-	// asked in create. Until then no review exists or only some do, so the
-	// hold must not be released for "all answered".
-	opening sync.Map
 
 	// beforeSubmitInsert is a hook for tests: submitParsed calls it after its
 	// early checks and before it records the version, the moment at which a
@@ -907,11 +903,9 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 		r.State = store.StatePendingApproval
 		ap = &store.Approval{ID: ulid.New(), State: "pending", BackupEnabled: hasBackup, ExpiresAt: created.Add(ttl)}
 		if hold := e.holdFor(a, ttl); hold > 0 {
+			// Until create has asked all reviews (ReviewsAskedAt), no sweep
+			// or answer may decide that they are all answered.
 			ap.HoldUntil = created.Add(hold)
-			// Until create has asked all reviews, no sweep or answer may
-			// decide that they are all answered.
-			e.opening.Store(ap.ID, true)
-			defer e.opening.Delete(ap.ID)
 		}
 	default:
 		r.State = store.StateQueued
@@ -937,9 +931,7 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 			// asked reviews are answered or the hold has timed out.
 			e.audit(ctx, "system", "approval_held", runID, a.ID, "until "+ap.HoldUntil.UTC().Format(time.RFC3339)+": waits for the asked reviews")
 			e.emit(Event{Name: EventApprovalHeld, RunID: runID})
-			asked := e.requestPolicyReviews(ctx, r, a)
-			e.opening.Delete(ap.ID)
-			e.settleHold(ctx, ap.ID, asked)
+			e.settleHold(ctx, ap.ID, e.requestPolicyReviews(ctx, r, a))
 		} else {
 			e.emit(Event{Name: EventApprovalRequested, RunID: runID})
 			e.requestPolicyReviews(ctx, r, a)

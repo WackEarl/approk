@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/config"
 	"github.com/WackEarl/approk/internal/store"
 )
 
@@ -38,13 +39,24 @@ const (
 
 // holdFor is how long a new approval of a is held: zero when it is not held.
 // It is the timeout, but at most half of the lifetime of the approval, so that
-// a request that asked for a short deadline is not spent waiting. The
-// deadline itself never moves.
+// a request that asked for a short deadline is not spent waiting, and it
+// leaves two sweep intervals before the deadline. The sweeper ends a hold
+// that ran out (it runs every SweepInterval, and it expires approvals before
+// it releases holds): with one interval left, a sweep that comes late would
+// find the approval expired without anyone having been told about it, and a
+// request must never expire unannounced. With two, one sweep may be late. A
+// hold that would be shorter than the shortest review.hold_timeout is not
+// worth the delay and is left out: a request with the shortest deadline
+// (MinApprovalTTL) is not held. The deadline itself never moves.
 func (e *Engine) holdFor(a *action.Action, ttl time.Duration) time.Duration {
 	if !e.cfg.HoldReviews() || len(e.cfg.Review.Reviewers) == 0 || !e.reviewRequired(a) {
 		return 0
 	}
-	return min(e.cfg.Review.HoldTimeout.D(), ttl/2)
+	room := min(ttl/2, ttl-2*e.SweepInterval)
+	if room < config.MinHoldTimeout {
+		return 0
+	}
+	return min(e.cfg.Review.HoldTimeout.D(), room)
 }
 
 // holdResult is the result of the reviews of r for the notification.
@@ -83,10 +95,16 @@ func openReviews(all []*store.Review, r *store.Run) int {
 }
 
 // settleHold is called by create when it has asked the reviews of a held
-// approval: with none asked (every reviewer was skipped) nothing is waited
-// for and the approval is announced at once; an answer that came in while the
+// approval: it records that they are all asked, from then on an answer can end
+// the hold. With none asked (every reviewer was skipped) nothing is waited for
+// and the approval is announced at once; an answer that came in while the
 // reviews were asked is taken into account.
 func (e *Engine) settleHold(ctx context.Context, approvalID string, asked int) {
+	if err := e.store.MarkReviewsAsked(ctx, approvalID, time.Now()); err != nil {
+		// The hold then waits for its time, it is not released too early.
+		e.logStoreErr("mark the reviews of a held approval as asked", approvalID, err)
+		return
+	}
 	ap, err := e.store.GetApproval(ctx, approvalID)
 	if err != nil {
 		e.logStoreErr("read held approval", approvalID, err)
@@ -103,12 +121,17 @@ func (e *Engine) settleHold(ctx context.Context, approvalID string, asked int) {
 }
 
 // evaluateHold ends the hold of ap when every review is answered or the
-// timeout has passed, and does nothing otherwise. Without any review (the
-// process died between the approval and its reviews) it waits for the
+// timeout has passed, and does nothing otherwise. It never announces an
+// approval whose deadline has passed: the sweeper expires it, and a request
+// that nobody was told about does not come back afterwards. "Every review is
+// answered" counts only once create has asked all reviews (ReviewsAskedAt);
+// without that (create is still asking, or the process died between two
+// reviews, or between the approval and its reviews) the hold waits for the
 // timeout.
 func (e *Engine) evaluateHold(ctx context.Context, ap *store.Approval) {
-	if _, busy := e.opening.Load(ap.ID); busy {
-		return // create is still asking the reviews
+	now := time.Now()
+	if !now.Before(ap.ExpiresAt) {
+		return
 	}
 	r, err := e.store.GetRun(ctx, ap.RunID)
 	if err != nil {
@@ -121,9 +144,9 @@ func (e *Engine) evaluateHold(ctx context.Context, ap *store.Approval) {
 		return
 	}
 	switch {
-	case len(all) > 0 && openReviews(all, r) == 0:
+	case !ap.ReviewsAskedAt.IsZero() && len(all) > 0 && openReviews(all, r) == 0:
 		e.releaseHold(ctx, ap, releasedAnswered)
-	case !time.Now().Before(ap.HoldUntil):
+	case !now.Before(ap.HoldUntil):
 		e.releaseHold(ctx, ap, releasedTimeout)
 	}
 }

@@ -94,7 +94,9 @@ type Config struct {
 		HoldUntilAnswered *bool `yaml:"hold_until_answered"`
 		// HoldTimeout is the longest time a request is held (default 10m,
 		// between MinHoldTimeout and MaxHoldTimeout). The deadline of the
-		// approval does not move: the hold counts against it.
+		// approval does not move: the hold counts against it, so a request
+		// with a short deadline is held for less or, at one minute, not at
+		// all (engine.holdFor).
 		HoldTimeout Duration `yaml:"hold_timeout"`
 	} `yaml:"review"`
 	// Templates controls the hints about ad-hoc scripts that a person

@@ -29,7 +29,7 @@
 </section>
 {{if and (eq $d.Run.State "stale") .Approve}}{{template "again" (dict "ID" $d.Run.ID "CSRF" $csrf)}}{{end}}
 {{with $blocked}}<div class="warn" role="alert"><strong>This approval cannot be decided.</strong> {{.}}. approk could not record this in its database, so it refuses every decision on it. Check the logs and the database, then request the run again.</div>{{end}}
-{{if $d.Approval.Held}}<div class="warn" role="note" id="review-hold"><strong>Waiting for the reviews.</strong> This request is not in the inbox and no notification went out. approk announces it when every asked review is answered, at the latest {{when $d.Approval.HoldUntil}} ({{left $d.Approval.HoldUntil}}). A review is only a hint: you can decide now, and the deadline above does not move.</div>{{end}}
+{{if $d.Approval.Held}}<div class="warn" role="note" id="review-hold"><strong>Waiting for the reviews.</strong> This request is not in the inbox and no notification went out. approk announces it when every asked review is answered, at the latest {{when $d.Approval.HoldUntil}} ({{holdleft $d.Approval.HoldUntil}}). A review is only a hint: you can decide now, and the deadline above does not move.</div>{{end}}
 {{template "attached" (dict "ID" $d.Run.DocumentID "Doc" .Data.Document "Gone" .Data.DocumentGone)}}
 {{if and $pending .Approve (gt $d.Approval.Required 1)}}
 {{if .Data.Own}}<p class="warn" role="note"><strong>You requested this run.</strong> It needs {{$d.Approval.Required}} approvals from other people (approvals.min_approvals); your own approval does not count.</p>

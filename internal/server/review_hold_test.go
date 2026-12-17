@@ -2,8 +2,11 @@ package server
 
 import (
 	"context"
+	"database/sql"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -201,4 +204,34 @@ func (en *env) lastRun(t *testing.T) *store.Run {
 		t.Fatalf("runs: %v %v", runs, err)
 	}
 	return runs[0]
+}
+
+// The banner of a hold whose time has passed (the sweeper has not released it
+// yet) must not say "expired": the deadline of the approval is another time
+// and may still be far away.
+func TestHeldApprovalBannerAfterTheHoldTime(t *testing.T) {
+	h := newHoldSetup(t, nil)
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(h.en.cfg.Paths.Data, "approk.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	over := time.Now().Add(-time.Minute).UTC().Format(time.RFC3339Nano)
+	if _, err := db.ExecContext(t.Context(), `UPDATE approvals SET hold_until = ? WHERE id = ?`, over, h.apID); err != nil {
+		t.Fatal(err)
+	}
+	web := webLogin(t, h.en, "alice")
+	code, page := web.page("/approvals/" + h.apID)
+	if code != 200 || !strings.Contains(page, `id="review-hold"`) {
+		t.Fatalf("approval page %d without the banner:\n%s", code, page)
+	}
+	_, banner, _ := strings.Cut(page, `id="review-hold"`)
+	banner, _, _ = strings.Cut(banner, "</div>")
+	if strings.Contains(banner, "expired") || !strings.Contains(banner, "that time is over") {
+		t.Errorf("banner after the hold time: %s", banner)
+	}
+	// While the hold runs, the banner counts down as before.
+	if got := funcs["holdleft"].(func(time.Time) string)(time.Now().Add(5 * time.Minute)); !strings.HasPrefix(got, "in ") {
+		t.Errorf("holdleft of a future time: %q", got)
+	}
 }

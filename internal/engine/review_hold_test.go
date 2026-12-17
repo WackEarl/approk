@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -15,10 +16,18 @@ import (
 
 // holdEnv is an engine whose policy asks the clients in names (all with the
 // right "review") for a review of every run of deploy-*. The hold is on, as by
-// default. The action "plain" is outside the policy.
+// default. The action "plain" is outside the policy. The sweeper has its real
+// interval (30 s), which the length of a hold depends on, but it does not run
+// during a test.
 func holdEnv(t *testing.T, tweak func(c *config.Config), names ...string) (*env, *eventLog) {
 	t.Helper()
-	en := newEnv(t, func(c *config.Config) {
+	return holdEnvSweep(t, 30*time.Second, tweak, names...)
+}
+
+// holdEnvSweep is holdEnv with the interval of the sweeper of the engine.
+func holdEnvSweep(t *testing.T, sweep time.Duration, tweak func(c *config.Config), names ...string) (*env, *eventLog) {
+	t.Helper()
+	en := newEnvSweep(t, sweep, func(c *config.Config) {
 		c.Review.RequiredFor = []string{"deploy-*"}
 		c.Review.Reviewers = names
 		if tweak != nil {
@@ -185,24 +194,89 @@ func TestHoldWaitsForEveryReviewer(t *testing.T) {
 	}
 }
 
-// A reviewer that answers while create is still asking the others must not end
-// the hold: the reviews that are not asked yet cannot be waited for by a count.
-func TestHoldDoesNotEndWhileReviewsAreBeingAsked(t *testing.T) {
-	en, log := holdEnv(t, nil, "reviewer")
-	r := en.request("deploy-web", nil)
-	ap := en.approvalFor(r)
+// "Every review is answered" only counts once create has asked all reviews:
+// before that (create is still asking, or the process died after the first
+// review and before the others) the answered ones are not all there is. The
+// hold then waits for its time.
+func TestHoldDoesNotEndBeforeAllReviewsAreAsked(t *testing.T) {
+	en, log := holdEnv(t, nil, "first", "second")
+	en.addPartialHold("partial", time.Second, "first")
+	r := en.runOf("partial")
 
-	en.e.opening.Store(ap.ID, true) // create is still busy with this approval
-	en.answerBy(r, "reviewer", store.ReviewOK)
 	en.e.releaseHolds(t.Context())
 	if !en.approvalFor(r).Held() || len(log.named(EventApprovalRequested)) != 0 {
-		t.Fatal("the hold ended while create was still asking reviews")
+		t.Fatal("the hold ended for \"all answered\" although the second review was never asked")
 	}
-	en.e.opening.Delete(ap.ID)
+	// After a restart too.
+	en.reopen()
+	log = en.events()
+	if !en.approvalFor(r).Held() || len(log.named(EventApprovalRequested)) != 0 {
+		t.Fatal("the start ended the hold of an approval whose reviews were not all asked")
+	}
+	// The time ends it, as for a hold without any review.
+	time.Sleep(time.Until(en.approvalFor(r).HoldUntil) + 50*time.Millisecond)
 	en.e.releaseHolds(t.Context())
-	if en.approvalFor(r).Held() || len(log.named(EventApprovalRequested)) != 1 {
-		t.Fatalf("the hold did not end once create was done: %s", names(log.named(EventApprovalRequested)))
+	got := log.named(EventApprovalRequested)
+	if en.approvalFor(r).Held() || len(got) != 1 {
+		t.Fatalf("after the hold time: %s", names(got))
 	}
+	if a := en.auditOf(r, "approval_released"); len(a) != 1 || !strings.Contains(a[0], "reason=timeout") {
+		t.Errorf("audit approval_released: %v", a)
+	}
+}
+
+// Once create has recorded that every review is asked, the answers count.
+func TestHoldEndsOnceTheReviewsAreMarkedAsAsked(t *testing.T) {
+	en, log := holdEnv(t, nil, "first", "second")
+	en.addPartialHold("both", time.Hour, "first", "second")
+	r := en.runOf("both")
+	en.e.releaseHolds(t.Context())
+	if !en.approvalFor(r).Held() {
+		t.Fatal("released before create recorded that the reviews are asked")
+	}
+	if err := en.st.MarkReviewsAsked(t.Context(), en.approvalFor(r).ID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	en.e.releaseHolds(t.Context())
+	if got := log.named(EventApprovalRequested); en.approvalFor(r).Held() || len(got) != 1 || got[0].Review != HoldOK {
+		t.Fatalf("after marking the reviews as asked: %s", names(got))
+	}
+}
+
+// addPartialHold stores a held approval of the run id whose reviews create
+// never recorded as asked (it died, or is still busy), with one answered
+// review (ok) for each of the clients named.
+func (en *env) addPartialHold(id string, hold time.Duration, reviewers ...string) {
+	en.t.Helper()
+	r := &store.Run{ID: id, ActionID: "deploy-web", Kind: "fixed", Title: "t", Category: "safe", State: store.StatePendingApproval,
+		CodeHash: "x", ArchivePath: en.t.TempDir(), Params: map[string]string{}}
+	ap := &store.Approval{ID: "ap-" + id, State: "pending", ExpiresAt: time.Now().Add(time.Hour), HoldUntil: time.Now().Add(hold)}
+	if err := en.st.CreateRun(en.t.Context(), r, ap); err != nil {
+		en.t.Fatal(err)
+	}
+	for _, name := range reviewers {
+		c, err := en.st.ActiveClientByName(en.t.Context(), name)
+		if err != nil {
+			en.t.Fatal(err)
+		}
+		v := &store.Review{ID: "v-" + id + "-" + name, RunID: id, ReviewerClientID: c.ID, ReviewerName: name,
+			CodeHash: r.CodeHash, ParamsHash: store.ParamsViewHash(r.Params), RequestedBy: "system"}
+		if err := en.st.CreateReview(en.t.Context(), v); err != nil {
+			en.t.Fatal(err)
+		}
+		if err := en.st.DecideReview(en.t.Context(), v.ID, store.ReviewOK, ""); err != nil {
+			en.t.Fatal(err)
+		}
+	}
+}
+
+func (en *env) runOf(id string) *store.Run {
+	en.t.Helper()
+	r, err := en.st.GetRun(en.t.Context(), id)
+	if err != nil {
+		en.t.Fatal(err)
+	}
+	return r
 }
 
 // Without an answer the hold ends at its time, with the result "timeout"; a
@@ -415,16 +489,24 @@ func TestHoldIsReleasedOnce(t *testing.T) {
 }
 
 // The deadline passes a held request like any other, and it is never announced
-// afterwards: a hold is at most half of the lifetime, and an approval that ran
-// out while it was held does not come back through a late release.
-func TestHoldExpiresLikeAnyApproval(t *testing.T) {
-	en, log := holdEnv(t, func(c *config.Config) { c.Approvals.TTL = action.Duration(time.Second) }, "reviewer")
-	r := en.request("deploy-web", nil)
-	ap := en.approvalFor(r)
-	if !ap.Held() || ap.HoldUntil.Sub(ap.CreatedAt) > 600*time.Millisecond {
-		t.Fatalf("hold of a 1s approval: %+v", ap)
+// afterwards, neither by the sweeper (which expires before it releases) nor by
+// a start (which releases without expiring first). The
+// states are made by hand: no hold lasts to the deadline (TestHoldLeavesTwoSweeps).
+func TestHoldExpiredApprovalIsNotAnnounced(t *testing.T) {
+	en, log := holdEnv(t, nil, "reviewer")
+	r := &store.Run{ID: "run-expired", ActionID: "deploy-web", Kind: "fixed", Title: "t", Category: "safe", State: store.StatePendingApproval,
+		CodeHash: "x", ArchivePath: t.TempDir(), Params: map[string]string{}}
+	ap := &store.Approval{ID: "ap-expired", State: "pending", ExpiresAt: time.Now().Add(time.Second), HoldUntil: time.Now().Add(500 * time.Millisecond)}
+	if err := en.st.CreateRun(t.Context(), r, ap); err != nil {
+		t.Fatal(err)
 	}
 	time.Sleep(time.Until(ap.ExpiresAt) + 50*time.Millisecond)
+	// Both times have passed and the approval is not expired yet: what a start
+	// finds, or a release that comes before the expiry.
+	en.e.releaseHolds(t.Context())
+	if got := log.named(EventApprovalRequested); len(got) != 0 {
+		t.Fatalf("a request past its deadline was announced by the release: %s", names(got))
+	}
 	en.e.ExpireApprovals(t.Context())
 	en.e.releaseHolds(t.Context())
 	if got := en.approvalFor(r); got.State != "expired" || !got.Unannounced() {
@@ -433,6 +515,129 @@ func TestHoldExpiresLikeAnyApproval(t *testing.T) {
 	if got := log.named(EventApprovalRequested); len(got) != 0 {
 		t.Errorf("an expired held request was announced: %s", names(got))
 	}
+	if got := log.named(EventExpired); len(got) != 1 {
+		t.Errorf("%d expired events, want 1", len(got))
+	}
+}
+
+// A request with a short deadline is held for less, or not at all, so that the
+// hold ends in time for the sweeper to announce it before the deadline: two
+// sweeps (a late one is not lost) stay between the end of the hold and the
+// deadline. Without it a request of one minute (the shortest) with the 30
+// seconds of the hold and of the sweep expired without a word.
+func TestHoldLeavesTwoSweeps(t *testing.T) {
+	const sweep = 30 * time.Second
+	en, _ := holdEnv(t, nil, "reviewer")
+	a := &action.Action{ID: "deploy-web"}
+	for _, tc := range []struct {
+		ttl, want time.Duration
+	}{
+		{MinApprovalTTL, 0},                  // the shortest deadline: no hold
+		{69 * time.Second, 0},                // 9s are left for a hold: not worth it
+		{70 * time.Second, 10 * time.Second}, // the shortest hold that review.hold_timeout allows
+		{90 * time.Second, 30 * time.Second}, // two sweeps before the deadline
+		{2 * time.Minute, time.Minute},       // half of it, and two sweeps
+		{3 * time.Minute, 90 * time.Second},  // half of it
+		{20 * time.Minute, 10 * time.Minute}, // review.hold_timeout
+		{24 * time.Hour, 10 * time.Minute},
+	} {
+		if got := en.e.holdFor(a, tc.ttl); got != tc.want {
+			t.Errorf("hold of a %s approval = %s, want %s", tc.ttl, got, tc.want)
+		}
+	}
+	// Whatever the deadline: a hold is at most half of it, at least the
+	// shortest hold_timeout, and two sweeps remain after it.
+	for ttl := MinApprovalTTL; ttl <= 2*time.Hour; ttl += time.Second {
+		h := en.e.holdFor(a, ttl)
+		if h != 0 && (h < config.MinHoldTimeout || h > ttl/2 || ttl-h < 2*sweep) {
+			t.Fatalf("approval of %s: hold %s", ttl, h)
+		}
+	}
+	// The interval of the sweeper is the one that counts.
+	fast, _ := holdEnvSweep(t, 5*time.Second, nil, "reviewer")
+	if got := fast.e.holdFor(a, MinApprovalTTL); got != 30*time.Second {
+		t.Errorf("hold of a 1m approval with a 5s sweep = %s, want 30s", got)
+	}
+}
+
+// A request that asks for the shortest deadline is not held: it is announced
+// at once, so that the deadline cannot pass over a request that nobody saw.
+func TestShortestDeadlineIsAnnouncedAtOnce(t *testing.T) {
+	en, log := holdEnv(t, nil, "reviewer")
+	req := bot
+	req.ApprovalTTL = MinApprovalTTL
+	c, err := en.e.RequestFixed(t.Context(), req, "deploy-web", nil, "because", "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ap := en.approvalFor(c.Run)
+	if ap.Held() || ap.Unannounced() || !ap.HoldUntil.IsZero() {
+		t.Fatalf("approval of the shortest deadline is held: %+v", ap)
+	}
+	if got := log.named(EventApprovalRequested); len(got) != 1 || got[0].Released {
+		t.Fatalf("announcement: %s", names(got))
+	}
+	if got := log.named(EventApprovalHeld); len(got) != 0 {
+		t.Errorf("approval_held for a request that is not held: %s", names(got))
+	}
+	// The reviewer is still asked: a review is a hint, not a part of the hold.
+	if got := log.named(EventReviewRequested); len(got) != 1 {
+		t.Errorf("%d review_requested events, want 1", len(got))
+	}
+}
+
+// A hold changes nothing of what the approver confirms: the binding hash of
+// the decision on a held request is the one of the same request without a
+// hold, and the run passes the check of that hash.
+func TestHoldDoesNotChangeTheBindingHash(t *testing.T) {
+	held, _ := holdEnv(t, nil, "reviewer")
+	off := false
+	plain, _ := holdEnv(t, func(c *config.Config) { c.Review.HoldUntilAnswered = &off }, "reviewer")
+	rh, rp := held.request("deploy-web", nil), plain.request("deploy-web", nil)
+	if !held.approvalFor(rh).Held() || plain.approvalFor(rp).Held() {
+		t.Fatal("setup: one request must be held and the other not")
+	}
+	for _, en := range []*env{held, plain} {
+		r := rh
+		if en == plain {
+			r = rp
+		}
+		if err := en.approve(r.ID, ApprovalInput{}); err != nil {
+			t.Fatal(err)
+		}
+		if got := en.wait(r.ID); got.State != store.StateSucceeded {
+			t.Fatalf("run ended %s: %s", got.State, got.Message) // a hash mismatch ends it
+		}
+	}
+	hh, hp := held.approvalFor(rh).BindingHash, plain.approvalFor(rp).BindingHash
+	if hh == "" || hh != hp {
+		t.Fatalf("binding hash of the held request %q, of the request without a hold %q", hh, hp)
+	}
+}
+
+// The audit log records the facts at the time they happen: approval_requested
+// is the creation of the approval (as for every approval, held or not),
+// approval_held says that it waits, approval_released is the announcement.
+func TestHoldAuditOrder(t *testing.T) {
+	en, _ := holdEnv(t, nil, "reviewer")
+	r := en.request("deploy-web", nil)
+	if got := en.auditEvents(r.ID); !slices.Equal(filterEvents(got, "approval_requested", "approval_held", "approval_released"), []string{"approval_requested", "approval_held"}) {
+		t.Fatalf("audit while held: %v", got)
+	}
+	en.answerBy(r, "reviewer", store.ReviewOK)
+	if got := en.auditEvents(r.ID); !slices.Equal(filterEvents(got, "approval_requested", "approval_held", "approval_released"), []string{"approval_requested", "approval_held", "approval_released"}) {
+		t.Fatalf("audit after the release: %v", got)
+	}
+}
+
+func filterEvents(all []string, keep ...string) []string {
+	var out []string
+	for _, e := range all {
+		if slices.Contains(keep, e) {
+			out = append(out, e)
+		}
+	}
+	return out
 }
 
 // The sweeper of the engine ends a hold by itself: here the reviewer answered
