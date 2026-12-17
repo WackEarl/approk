@@ -1490,9 +1490,13 @@ paths:
       summary: What a review is about
       description: |
         The review with the run (parameters masked) and the archived action
-        with its code, as the approver sees them. `valid` is false when the
+        with its code, as the approver sees them, the deadline of the
+        approval (`approval.expires_at`) and the log of the dry run (`dry_run_log`,
+        secret values masked, the last 300 lines). `valid` is false when the
         run no longer has the code and parameters of the review. Another
-        client's review answers `404`.
+        client's review answers `404`. The hint about similar earlier
+        approvals is not part of it: it is for approvers.
+
       x-approk-access: client
       x-approk-client-permission: review
       security:
@@ -1514,6 +1518,21 @@ paths:
                     $ref: "#/components/schemas/Run"
                   action:
                     $ref: "#/components/schemas/Action"
+                  approval:
+                    type: object
+                    description: The approval of the run, so the reviewer knows until when it waits. Missing when the run has no approval.
+                    required: [state, expires_at]
+                    properties:
+                      state:
+                        type: string
+                      expires_at:
+                        type: string
+                        format: date-time
+                  dry_run_log:
+                    type: string
+                    description: The last 300 lines of the log of the dry run, secret values masked. Empty when there was no dry run.
+                  dry_run_log_truncated:
+                    type: boolean
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
