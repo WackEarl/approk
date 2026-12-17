@@ -58,6 +58,7 @@ for i in $(seq 50); do [ -s "$APPROK_OUT/daemon" ] && break; sleep 0.05; done
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
+			needLandlockUnlessRunAs(t, c.so)
 			b := newSbox(t, config.Executor{Sandbox: "workdir"}, c.so)
 			var out syncBuf
 			start := time.Now()
@@ -82,6 +83,7 @@ for i in $(seq 50); do [ -s "$APPROK_OUT/daemon" ] && break; sleep 0.05; done
 }
 
 func TestScriptsGetResourceLimits(t *testing.T) {
+	sandbox.RequireLandlock(t)
 	b := newSbox(t, config.Executor{Sandbox: "workdir"}, SandboxOptions{Limits: sandboxLimits(0, 64, 1)})
 	_, out, err := b.run(`ulimit -n; ulimit -Hn; ulimit -f; head -c 2097152 /dev/zero > "$APPROK_OUT/big" 2>/dev/null || echo TOO-BIG; echo finished`, nil)
 	if err != nil || !strings.Contains(out, "finished") {
@@ -108,6 +110,7 @@ func sandboxLimits(nproc, nofile, fsizeMB int) sandbox.Limits {
 // of a script that already finished, and must not turn it into a timeout
 // when the part deadline lies within the kill grace.
 func TestCleanupAfterScriptExitIsPrompt(t *testing.T) {
+	sandbox.RequireLandlock(t)
 	daemon := `setsid sh -c 'echo $$ > "$APPROK_OUT/daemon"; trap "" TERM; exec sleep 300' </dev/null >/dev/null 2>&1 &
 for i in $(seq 50); do [ -s "$APPROK_OUT/daemon" ] && break; sleep 0.05; done
 `
@@ -142,6 +145,7 @@ for i in $(seq 50); do [ -s "$APPROK_OUT/daemon" ] && break; sleep 0.05; done
 // A script that runs past its deadline is still a timeout, even if it
 // ignores SIGTERM.
 func TestDeadlineStillTimesOutRunningScript(t *testing.T) {
+	sandbox.RequireLandlock(t)
 	b := newSbox(t, config.Executor{Sandbox: "workdir"}, SandboxOptions{})
 	var out syncBuf
 	res, err := b.s.Exec(context.Background(), ExecRequest{Mode: ModeRun, Part: "p", Language: "bash", Code: `trap "" TERM; sleep 300`, Timeout: 500 * time.Millisecond}, &out)
@@ -220,6 +224,7 @@ func TestScriptCannotKillSupervisor(t *testing.T) {
 // and approk stops what is left in the process group.
 func TestSupervisorLostFailsTheRun(t *testing.T) {
 	t.Setenv(sandbox.TestABIEnv, "3")
+	sandbox.RequireLandlockABI(t, 3) // the kernel must really offer what the variable pretends
 	b := newSbox(t, config.Executor{Sandbox: "workdir"}, SandboxOptions{Helper: copyHelper(t)})
 	res, _, err := b.run(`sleep 300 & echo $! > "$APPROK_OUT/plain"
 kill -KILL $PPID
@@ -247,6 +252,7 @@ exit 0
 // when Landlock cannot scope signals, before the script starts.
 func TestRequiredRefusesUnscopedSignals(t *testing.T) {
 	t.Setenv(sandbox.TestABIEnv, "3")
+	sandbox.RequireLandlockABI(t, 3) // the kernel must really offer what the variable pretends
 	b := newSbox(t, config.Executor{Sandbox: "workdir"}, SandboxOptions{Required: true, Helper: copyHelper(t)})
 	marker := filepath.Join(b.root, "marker")
 	_, _, err := b.run(`touch "$MARKER"`, map[string]string{"MARKER": marker})
@@ -273,6 +279,7 @@ sleep 300
 	}
 	for name, so := range cases {
 		t.Run(name, func(t *testing.T) {
+			needLandlockUnlessRunAs(t, so)
 			b := newSboxGrace(t, config.Executor{Sandbox: "workdir"}, so, 10*time.Second)
 			ctx, cancel := context.WithCancelCause(context.Background())
 			defer cancel(nil)

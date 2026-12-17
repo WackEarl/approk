@@ -77,6 +77,7 @@ func TestServeShutdownKillsScriptThatIgnoresTerm(t *testing.T) {
 // and returns the pid the script wrote to its out directory (0 if none).
 func serveShutdownWithActiveRun(t *testing.T, actionYAML string) int {
 	t.Helper()
+	needLandlock(t) // the run's script must start for the shutdown to interrupt it
 	addr := freePort(t)
 	cfg, dir := writeConfig(t, addr)
 	if err := os.WriteFile(filepath.Join(dir, "actions", "slow.yaml"), []byte(actionYAML), 0o600); err != nil {

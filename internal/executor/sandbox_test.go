@@ -32,14 +32,16 @@ func publicDir(t *testing.T) string {
 
 func needLandlock(t *testing.T, minABI int) int {
 	t.Helper()
-	abi := sandbox.ABI()
-	if abi < minABI && os.Getenv("APPROK_REQUIRE_LANDLOCK") != "" {
-		t.Fatalf("APPROK_REQUIRE_LANDLOCK is set but the kernel Landlock ABI is %d (need %d)", abi, minABI)
+	return sandbox.RequireLandlockABI(t, minABI)
+}
+
+// needLandlockUnlessRunAs is for a test that runs a script as so: only a
+// separate script user (needs root) lets approk run it without Landlock.
+func needLandlockUnlessRunAs(t *testing.T, so SandboxOptions) {
+	t.Helper()
+	if !so.RunAs.Set {
+		sandbox.RequireLandlock(t)
 	}
-	if abi < minABI {
-		t.Skipf("kernel Landlock ABI is %d, this test needs %d (Landlock missing or not enabled at boot)", abi, minABI)
-	}
-	return abi
 }
 
 type sbox struct {
@@ -446,6 +448,7 @@ func TestIsolationMarksIgnoredWritePaths(t *testing.T) {
 
 // N-c: the variables approk sets must win over those of the request.
 func TestFixedEnvironmentWinsOverRequest(t *testing.T) {
+	sandbox.RequireLandlock(t)
 	b := newSbox(t, config.Executor{Sandbox: "workdir"}, SandboxOptions{Helper: copyHelper(t)})
 	evil := map[string]string{"HOME": "/evil", "PATH": "/evil", "APPROK_OUT": "/evil", "APPROK_WORKDIR": "/evil",
 		"TMPDIR": "/evil", "LANG": "evil", "APPROK_PARAM_X": "kept"}

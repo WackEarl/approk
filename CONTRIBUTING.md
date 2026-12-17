@@ -31,6 +31,16 @@ APPROK_REQUIRE_NODE=1 APPROK_REQUIRE_SSHD=1 go test -race -count=1 ./...
 - `APPROK_REQUIRE_LANDLOCK=1` makes the Landlock tests mandatory (needs a kernel with Landlock).
 - `shellcheck` checks `contrib/*.sh`.
 
+### Tests that need Landlock
+
+Without Landlock (no kernel support, or not enabled at boot) and without a separate script user, approk refuses to run a script, so the tests that run one cannot pass. This is the case in many containers and on some development hosts; `approk doctor` shows what your kernel offers. These tests skip there, with a message that names the missing ABI:
+
+```sh
+go test -v ./... 2>&1 | grep -B1 -- '--- SKIP'     # skipped tests, each with its reason
+```
+
+The skip never hides a failure in CI: where `CI=true` or `GITHUB_ACTIONS=true` is set (GitHub Actions does), or `APPROK_REQUIRE_LANDLOCK` is set to anything but `0`, a missing Landlock fails the test instead. Set `CI=true` on your own machine to see that a kernel really has what the tests need. A test that runs a script, or that needs a Landlock ABI, starts with `sandbox.RequireLandlock(t)` or `sandbox.RequireLandlockABI(t, minABI)` (`internal/sandbox/require.go`); do not write your own skip.
+
 The `docker` executor runs against a fake Docker API in the unit tests. `TestDockerIntegration` needs a real engine behind a socket proxy; see the README and `.github/workflows/ci.yml`.
 
 ## Style

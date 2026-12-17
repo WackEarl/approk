@@ -463,7 +463,7 @@ go vet ./...
 go test -race ./...
 ```
 
-The ssh executor tests start a throwaway `sshd` on `127.0.0.1` when one is installed; set `APPROK_REQUIRE_SSHD=1` to make them mandatory. The docker executor runs against a fake Docker API in the unit tests; `TestDockerIntegration` runs against a real engine behind a socket proxy when `APPROK_DOCKER_ENDPOINT` and `APPROK_DOCKER_CONTAINER` are set (CI does this).
+The ssh executor tests start a throwaway `sshd` on `127.0.0.1` when one is installed; set `APPROK_REQUIRE_SSHD=1` to make them mandatory. The docker executor runs against a fake Docker API in the unit tests; `TestDockerIntegration` runs against a real engine behind a socket proxy when `APPROK_DOCKER_ENDPOINT` and `APPROK_DOCKER_CONTAINER` are set (CI does this). The tests that run a script need Landlock (or root with a separate script user): on a kernel without it they skip, and in CI (`CI=true`) or with `APPROK_REQUIRE_LANDLOCK=1` they fail instead, see [CONTRIBUTING.md](CONTRIBUTING.md#tests-that-need-landlock).
 
 ## 🤝 Contributing
 
