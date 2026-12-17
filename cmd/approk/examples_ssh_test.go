@@ -3,6 +3,7 @@ package main
 import (
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -253,5 +254,78 @@ func TestSSHVariantsGiveOnlyTheRestartWarning(t *testing.T) {
 	}
 	if !strings.Contains(out, "restarts approk itself") {
 		t.Errorf("no warning about the restart of approk in:\n%s", out)
+	}
+}
+
+// codeBlock returns the code of the first part of a variant, without the
+// indent of the YAML block.
+func codeBlock(t *testing.T, name string) string {
+	t.Helper()
+	text := string(readExample(t, "templates", "ssh-host-root", name))
+	_, rest, ok := strings.Cut(text, "\n    code: |\n")
+	if !ok {
+		t.Fatalf("%s: no code block", name)
+	}
+	var out []string
+	for line := range strings.SplitSeq(rest, "\n") {
+		if line != "" && !strings.HasPrefix(line, "      ") {
+			break
+		}
+		out = append(out, strings.TrimPrefix(line, "      "))
+	}
+	return strings.Join(out, "\n")
+}
+
+// The code of check-disk-space runs here with a df that is a stand-in: the
+// run fails when a file system is nearly full and when df itself fails (a
+// stale mount), and only then.
+func TestSSHCheckDiskSpaceFailsWhenDfFails(t *testing.T) {
+	for _, tool := range []string{"bash", "awk", "sort"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skipf("no %s: %v", tool, err)
+		}
+	}
+	dir := t.TempDir()
+	// The stand-in df shows one file system with 10% free (of 1000 blocks)
+	// and fails for the option named in DF_FAIL.
+	fakeDF := "#!/bin/sh\n" +
+		"if [ \"$1\" = \"$DF_FAIL\" ]; then echo \"df: cannot read\" >&2; exit 1; fi\n" +
+		"echo 'Filesystem 1024-blocks Used Available Capacity Mounted on'\n" +
+		"echo '/dev/fake 1000 900 100 90% /'\n"
+	if err := os.WriteFile(filepath.Join(dir, "df"), []byte(fakeDF), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "check.sh")
+	if err := os.WriteFile(script, []byte(codeBlock(t, "check-disk-space.yaml")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name    string
+		min     string
+		dfFail  string
+		wantOK  bool
+		wantOut string
+	}{
+		{"enough space", "5", "", true, "ok: every file system has enough free space"},
+		{"default limit", "", "", true, "ok: every file system has enough free space"},
+		{"nearly full", "20", "", false, "LOW: / has only 10% free"},
+		{"df -h fails", "5", "-hP", false, ""},
+		{"df -i fails", "5", "-iP", false, ""},
+		{"df -k fails", "5", "-kP", false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), "bash", script)
+			cmd.Env = []string{"PATH=" + dir + ":" + os.Getenv("PATH"), "DF_FAIL=" + tc.dfFail}
+			if tc.min != "" {
+				cmd.Env = append(cmd.Env, "APPROK_PARAM_MIN_FREE_PERCENT="+tc.min)
+			}
+			out, err := cmd.CombinedOutput()
+			if (err == nil) != tc.wantOK {
+				t.Errorf("success = %v, want %v:\n%s", err == nil, tc.wantOK, out)
+			}
+			if !strings.Contains(string(out), tc.wantOut) {
+				t.Errorf("output lacks %q:\n%s", tc.wantOut, out)
+			}
+		})
 	}
 }

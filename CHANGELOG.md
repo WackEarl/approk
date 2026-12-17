@@ -14,12 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Documentation only: `docs/deployment.md` ("Example actions") says how `check-disk-space` and `check-sandbox` run in a configuration of your own: they need an executor named `local` of type `script`, for example `local: {type: script, work_dir: /work, allow_adhoc: false}`, and what that executor needs (Landlock or a script user, a writable `/work`). The comments of `examples/config.container*.yaml` say so too. No code and no configuration key changed.
-- Tests: every ssh variant loads with `config.container-ssh.yaml` through `approk validate` (and not with the plain container configuration), the two script examples load with the documented `local` executor and not without it, and nothing that approk installs names `host-root`.
-
-### Changed
-
 - The descriptions of the review tools say what the answers hold and what an error means: `approk_get_review` names `approval` (`state`, `expires_at`) and `dry_run_log` with `dry_run_log_truncated`, and `approk_answer_review` calls the tool error `conflict` (not `409`) the normal signal that the review is decided or expired, or that the hashes do not match. The docs say that a comment is limited in characters, not bytes, and that the sweeper expires an approval up to 30 seconds after `expires_at`, so an answer can still be accepted until then.
+- Documentation only: `docs/deployment.md` ("Example actions") says how `check-disk-space` and `check-sandbox` run in a configuration of your own: they need an executor named `local` of type `script`, for example `local: {type: script, work_dir: /work, allow_adhoc: false}`, and what that executor needs (Landlock or a script user, a writable `/work`). The comments of `examples/config.container*.yaml` say so too. No code and no configuration key changed.
+- Tests: the code of the ssh `check-disk-space` runs with a stand-in `df` (a failing `df` fails the run); every ssh variant loads with `config.container-ssh.yaml` through `approk validate` (and not with the plain container configuration), the two script examples load with the documented `local` executor and not without it, and nothing that approk installs names `host-root`.
 
 ### Fixed
 
