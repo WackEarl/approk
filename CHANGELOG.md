@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- ssh variants of the five example actions that act on the approk container (`approk-doctor`, `validate-config`, `approk-logs`, `backup-database`, `restart-approk`) in `examples/templates/ssh-host-root`, for an installation that has an `ssh` executor on the Docker host instead of a Docker socket proxy: same ids, group `setup`, `approval: required` and limits as the docker examples; `restart-approk` has `restarts_approk` and the category `irreversible` (second confirmation). They are templates: approk never installs them, because they run as root on the host. The matching configuration is `examples/config.container-ssh.yaml` (the container configuration plus the executor `host-root`, with `allow_adhoc: false`). `docs/ssh-executor.md` explains what the rights of `host-root` mean, why the group is `setup`, the host setup, and that backups are not rotated (6 runs per hour allowed).
+
+### Changed
+
+- Documentation only: `docs/deployment.md` ("Example actions") says how `check-disk-space` and `check-sandbox` run in a configuration of your own: they need an executor named `local` of type `script`, for example `local: {type: script, work_dir: /work, allow_adhoc: false}`, and what that executor needs (Landlock or a script user, a writable `/work`). The comments of `examples/config.container*.yaml` say so too. No code and no configuration key changed.
+- Tests: every ssh variant loads with `config.container-ssh.yaml` through `approk validate` (and not with the plain container configuration), the two script examples load with the documented `local` executor and not without it, and nothing that approk installs names `host-root`.
+
 ## [1.1.0] - 2026-12-17
 
 Feature release after 1.0.5: four eyes (`approvals.min_approvals`), a standing approval with an end and a revocation (`approval_until`), a risk line in the approval view, a document link and an optional comment on approve, review by a second client, ad-hoc scripts as templates, parts that restart approk itself, example actions, and the limits of a run request and of a submission checked in one step with the insert (races fixed). It also contains the fixes found when the release candidates were reviewed: a parameter pattern could let shell metacharacters into an `approval: none` action, a disabled or deleted action could still have open approvals run, a successful sign-in counted against the sign-in limits, and the start log, `approk validate` and `approk doctor` now warn about a plain `http://` `server.base_url`. Tests that need Landlock are skipped where the kernel has none, and fail in CI. The code is that of 1.1.0-rc2: only the version number and this changelog changed.

@@ -1,0 +1,170 @@
+package main
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/WackEarl/approk/examples"
+)
+
+// needLocal are the example actions that run on the executor "local" (type
+// script). They load with every configuration that has such an executor
+// under that name, whatever else it has (docs/deployment.md, "Example
+// actions").
+var needLocal = []string{"check-disk-space.yaml", "check-sandbox.yaml"}
+
+// sshVariants are the files of examples/templates/ssh-host-root: the ssh
+// variants of the docker examples. They are templates, so approk never
+// installs them (they run as root on the Docker host).
+var sshVariants = []string{"approk-doctor.yaml", "approk-logs.yaml", "backup-database.yaml", "restart-approk.yaml", "validate-config.yaml"}
+
+const sshVariantsGlob = "../../examples/templates/ssh-host-root/*.yaml"
+
+func readExample(t *testing.T, elem ...string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(append([]string{"..", "..", "examples"}, elem...)...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// The ssh variants load with config.container-ssh.yaml and with nothing less:
+// the plain container configuration has no executor host-root.
+func TestSSHVariantsLoadOnlyWithTheSSHConfiguration(t *testing.T) {
+	loaded, failed := validateActions(t, readExample(t, "config.container-ssh.yaml"), sshVariantsGlob)
+	slices.Sort(loaded)
+	if len(failed) != 0 || !slices.Equal(loaded, sshVariants) {
+		t.Errorf("with config.container-ssh.yaml: loaded %v, failed %v, want exactly %v", loaded, failed, sshVariants)
+	}
+	loaded, failed = validateActions(t, readExample(t, "config.container.yaml"), sshVariantsGlob)
+	slices.Sort(failed)
+	if len(loaded) != 0 || !slices.Equal(failed, sshVariants) {
+		t.Errorf("with config.container.yaml: loaded %v, failed %v; the variants need the executor host-root", loaded, failed)
+	}
+}
+
+// config.container-ssh.yaml keeps the executor local, so with it the two
+// examples that need local load, and the docker examples do not.
+func TestSSHConfigurationLoadsTheExamplesThatNeedLocal(t *testing.T) {
+	loaded, failed := validateExamples(t, "config.container-ssh.yaml")
+	slices.Sort(loaded)
+	slices.Sort(failed)
+	if !slices.Equal(loaded, needLocal) || !slices.Equal(failed, needDocker) {
+		t.Errorf("loaded %v, failed %v, want loaded %v and failed %v", loaded, failed, needLocal, needDocker)
+	}
+}
+
+// A production configuration of its own (not derived from the container
+// configuration) runs check-disk-space and check-sandbox with the executor
+// shown in docs/deployment.md, "Example actions": allow_adhoc: false keeps
+// ad-hoc scripts off it, the fixed actions run all the same. Without a
+// "local" the two do not load, which is the failure the documentation
+// explains.
+func TestExamplesThatNeedLocalLoadWithTheDocumentedExecutor(t *testing.T) {
+	const head = "server:\n  listen: \":8080\"\n  base_url: \"https://approk.example.com\"\npaths:\n  data: /data\n  actions: /actions\n  archive: /archive\nexecutors:\n"
+	const ssh = "  host-root:\n    type: ssh\n    allow_adhoc: false\n    host: \"172.17.0.1\"\n    user: root\n    key_file: /keys/id_ed25519\n    known_hosts: /keys/known_hosts\n    wrapper: /usr/local/bin/approk-wrapper\n"
+	const local = "  local:\n    type: script\n    work_dir: /work\n    allow_adhoc: false\n"
+	glob := filepath.Join("..", "..", "examples", "actions", "*.yaml")
+
+	loaded, failed := validateActions(t, []byte(head+ssh+local), glob)
+	slices.Sort(loaded)
+	slices.Sort(failed)
+	if !slices.Equal(loaded, needLocal) || !slices.Equal(failed, needDocker) {
+		t.Errorf("with the executor local: loaded %v, failed %v, want loaded %v and failed %v", loaded, failed, needLocal, needDocker)
+	}
+
+	loaded, failed = validateActions(t, []byte(head+ssh), glob)
+	if len(loaded) != 0 {
+		t.Errorf("without the executor local, %v loaded", loaded)
+	}
+	want := slices.Concat(needDocker, needLocal)
+	slices.Sort(want)
+	slices.Sort(failed)
+	if !slices.Equal(failed, want) {
+		t.Errorf("without the executor local: failed %v, want %v", failed, want)
+	}
+}
+
+// config.container-ssh.yaml is config.container.yaml plus the executor
+// host-root: the rest must not drift apart.
+func TestContainerSSHConfigExtendsTheContainerConfig(t *testing.T) {
+	code := func(name string) string {
+		var keep []string
+		for line := range strings.SplitSeq(string(readExample(t, name)), "\n") {
+			if !strings.HasPrefix(strings.TrimSpace(line), "#") && line != "" {
+				keep = append(keep, line)
+			}
+		}
+		return strings.Join(keep, "\n")
+	}
+	plain, withSSH := code("config.container.yaml"), code("config.container-ssh.yaml")
+	head, _, ok := strings.Cut(withSSH, "\n  host-root:\n")
+	if !ok || strings.TrimSpace(head) != strings.TrimSpace(plain) {
+		t.Errorf("config.container-ssh.yaml must start with the content of config.container.yaml, then add the executor host-root.\nplain:\n%s\nwith ssh:\n%s", plain, withSSH)
+	}
+	// The executor runs code as root on the host: no ad-hoc scripts there.
+	if _, tail, _ := strings.Cut(withSSH, "\n  host-root:\n"); !strings.Contains(tail, "allow_adhoc: false") {
+		t.Errorf("the executor host-root must have allow_adhoc: false:\n%s", tail)
+	}
+}
+
+// The ssh variants stand for the docker examples of the same name (same id,
+// same group) and are never part of what approk installs: an action that
+// runs as root on the host must not appear in an empty actions directory.
+func TestSSHVariantsAreTemplatesOfTheDockerExamples(t *testing.T) {
+	files, err := filepath.Glob(sshVariantsGlob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, f := range files {
+		names = append(names, filepath.Base(f))
+	}
+	slices.Sort(names)
+	if !slices.Equal(names, sshVariants) || !slices.Equal(sshVariants, needDocker) {
+		t.Fatalf("variants %v, docker examples %v: one variant per docker example", names, needDocker)
+	}
+	idRE := regexp.MustCompile(`(?m)^id: (\S+)$`)
+	for _, name := range names {
+		variant := string(readExample(t, "templates", "ssh-host-root", name))
+		docker := string(readExample(t, "actions", name))
+		if a, b := idRE.FindString(variant), idRE.FindString(docker); a == "" || a != b {
+			t.Errorf("%s: id %q, the docker example has %q", name, a, b)
+		}
+		for _, line := range []string{"group: setup", "approval: required"} {
+			if !strings.Contains(variant, "\n"+line+"\n") {
+				t.Errorf("%s: missing %q", name, line)
+			}
+		}
+		if strings.Contains(variant, "executor: docker") || !strings.Contains(variant, "executor: host-root") {
+			t.Errorf("%s: must run on the executor host-root only", name)
+		}
+		// What a docker example limits, its variant limits too.
+		if strings.Contains(docker, "rate_limit:") != strings.Contains(variant, "rate_limit:") {
+			t.Errorf("%s: rate_limit differs from the docker example", name)
+		}
+		if strings.Contains(docker, "restarts_approk: true") != strings.Contains(variant, "restarts_approk: true") {
+			t.Errorf("%s: restarts_approk differs from the docker example", name)
+		}
+	}
+	// Nothing embedded runs on host-root.
+	err = fs.WalkDir(examples.Actions(), ".", func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(examples.Actions(), p)
+		if err == nil && strings.Contains(string(b), "host-root") {
+			t.Errorf("%s: an example that approk installs must not name the executor host-root", p)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

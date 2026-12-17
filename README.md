@@ -440,6 +440,7 @@ Details: [docs/security.md](docs/security.md) (what approk protects against and 
 | [Releases](docs/releasing.md) | What a release contains and how to verify binaries and images |
 | [Stability](docs/stability.md) | What stays compatible between versions: configuration, API, action YAML, database; upgrades and downgrades |
 | [Docker example action](examples/templates/restart-web.yaml) (a template: adapt it first) | Configuration test and restart through the `docker` executor |
+| [ssh variants of the approk examples](docs/ssh-executor.md#actions-for-the-approk-container-through-ssh-host-root) ([`examples/templates/ssh-host-root`](examples/templates/ssh-host-root), configuration [`examples/config.container-ssh.yaml`](examples/config.container-ssh.yaml)) | `approk doctor`, `approk validate`, logs, a database backup and a restart as root on the Docker host, for an installation without a Docker socket proxy; templates, never installed |
 | [HTTP example action](examples/templates/enable-maintenance.yaml) | Health check, maintenance mode with test and revert through the `http` executor |
 | [MCP example action](examples/templates/pause-backups.yaml) | Pause backups with test and revert through the `mcp` executor |
 | [Ad-hoc submission](examples/adhoc.json) | JSON body for `POST /api/v1/runs` |

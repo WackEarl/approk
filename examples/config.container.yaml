@@ -2,6 +2,9 @@
 # The paths are the ones used inside the container; mount them as volumes.
 # To run code on remote hosts, add an ssh executor as shown in config.yaml and
 # mount the key and known_hosts files, for example `./keys:/keys:ro`.
+# For the example actions that act on the approk container, see
+# config.container-docker.yaml (docker executor) and config.container-ssh.yaml
+# (ssh executor on the Docker host, docs/ssh-executor.md).
 server:
   listen: ":8080"
   base_url: "http://localhost:8080"   # your https:// URL behind a reverse proxy
@@ -10,6 +13,10 @@ paths:
   actions: /actions
   archive: /archive
 executors:
+  # The name "local" is what the example actions check-disk-space and check-sandbox
+  # use (examples/actions). In a production configuration set allow_adhoc: false
+  # (no ad-hoc scripts here); the two are fixed actions and run all the same.
+  # See "Example actions" in docs/deployment.md.
   local:
     type: script
     work_dir: /work   # outside /data, which stays private to approk (see docs/deployment.md)

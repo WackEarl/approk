@@ -1,0 +1,44 @@
+id: restart-approk
+title: Restart approk to load a changed configuration
+description: Checks the configuration and the actions with `approk validate`, restarts the approk container and waits until the new instance is healthy. approk reads config.yaml only at start, so use this after you changed it. The run goes on after the restart. Variant of the example action of the same name in examples/actions, which needs a docker executor; this one runs through the ssh executor host-root on the Docker host, where the script runs detached and survives the shutdown of approk (examples/config.container-ssh.yaml).
+group: setup
+approval: required
+rate_limit: { max: 4, per: 1h }
+
+parts:
+  - id: validate
+    title: Check the configuration and the actions
+    purpose: Do not restart into a configuration that does not start
+    category: safe
+    executor: host-root
+    language: bash
+    targets: ["container:approk"]
+    timeout: 60s
+    code: |
+      # --- Check the configuration and every action file ---
+      docker exec approk approk validate
+
+  - id: restart
+    title: Restart approk and wait until it is healthy
+    purpose: Start approk with the changed configuration
+    category: irreversible
+    # approk is down for a few seconds, and a restart cannot be undone.
+    restarts_approk: true
+    executor: host-root
+    language: bash
+    targets: ["container:approk"]
+    timeout: 90s
+    code: |
+      # --- Restart the approk container (last command: nothing after it is seen) ---
+      docker restart approk
+    test:
+      # approk resumes the run after the restart and runs this test then.
+      # The instance must be new (started less than 3 minutes ago) and healthy.
+      run: |
+        set -eu
+        [ "$(docker inspect -f '{{.State.Health.Status}}' approk)" = healthy ]
+        started=$(date -d "$(docker inspect -f '{{.State.StartedAt}}' approk)" +%s)
+        [ $(( $(date +%s) - started )) -lt 180 ]
+      retries: 12
+      interval: 5s
+      timeout: 90s

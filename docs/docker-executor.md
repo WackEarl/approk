@@ -89,7 +89,7 @@ can be started again.
 
 ## Configuration
 
-[`examples/config.container-docker.yaml`](../examples/config.container-docker.yaml) is the configuration of the image plus a docker executor for the [example actions](deployment.md#example-actions) that work on the approk container itself (`approk doctor`, `approk validate`, a database backup, a restart, the logs). Its fields are explained below.
+[`examples/config.container-docker.yaml`](../examples/config.container-docker.yaml) is the configuration of the image plus a docker executor for the [example actions](deployment.md#example-actions) that work on the approk container itself (`approk doctor`, `approk validate`, a database backup, a restart, the logs). Its fields are explained below. Without a socket proxy that allows `POST` and `EXEC`, the same five actions run through an `ssh` executor on the Docker host, see [Actions for the approk container through ssh](ssh-executor.md#actions-for-the-approk-container-through-ssh-host-root).
 
 ```yaml
 executors:
