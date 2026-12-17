@@ -153,26 +153,15 @@ func toFloat(v any) (float64, error) {
 	return 0, errors.New("must be a number")
 }
 
-// arbitraryPatterns are anchored patterns that still allow any text.
-var arbitraryPatterns = map[string]bool{
-	`^.*$`: true, `^.+$`: true, `^[\s\S]*$`: true, `^[\s\S]+$`: true, `^(.*)$`: true, `^(.+)$`: true,
-	`^[^\n]*$`: true, `^[^\n]+$`: true, `^\S*$`: true, `^\S+$`: true,
-}
-
 // anchoredPattern reports whether p claims to match a whole value: it starts
 // with ^ and ends with an unescaped $.
 func anchoredPattern(p string) bool {
 	return strings.HasPrefix(p, "^") && strings.HasSuffix(p, "$") && !strings.HasSuffix(p, `\$`)
 }
 
-// compilePattern compiles the pattern of a parameter. A pattern that starts
-// with ^ and ends with $ is wrapped as ^(?:...)$ first, so that neither an
-// alternation (^foo|bar$) nor an inline flag ((?m) makes ^ and $ match at
-// every line) can break out of the anchors: the outer ^ and $ stay outside
-// the group and only ever match the start and the end of the whole value.
-// Validation of the values and the check for approval: none both use it, so
-// they see the same pattern. Other patterns keep their search semantics
-// (they are refused for approval: none anyway).
+// compilePattern compiles the pattern of a parameter as effectivePattern
+// reads it. Validation of the values and the check for approval: none both
+// use that pattern, so they see the same one.
 func compilePattern(p string) (*regexp.Regexp, error) {
 	re, err := regexp.Compile(p)
 	if err != nil || !anchoredPattern(p) {
@@ -180,25 +169,8 @@ func compilePattern(p string) (*regexp.Regexp, error) {
 	}
 	// The original compiled on its own, so it is balanced and the wrapper
 	// cannot be used to close a group early (^a)(b$).
-	return regexp.Compile("^(?:" + p + ")$")
+	return regexp.Compile(effectivePattern(p))
 }
-
-// probes are values with shell metacharacters. A pattern that accepts one of
-// them does not restrict the value in a meaningful way. The first is free
-// text; the others each carry one dangerous element, because a pattern can
-// allow a single one (^[^;]+$ allows everything but ;, ^[a-z\n]+$ lists a
-// newline) without allowing free text. Space is not in the list: it is
-// common in legitimate patterns.
-var probes = []probe{
-	{"a;b $(c) `d` 'e' \"f\" | g & h > i", "free text"},
-	{"a\nb", "a newline"}, {"a\rb", "a carriage return"}, {"a;b", "a semicolon"},
-	{"a`b`", "a backtick"}, {"a$(b)", "$("}, {"a|b", "a pipe |"},
-	{"a&b", "an ampersand &"}, {"a>b", "a greater-than sign >"}, {"a<b", "a less-than sign <"},
-}
-
-// probe is a value with a shell metacharacter and a name for it that
-// approk validate shows.
-type probe struct{ value, what string }
 
 // UnrestrictedParams lists parameters that do not limit their values to a
 // fixed set, as required for approval: none. choice and bool are always
@@ -220,18 +192,17 @@ func UnrestrictedParams(defs []Param) []string {
 				out = append(out, d.Name+" (free text, needs a pattern)")
 			case !anchoredPattern(p):
 				out = append(out, d.Name+" (pattern must start with ^ and end with $)")
-			case arbitraryPatterns[p]:
-				out = append(out, d.Name+" (pattern allows any text)")
 			default:
-				re, err := compilePattern(p)
-				if err != nil {
+				// The syntax tree of the pattern, not sample values: a
+				// pattern that can match a metacharacter anywhere in a
+				// value does not restrict the value.
+				meta, err := patternMeta(p)
+				switch {
+				case err != nil:
 					out = append(out, d.Name+" (invalid pattern)")
-					break
-				}
-				// Name the first probe the pattern accepts, so the author
-				// sees what to take out of the pattern.
-				if i := slices.IndexFunc(probes, func(pr probe) bool { return re.MatchString(pr.value) }); i >= 0 {
-					out = append(out, d.Name+" (pattern allows shell metacharacters: "+probes[i].what+")")
+				case meta != 0:
+					// Name them, so the author sees what to take out.
+					out = append(out, d.Name+" (pattern allows shell metacharacters: "+meta.describe()+")")
 				}
 			}
 		}

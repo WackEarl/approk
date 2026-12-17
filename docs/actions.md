@@ -129,7 +129,7 @@ Parameters reach the code only as environment variables, never spliced into the 
 | `min`, `max` | Range of an `int` or `number`. |
 | `values` | The allowed values of a `choice`. |
 
-With `approval: none` every parameter must restrict its values: `choice` and `bool` always do, an `int` or `number` needs `min` and `max`, and a `string` needs an anchored pattern (`^…$`) that does not allow arbitrary text or shell metacharacters (a newline, `;`, a backtick, `$(`, `|`, `&`, `<`, `>`). A pattern that starts with `^` and ends with `$` always has to match the whole value, also with an alternation (`^foo|bar$`) or an inline flag such as `(?m)`. `approk validate` names the offenders.
+With `approval: none` every parameter must restrict its values: `choice` and `bool` always do, an `int` or `number` needs `min` and `max`, and a `string` needs an anchored pattern (`^…$`) that cannot match a shell metacharacter anywhere in a value: a newline, a carriage return, `;`, a backtick, `$`, `|`, `&`, `<` or `>`. approk reads the syntax tree of the pattern, so `.`, `.+`, `\S`, `[^;]`, `^id:.+$` and `^[a-z]+;[0-9]+$` are refused, because they can match one of these characters (a space, quotes and brackets are not in the list). Prefer a list of what is allowed (`^[a-z0-9._-]{1,64}$`) over a list of what is not: a negated class passes when it names all nine, and then still lets everything else through. A pattern that starts with `^` and ends with `$` always has to match the whole value, also with an alternation (`^foo|bar$`) or an inline flag such as `(?m)`. `approk validate` names the offenders.
 
 ### Standing approval with an end (`approval_until`)
 
