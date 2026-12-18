@@ -32,7 +32,6 @@ func (e *Engine) rebuildCatalog(ctx context.Context) (*Catalog, error) {
 		return nil, err
 	}
 	c := &Catalog{Actions: map[string]*action.Action{}, Saved: map[string]*SavedInfo{}, Revoked: revoked, At: time.Now().UTC()}
-	old := e.cat.Load()
 	for i, h := range heads {
 		v := versions[i]
 		info := &SavedInfo{State: h.State}
@@ -51,7 +50,7 @@ func (e *Engine) rebuildCatalog(ctx context.Context) (*Catalog, error) {
 			e.audit(ctx, "system", "hash_mismatch", "", h.ID, fmt.Sprintf("version %d: %v", v.VersionNo, err))
 		case refused != nil:
 			l.Err = refused
-			e.refuseSaved(ctx, old, l.Path, h.ID, v.VersionNo, refused)
+			e.refuseSaved(ctx, h.ID, v.VersionNo, refused)
 		default:
 			c.Actions[h.ID] = a
 		}
@@ -129,29 +128,33 @@ func revalidateSaved(a *action.Action) error {
 	return &action.ValidationError{Problems: problems}
 }
 
-// refuseSaved logs and audits that a stored version is not offered any more,
-// once: the catalog is built again after every change, and an entry per build
-// would bury the one that matters. old is the catalog before this build (nil
-// at the start): a version that was refused there with the same reason is not
-// written again.
-func (e *Engine) refuseSaved(ctx context.Context, old *Catalog, path, id string, versionNo int, err error) {
+// refuseSaved logs and audits that a stored version is not offered any more.
+// The audit entry is written once per version and reason: the catalog is
+// built again after every change and at every start, and an entry per build
+// or per start (a restart loop) would bury the one that matters. It is
+// written again when the action was disabled, enabled or deleted since (the
+// check did not apply to it in between), when another version is refused and
+// when the reason changes.
+func (e *Engine) refuseSaved(ctx context.Context, id string, versionNo int, err error) {
 	e.log.Warn("saved action disabled", "action", id, "version", versionNo, "error", err)
-	if old != nil {
-		for _, l := range old.Loaded {
-			if l.Path == path && l.Err != nil && l.Err.Error() == err.Error() {
-				return
-			}
-		}
+	details := fmt.Sprintf("version %d: %v", versionNo, err)
+	last, lerr := e.store.LatestAuditOf(context.WithoutCancel(ctx), id, auditSavedRefused, "saved_action_enabled", "saved_action_disabled", "saved_action_deleted")
+	if lerr == nil && last != nil && last.Event == auditSavedRefused && last.Details == details {
+		return
 	}
-	e.audit(ctx, "system", "saved_action_refused", "", id, fmt.Sprintf("version %d: %v", versionNo, err))
+	e.audit(ctx, "system", auditSavedRefused, "", id, details)
 }
+
+// auditSavedRefused is the audit event for a stored version that the check
+// of this release refuses (revalidateSaved).
+const auditSavedRefused = "saved_action_refused"
 
 // pinEvent is the audit event for a stored version that checkSavedPin does
 // not accept: a version that no longer passes the check is not a hash
 // mismatch.
 func pinEvent(err error) string {
 	if _, ok := errors.AsType[*action.ValidationError](err); ok {
-		return "saved_action_refused"
+		return auditSavedRefused
 	}
 	return "hash_mismatch"
 }
@@ -385,6 +388,19 @@ func (e *Engine) SetSavedState(ctx context.Context, id, state string, u *store.U
 	h, err := e.store.SavedActionByID(ctx, id)
 	if err != nil || h.State == store.SavedDeleted {
 		return ErrNotFound
+	}
+	// Enabling brings the stored version back into the catalog: a version
+	// that the check refuses now is not offered, so the answer is the
+	// refusal, not a success for an action that stays hidden. The state is
+	// not changed then.
+	if state == store.SavedActive {
+		if v, err := e.store.ActiveSavedVersion(ctx, id); err == nil {
+			if a, err := decodeVersion(v); err == nil {
+				if err := revalidateSaved(a); err != nil {
+					return err
+				}
+			}
+		}
 	}
 	if err := e.store.SetSavedState(ctx, id, state); err != nil {
 		return err

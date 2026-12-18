@@ -1,8 +1,11 @@
 package engine
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -129,11 +132,14 @@ func TestSavedApprovalNoneIsCheckedAgainWhenLoaded(t *testing.T) {
 	if n := en.countAudit("saved_action_refused"); n != 1 {
 		t.Fatalf("saved_action_refused written %d times after more builds, want 1", n)
 	}
-	// A start is a new process with no earlier catalog: the entry is written
-	// again, so a log of the start shows it.
-	en.reopen()
-	if n := en.countAudit("saved_action_refused"); n != 2 {
-		t.Fatalf("saved_action_refused written %d times after a restart, want 2", n)
+	// A start is a new process with no earlier catalog, and a restart loop
+	// is a start per second: the entry for the same version and reason is
+	// not written again (the log has the warning at every start).
+	for range 3 {
+		en.reopen()
+	}
+	if n := en.countAudit("saved_action_refused"); n != 1 {
+		t.Fatalf("saved_action_refused written %d times after restarts, want 1", n)
 	}
 	if _, ok := en.e.Catalog().Actions["old-none"]; ok {
 		t.Fatal("saved action is back after a restart")
@@ -171,25 +177,114 @@ func TestSavedApprovalNoneRefusalIsAudited(t *testing.T) {
 }
 
 // A disabled saved action is not audited, and nobody can start it anyway; when
-// it is enabled again the check applies.
+// somebody enables it the check applies: the answer is the refusal, the action
+// stays disabled, and nothing says "enabled". An action that passes is enabled
+// as before.
 func TestSavedApprovalNoneDisabledIsCheckedWhenEnabled(t *testing.T) {
 	en := newEnv(t, nil)
 	en.storeVersion("old-none", action.ApprovalNone, loosePattern, true)
-	if err := en.e.SetSavedState(t.Context(), "old-none", store.SavedDisabled, approver); err != nil {
-		t.Fatal(err)
+	en.storeVersion("ok-none", action.ApprovalNone, `^[a-z]{1,8}$`, true)
+	for _, id := range []string{"old-none", "ok-none"} {
+		if err := en.e.SetSavedState(t.Context(), id, store.SavedDisabled, approver); err != nil {
+			t.Fatal(err)
+		}
 	}
 	before := en.countAudit("saved_action_refused")
 	if err := loadedErr(en.e.Catalog(), "old-none"); err != nil {
 		t.Fatalf("disabled action reported: %v", err)
 	}
-	if err := en.e.SetSavedState(t.Context(), "old-none", store.SavedActive, approver); err != nil {
+	err := en.e.SetSavedState(t.Context(), "old-none", store.SavedActive, approver)
+	if _, isValidation := errors.AsType[*action.ValidationError](err); !isValidation || !strings.Contains(err.Error(), "approval: none needs restricted parameters: x") {
+		t.Fatalf("enabling a refused version: %v, want the refusal", err)
+	}
+	h, err := en.st.SavedActionByID(t.Context(), "old-none")
+	if err != nil || h.State != store.SavedDisabled {
+		t.Fatalf("state after the refused enabling: %+v %v, want disabled", h, err)
+	}
+	if n := en.countAudit("saved_action_enabled"); n != 0 {
+		t.Fatalf("saved_action_enabled written %d times for a refused enabling", n)
+	}
+	if info := en.e.Catalog().Saved["old-none"]; info == nil || info.State != store.SavedDisabled {
+		t.Fatalf("catalog after the refused enabling: %+v", info)
+	}
+	if n := en.countAudit("saved_action_refused"); n != before {
+		t.Fatalf("audit entries %d, want %d: a refused enabling changes nothing", n, before)
+	}
+
+	// Disabling and enabling are still possible for what passes, and
+	// disabling and deleting for what is refused.
+	if err := en.e.SetSavedState(t.Context(), "ok-none", store.SavedActive, approver); err != nil {
+		t.Fatalf("enabling an action that passes: %v", err)
+	}
+	if en.e.Catalog().Actions["ok-none"] == nil {
+		t.Fatal("ok-none is not offered after enabling")
+	}
+	if err := en.e.SetSavedState(t.Context(), "old-none", store.SavedDeleted, approver); err != nil {
+		t.Fatalf("deleting a refused action: %v", err)
+	}
+}
+
+// An action that is active and refused is not enabled again either: the
+// answer says why it is not offered.
+func TestSavedApprovalNoneEnablingAnActiveRefusedActionIsRefused(t *testing.T) {
+	en := newEnv(t, nil)
+	en.storeVersion("old-none", action.ApprovalNone, loosePattern, true)
+	if _, err := en.e.Reload(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := en.e.Catalog().Actions["old-none"]; ok || loadedErr(en.e.Catalog(), "old-none") == nil {
-		t.Fatal("enabling brought a refused version back")
+	if err := en.e.SetSavedState(t.Context(), "old-none", store.SavedActive, approver); err == nil {
+		t.Fatal("enabling an active, refused action reports success")
 	}
-	if n := en.countAudit("saved_action_refused"); n != before+1 {
-		t.Fatalf("audit entries %d, want %d", n, before+1)
+}
+
+// Refusing again for the same version and reason is not written again, also
+// not after a restart; it is written again when the action was disabled and
+// enabled in between (the check did not apply to it then), and for another
+// version or another reason.
+func TestSavedActionRefusedAuditIsWrittenOncePerVersionAndReason(t *testing.T) {
+	en := newEnv(t, nil)
+	en.storeVersion("old-none", action.ApprovalNone, loosePattern, true)
+	for range 2 {
+		en.reopen()
+	}
+	if n := en.countAudit("saved_action_refused"); n != 1 {
+		t.Fatalf("written %d times for one version, want 1", n)
+	}
+	// Other events of the action in between do not matter.
+	if _, err := en.e.RequestFixed(t.Context(), bot, "old-none", nil, "", "", false); !errors.Is(err, ErrNotFound) {
+		t.Fatal(err)
+	}
+	en.reopen()
+	if n := en.countAudit("saved_action_refused"); n != 1 {
+		t.Fatalf("written %d times after a request, want 1", n)
+	}
+	// Disabled: not checked. Back to active (the stored state is changed
+	// without the check of the engine, as an earlier release did): checked
+	// again, a new entry.
+	if err := en.e.SetSavedState(t.Context(), "old-none", store.SavedDisabled, approver); err != nil {
+		t.Fatal(err)
+	}
+	if err := en.st.SetSavedState(t.Context(), "old-none", store.SavedActive); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := en.e.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if n := en.countAudit("saved_action_refused"); n != 2 {
+		t.Fatalf("written %d times after disable and enable, want 2", n)
+	}
+	en.reopen()
+	if n := en.countAudit("saved_action_refused"); n != 2 {
+		t.Fatalf("written %d times after a restart, want 2", n)
+	}
+	// Another version of the action that is refused too is another entry.
+	en.storeVersion("old-none", action.ApprovalNone, `^[^;|]+$`, true)
+	if _, err := en.e.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	es := en.auditOf("old-none", "saved_action_refused")
+	if len(es) != 3 || !strings.HasPrefix(es[2].Details, "version 2: ") {
+		t.Fatalf("entries after a second refused version: %+v", es)
 	}
 }
 
@@ -281,5 +376,151 @@ parts:
 	}
 	if r, err := en.e.RequestFixed(t.Context(), bot, "old-none", map[string]any{"x": "abc"}, "", "", false); err != nil || r.Run.State == store.StatePendingApproval {
 		t.Fatalf("request: %v %+v", err, r)
+	}
+}
+
+// rewriteApproval changes the stored version v the way an earlier release
+// could have stored it, with another approval and the hashes that go with it:
+// a version cannot be changed through the engine, and a version that this
+// release refuses cannot be requested any more, so a run that was created
+// before the upgrade needs a version that was fine at the time.
+func (en *env) rewriteApproval(v *store.SavedVersion, approval string) {
+	en.t.Helper()
+	var a action.Action
+	if err := json.Unmarshal([]byte(v.Definition), &a); err != nil {
+		en.t.Fatal(err)
+	}
+	a.Approval = approval
+	a.Version = action.Version(&a)
+	def, err := json.Marshal(&a)
+	if err != nil {
+		en.t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(en.dbDir, "approk.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		en.t.Fatal(err)
+	}
+	defer db.Close()
+	res, err := db.ExecContext(en.t.Context(), `UPDATE saved_action_versions SET definition = ?, version = ?, code_hash = ? WHERE id = ?`, string(def), a.Version, action.CodeHash(&a), v.ID)
+	if err != nil {
+		en.t.Fatal(err)
+	}
+	if n, _ := res.RowsAffected(); n != 1 {
+		en.t.Fatalf("rewrote %d versions, want 1", n)
+	}
+}
+
+// auditOf returns the audit entries with the event of the action, oldest first.
+func (en *env) auditOf(actionID, event string) []store.AuditEntry {
+	en.t.Helper()
+	es, err := en.st.SearchAudit(en.t.Context(), store.AuditFilter{ActionID: actionID, Event: event, Limit: 100})
+	if err != nil {
+		en.t.Fatal(err)
+	}
+	slices.Reverse(es)
+	return es
+}
+
+// A run that was approved before the upgrade and waits for a slot does not
+// start on a version that is refused now. The audit entry for it is
+// saved_action_refused, with the run, and not hash_mismatch: the version is
+// the one that was reviewed, it is the rule that changed.
+func TestQueuedRunOfARefusedVersionIsAuditedAsRefusedNotAsHashMismatch(t *testing.T) {
+	en := newEnv(t, nil)
+	v := en.storeVersion("old", action.ApprovalRequired, loosePattern, true)
+	if _, err := en.e.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	r := en.request("old", map[string]any{"x": "a|b"})
+	// Both slots are taken: the approved run waits in the queue.
+	for range cap(en.e.sem) {
+		en.e.sem <- struct{}{}
+	}
+	if err := en.approve(r.ID, ApprovalInput{}); err != nil {
+		t.Fatal(err)
+	}
+	// The upgrade: the stored version is approval: none with the pattern that
+	// the new check refuses.
+	en.rewriteApproval(v, action.ApprovalNone)
+	for range cap(en.e.sem) {
+		<-en.e.sem
+	}
+	got := en.wait(r.ID)
+	if got.State != store.StateHalted || !strings.Contains(got.Message, "not started: validation failed: approval: none needs restricted parameters: x") {
+		t.Fatalf("run %s %q, want halted, not started", got.State, got.Message)
+	}
+	if calls := en.fake.Calls(); len(calls) != 0 {
+		t.Fatalf("script ran: %v", calls)
+	}
+	events := en.auditEvents(r.ID)
+	if !slices.Contains(events, "saved_action_refused") || slices.Contains(events, "hash_mismatch") {
+		t.Fatalf("audit events of the run: %v, want saved_action_refused and not hash_mismatch", events)
+	}
+	for _, e := range en.auditOf("old", "saved_action_refused") {
+		if e.RunID == r.ID && e.Actor == "system" {
+			return
+		}
+	}
+	t.Fatalf("no saved_action_refused entry of the run by system: %v", en.auditOf("old", "saved_action_refused"))
+}
+
+// A request that gets a catalog entry that is older than the stored version
+// (the catalog is rebuilt after a change, not before the request) is refused
+// with a conflict, and the entry names the requester and saved_action_refused,
+// not hash_mismatch.
+func TestRequestOfAVersionRefusedMeanwhileIsAuditedAsRefusedNotAsHashMismatch(t *testing.T) {
+	en := newEnv(t, nil)
+	v := en.storeVersion("old", action.ApprovalRequired, loosePattern, true)
+	if _, err := en.e.Reload(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	en.rewriteApproval(v, action.ApprovalNone) // the catalog still holds the version from before
+	_, err := en.e.RequestFixed(t.Context(), bot, "old", map[string]any{"x": "a|b"}, "because", "", false)
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("request: %v, want a conflict", err)
+	}
+	if _, isValidation := errors.AsType[*action.ValidationError](err); !isValidation {
+		t.Fatalf("request: %v, want the validation error in it", err)
+	}
+	if n := len(en.auditOf("old", "hash_mismatch")); n != 0 {
+		t.Fatalf("hash_mismatch written %d times", n)
+	}
+	es := en.auditOf("old", "saved_action_refused")
+	if len(es) != 1 || es[0].Actor != bot.Actor || es[0].RunID != "" || !strings.Contains(es[0].Details, "approval: none needs restricted parameters: x") {
+		t.Fatalf("entries: %+v, want one by %s", es, bot.Actor)
+	}
+	if len(en.fake.Calls()) != 0 {
+		t.Fatalf("something ran: %v", en.fake.Calls())
+	}
+}
+
+// The reason that closes the approval of a run as stale (and stops a queued
+// run) names a version that is refused now, so that an approval is not given
+// and then halted, like the approval of a disabled action. A version that
+// passes and a saved action that needs an approval have no reason.
+func TestUnavailableReasonNamesARefusedVersion(t *testing.T) {
+	en := newEnv(t, nil)
+	a := en.storeVersion("old", action.ApprovalNone, loosePattern, true)
+	decoded, err := decodeVersion(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &store.Run{Kind: action.KindFixed, ActionID: "old"}
+	reason, err := en.e.unavailableReason(t.Context(), run, decoded)
+	if err != nil || !strings.Contains(reason, "action old is refused: validation failed: approval: none needs restricted parameters: x") {
+		t.Fatalf("reason %q, err %v", reason, err)
+	}
+	// A version that passes, and a saved action that needs an approval, have
+	// no reason.
+	ok := en.storeVersion("ok", action.ApprovalNone, `^[a-z]{1,8}$`, true)
+	req := en.storeVersion("req", action.ApprovalRequired, loosePattern, true)
+	for _, v := range []*store.SavedVersion{ok, req} {
+		d, err := decodeVersion(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reason, err := en.e.unavailableReason(t.Context(), &store.Run{Kind: action.KindFixed, ActionID: v.ActionID}, d); err != nil || reason != "" {
+			t.Errorf("%s: reason %q, err %v", v.ActionID, reason, err)
+		}
 	}
 }

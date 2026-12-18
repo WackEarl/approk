@@ -64,6 +64,24 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
+// OpenReadOnly opens the existing database at path for reading only: nothing
+// is migrated and nothing can be written, not even by accident (the driver
+// refuses). It is for a command that looks at a database that a running
+// service may own; Backup makes a copy of it that can be opened and migrated
+// with Open.
+func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{db: db}, nil
+}
+
 // Ping checks that the database is reachable.
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 
@@ -443,6 +461,30 @@ func (s *Store) SearchAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, e
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// LatestAuditOf returns the newest audit entry of an action whose event is one
+// of events, or nil when there is none.
+func (s *Store) LatestAuditOf(ctx context.Context, actionID string, events ...string) (*AuditEntry, error) {
+	if len(events) == 0 {
+		return nil, nil
+	}
+	args := []any{actionID}
+	for _, ev := range events {
+		args = append(args, ev)
+	}
+	q := `SELECT id, at, actor, event, run_id, action_id, details FROM audit WHERE action_id = ? AND event IN (?` + strings.Repeat(",?", len(events)-1) + `) ORDER BY id DESC LIMIT 1`
+	var e AuditEntry
+	var at string
+	err := s.db.QueryRowContext(ctx, q, args...).Scan(&e.ID, &at, &e.Actor, &e.Event, &e.RunID, &e.ActionID, &e.Details)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	e.At = pt(at)
+	return &e, nil
 }
 
 // PurgeAudit deletes entries older than before (retention).
