@@ -475,7 +475,9 @@ The plan is **reported by the script**: approk does not verify that a dry run ch
 
 **Users (web UI):**
 - Local users with passwords (argon2id), session cookie (`HttpOnly`, `Secure`, `SameSite=Lax`), CSRF protection.
-- **TOTP** as an optional second factor with single-use recovery codes.
+- **TOTP** as an optional second factor with single-use recovery codes. A code longer than 64 bytes is a wrong code and is not looked at further.
+- **Sessions:** at most 20 per user. A sign-in beyond that ends the oldest session of that user (expired ones first) and writes the audit entry `sessions_ended`. The limit is fixed, not a configuration key.
+- **Audit of sign-ins:** the user name of a sign-in request comes from somebody who is not signed in, so the audit log cuts it at 64 bytes and shows every character that is not printable (line break, ESC, NUL, bidi marks, bytes that are not UTF-8) and every backslash as an escape (`\n`, `\x1b`, `\u202e`, `\\`). The log is read as text, by people and by bots (`read_audit`), so a name cannot forge a line.
 - Brute-force protection: delay and lockout after failed attempts.
 - The first user is created on the command line (`approk user add`), through the bootstrap environment variables or through provisioning from files; there is no default password. A password is reset only on the command line (`approk user reset-password`); the recovery codes are only for TOTP.
 - Roles: `admin` (everything, including users and clients), `approver` (approve, read everything), `viewer` (read).

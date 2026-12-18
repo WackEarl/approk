@@ -219,6 +219,39 @@ func (s *Store) CreateSession(ctx context.Context, se *Session) error {
 	return err
 }
 
+// StartSession stores a session and keeps at most limit sessions of its user:
+// the expired ones go first, then the oldest of the valid ones, so the new
+// session always stays. Insert and cleanup are one transaction, so parallel
+// logins of one user cannot all see room that is not there. It returns how
+// many valid sessions it ended. A limit below 1 keeps no limit.
+func (s *Store) StartSession(ctx context.Context, se *Session, limit int) (ended int64, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	t := now()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, csrf, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
+		se.TokenHash, se.UserID, se.CSRF, ts(t), ts(se.ExpiresAt)); err != nil {
+		return 0, err
+	}
+	if limit > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND expires_at < ?`, se.UserID, ts(t)); err != nil {
+			return 0, err
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash NOT IN (
+			SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)`,
+			se.UserID, se.UserID, limit)
+		if err != nil {
+			return 0, err
+		}
+		if ended, err = res.RowsAffected(); err != nil {
+			return 0, err
+		}
+	}
+	return ended, tx.Commit()
+}
+
 // SessionByHash returns a valid session and its (enabled) user.
 func (s *Store) SessionByHash(ctx context.Context, hash string) (*Session, *User, error) {
 	var se Session
