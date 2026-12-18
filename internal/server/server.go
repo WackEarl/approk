@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/WackEarl/approk/internal/action"
@@ -31,6 +33,10 @@ import (
 const (
 	sessionCookie = "approk_session"
 	maxBodyBytes  = 4 << 20
+	// maxSessionsPerUser is the most sessions one user keeps. A sign-in
+	// beyond it ends the user's oldest session (and says so in the audit
+	// log), so a sign-in loop cannot pile up sessions until they expire.
+	maxSessionsPerUser = 20
 )
 
 // Server is the HTTP front end of approk.
@@ -394,18 +400,43 @@ func (s *Server) releaseLogin(keyUser, keyIP string, done bool) {
 // share the limit that attempts with names of all kinds fill.
 const invalidNameKey = "user:!invalid"
 
-// auditName shortens a user name from a login request for the audit log. A
-// real name has at most 64 characters; a longer one is cut and marked.
+// auditName shortens a user name from a login request for the audit log and
+// masks what is not printable (maskControl). A real name has at most 64
+// characters and only letters, digits, dot, dash and underscore; a longer one
+// is cut and marked.
 func auditName(name string) string {
 	const limit = 64
 	if len(name) <= limit {
-		return name
+		return maskControl(name)
 	}
 	cut := limit
 	for cut > 0 && !utf8.RuneStart(name[cut]) {
 		cut--
 	}
-	return name[:cut] + "... (" + strconv.Itoa(len(name)) + " bytes)"
+	return maskControl(name[:cut]) + "... (" + strconv.Itoa(len(name)) + " bytes)"
+}
+
+// maskControl writes every character that is not printable (newline, ESC,
+// NUL, bidi marks, bytes that are not UTF-8) and every backslash as an
+// escape (for example \n, \x1b, \u0085, \\). The audit log is read as text, by people and
+// by bots (the MCP tool read_audit), so a name must not be able to start a
+// line or end a quote of its own there.
+func maskControl(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r == utf8.RuneError && n == 1:
+			fmt.Fprintf(&b, "\\x%02x", s[i])
+		case r == '\\' || !unicode.IsPrint(r):
+			q := strconv.QuoteRuneToASCII(r)
+			b.WriteString(q[1 : len(q)-1])
+		default:
+			b.WriteString(s[i : i+n])
+		}
+		i += n
+	}
+	return b.String()
 }
 
 // login checks credentials with throttling and creates a session. Every
@@ -465,8 +496,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 	s.releaseLogin(keyUser, keyIP, true)
 	tok, csrf := auth.NewSessionToken()
 	exp := time.Now().Add(s.cfg.Auth.SessionTTL.D())
-	if err := s.st.CreateSession(r.Context(), &store.Session{TokenHash: auth.SHA256(tok), UserID: u.ID, CSRF: csrf, ExpiresAt: exp}); err != nil {
+	ended, err := s.st.StartSession(r.Context(), &store.Session{TokenHash: auth.SHA256(tok), UserID: u.ID, CSRF: csrf, ExpiresAt: exp}, maxSessionsPerUser)
+	if err != nil {
 		return nil, "", err
+	}
+	if ended > 0 {
+		s.audit(r.Context(), "user:"+u.Username, "sessions_ended", "", "", fmt.Sprintf("%d oldest sessions ended (limit %d per user); %s", ended, maxSessionsPerUser, client))
 	}
 	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", Expires: exp, //nolint:gosec // G124: Secure follows the configured base URL so plain-HTTP LAN setups keep working
 		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteLaxMode})
