@@ -235,8 +235,8 @@ What happens at every start:
   image). The files are also listed as protected paths, so `approk doctor`
   warns when a script could read them.
 
-`approk validate` and `approk doctor` check the files without touching the
-database: `validate` prints `FAIL provisioning: ...` and exits with 1 for what
+`approk validate` and `approk doctor` check the files without changing the
+database (`validate` also reads the saved actions from a copy of it): `validate` prints `FAIL provisioning: ...` and exits with 1 for what
 would stop the start, `doctor` prints the same as a warning. A problem with
 the first-admin file is only a warning there, because it matters only while
 the database has no users.
