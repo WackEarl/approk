@@ -37,6 +37,17 @@ func blockCases() []blockCase {
 			en.saveAction("act", p)
 			return func() { en.setSaved("act", store.SavedDeleted) }
 		}, "deleted"},
+		// The state is changed in the store only, as another process or a
+		// competing request does: nothing closes the open approvals, so the
+		// checks before approve, open, dry run and start are what stops it.
+		{"saved action disabled in the store only", func(en *env, p action.Part) func() {
+			en.saveAction("act", p)
+			return func() { en.storeSaved("act", store.SavedDisabled) }
+		}, "disabled"},
+		{"saved action deleted in the store only", func(en *env, p action.Part) func() {
+			en.saveAction("act", p)
+			return func() { en.storeSaved("act", store.SavedDeleted) }
+		}, "deleted"},
 		{"yaml action approval disabled", func(en *env, p action.Part) func() {
 			en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{p}})
 			return func() {
