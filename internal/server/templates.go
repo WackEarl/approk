@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"io/fs"
 	"net/http"
@@ -82,6 +83,43 @@ func (s *Server) apiSaveTemplate(w http.ResponseWriter, r *http.Request, p *prin
 		"version_no": v.VersionNo, "warnings": nonNil(v.Warnings), "deduped": dedup,
 		"approval_url": strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/submissions/" + v.ID})
 	return nil
+}
+
+// suggestTemplateID turns the title of a run into a proposal for the ID of
+// its template: lower-case letters and digits, every run of anything else
+// becomes one hyphen. It is empty when nothing usable is left.
+func suggestTemplateID(title string) string {
+	var b strings.Builder
+	gap := false
+	for _, r := range strings.ToLower(title) {
+		if (r < 'a' || r > 'z') && (r < '0' || r > '9') {
+			gap = true
+			continue
+		}
+		if gap && b.Len() > 0 {
+			b.WriteByte('-')
+		}
+		gap = false
+		b.WriteRune(r)
+	}
+	id := b.String()
+	if len(id) > 64 {
+		id = strings.TrimRight(id[:64], "-")
+	}
+	return id
+}
+
+// suggestFreeTemplateID is suggestTemplateID, or empty when the ID already
+// belongs to an action (the form would be refused) or cannot be looked up.
+func (s *Server) suggestFreeTemplateID(ctx context.Context, title string) string {
+	id := suggestTemplateID(title)
+	if id == "" || s.e.Catalog().Actions[id] != nil {
+		return ""
+	}
+	if _, err := s.st.SavedActionByID(ctx, id); !errors.Is(err, store.ErrNotFound) {
+		return ""
+	}
+	return id
 }
 
 // webSaveTemplate is the form "Save as template" of the run page. It leads to

@@ -11,6 +11,7 @@ import (
 
 	"github.com/WackEarl/approk/internal/admin"
 	"github.com/WackEarl/approk/internal/auth"
+	"github.com/WackEarl/approk/internal/store"
 )
 
 // signInEnv is the environment that tells the browser scripts in
@@ -112,5 +113,25 @@ func TestArgumentsViewBrowser(t *testing.T) {
 			t.Fatalf("approve: %d", st)
 		}
 		return []string{"/approvals/" + apID, "/approvals/" + nestedID, "/approvals/" + decidedID}
+	})
+}
+
+// TestSaveAsTemplateBrowser: "Save as template…" is a closed box at the end of
+// the run page of an approved ad-hoc run, on a phone and on a desktop. The
+// link in the hint of the approval page opens it and scrolls to it, a change
+// of the address does the same, the keyboard opens and closes it, and without
+// JavaScript the link ends at the closed box, which still opens on a click.
+func TestSaveAsTemplateBrowser(t *testing.T) {
+	uiBrowserWith(t, "template", func(en *env) []string {
+		bot, alice := en.bearer(en.client("adhoc", store.Permissions{SubmitAdhoc: true})), en.session("alice")
+		var runID string
+		for i, w := range []string{"alpha", "beta", "gamma"} {
+			runID = approvedAdhoc(t, en, bot, alice, deploy(i+1, w))
+		}
+		var rr runResponse
+		if st := bot.do("POST", "/api/v1/runs", deploy(7, "delta"), &rr); st != 201 {
+			t.Fatalf("ad-hoc run for the hint: %d", st)
+		}
+		return []string{"/approvals/" + approvalID(t, rr.ApprovalURL), "/runs/" + runID}
 	})
 }

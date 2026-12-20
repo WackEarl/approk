@@ -329,6 +329,11 @@ details.code, details.info { margin: .5rem 0; }
 details > summary { cursor: pointer; padding: .6rem 0; min-height: 2.75rem; }
 details.info > summary { color: var(--muted); font-size: .9rem; }
 details.info[open] > summary { margin-bottom: .2rem; }
+/* A rare action as a closed card ("Save as template…"): it looks like the Details disclosure until it is opened. */
+details.card { padding-top: 0; padding-bottom: 0; }
+details.card[open] { padding-bottom: .9rem; }
+details.card > summary { color: var(--muted); font-size: .9rem; }
+details.card[open] > summary { margin-bottom: .2rem; }
 details.code > summary { font-weight: 600; }
 details.code pre.code { margin: .3rem 0; max-height: 28rem; overflow: auto; }
 /* Approval list cards: title, one row of chips, then a small ID and meta line. */
