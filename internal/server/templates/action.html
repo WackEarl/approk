@@ -5,8 +5,15 @@
   {{template "riskline" (dict "Risk" $risk "Parts" (len .Parts))}}
   {{with .Description}}<p>{{.}}</p>{{end}}
   <dl class="kv">
-    <dt>Approval</dt><dd>{{$s.Approval}}{{if $s.NoApproval}} <span class="chip irreversible">{{template "icon" "irreversible"}}no approval</span>{{end}}{{if $s.IrreversibleRun}} <span class="chip irreversible">{{template "icon" "irreversible"}}irreversible, runs without confirmation</span>{{end}}</dd>
+    <dt>Approval</dt><dd>{{$s.Approval}}{{if $s.NoApproval}} <span class="chip irreversible">{{template "icon" "irreversible"}}no approval{{with $s.ApprovalUntil}} until {{when .}}{{end}}</span>{{end}}{{if eq $s.Standing "expired"}} <span class="chip">approval required again: the window ended {{when $s.ApprovalUntil}}</span>{{end}}{{if eq $s.Standing "revoked"}} <span class="chip">approval required again: revoked by {{$s.RevokedBy}}, {{when $s.RevokedAt}}</span>{{end}}{{if $s.IrreversibleRun}} <span class="chip irreversible">{{template "icon" "irreversible"}}irreversible, runs without confirmation</span>{{end}}</dd>
     {{if ne $s.State "active"}}<dt>State</dt><dd><span class="chip">{{$s.State}}</span></dd>{{end}}
+    {{if and $.Approve (or (eq $s.Standing "active") (eq $s.Standing "revoked"))}}<dt>Standing approval</dt><dd>
+      <form method="post" action="/actions/{{.ID}}/standing" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+      {{if eq $s.Standing "active"}}<input type="hidden" name="op" value="revoke"><button class="danger">Revoke: require approval now</button>
+      {{else if $.Data.FourEyes}}<span class="muted">One person cannot restore it: approvals.min_approvals is {{$.Data.FourEyes}}. Change the definition instead ({{if $.Data.IsSaved}}a new storage review{{else}}edit its file{{end}}).</span>
+      {{else}}<input type="hidden" name="op" value="restore"><input type="hidden" name="version" value="{{$s.Version}}"><button>Restore the standing approval</button>{{end}}
+      </form></dd>{{end}}
+    {{with $s.EarlierRevoked}}<dt>Earlier revocation</dt><dd class="muted">A person ended the standing approval of an earlier version of this action on {{when .}}. The definition changed since, so this version is a new standing approval: the revocation does not apply to it (it applies again if the earlier version comes back).</dd>{{end}}
     {{with $s.PendingReview}}<dt>Review</dt><dd><a href="/submissions/{{.}}">new version waiting for review</a></dd>{{end}}
   </dl>
   <details class="info">
@@ -18,6 +25,19 @@
     </dl>
   </details>
 </section>
+{{with $.Data.OpenRuns}}{{if and $.Approve (or .Runs .More .Unknown)}}
+<section class="card" aria-labelledby="open-runs-h">
+  <h2 id="open-runs-h">Open runs</h2>
+  <p>The revocation does not stop runs that were queued (or are restarting) before it. They run as they were decided. Cancel the ones that should not.</p>
+  {{if .Unknown}}<p class="muted">The list of these runs could not be read. Look for them in the run list.</p>{{end}}
+  {{if .More}}<p class="muted">There are more than {{len .Runs}} of them: the newest are listed, cancel the others in the run list.</p>{{end}}
+  <ul>
+  {{range .Runs}}<li><a href="/runs/{{.ID}}">{{.ID}}</a>, requested {{when .CreatedAt}}
+    <form method="post" action="/runs/{{.ID}}/cancel" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" data-confirm="Cancel this run?">Cancel</button></form></li>
+  {{end}}
+  </ul>
+</section>
+{{end}}{{end}}
 {{with $.Data.Probes}}
 <section class="card status" aria-labelledby="status-h">
   <h2 id="status-h">Status</h2>

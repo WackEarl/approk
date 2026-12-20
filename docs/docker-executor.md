@@ -89,6 +89,8 @@ can be started again.
 
 ## Configuration
 
+[`examples/config.container-docker.yaml`](../examples/config.container-docker.yaml) is the configuration of the image plus a docker executor for the [example actions](deployment.md#example-actions) that work on the approk container itself (`approk doctor`, `approk validate`, a database backup, a restart, the logs). Its fields are explained below. Without a socket proxy that allows `POST` and `EXEC`, the same five actions run through an `ssh` executor on the Docker host, see [Actions for the approk container through ssh](ssh-executor.md#actions-for-the-approk-container-through-ssh-host-root).
+
 ```yaml
 executors:
   web-docker:
@@ -190,7 +192,7 @@ parts:
 ```
 
 A complete action is in
-[`examples/actions/restart-web.yaml`](../examples/actions/restart-web.yaml).
+[`examples/templates/restart-web.yaml`](../examples/templates/restart-web.yaml).
 
 ### Logs and details
 
@@ -229,6 +231,22 @@ up and print what they would do and the current state; an `exec` on a
 container that does not run fails, as it would in the real run. The checks
 (`status`, `running`, `healthy`) and the reading operations (`logs`,
 `inspect`) run as usual; they change nothing.
+
+## Restarting approk from a part
+
+A `docker` part with `restarts_approk: true` (see
+[actions](actions.md#a-part-that-restarts-approk)) may restart the container
+approk runs in. approk keeps the request alive while it shuts down and does
+not run further steps of the part; whether the Docker daemon completes a
+request whose client has gone is Docker's behaviour. If that matters, use the
+`ssh` executor.
+
+The usual case is that approk is stopped by the restart before it can record
+anything (`docker restart` waits for the end of approk, and the container's
+shutdown timeout ends it). The run is then recognised at the next start as a
+run that restarted itself, and the audit entry `restarting` appears at that
+time. The `docker` executor has no outputs of its own: a later part cannot
+read what an earlier part wrote after the restart.
 
 ## Timeouts and cancellation
 

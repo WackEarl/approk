@@ -89,7 +89,7 @@ func checkParam(d Param, v any) (string, error) {
 			return "", fmt.Errorf("longer than %d characters", *d.MaxLen)
 		}
 		if d.Pattern != "" {
-			re, err := regexp.Compile(d.Pattern)
+			re, err := compilePattern(d.Pattern)
 			if err != nil {
 				return "", errors.New("invalid pattern")
 			}
@@ -153,15 +153,24 @@ func toFloat(v any) (float64, error) {
 	return 0, errors.New("must be a number")
 }
 
-// arbitraryPatterns are anchored patterns that still allow any text.
-var arbitraryPatterns = map[string]bool{
-	`^.*$`: true, `^.+$`: true, `^[\s\S]*$`: true, `^[\s\S]+$`: true, `^(.*)$`: true, `^(.+)$`: true,
-	`^[^\n]*$`: true, `^[^\n]+$`: true, `^\S*$`: true, `^\S+$`: true,
+// anchoredPattern reports whether p claims to match a whole value: it starts
+// with ^ and ends with an unescaped $.
+func anchoredPattern(p string) bool {
+	return strings.HasPrefix(p, "^") && strings.HasSuffix(p, "$") && !strings.HasSuffix(p, `\$`)
 }
 
-// probe is free text with shell metacharacters. A pattern that accepts it
-// does not restrict the value in a meaningful way.
-const probe = "a;b $(c) `d` 'e' \"f\" | g & h > i"
+// compilePattern compiles the pattern of a parameter as effectivePattern
+// reads it. Validation of the values and the check for approval: none both
+// use that pattern, so they see the same one.
+func compilePattern(p string) (*regexp.Regexp, error) {
+	re, err := regexp.Compile(p)
+	if err != nil || !anchoredPattern(p) {
+		return re, err
+	}
+	// The original compiled on its own, so it is balanced and the wrapper
+	// cannot be used to close a group early (^a)(b$).
+	return regexp.Compile(effectivePattern(p))
+}
 
 // UnrestrictedParams lists parameters that do not limit their values to a
 // fixed set, as required for approval: none. choice and bool are always
@@ -181,13 +190,19 @@ func UnrestrictedParams(defs []Param) []string {
 			switch {
 			case p == "":
 				out = append(out, d.Name+" (free text, needs a pattern)")
-			case !strings.HasPrefix(p, "^") || !strings.HasSuffix(p, "$") || strings.HasSuffix(p, `\$`):
+			case !anchoredPattern(p):
 				out = append(out, d.Name+" (pattern must start with ^ and end with $)")
-			case arbitraryPatterns[p]:
-				out = append(out, d.Name+" (pattern allows any text)")
 			default:
-				if re, err := regexp.Compile(p); err == nil && re.MatchString(probe) {
-					out = append(out, d.Name+" (pattern allows any text)")
+				// The syntax tree of the pattern, not sample values: a
+				// pattern that can match a metacharacter anywhere in a
+				// value does not restrict the value.
+				meta, err := patternMeta(p)
+				switch {
+				case err != nil:
+					out = append(out, d.Name+" (invalid pattern)")
+				case meta != 0:
+					// Name them, so the author sees what to take out.
+					out = append(out, d.Name+" (pattern allows shell metacharacters: "+meta.describe()+")")
 				}
 			}
 		}

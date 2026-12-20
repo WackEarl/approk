@@ -13,11 +13,12 @@ A notification says that something needs attention and where to look. The payloa
 - **Title:** what happened (`Approval needed`, `Action review needed`, `Run halted`, `Run failed`, `Test notification`).
 - **Body:** the action name (cut at 100 characters).
 - **URL:** a path on this server, for the click. Never parameters, code, reasons, tickets, logs or secrets.
+- **Doc:** `"doc": "/documents/<id>"` on a new approval whose request named a document (see [A document with the request](api.md#a-document-with-the-request)): the path only, never its content.
 - **Close:** `"close": true` marks a message that withdraws the notification with the same tag instead of announcing something (see [Withdrawing a notification](#withdrawing-a-notification)).
 
 The action name appears on the lock screen like any notification. Hide previews in the system notification settings if that matters.
 
-**Approving never happens from a notification.** There are no action buttons. A tap opens the page; the person has to be signed in (and answer TOTP, if on) and press Approve there. A window that already shows that page is focused; another open page of approk is left alone (someone may be typing), and the page opens next to it.
+**Approving never happens from a notification.** The only button is "Document", on an approval whose request attached a document: it opens that document, read only. A tap on the notification opens the approval page; the person has to be signed in (and answer TOTP, if on) and press Approve there. A window that already shows that page is focused; another open page of approk is left alone (someone may be typing), and the page opens next to it.
 
 ## Who gets what
 
@@ -64,6 +65,10 @@ Every device is switched on by its owner, once, from the page: **Account → Not
 - **Dead devices:** `404` and `410` remove the subscription and write `push_device_removed` to the audit log.
 - **Still open:** an approval or a review is checked again before every attempt, so a retry or a late attempt never announces something that has been decided in the meantime.
 - **Freshness:** an approval notification is kept by the push service for the approval time to live (`approvals.ttl`), run notifications for 6 hours, a test for a minute. Notifications with the same `tag` replace each other on the device, and messages with the same `Topic` header (a value derived from the tag, RFC 8030) replace each other at the push service while they are undelivered.
+
+### Several approvals
+
+With `approvals.min_approvals` above 1, the first approval of a run (or storage review) sends the other approvers a new notification with the title "Another approval needed" (same tag, so it replaces the first one on their devices). The user who approved and the user who requested the run get none. The notification is withdrawn as described below when the request is decided.
 
 ### Withdrawing a notification
 

@@ -1,0 +1,49 @@
+# approk configuration for the container image with an ssh executor on the
+# Docker host, for the variants of the example actions in
+# examples/templates/ssh-host-root (approk-doctor, validate-config,
+# backup-database, restart-approk, approk-logs, check-disk-space). It is
+# config.container.yaml plus the executor "host-root", and its executor "local"
+# takes no ad-hoc scripts (allow_adhoc: false). Those actions are never
+# installed by approk: copy the ones you want into your actions directory
+# (docs/ssh-executor.md, "Actions for the approk container through ssh").
+#
+# "host-root" runs approved code as root on the Docker host. Read what that
+# means before you set it up (docs/ssh-executor.md), and give its key to nobody
+# else. The container must be named "approk" (container_name in Compose); change
+# the name in the actions if it is not.
+#
+# The values of host-root (host, user, key_file, known_hosts, wrapper) are
+# placeholders: adapt them to your host. The file is only tested by loading it
+# with `approk validate` (with a test key); it has not been checked against a
+# real host.
+#
+# Mount the key and the known_hosts file read-only, for example
+# `./keys:/keys:ro`, owned by the user approk runs as (65532 in the image).
+server:
+  listen: ":8080"
+  base_url: "http://localhost:8080"   # your https:// URL behind a reverse proxy
+paths:
+  data: /data
+  actions: /actions
+  archive: /archive
+executors:
+  # The name "local" is what the example actions check-disk-space and check-sandbox
+  # use (examples/actions); without this executor they do not load. Unlike in
+  # config.container.yaml, allow_adhoc is false here: this file is for an
+  # installation with root access to the host, so no ad-hoc scripts on this
+  # executor either; the two examples are fixed actions and run all the same.
+  # See "Example actions" in docs/deployment.md.
+  local:
+    type: script
+    work_dir: /work   # outside /data, which stays private to approk (see docs/deployment.md)
+    allow_adhoc: false
+  host-root:
+    type: ssh
+    allow_adhoc: false                    # never ad-hoc scripts as root on the host
+    host: "172.17.0.1"                    # the Docker host as the approk container reaches it (the default bridge gateway, or the address of your host)
+    port: 22
+    user: "root"
+    key_file: "/keys/id_ed25519"          # a key for approk only, pinned to the wrapper by a forced command (docs/ssh-executor.md)
+    known_hosts: "/keys/known_hosts"      # required: ssh-keyscan -p 22 <host> > known_hosts
+    wrapper: "/usr/local/bin/approk-wrapper"
+    connect_timeout: 10s

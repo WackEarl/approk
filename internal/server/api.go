@@ -83,6 +83,8 @@ func (s *Server) routesAPI() {
 	m.HandleFunc("POST /api/v1/actions/{id}/disable", s.api(approverReq, s.apiSavedState(store.SavedDisabled)))
 	m.HandleFunc("POST /api/v1/actions/{id}/enable", s.api(approverReq, s.apiSavedState(store.SavedActive)))
 	m.HandleFunc("DELETE /api/v1/actions/{id}", s.api(approverReq, s.apiSavedState(store.SavedDeleted)))
+	m.HandleFunc("POST /api/v1/actions/{id}/standing/revoke", s.api(approverReq, s.apiStanding(true)))
+	m.HandleFunc("POST /api/v1/actions/{id}/standing/restore", s.api(approverReq, s.apiStanding(false)))
 
 	m.HandleFunc("POST /api/v1/action-submissions", s.api(anyCaller, s.apiSubmitAction))
 	m.HandleFunc("GET /api/v1/action-submissions/{id}", s.api(anyCaller, s.apiSubmission))
@@ -272,7 +274,7 @@ func (s *Server) apiActions(w http.ResponseWriter, _ *http.Request, p *principal
 	c := s.e.Catalog()
 	var out []actionSummary
 	for _, a := range visibleActions(p, c) {
-		out = append(out, summarize(a, c))
+		out = append(out, summarize(a, c).forCaller(p))
 	}
 	writeJSON(w, 200, map[string]any{"actions": nonNil(out)})
 	return nil
@@ -283,7 +285,7 @@ func (s *Server) apiAction(w http.ResponseWriter, r *http.Request, p *principal)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, map[string]any{"summary": summarize(a, c), "definition": a, "code_hash": action.CodeHash(a)})
+	writeJSON(w, 200, map[string]any{"summary": summarize(a, c).forCaller(p), "definition": a, "code_hash": action.CodeHash(a)})
 	return nil
 }
 
@@ -325,11 +327,14 @@ func (s *Server) apiRequestRun(w http.ResponseWriter, r *http.Request, p *princi
 		DryRun bool           `json:"dry_run"`
 		// ApprovalTTL shortens the approval time to live, for example "15m".
 		ApprovalTTL string `json:"approval_ttl"`
+		// DocumentID names a shared document for the approver.
+		DocumentID string `json:"document_id"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
 	req := p.requester()
+	req.DocumentID = in.DocumentID
 	var err error
 	if req.ApprovalTTL, err = engine.ParseApprovalTTL(in.ApprovalTTL); err != nil {
 		return err
@@ -371,6 +376,60 @@ func (s *Server) apiSavedState(state string) apiHandler {
 	}
 }
 
+// openRun is a run that waits (queued or restarting); the answer to a
+// revocation names them, because the revocation does not stop them.
+type openRun struct {
+	ID        string    `json:"id"`
+	State     string    `json:"state"`
+	ClientID  string    `json:"client_id,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// openRuns lists the open runs the answer of a revocation names, at most
+// engine.OpenRunsLimit. The first bool says that there are more. The second
+// says that the list could not be read: it is empty then, and more is true,
+// so that a client does not take it for "none are open".
+func openRuns(o engine.OpenRuns) (runs []openRun, more, unknown bool) {
+	runs = make([]openRun, 0, len(o.Runs))
+	for _, r := range o.Runs {
+		runs = append(runs, openRun{ID: r.ID, State: r.State, ClientID: r.ClientID, CreatedAt: r.CreatedAt})
+	}
+	return runs, o.More || o.Unknown, o.Unknown
+}
+
+// apiStanding ends (revoke) or takes back (restore) the standing approval of
+// an action with approval: none. Users only; a client never can. Restore
+// takes an optional {"version": ...}: the version the caller saw.
+func (s *Server) apiStanding(revoke bool) apiHandler {
+	return func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		id := r.PathValue("id")
+		out := map[string]any{}
+		if revoke {
+			open, err := s.e.RevokeStanding(r.Context(), id, p.user)
+			if err != nil {
+				return err
+			}
+			out["open_runs"], out["open_runs_more"], out["open_runs_unknown"] = openRuns(open)
+		} else {
+			var in struct {
+				Version string `json:"version"`
+			}
+			if r.ContentLength != 0 {
+				if err := decodeJSON(r, &in); err != nil {
+					return err
+				}
+			}
+			if err := s.e.RestoreStanding(r.Context(), id, p.user, in.Version); err != nil {
+				return err
+			}
+		}
+		c := s.e.Catalog()
+		out["summary"] = summarize(c.Actions[id], c)
+		writeJSON(w, 200, out)
+		return nil
+	}
+}
+
 func (s *Server) apiSubmitAction(w http.ResponseWriter, r *http.Request, p *principal) error {
 	if p.client == nil || !p.client.Permissions.SubmitAction {
 		return errf(http.StatusForbidden, "forbidden", "needs a client with the submit_action right")
@@ -402,6 +461,7 @@ func (s *Server) apiSubmission(w http.ResponseWriter, r *http.Request, p *princi
 		return engine.ErrNotFound
 	}
 	out := map[string]any{"submission": v}
+	s.addSubmissionVotes(r.Context(), out, v)
 	if p.user != nil {
 		if a, err := engine.SubmissionAction(v); err == nil {
 			out["definition"] = a
@@ -414,18 +474,23 @@ func (s *Server) apiSubmission(w http.ResponseWriter, r *http.Request, p *princi
 func (s *Server) apiSubmissionDecide(approve bool) apiHandler {
 	return func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		id := r.PathValue("id")
-		if approve {
-			if err := s.e.ApproveSubmission(r.Context(), id, p.user); err != nil {
-				return err
-			}
-		} else {
-			var in struct {
-				Reason string `json:"reason"`
-			}
+		var in struct {
+			Comment string `json:"comment"`
+			// Reason is the old name of comment (deny only).
+			Reason string `json:"reason"`
+		}
+		// Approving needed no body before the comment: an empty one is fine.
+		if r.ContentLength != 0 {
 			if err := decodeJSON(r, &in); err != nil {
 				return err
 			}
-			if err := s.e.DenySubmission(r.Context(), id, p.user, in.Reason); err != nil {
+		}
+		if approve {
+			if err := s.e.ApproveSubmission(r.Context(), id, p.user, in.Comment); err != nil {
+				return err
+			}
+		} else {
+			if err := s.e.DenySubmission(r.Context(), id, p.user, decisionText(in.Comment, in.Reason)); err != nil {
 				return err
 			}
 		}
@@ -433,9 +498,30 @@ func (s *Server) apiSubmissionDecide(approve bool) apiHandler {
 		if err != nil {
 			return err
 		}
-		writeJSON(w, 200, map[string]any{"submission": v})
+		out := map[string]any{"submission": v}
+		s.addSubmissionVotes(r.Context(), out, v)
+		writeJSON(w, 200, out)
 		return nil
 	}
+}
+
+// addSubmissionVotes adds the approvals a storage review has and needs
+// (approvals.min_approvals) to an API answer. While the review is open only
+// the votes of active approvers count (a vote has counts: false when its
+// user is none any more), like on the page and in the inbox.
+func (s *Server) addSubmissionVotes(ctx context.Context, out map[string]any, sv *store.SavedVersion) {
+	votes, err := s.st.SubmissionVotes(ctx, sv.ID)
+	if err != nil {
+		s.log.Warn("submission votes", "submission", sv.ID, "error", err)
+		return
+	}
+	given := 0
+	for _, v := range votes {
+		if v.Decision == "approve" && (v.Counts || sv.State != store.VersionPending) {
+			given++
+		}
+	}
+	out["approvals_given"], out["approvals_required"], out["votes"] = given, s.e.RequiredApprovals(), votes
 }
 
 func (s *Server) apiRuns(w http.ResponseWriter, r *http.Request, p *principal) error {
@@ -496,6 +582,7 @@ func (s *Server) apiRun(w http.ResponseWriter, r *http.Request, p *principal) er
 		}
 	}
 	if ap, err := s.st.ApprovalByRun(r.Context(), run.ID); err == nil {
+		ap.Required = s.e.RequiredApprovals()
 		out["approval"] = ap
 		out["approval_url"] = strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/approvals/" + ap.ID
 	}
@@ -557,6 +644,9 @@ type approvalDetail struct {
 	// cannot be decided: its isolation changed and closing it as stale failed.
 	// Every attempt to decide it is refused until that is resolved.
 	Blocked string `json:"blocked,omitempty"`
+	// Reviews are the opinions of other clients about the run. They are a
+	// hint; a failed one needs one more confirmation to approve.
+	Reviews []reviewEntry `json:"reviews,omitempty"`
 }
 
 func (s *Server) approvalDetail(ctx context.Context, id string) (*approvalDetail, error) {
@@ -586,7 +676,12 @@ func (s *Server) approvalDetail(ctx context.Context, id string) (*approvalDetail
 	if ap.State != "pending" {
 		blocked = "" // closed (for example as stale): the page shows its state
 	}
-	return &approvalDetail{Approval: ap, Run: run, Action: a, Blocked: blocked}, nil
+	reviews, err := s.reviewEntries(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	ap.Required = s.e.RequiredApprovals()
+	return &approvalDetail{Approval: ap, Run: run, Action: a, Blocked: blocked, Reviews: reviews}, nil
 }
 
 func (s *Server) apiApproval(w http.ResponseWriter, r *http.Request, _ *principal) error {
@@ -603,6 +698,10 @@ func (s *Server) apiApprove(w http.ResponseWriter, r *http.Request, p *principal
 		Categories    map[string]action.Category `json:"categories"`
 		Backup        bool                       `json:"backup"`
 		DoubleConfirm bool                       `json:"double_confirm"`
+		// ConfirmFailedReview approves although a review of the run failed.
+		ConfirmFailedReview bool `json:"confirm_failed_review"`
+		// Comment is an optional text for the requester, up to 2000 characters.
+		Comment string `json:"comment"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		return err
@@ -610,25 +709,41 @@ func (s *Server) apiApprove(w http.ResponseWriter, r *http.Request, p *principal
 	if err := s.e.CheckApproval(r.Context(), r.PathValue("id")); err != nil {
 		return err
 	}
-	if err := s.e.Approve(r.Context(), r.PathValue("id"), p.user, engine.ApprovalInput{Categories: in.Categories, BackupEnabled: in.Backup, DoubleConfirm: in.DoubleConfirm}); err != nil {
+	if err := s.e.Approve(r.Context(), r.PathValue("id"), p.user, engine.ApprovalInput{Categories: in.Categories, BackupEnabled: in.Backup, DoubleConfirm: in.DoubleConfirm, ConfirmFailedReview: in.ConfirmFailedReview, Comment: in.Comment}); err != nil {
 		return err
 	}
 	ap, _ := s.st.GetApproval(r.Context(), r.PathValue("id"))
+	if ap != nil {
+		ap.Required = s.e.RequiredApprovals()
+	}
 	writeJSON(w, 200, map[string]any{"approval": ap})
 	return nil
 }
 
+// decisionText is the comment of a decision: comment, or its old name reason.
+func decisionText(comment, reason string) string {
+	if comment != "" {
+		return comment
+	}
+	return reason
+}
+
 func (s *Server) apiDeny(w http.ResponseWriter, r *http.Request, p *principal) error {
 	var in struct {
+		Comment string `json:"comment"`
+		// Reason is the old name of comment.
 		Reason string `json:"reason"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	if err := s.e.Deny(r.Context(), r.PathValue("id"), p.user, in.Reason); err != nil {
+	if err := s.e.Deny(r.Context(), r.PathValue("id"), p.user, decisionText(in.Comment, in.Reason)); err != nil {
 		return err
 	}
 	ap, _ := s.st.GetApproval(r.Context(), r.PathValue("id"))
+	if ap != nil {
+		ap.Required = s.e.RequiredApprovals()
+	}
 	writeJSON(w, 200, map[string]any{"approval": ap})
 	return nil
 }

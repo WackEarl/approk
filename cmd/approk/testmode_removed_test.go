@@ -59,6 +59,7 @@ func TestRemovedTestModeFlagIsRefused(t *testing.T) {
 // doctor names the removed variable and otherwise says nothing about test mode.
 func TestDoctorWarnsAboutRemovedTestModeVariable(t *testing.T) {
 	skipRoot(t)
+	needLandlock(t) // doctor exits with 1 when script parts would be refused
 	cfg, _ := writeConfig(t, "127.0.0.1:0")
 	t.Setenv(removedEnv, "")
 	if code, out, e := cli(t, "", "-config", cfg, "doctor"); code != 0 || strings.Contains(strings.ToLower(out), "test mode") {

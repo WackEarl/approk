@@ -65,8 +65,13 @@ fails the tests.
 | `POST /runs/{id}/revert` | approver | start the remaining revert of a halted run `{plan, confirm: true}` (see below) |
 | `GET /runs/{id}/target-status` | user | are processes of the run still alive |
 | `POST /runs/{id}/release-locks` | approver | release the locks of a finished (for example interrupted) run; answers `{"status": "locks released", "released": [targets]}`, or `{"status": "no locks to release", "released": []}` with status 200 when the run held none (nothing is recorded in the audit log then) |
+| `POST /runs/{id}/reviews` | approver | ask a client for a review of a run that waits for approval `{reviewer}` (see [Reviews](#reviews)) |
+| `GET /reviews`, `GET /reviews/{id}` | client with `review` | the reviews asked of this client, and one with the run and its code |
+| `POST /reviews/{id}` | client with `review` | answer a review `{result, comment, code_hash, params_hash}` |
+| `GET /runs/{id}/similar` | approver | earlier approvals of the same client that resemble an ad-hoc run, with a diff ([Ad-hoc scripts as templates](#ad-hoc-scripts-as-templates)) |
+| `POST /runs/{id}/template` | approver | save an approved ad-hoc run as a template (creates a storage review) |
 | `GET /approvals`, `GET /approvals/{id}` | user | open approvals (runs and storage reviews) |
-| `POST /approvals/{id}/approve` | approver | `{categories: {part: category}, backup, double_confirm}` |
+| `POST /approvals/{id}/approve` | approver | `{categories: {part: category}, backup, double_confirm, confirm_failed_review}` |
 | `POST /approvals/{id}/deny` | approver | `{reason}` |
 | `GET /audit?q=&actor=&event=&action=&run=&from=&to=` | user, client with `read_audit` | search the audit log |
 | `GET/POST /admin/users`, `DELETE /admin/users/{id}` | admin | users (delete disables) |
@@ -105,6 +110,13 @@ A run request answers `{run_id, state, approval_url, warnings}` (HTTP 201,
 or 200 with `deduped: true` when an identical request is already pending).
 Rate limits and cooldowns answer HTTP 429.
 
+`warnings` is a list of texts. The approval page shows them as one line (for
+example "2 warnings: rm, protected path") with the details folded; the
+list itself does not change. The patterns of `ui.safe_patterns` now also apply
+to parts that are not safe, so a reversible or irreversible part that deletes
+or overwrites files has a warning such as `part x: code contains rm (deletes
+files)`.
+
 ### Shorter approval time per request
 
 A pending approval expires after `approvals.ttl` (24 h by default). A request
@@ -116,6 +128,57 @@ refused as a validation error), and a longer value is capped to
 `approvals.ttl`, so a client can send its own deadline without knowing the
 configuration. The approval's `expires_at` shows the result. An identical request that is already
 open is returned unchanged (`deduped: true`), with the deadline it has.
+
+### Several approvals (four-eyes principle)
+
+With `approvals.min_approvals` above 1 (default 1) a run or a storage review needs that many **different users**. The setting is part of the server configuration; no request, action or client can set it. Approving with `POST /approvals/{id}/approve` (or `POST /action-submissions/{id}/approve`) is then one vote:
+
+- While more votes are needed the answer is `200` and the approval is still `pending`: `approvals_given` is below `approvals_required`, `votes` lists who voted (`user`, `decision`, `at`, `counts`, and for runs the confirmed `categories` and `backup`). `counts` is `false` for a vote of a user who is no longer an active approver (disabled, deleted or demoted); such a vote is not counted in `approvals_given` while the request is open. The run starts with the last vote; its `decided_by` lists the approvers (`user:alice,user:bob`).
+- `409` when the same user votes twice, when an earlier vote confirmed other categories or another backup choice (every vote must confirm the same decision; the message says so), and for a late vote (expired, denied, stale). `403` for the user who requested the run, or who saved it as a template: their vote does not count.
+- A deny (`POST /approvals/{id}/deny`) ends the request at once. `expires_at` is the deadline of the whole request.
+- `GET /approvals` has `approvals_given` and `approvals_required` per entry; the MCP tool `approk_get_approval` and `GET /runs/{id}` show them too. A client sees the counts and the names of the voters of its own runs; it still can never approve.
+- Callbacks do not change: `approved` is sent once, when the run is approved. After a vote that is not the last, approvers get a push notification (not the voter, not the requester).
+
+### Standing approval: end and revoke
+
+An action with `approval: none` can have an end, `approval_until` (see [actions](actions.md#standing-approval-with-an-end-approval_until)). `GET /actions` and `GET /actions/{id}` show it: `no_approval` is true only while requests run without approval; `standing_approval` is `active`, `expired` or `revoked`; `approval_until`, `revoked_by` and `revoked_at` say when and by whom. `approval` still shows the mode of the definition (`none`), so read `no_approval` and `standing_approval`. After the end or a revocation a request answers `201` with `state: pending_approval` and an `approval_url`, like for an action that needs approval; the MCP tool description of `action_<id>` says "required (the standing approval expired|revoked)".
+
+`POST /actions/{id}/standing/revoke` and `.../standing/restore` (user session of an approver or admin, CSRF token; clients get `403`) end and take back the standing approval of an action with `approval: none`, `409` for other actions, for restore when `approvals.min_approvals` is above 1 (one person cannot bring a standing approval back; a new definition does), when the standing approval has ended (`approval_until` has passed: nothing to revoke or restore) or when nothing was revoked. Revoke answers with `summary` and `open_runs` (the runs of the action that are queued or restarting, at most 50 with `open_runs_more`; the revocation does not stop them, `POST /runs/{id}/cancel` does) and `open_runs_unknown` (`true` when the list could not be read: `open_runs` is empty then and `open_runs_more` is `true`; the revocation holds anyway). Restore takes an optional JSON body `{"version": "<version of the summary>"}`: another current version is `409`. A revocation holds for the version of the definition that was active; a new version is a new standing approval (audit `standing_revocation_lapsed`; `summary.earlier_revocation_at` says that an earlier version was revoked), and the revocation of the old version holds again if that definition comes back. `revoked_by` is only shown to users; a client sees `standing_approval: revoked` and `revoked_at`. `approval_until: null` or the zero time in a definition is refused.
+
+### A document with the request
+
+A request can name a shared document with `document_id` (`POST /actions/{id}/runs`,
+`POST /runs`, and over MCP `action_<id>`, `approk_run_action`,
+`approk_submit_script`): a design draft, a spec, a text with images. Share it
+first with `POST /documents` (or `approk_share_document`); a client can only name
+a document of its own, and one that does not exist or belongs to another client is the same
+validation error (the answer does not tell which ids exist). A person requesting a run
+can name any document. The approval
+page says which client attached the document and that approk has not checked it, shows a link and, below the summary, a preview of the document (Markdown with
+tables and code blocks, text or an image) before the parts, the run page links it,
+and the push notification has a button that opens it. The run has
+`document_id`. It is only a pointer for the approver: it is not part of any
+hash, there is no new state and no document versioning. If the retention has
+removed the document by the time someone looks, the approval says so, and "Request
+again" of a stale run then leaves the document out. The same request with another
+document (or none) is a request of its own, not a duplicate; an open request is only
+returned again for the same document.
+
+### A comment with the decision
+
+`POST /approvals/{id}/approve` takes an optional `comment`, like the denial
+(`POST /approvals/{id}/deny`, `POST /action-submissions/{id}/approve|deny`): a few
+words for the requester, for example which draft was meant or what was changed.
+It is stored with the approval (up to 2000 characters, longer text is cut), shown
+on the approval and run pages, written to the audit log, and the requester gets it
+in `GET /runs/{id}` (`approval.comment`, for a stored action `comment` of the
+submission), in `approk_get_approval`, and in the callbacks `approved`, `denied`
+and `action_submission_approved|denied` (`comment`). `deny_reason` stays as the
+old name: the deny request still accepts `reason`, and `deny_reason` is still
+in the approval of a denied (or cancelled, stale) run, with the same text as
+`comment`. With several approvals needed (`approvals.min_approvals`, see above) every vote keeps its own comment: `comment` of the approval (for a stored action of the version) joins the comments of all approving votes, one line per vote with the name of the voter and in the order of the votes (`alice: Draft A`, `carol: Draft B`; votes without a comment add nothing), so a requester never sees only the last one; `votes[].comment` lists the comment of each vote on its own (a denial too). With one approval needed `comment` is the text as typed. `approval.comment` is the binding text: it holds the comments of the votes that count. A vote of a user who is no longer an active approver stays in `votes` with `counts: false` and its comment, for information only; it is not part of `approval.comment`. Every vote has up to 2000 characters, so the joined comment is up to `approvals.min_approvals` times that plus the names; a comment with several lines is indented from its second line on, so that it cannot look like the line of another voter. Format characters that are not seen (direction overrides, zero-width characters other than the joiners of emoji, tag characters) are removed. The comment never changes what is approved: it is not part of the
+binding hash, and a client cannot approve. In the web form one field serves both
+buttons.
 
 ## Live log
 
@@ -154,9 +217,34 @@ Secrets are masked in the log before it is written, as everywhere else.
 
 ### Request a stale run again
 
-An approval whose sandbox configuration changed before the decision ends as `stale` and cannot be approved. `POST /runs/{id}/request-again` creates a **new run** for the same action, parameters, ticket and reason (the reason gets a note with the old run ID), checked under the current configuration, and answers like a new request: `201` with `run_id`, `state: pending_approval` and `approval_url`. The new run waits for a human decision; this call never approves or starts anything. If the same request is already open, it answers `200` with that run and `deduped: true`.
+An approval whose sandbox configuration changed before the decision, or whose fixed action was disabled or deleted, ends as `stale` and cannot be approved (the `409` of a decision on it says why). `POST /runs/{id}/request-again` creates a **new run** for the same action, parameters, ticket and reason (the reason gets a note with the old run ID), checked under the current configuration, and answers like a new request: `201` with `run_id`, `state: pending_approval` and `approval_url`. The new run waits for a human decision; this call never approves or starts anything. If the same request is already open, it answers `200` with that run and `deduped: true`.
 
 It needs a **user session of an approver or admin** (with the CSRF token); API tokens of clients are refused (`403`). It answers `409` when the run is not `stale`, when the fixed action no longer exists or needs no approval any more, or when an ad-hoc script no longer validates. In the web UI the stale approval page and run page have the button "Request again".
+
+## Reviews
+
+A review is the opinion of a **second client** about exactly the code and the parameters of a run that waits for approval. It is a **hint for the human**: it never approves, never blocks and never starts anything. Approving stays possible with every result.
+
+- **Right.** A client needs the permission **`review`** (`approk client add --review`, `review: true` in `provision`, or the checkbox on the admin page) to list and answer reviews. Without it these calls answer `403`. A client can see and answer only the reviews that are asked of it (others answer `404`).
+- **Asking.** By policy: the configuration `review.required_for` (`adhoc`, `fixed`, `revert`, action ID patterns or `group:name`) with `review.reviewers` (client names) asks these clients for every new run that matches. By hand: an approver or admin uses the button "Request review" on the approval page, or `POST /runs/{id}/reviews` with `{"reviewer": "<client name or ID>"}` (`201` with the review). A review can only be asked while the run is `pending_approval` or `dry_run`. It answers `409` when the client has no right `review`, is revoked, requested the run itself (nobody reviews their own request), was asked already, or when the run is no longer waiting. A reviewer named in the policy that cannot review is skipped and the audit log has `review_skipped`; the run goes on.
+- **Being told.** The asked client gets the callback event `review_requested` (see [callbacks](callbacks.md)), or it polls `GET /reviews`.
+- **Over MCP.** A client with the right `review` also has the MCP tools `approk_list_reviews`, `approk_get_review` and `approk_answer_review` (see [MCP server](mcp.md)). They run the same code as `GET /reviews`, `GET /reviews/{id}` and `POST /reviews/{id}`: same data, same masking, same `409` rules and the same audit entry; a client without the right does not see them, and no tool approves or denies anything.
+- **Reading.** `GET /reviews` lists the unanswered reviews of the client whose run still waits (`?all=true`: every review of the client, newest first, at most 100). Each entry has `id`, `run_id`, `state` (`requested`, `ok`, `failed`), `code_hash`, `params_hash`, `action`, `kind`, `title`, `reason`, `ticket` and `run_state`. `GET /reviews/{id}` adds `valid`, the run (parameters masked, as the approver sees them), the archived action with its complete code, `approval` (`state` and `expires_at`: until when the run waits; after that the approval expires and answers are refused with `409`. The expiry is done by the sweeper of the engine, which runs every 30 seconds: an answer can still be accepted for up to 30 seconds after `expires_at`), `dry_run_log` (the last 300 lines of the log of the dry run, secret values masked, as on the approval page) and `dry_run_log_truncated`. The hint about similar earlier approvals (it shows other runs of the requester) is for approvers and is not part of it.
+- **Answering.** `POST /reviews/{id}` with `{"result": "ok" | "failed", "comment": "...", "code_hash": "...", "params_hash": "..."}`. A `failed` result needs a comment; a comment has at most 2000 characters (counted as characters, not bytes, after blanks at both ends are removed). The two hashes are the ones the reviewer looked at. `params_hash` is the hash of the parameters **as the reviewer sees them** (a secret one is `***`), not of the real values: a hash of the real values would let a reviewer guess a short secret offline, and the reviewer cannot check a secret anyway. They have to be those of the review and those of the run now, otherwise the answer is refused with `409`: a review always belongs to one exact version of code and parameters. The answer can be changed while the run waits; the last one counts and every answer is in the audit log (`review_submitted`). After the decision (approved, denied, expired, cancelled) answers are refused.
+- **What the approver sees.** The approval page and `GET /approvals/{id}` (`reviews`) list every review with its state, comment and `valid`. A review whose hashes are no longer those of the run is `invalid`: it stays visible and is not counted.
+- **Approving.** Pending, `ok` and invalid reviews change nothing. When a valid review is `failed`, approving needs one more confirmation after the approver has read the comment: the web UI shows a page with the comment first (its confirmation covers the failed reviews that were on the page: when another one arrives meanwhile, the page comes again); `POST /approvals/{id}/approve` answers `409` unless the body has `"confirm_failed_review": true`. The audit entry `approved` counts the reviews, and `approved_despite_failed_review` is written when the approver went on. Clients still cannot approve.
+
+## Ad-hoc scripts as templates
+
+An ad-hoc script that a person approves again and again can become a fixed action. approk helps with **hints** and with **Save as template**. Neither changes an approval: nothing is approved, skipped, shortened or started by it, and the code hash and binding hash of a run do not depend on it.
+
+**Hints.** When a person approves an ad-hoc run, approk stores a fingerprint: a 64-bit SimHash over the normalised lines of its code (comments, white space, quoted text and numbers are ignored), keyed by requester, executor aliases and languages. While a new ad-hoc run waits, the approval page shows how many similar scripts of the **same client** were approved before (`templates.min_similar`, default 3, asks "save as template?"), the closest one, and an exact line diff against its archived `action.json`. The diff also lists executor, category, targets, timeout and dry run of every part; the sandbox of an executor (configured per executor) is not compared. Only approvers and admins see the hint; a viewer can open the approval page without it. "Similar" means at most `templates.max_distance` (default 8 of 64) differing bits. Because quoted text and numbers do not count, similar is not the same: read the diff and the code. The diff is only available while the archive of the earlier run exists (`retention.archive`, default 180 days) and matches its code hash. Fingerprints are deleted with the archive retention. `templates.hints: false` turns it all off.
+
+`GET /runs/{id}/similar` (user session of an approver or admin) returns the same as JSON: `{"similar": null}` (with `"note"` when the archive of the run is gone, see `retention.archive`, or does not match its code hash: that is no error) or `{"similar": {"count", "suggest", "best": {"run_id", "title", "approved_at", "distance", "identical"}, "diff": [{"op", "text"}], "same", "diff_note"}}` (`op` is `" "`, `"+"`, `"-"`, or `"~"` for folded unchanged lines). Clients cannot read it and it is not part of `GET /approvals/{id}`.
+
+**Save as template.** `POST /runs/{id}/template` with `{"id": "deploy-web", "title": "...", "description": "..."}` (only `id` is required; an empty `title` is the title of the run and an empty `description` its reason; user session of an approver or admin with the CSRF token; button "Save as template" on the page of an approved ad-hoc run) creates a **storage review** (like `POST /action-submissions`) for a new fixed action with exactly the code of that run: same parts, categories, `files`, parameter definitions and `env`, approval `required`. It answers like `POST /action-submissions` (`201`, or `200` with `deduped: true` for an identical open one). Nothing is saved or run before an approver approves the storage review, which shows the whole definition and names the run it came from. The approval of the run does not carry over: every run of the template needs its own approval.
+
+It answers `403` for a client or a viewer, `404` for an unknown run, `409` when the run is not an ad-hoc run, has no approved approval, has an archive that no longer matches its code hash, when the `id` already belongs to a YAML or saved action, or when another version of that `id` waits for review, and `400` for an invalid `id`. Parameters are not typed automatically; to get typed parameters or `approval: none`, a client submits a definition as a new version with `POST /action-submissions`. The audit log has `template_saved` and `action_submitted`.
 
 ## Documents
 

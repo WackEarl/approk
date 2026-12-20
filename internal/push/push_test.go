@@ -226,6 +226,37 @@ func TestApprovalNotificationIsEncryptedMinimalAndSigned(t *testing.T) {
 	t.Fatal("last_success_at not recorded")
 }
 
+// After a first vote of several (approvals.min_approvals) the other
+// approvers are told again; the voter and the requester are not.
+func TestVoteNotifiesTheOtherApprovers(t *testing.T) {
+	en := newEnv(t)
+	if err := en.st.CreateUser(t.Context(), &store.User{ID: "uc", Username: "carol", PasswordHash: "h", Role: "approver"}); err != nil {
+		t.Fatal(err)
+	}
+	en.subscribe(t, "ua", "/push/alice-phone")
+	en.subscribe(t, "uc", "/push/carol-phone")
+	en.run(t, "r1", "deploy-app", store.StatePendingApproval, true)
+
+	en.svc.Notify(engine.Event{Name: engine.EventApprovalVoted, RunID: "r1", Except: []string{"ua"}})
+	got := wait(t, en.fake)
+	if got.path != "/push/carol-phone" {
+		t.Fatalf("delivered to %s", got.path)
+	}
+	want := Message{Title: "Another approval needed", Body: "deploy-app", URL: "/approvals/ap-r1", Tag: "approval:ap-r1", Kind: "approval"}
+	got.msg.TS = 0
+	if got.msg != want {
+		t.Fatalf("payload %+v, want %+v", got.msg, want)
+	}
+	en.fake.ExpectNone(t)
+
+	// A request that was decided in the meantime is not announced.
+	if err := en.st.CloseApproval(t.Context(), "ap-r1", "denied", "user:carol", "", store.StateDenied, ""); err != nil {
+		t.Fatal(err)
+	}
+	en.svc.Notify(engine.Event{Name: engine.EventApprovalVoted, RunID: "r1", Except: []string{"ua"}})
+	en.fake.ExpectNone(t)
+}
+
 func TestHTTPSSubjectAndLongActionName(t *testing.T) {
 	en := newEnv(t)
 	en.svc.o.Subject = "https://approk.example.org"
@@ -848,5 +879,23 @@ func TestGoneAnswerForAReplacedEndpointKeepsTheDevice(t *testing.T) {
 	}
 	if es, _ := en.st.SearchAudit(t.Context(), store.AuditFilter{Event: "push_device_removed", Limit: 5}); len(es) != 0 {
 		t.Fatalf("audit: %+v", es)
+	}
+}
+
+// A request that names a document says so in the notification: a second
+// button opens it. Nothing else of the document leaves the server.
+func TestApprovalNotificationCarriesTheDocumentLink(t *testing.T) {
+	en := newEnv(t)
+	en.subscribe(t, "ua", "/push/alice-phone")
+	r := &store.Run{ID: "r2", ActionID: "deploy-app", Kind: "fixed", Title: "T", Category: "safe", State: store.StatePendingApproval,
+		CodeHash: "x", ArchivePath: t.TempDir(), DocumentID: "doc-1", Params: map[string]string{},
+		Parts: []*store.RunPart{{Idx: 0, PartID: "p", Category: "safe", Executor: "local", State: "pending"}}}
+	if err := en.st.CreateRun(t.Context(), r, &store.Approval{ID: "ap-r2", State: "pending", ExpiresAt: time.Now().Add(time.Hour)}); err != nil {
+		t.Fatal(err)
+	}
+	en.svc.Notify(engine.Event{Name: engine.EventApprovalRequested, RunID: "r2"})
+	got := wait(t, en.fake)
+	if got.msg.Doc != "/documents/doc-1" || got.msg.URL != "/approvals/ap-r2" {
+		t.Fatalf("payload %+v", got.msg)
 	}
 }

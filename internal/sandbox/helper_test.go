@@ -153,12 +153,7 @@ func waitFor(t *testing.T, what string, ok func() bool) {
 
 // A script under a Landlock profile cannot write outside its work directory.
 func TestHelperConfinesWritesWithLandlock(t *testing.T) {
-	if ABI() == 0 {
-		if os.Getenv("APPROK_REQUIRE_LANDLOCK") == "1" {
-			t.Fatal("APPROK_REQUIRE_LANDLOCK=1 but the kernel has no Landlock")
-		}
-		t.Skip("no Landlock in this kernel")
-	}
+	RequireLandlock(t)
 	work := t.TempDir()
 	for _, d := range WritableSubdirs {
 		if err := os.Mkdir(work+"/"+d, 0o700); err != nil {

@@ -250,7 +250,7 @@ curl -s -X POST http://localhost:8080/api/v1/actions/hello/runs \
 
 Open the `approval_url` in your browser, sign in as `admin` with the bootstrap password from above, review the code and approve it. The run then finishes with the log `Hello from approk`.
 
-For remote targets, see the [ssh executor](docs/ssh-executor.md). To start, stop or restart containers and run fixed commands in them, use the [docker executor](docs/docker-executor.md) behind a Docker socket proxy. For fixed calls to an HTTP API with checks on the response, use the [http executor](docs/http-executor.md); for fixed tool calls on an MCP server, the [mcp executor](docs/mcp-executor.md). A larger action with parameters, tests and revert is in [`examples/actions/set-log-level.yaml`](examples/actions/set-log-level.yaml), and all options are in [`examples/config.yaml`](examples/config.yaml).
+For remote targets, see the [ssh executor](docs/ssh-executor.md). To start, stop or restart containers and run fixed commands in them, use the [docker executor](docs/docker-executor.md) behind a Docker socket proxy. For fixed calls to an HTTP API with checks on the response, use the [http executor](docs/http-executor.md); for fixed tool calls on an MCP server, the [mcp executor](docs/mcp-executor.md). A larger action with parameters, tests and revert is in [`examples/templates/set-log-level.yaml`](examples/templates/set-log-level.yaml), and all options are in [`examples/config.yaml`](examples/config.yaml).
 
 ### Container
 
@@ -281,7 +281,7 @@ sudo chown -R 65532:65532 config   # hand the files to the user approk runs as
 
 Without `sudo`, `chmod 0755 config && chmod 0644 config/*` makes them readable by every user of the host, which is only acceptable on a machine that you alone use. Bind-mounted data, archive and work directories (instead of the named volumes below) need `chown -R 65532:65532` as well.
 
-Then start it with Compose (a ready-to-use setup with an example action is in [`examples/quickstart`](examples/quickstart/README.md)):
+Then start it with Compose (a ready-to-use setup with an example action is in [`examples/quickstart`](examples/quickstart/README.md)). An **empty actions directory** gets a few example actions at start, such as a check of the free disk space and, with a docker executor, `approk doctor`, a database backup and a restart that loads a changed configuration (the ones that load with your configuration, see [Example actions](docs/deployment.md#example-actions); `actions.install_examples: false` switches it off). That needs a directory approk can write to, so the `:ro` of the example below keeps them out:
 
 ```yaml
 # compose.yaml
@@ -289,10 +289,10 @@ services:
   approk:
     build: .
     ports:
-      - "8080:8080"
+      - "127.0.0.1:8080:8080"   # a reverse proxy with HTTPS goes in front
     volumes:
       - ./config:/config:ro      # config.yaml, secret.key, bootstrap.password
-      - ./actions:/actions:ro    # fixed actions (*.yaml)
+      - ./actions:/actions:ro    # fixed actions (*.yaml); without :ro, and owned by 65532, an empty folder gets the example actions
       - approk-data:/data        # SQLite database
       - approk-archive:/archive  # per-run code and logs
       - approk-work:/work        # work directories of the scripts (work_dir: /work)
@@ -347,7 +347,7 @@ For health checks, `GET /livez` answers 200 while the process runs, and `GET /re
 | `approk user disable <name>`, `approk user enable <name>` | Disables a user (its sessions end) or enables it again. |
 | `approk user delete <name>` | Deletes a user; its sessions end and its runs keep the name. The last admin cannot be deleted. |
 | `approk user disable-totp <name>` | Removes the second factor of a user who lost the device and the recovery codes. |
-| `approk client add <name> [flags]` | Adds an API client and prints its token once. Flags: `--actions`, `--submit-adhoc`, `--submit-action`, `--read-all-runs`, `--read-audit`, `--cancel`, `--request-revert`, `--share-document`. |
+| `approk client add <name> [flags]` | Adds an API client and prints its token once. Flags: `--actions`, `--submit-adhoc`, `--submit-action`, `--read-all-runs`, `--read-audit`, `--cancel`, `--request-revert`, `--share-document`, `--review`. |
 | `approk client list`, `approk client rotate <name\|id>`, `approk client revoke <name\|id>` | Lists clients, issues a new token (the old one stops working), revokes a client. |
 | `approk client callback <name\|id> <url\|->` | Sets the callback URL of a client (prints a new signing secret once) or removes it with `-`. |
 | `approk backup <file>` | Writes a consistent copy of the database. |
@@ -391,7 +391,7 @@ approk is an MCP server over Streamable HTTP at `/mcp` (configurable with `serve
 }
 ```
 
-The tool list follows the client's permissions: `approk_list_actions`, one typed `action_<id>` tool per fixed or saved action, `approk_run_action`, `approk_submit_script`, `approk_submit_action`, `approk_get_run`, `approk_get_logs`, `approk_list_runs`, `approk_get_approval`, `approk_get_action_submission`, `approk_cancel_run`, `approk_search_audit` and `approk_share_document`. No MCP tool can approve or deny. See [MCP server](docs/mcp.md).
+The tool list follows the client's permissions: `approk_list_actions`, one typed `action_<id>` tool per fixed or saved action, `approk_run_action`, `approk_submit_script`, `approk_submit_action`, `approk_get_run`, `approk_get_logs`, `approk_list_runs`, `approk_get_approval`, `approk_get_action_submission`, `approk_list_reviews`, `approk_get_review`, `approk_answer_review`, `approk_cancel_run`, `approk_search_audit` and `approk_share_document`. No MCP tool can approve or deny. See [MCP server](docs/mcp.md).
 
 <a id="security-model"></a>
 
@@ -434,13 +434,15 @@ Details: [docs/security.md](docs/security.md) (what approk protects against and 
 | [REST API](docs/api.md) | Endpoints, authentication, live log, documents, the OpenAPI description |
 | [MCP server](docs/mcp.md) | Tools, permissions, `wait_seconds` |
 | [Callbacks](docs/callbacks.md) | Events, signature format, verification, delivery rules |
-| [Example action](examples/actions/set-log-level.yaml) | Fixed action with parameters, tests and revert |
+| [Example actions](docs/deployment.md#example-actions) | The actions that approk installs into an empty actions directory ([`examples/actions`](examples/actions)), and the configuration for the ones that need a docker executor ([`examples/config.container-docker.yaml`](examples/config.container-docker.yaml)) |
+| [Example action](examples/templates/set-log-level.yaml) | Fixed action with parameters, tests and revert |
 | [CHANGELOG](CHANGELOG.md) | What changed in every version, with upgrade notes |
 | [Releases](docs/releasing.md) | What a release contains and how to verify binaries and images |
 | [Stability](docs/stability.md) | What stays compatible between versions: configuration, API, action YAML, database; upgrades and downgrades |
-| [Docker example action](examples/actions/restart-web.yaml) | Configuration test and restart through the `docker` executor |
-| [HTTP example action](examples/actions/enable-maintenance.yaml) | Health check, maintenance mode with test and revert through the `http` executor |
-| [MCP example action](examples/actions/pause-backups.yaml) | Pause backups with test and revert through the `mcp` executor |
+| [Docker example action](examples/templates/restart-web.yaml) (a template: adapt it first) | Configuration test and restart through the `docker` executor |
+| [ssh variants of the approk examples](docs/ssh-executor.md#actions-for-the-approk-container-through-ssh-host-root) ([`examples/templates/ssh-host-root`](examples/templates/ssh-host-root), configuration [`examples/config.container-ssh.yaml`](examples/config.container-ssh.yaml)) | `approk doctor`, `approk validate`, logs, a database backup and a restart as root on the Docker host, for an installation without a Docker socket proxy; templates, never installed |
+| [HTTP example action](examples/templates/enable-maintenance.yaml) | Health check, maintenance mode with test and revert through the `http` executor |
+| [MCP example action](examples/templates/pause-backups.yaml) | Pause backups with test and revert through the `mcp` executor |
 | [Ad-hoc submission](examples/adhoc.json) | JSON body for `POST /api/v1/runs` |
 | [Example configuration](examples/config.yaml) | Every configuration option |
 
@@ -462,7 +464,7 @@ go vet ./...
 go test -race ./...
 ```
 
-The ssh executor tests start a throwaway `sshd` on `127.0.0.1` when one is installed; set `APPROK_REQUIRE_SSHD=1` to make them mandatory. The docker executor runs against a fake Docker API in the unit tests; `TestDockerIntegration` runs against a real engine behind a socket proxy when `APPROK_DOCKER_ENDPOINT` and `APPROK_DOCKER_CONTAINER` are set (CI does this).
+The ssh executor tests start a throwaway `sshd` on `127.0.0.1` when one is installed; set `APPROK_REQUIRE_SSHD=1` to make them mandatory. The docker executor runs against a fake Docker API in the unit tests; `TestDockerIntegration` runs against a real engine behind a socket proxy when `APPROK_DOCKER_ENDPOINT` and `APPROK_DOCKER_CONTAINER` are set (CI does this). The tests that run a script need Landlock (or root with a separate script user): on a kernel without it they skip, and in CI (`CI=true`) or with `APPROK_REQUIRE_LANDLOCK=1` they fail instead, see [CONTRIBUTING.md](CONTRIBUTING.md#tests-that-need-landlock).
 
 ## 🤝 Contributing
 

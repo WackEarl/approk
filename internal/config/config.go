@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/netip"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -39,6 +40,12 @@ type Config struct {
 		Actions string `yaml:"actions"`
 		Archive string `yaml:"archive"`
 	} `yaml:"paths"`
+	Actions struct {
+		// InstallExamples puts the example actions into an actions directory
+		// that has no action file at start. It is on unless it is set to
+		// false; a pointer tells an unset value from an explicit false.
+		InstallExamples *bool `yaml:"install_examples"`
+	} `yaml:"actions"`
 	Limits struct {
 		Parts struct {
 			MaxCount       int `yaml:"max_count"`
@@ -54,10 +61,45 @@ type Config struct {
 		MaxParallelRuns     int      `yaml:"max_parallel_runs"`
 		MaxPendingPerClient int      `yaml:"max_pending_per_client"`
 		KillGrace           Duration `yaml:"kill_grace"`
+		// RestartWait is how long a run that restarts approk itself
+		// (restarts_approk) may take from the stop of approk until the test
+		// of the restarting part passed. After that the run is interrupted.
+		RestartWait Duration `yaml:"restart_wait"`
 	} `yaml:"limits"`
 	Approvals struct {
 		TTL Duration `yaml:"ttl"`
+		// MinApprovals is how many different users must approve a request
+		// (a run or a storage review) before it counts as approved (the
+		// four-eyes principle). Only this setting decides: no request and no
+		// client can change it. 1 is the default; the requester's own vote
+		// does not count when it is above 1.
+		MinApprovals int `yaml:"min_approvals"`
 	} `yaml:"approvals"`
+	// Review asks API clients (bots) for a second opinion about a run before
+	// a person decides. The opinion is a hint; it never approves or blocks.
+	Review struct {
+		// RequiredFor lists what gets a review request when it is created:
+		// "adhoc", "fixed" or "revert" (the kind of the run), or an action id
+		// pattern ("deploy-*", "group:maintenance").
+		RequiredFor []string `yaml:"required_for"`
+		// Reviewers are the names of the clients that are asked. Each needs
+		// the client right "review".
+		Reviewers []string `yaml:"reviewers"`
+	} `yaml:"review"`
+	// Templates controls the hints about ad-hoc scripts that a person
+	// approved several times. They are shown to the approver; they never
+	// approve, skip or weaken an approval.
+	Templates struct {
+		// Hints turns the hints off when it is set to false. It is on by
+		// default; a pointer tells an unset value from an explicit false.
+		Hints *bool `yaml:"hints"`
+		// MinSimilar is how many earlier approvals of a similar script of the
+		// same client make approk suggest a template (default 3).
+		MinSimilar int `yaml:"min_similar"`
+		// MaxDistance is the largest difference between two scripts, in bits
+		// of their 64-bit SimHash, that still counts as similar (default 8).
+		MaxDistance int `yaml:"max_distance"`
+	} `yaml:"templates"`
 	Locks struct {
 		WaitTimeout Duration `yaml:"wait_timeout"`
 	} `yaml:"locks"`
@@ -235,6 +277,9 @@ type Probe struct {
 // MaxCallbackLogLines is the most lines of the log that a callback can carry.
 const MaxCallbackLogLines = 200
 
+// MaxMinApprovals is the highest value of approvals.min_approvals.
+const MaxMinApprovals = 10
+
 // CallbackClient configures how approk delivers the callbacks of one API
 // client. Besides the signature, approk can send a fixed
 // "Authorization: Bearer <token>" header. The token is never part of the
@@ -259,6 +304,7 @@ type CallbackClient struct {
 var CallbackEvents = []string{
 	"approval_requested", "approved", "denied", "expired", "run_finished",
 	"action_submission_approved", "action_submission_denied", "action_submission_expired",
+	"review_requested",
 }
 
 // HTTPHeader is a header value of the http executor: either a plain Value
@@ -362,11 +408,11 @@ type DockerCommand struct {
 	WorkDir   string   `yaml:"work_dir"`
 }
 
-// DefaultSafePatterns are hints for safe parts that look like they change
-// something.
-var DefaultSafePatterns = []string{
-	`\brm\s`, `\bmv\s`, `\bdd\s`, `sed\s+-i`, `docker\s+rm\b`, `[^0-9&2]>\s*[^&/ ]`, `>>`,
-}
+// DefaultSafePatterns are the expressions of ui.safe_patterns when the file
+// has none: hints for code that looks like it changes something. They are
+// defined in the action package together with the plain words for them, so
+// that a pattern without a name cannot exist.
+var DefaultSafePatterns = action.DefaultPatternExprs()
 
 // Load reads and checks a configuration file.
 func Load(path string) (*Config, error) {
@@ -484,7 +530,11 @@ func (c *Config) defaults() {
 	dflt(&l.MaxParallelRuns, 4)
 	dflt(&l.MaxPendingPerClient, 20)
 	dflt(&l.KillGrace, Duration(10*time.Second))
+	dflt(&l.RestartWait, Duration(5*time.Minute))
 	dflt(&c.Approvals.TTL, Duration(24*time.Hour))
+	dflt(&c.Approvals.MinApprovals, 1)
+	dflt(&c.Templates.MinSimilar, 3)
+	dflt(&c.Templates.MaxDistance, 8)
 	dflt(&c.Locks.WaitTimeout, Duration(10*time.Minute))
 	dflt(&c.Retention.Archive, Duration(180*24*time.Hour))
 	dflt(&c.Retention.Audit, Duration(365*24*time.Hour))
@@ -551,6 +601,9 @@ func (c *Config) check() error {
 	}
 	if c.Limits.Parts.MaxCount < 1 || c.Limits.Parts.MaxCount > 100 {
 		problems = append(problems, "limits.parts.max_count must be between 1 and 100")
+	}
+	if w := c.Limits.RestartWait.D(); w < time.Second || w > 24*time.Hour {
+		problems = append(problems, "limits.restart_wait must be between 1s and 24h")
 	}
 	if c.Limits.Parts.SoftLimitChars > c.Limits.Parts.HardLimitChars {
 		problems = append(problems, "limits.parts.soft_limit_chars must not exceed hard_limit_chars")
@@ -621,6 +674,16 @@ func (c *Config) check() error {
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Callbacks.Clients)) {
 		problems = append(problems, checkCallbackClient(name, c.Callbacks.Clients[name])...)
+	}
+	problems = append(problems, c.checkReview()...)
+	if c.Approvals.MinApprovals < 1 || c.Approvals.MinApprovals > MaxMinApprovals {
+		problems = append(problems, fmt.Sprintf("approvals.min_approvals must be between 1 and %d", MaxMinApprovals))
+	}
+	if c.Templates.MinSimilar < 1 || c.Templates.MinSimilar > 1000 {
+		problems = append(problems, "templates.min_similar must be between 1 and 1000")
+	}
+	if c.Templates.MaxDistance < 1 || c.Templates.MaxDistance > 32 {
+		problems = append(problems, "templates.max_distance must be between 1 and 32 (bits of a 64-bit hash)")
 	}
 	problems = append(problems, c.checkProvision()...)
 	if c.Push.Attempts < 1 || c.Push.Attempts > 10 {
@@ -737,8 +800,55 @@ func (c *Config) PushSubject() string {
 	return ""
 }
 
+// InstallExamplesEnabled reports whether approk installs the example actions
+// into an actions directory that has none (actions.install_examples, on by
+// default).
+func (c *Config) InstallExamplesEnabled() bool {
+	return c.Actions.InstallExamples == nil || *c.Actions.InstallExamples
+}
+
+// TemplateHintsEnabled reports whether approk shows hints about ad-hoc
+// scripts that were approved before (templates.hints, on by default).
+func (c *Config) TemplateHintsEnabled() bool {
+	return c.Templates.Hints == nil || *c.Templates.Hints
+}
+
 // UpdateCheckEnabled reports whether the status page asks GitHub for the
 // latest release: on unless ui.update_check is set to false.
 func (c *Config) UpdateCheckEnabled() bool {
 	return c.UI.UpdateCheck == nil || bool(*c.UI.UpdateCheck)
+}
+
+// ReviewKinds are the run kinds that review.required_for accepts besides
+// action id patterns.
+var ReviewKinds = []string{"adhoc", "fixed", "revert"}
+
+// checkReview checks the review policy.
+func (c *Config) checkReview() []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, name := range c.Review.Reviewers {
+		switch {
+		case !clientNameRE.MatchString(name):
+			out = append(out, fmt.Sprintf("review.reviewers: %q is not a client name", name))
+		case seen[name]:
+			out = append(out, fmt.Sprintf("review.reviewers: %q is listed twice", name))
+		}
+		seen[name] = true
+	}
+	for _, p := range c.Review.RequiredFor {
+		pat, _ := strings.CutPrefix(p, "group:")
+		if strings.TrimSpace(pat) == "" {
+			out = append(out, fmt.Sprintf("review.required_for: %q is empty", p))
+		} else if _, err := path.Match(pat, ""); err != nil {
+			out = append(out, fmt.Sprintf("review.required_for: %q is not a valid pattern", p))
+		}
+	}
+	if len(c.Review.RequiredFor) > 0 && len(c.Review.Reviewers) == 0 {
+		out = append(out, "review.required_for: needs review.reviewers (the clients that are asked)")
+	}
+	if len(c.Review.Reviewers) > 0 && len(c.Review.RequiredFor) == 0 {
+		out = append(out, "review.reviewers: set review.required_for too (what is reviewed); reviews can also be requested by hand")
+	}
+	return out
 }

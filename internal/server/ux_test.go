@@ -121,7 +121,7 @@ func TestApprovalPageStructure(t *testing.T) {
 	}
 
 	// Sticky decision bar: both buttons submit forms that live elsewhere in the page.
-	for _, want := range []string{`<div class="actionbar"`, `<button class="primary" form="approve">Approve</button>`, `<button class="danger" form="deny">Deny</button>`, `id="approve"`, `id="deny"`} {
+	for _, want := range []string{`<div class="actionbar"`, `<button class="primary" form="approve">Approve</button>`, `<button class="danger" form="approve" formaction="/approvals/`, `name="comment" form="approve"`, `id="approve"`} {
 		if !strings.Contains(page, want) {
 			t.Errorf("decision bar lacks %s", want)
 		}

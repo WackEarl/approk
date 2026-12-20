@@ -1,0 +1,287 @@
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"time"
+
+	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/auth"
+	"github.com/WackEarl/approk/internal/similar"
+	"github.com/WackEarl/approk/internal/store"
+)
+
+// Ad-hoc scripts as templates. Two things, neither of which touches the
+// approval:
+//
+//   - Hints. When a person approves an ad-hoc run, approk stores a SimHash of
+//     the normalised lines of its code (a fingerprint). A new ad-hoc run of
+//     the same requester, executors and languages is compared against these:
+//     approk shows how often similar scripts were approved before, and a line
+//     diff against the most similar one. The hint never approves, skips or
+//     shortens an approval; the approval is bound to the exact code as ever.
+//   - Save as template. A person turns an approved ad-hoc run into the
+//     definition of a fixed action. That definition goes through the normal
+//     storage review (SPEC 3.1); the approval of the run is not carried over.
+
+// candidateLimit is how many earlier approvals are compared per hint.
+const candidateLimit = 500
+
+// backfillLimit is how many approved runs without a fingerprint one
+// janitor pass catches up on.
+const backfillLimit = 200
+
+// SimilarRun is an earlier approved ad-hoc run that resembles another one.
+type SimilarRun struct {
+	RunID      string    `json:"run_id"`
+	Title      string    `json:"title"`
+	ApprovedAt time.Time `json:"approved_at"`
+	// Distance is the number of differing bits of the two SimHashes (0 to 64).
+	Distance int `json:"distance"`
+	// Identical is true when the code is byte for byte the same (same code hash).
+	Identical bool `json:"identical"`
+}
+
+// Similar is the hint for an ad-hoc run: what was approved before that
+// resembles it. It is information for the approver, not part of any decision.
+type Similar struct {
+	// Count is the number of earlier approved runs of the same requester,
+	// with the same executors and languages, within templates.max_distance.
+	Count int `json:"count"`
+	// Suggest is true when Count reaches templates.min_similar.
+	Suggest bool `json:"suggest"`
+	// Best is the closest of them (ties: the newest), nil when Count is 0.
+	Best *SimilarRun `json:"best,omitempty"`
+	// Diff compares the code of Best (old, "-") with this run (new, "+").
+	// It is empty when the code is the same or when there is no diff.
+	Diff []similar.Line `json:"diff,omitempty"`
+	// Same is true when Diff was computed and nothing differs.
+	Same bool `json:"same,omitempty"`
+	// DiffNote says why there is no diff although Best exists.
+	DiffNote string `json:"diff_note,omitempty"`
+}
+
+// requesterKey is the owner of a run for comparisons: the client, or the
+// user if a person requested it.
+func requesterKey(r *store.Run) string {
+	if r.ClientID != "" {
+		return "client:" + r.ClientID
+	}
+	return "user:" + r.UserID
+}
+
+// recordFingerprint stores the fingerprint of an ad-hoc run that was
+// approved. A failure is logged and does not stop the run: the fingerprint
+// only feeds hints.
+func (e *Engine) recordFingerprint(ctx context.Context, r *store.Run, a *action.Action, at time.Time) {
+	if r.Kind != action.KindAdhoc || !e.cfg.TemplateHintsEnabled() {
+		return
+	}
+	f := &store.Fingerprint{RunID: r.ID, Requester: requesterKey(r), CodeHash: r.CodeHash, ApprovedAt: at}
+	if h, ok := similar.SimHash(a); ok {
+		f.Executors, f.Languages = similar.Group(a)
+		f.SimHash = similar.Hex(h)
+	}
+	// A script without comparable lines gets a row with an empty SimHash: it
+	// is never a candidate, and the backfill does not try it again.
+	e.saveFingerprint(ctx, f)
+}
+
+// saveFingerprint stores f; a failure is logged.
+func (e *Engine) saveFingerprint(ctx context.Context, f *store.Fingerprint) {
+	if err := e.store.SaveFingerprint(context.WithoutCancel(ctx), f); err != nil {
+		e.logStoreErr("save fingerprint", f.RunID, err)
+	}
+}
+
+// backfillFingerprints gives the fingerprint to approved ad-hoc runs that
+// have none, such as the runs approved before approk had this feature. It
+// reads the archive (checked against the code hash of the run). A run whose
+// archive is gone or does not match is marked (a row with an empty SimHash,
+// see recordFingerprint) so the next pass does not try it again and the newest
+// 200 such runs cannot keep the older ones from being caught up. Only a
+// failure that may pass (the archive is not readable) is tried again.
+func (e *Engine) backfillFingerprints(ctx context.Context) {
+	if !e.cfg.TemplateHintsEnabled() {
+		return
+	}
+	runs, err := e.store.UnfingerprintedAdhocRuns(ctx, time.Now().Add(-e.cfg.Retention.Archive.D()), backfillLimit)
+	if err != nil {
+		e.log.Error("fingerprints: list runs", "error", err)
+		return
+	}
+	for _, r := range runs {
+		at := r.CreatedAt
+		if ap, err := e.store.ApprovalByRun(ctx, r.ID); err == nil && !ap.DecidedAt.IsZero() {
+			at = ap.DecidedAt
+		}
+		a, err := LoadArchivedAction(r)
+		if err != nil {
+			e.log.Debug("fingerprints: skip run", "run", r.ID, "error", err)
+			if !errors.Is(err, fs.ErrPermission) {
+				e.saveFingerprint(ctx, &store.Fingerprint{RunID: r.ID, Requester: requesterKey(r), CodeHash: r.CodeHash, ApprovedAt: at})
+			}
+			continue
+		}
+		e.recordFingerprint(ctx, r, a, at)
+	}
+}
+
+// SimilarApprovals compares an ad-hoc run with the earlier approved ad-hoc
+// runs of the same requester. It returns nil when there is nothing to show:
+// hints are off, the run is not ad-hoc, or no earlier approval is within
+// templates.max_distance.
+func (e *Engine) SimilarApprovals(ctx context.Context, r *store.Run, a *action.Action) (*Similar, error) {
+	if !e.cfg.TemplateHintsEnabled() || r.Kind != action.KindAdhoc {
+		return nil, nil
+	}
+	h, ok := similar.SimHash(a)
+	if !ok {
+		return nil, nil
+	}
+	ex, lang := similar.Group(a)
+	cands, err := e.store.FingerprintCandidates(ctx, requesterKey(r), ex, lang, r.ID, candidateLimit)
+	if err != nil {
+		return nil, err
+	}
+	out := &Similar{}
+	var best *store.Fingerprint
+	bestDist := 65
+	for _, c := range cands { // newest first: on a tie the first (newest) stays
+		ch, err := similar.ParseHex(c.SimHash)
+		if err != nil {
+			continue
+		}
+		d := similar.Distance(h, ch)
+		if d > e.cfg.Templates.MaxDistance {
+			continue
+		}
+		out.Count++
+		if d < bestDist {
+			best, bestDist = c, d
+		}
+	}
+	if best == nil {
+		return nil, nil
+	}
+	out.Suggest = out.Count >= e.cfg.Templates.MinSimilar
+	old, err := e.store.GetRun(ctx, best.RunID)
+	if err != nil {
+		return nil, err
+	}
+	out.Best = &SimilarRun{RunID: old.ID, Title: old.Title, ApprovedAt: best.ApprovedAt, Distance: bestDist, Identical: old.CodeHash == r.CodeHash}
+	oa, err := LoadArchivedAction(old)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		out.DiffNote = "The archive of that run is gone (retention.archive), so there is no diff."
+	case errors.Is(err, ErrArchiveMismatch):
+		e.log.Warn("similar approvals: archive of the earlier run", "run", old.ID, "error", err)
+		out.DiffNote = "The archive of that run does not match its code hash any more, so no diff is shown."
+	case err != nil:
+		e.log.Warn("similar approvals: archive of the earlier run", "run", old.ID, "error", err)
+		out.DiffNote = "The archive of that run cannot be read, so no diff is shown."
+	default:
+		if lines, same, fits := similar.Diff(similar.Document(oa), similar.Document(a), 3); fits {
+			out.Diff, out.Same = lines, same
+		} else {
+			out.DiffNote = "The two scripts differ in too many lines for a diff."
+		}
+	}
+	return out, nil
+}
+
+// TemplateInput is what a person gives when saving a run as a template.
+type TemplateInput struct {
+	// ID is the ID of the new fixed action ([a-z0-9-]+).
+	ID string
+	// Title defaults to the title of the run, Description to the reason that
+	// was given for the run (an ad-hoc script has no description of its own).
+	Title       string
+	Description string
+}
+
+// SaveRunAsAction turns an approved ad-hoc run into a storage review: a
+// pending version of a new fixed action with the exact code of the run.
+// Nothing is activated and nothing runs; a person still decides in the
+// storage review (SPEC 3.1), and the approval of the run does not carry over.
+//
+// Only an approver or admin can do this. The run has to be an ad-hoc run
+// that was approved (not denied, expired or pending) and whose archive still
+// matches its code hash. The definition keeps the parts, files, parameter
+// definitions and env of the run; the approval mode stays "required". Its
+// ID must be free: a template never becomes a new version of an action that
+// already exists.
+func (e *Engine) SaveRunAsAction(ctx context.Context, u *store.User, runID string, in TemplateInput) (*store.SavedVersion, bool, error) {
+	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
+		return nil, false, ErrForbidden
+	}
+	r, err := e.store.GetRun(ctx, runID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, false, ErrNotFound
+	} else if err != nil {
+		return nil, false, err
+	}
+	if r.Kind != action.KindAdhoc {
+		return nil, false, fmt.Errorf("%w: only an ad-hoc run can be saved as a template", ErrConflict)
+	}
+	if ap, err := e.store.ApprovalByRun(ctx, r.ID); err != nil || ap.State != "approved" {
+		return nil, false, fmt.Errorf("%w: only an approved run can be saved as a template", ErrConflict)
+	}
+	a, err := LoadArchivedAction(r)
+	if err != nil {
+		return nil, false, fmt.Errorf("%w: %w", ErrConflict, err)
+	}
+	if _, taken := e.Catalog().Actions[in.ID]; taken {
+		return nil, false, fmt.Errorf("%w: id %q is already an action", ErrConflict, in.ID)
+	}
+	if _, err := e.store.SavedActionByID(ctx, in.ID); err == nil {
+		return nil, false, fmt.Errorf("%w: id %q belongs to a saved action", ErrConflict, in.ID)
+	}
+	t, err := templateOf(a, r.Reason, in)
+	if err != nil {
+		return nil, false, err
+	}
+	// The template has exactly the code that was approved for the run.
+	if got := action.CodeHash(t); got != r.CodeHash {
+		return nil, false, fmt.Errorf("%w: the template would differ from the approved code", ErrConflict)
+	}
+	req := Requester{UserID: u.ID, Actor: "user:" + u.Username}
+	v, deduped, err := e.submitParsed(ctx, req, t, &store.VersionOrigin{RunID: r.ID, CreatedBy: req.Actor})
+	if err != nil {
+		return nil, false, err
+	}
+	if !deduped {
+		e.audit(ctx, req.Actor, "template_saved", r.ID, t.ID, fmt.Sprintf("version=%d code_hash=%s submission=%s", v.VersionNo, v.CodeHash, v.ID))
+	}
+	return v, deduped, nil
+}
+
+// templateOf copies an ad-hoc action into the definition of a fixed action.
+// The copy is made through JSON, so nothing is shared with the archive. An
+// empty Title or Description in in is replaced by the one of the action, the
+// description by the reason of the run if the action has none.
+func templateOf(a *action.Action, reason string, in TemplateInput) (*action.Action, error) {
+	b, err := json.Marshal(a)
+	if err != nil {
+		return nil, err
+	}
+	var t action.Action
+	if err := json.Unmarshal(b, &t); err != nil {
+		return nil, err
+	}
+	t.ID, t.Kind, t.Approval = in.ID, action.KindFixed, ""
+	t.Version, t.Source, t.VersionNo, t.Status = "", "", 0, nil
+	if in.Title != "" {
+		t.Title = in.Title
+	}
+	switch {
+	case in.Description != "":
+		t.Description = in.Description
+	case t.Description == "":
+		t.Description = reason
+	}
+	return &t, nil
+}

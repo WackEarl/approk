@@ -2,6 +2,8 @@
 // submissions), validation, parameter handling and the approval hashes.
 package action
 
+import "time"
+
 // Category classifies what a part changes.
 type Category string
 
@@ -86,6 +88,13 @@ type Part struct {
 	Revert   *Step    `yaml:"revert,omitempty" json:"revert,omitempty"`
 	Backup   *Step    `yaml:"backup,omitempty" json:"backup,omitempty"`
 	DryRun   *bool    `yaml:"dry_run,omitempty" json:"dry_run,omitempty"`
+	// RestartsApprok says that the code of this part restarts approk itself
+	// (for example "docker restart approk" on an ssh target). approk then
+	// does not end the run when it is stopped during this part: the run
+	// waits for the restart and continues with the test of the part. The
+	// field is part of the approval: an approver sees it and it is bound by
+	// the binding hash.
+	RestartsApprok bool `yaml:"restarts_approk,omitempty" json:"restarts_approk,omitempty"`
 }
 
 // Scripts returns the code of the part and of its precheck, test, revert,
@@ -169,6 +178,12 @@ type Action struct {
 	MCP         *MCPOptions       `yaml:"mcp,omitempty" json:"mcp,omitempty"`
 	Env         map[string]string `yaml:"env,omitempty" json:"env,omitempty"`
 	Files       []File            `yaml:"files,omitempty" json:"files,omitempty"`
+	// ApprovalUntil ends the standing approval of `approval: none`: from this
+	// moment on a request needs an approval again, as with `required`. It is
+	// part of the definition (and of Version), so a saved action needs a new
+	// storage review to change it. Only valid with `approval: none`; zero
+	// means no end.
+	ApprovalUntil time.Time `yaml:"approval_until,omitempty" json:"approval_until,omitzero"`
 	// Status lists the live status probes shown next to the action, as
 	// "alias/probe" of the executor configuration. Only YAML actions have
 	// them; they are not part of the approved code and not of Version.
@@ -180,6 +195,14 @@ type Action struct {
 	// are not part of Version.
 	Source    string `yaml:"-" json:"source,omitempty"`
 	VersionNo int    `yaml:"-" json:"version_no,omitempty"`
+}
+
+// NoApprovalAt reports whether a request for the action at t runs without an
+// approval: `approval: none` and the window `approval_until` has not ended.
+// A revocation (a person ended the standing approval) is not known here; the
+// engine adds it.
+func (a *Action) NoApprovalAt(t time.Time) bool {
+	return a.Approval == ApprovalNone && (a.ApprovalUntil.IsZero() || t.Before(a.ApprovalUntil))
 }
 
 // MaxStatusProbes is the most probes one action can show.
@@ -223,6 +246,8 @@ type Submission struct {
 	// ApprovalTTL optionally shortens the time to live of the approval of
 	// this request, for example "15m". It cannot exceed approvals.ttl.
 	ApprovalTTL string `json:"approval_ttl"`
+	// DocumentID optionally names a shared document for the approver.
+	DocumentID string `json:"document_id"`
 }
 
 // ToAction converts a submission into an ad-hoc action with the given ID.

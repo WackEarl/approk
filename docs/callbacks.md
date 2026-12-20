@@ -3,7 +3,7 @@
 Each API client can have a callback URL. approk sends `POST` requests with a
 JSON body when one of the client's runs or storage reviews changes:
 
-`approval_requested`, `approved`, `denied`, `expired`, `run_finished`,
+`approval_requested`, `approved` (once, with the last of several approvals; a first vote sends no callback), `denied`, `expired`, `run_finished`,
 `action_submission_approved`, `action_submission_denied`,
 `action_submission_expired`.
 
@@ -57,6 +57,21 @@ are the ones of the run, so a receiver does not need a second request. They
 are text typed by the requester, not secrets; do not put secrets in them.
 `log_tail` is only sent to clients with `log_lines` (see
 [Log excerpt](#log-excerpt)).
+
+The event `review_requested` goes to the client that is asked for a review
+(see [Reviews](api.md#reviews)), not to the one that requested the run, and it is
+signed with the secret of the asked client. It carries `review_id`,
+`review_url` (`<base_url>/api/v1/reviews/<review_id>`), `code_hash` and
+`params_hash` (the hashes to send back with the answer; the second is over the
+masked parameters, so it does not reveal a secret), the run fields
+(`run_id`, `action`, `kind`, `title`, `state`, ...) but no `parts`, no
+`log_tail` and no `run_url` or `approval_url`: the reviewer reads the run
+through the review.
+
+`comment` is the optional text of the person who decided (see
+[A comment with the decision](api.md#a-comment-with-the-decision)). It is in the
+events `approved` and `denied` and in the storage review events
+`action_submission_approved` and `action_submission_denied`, when there is one.
 
 Storage review events carry `submission_id`, `action`, `version_no`,
 `state` and `approval_url` instead of run fields. Callbacks never contain
@@ -136,8 +151,8 @@ callbacks:
 ```
 
 - Known events: `approval_requested`, `approved`, `denied`, `expired`,
-  `run_finished`, `action_submission_approved`, `action_submission_denied`
-  and `action_submission_expired`. An unknown name or the same name twice is
+  `run_finished`, `review_requested`, `action_submission_approved`,
+  `action_submission_denied` and `action_submission_expired`. An unknown name or the same name twice is
   a configuration error.
 - An empty list means every event. Events that are filtered out are not sent
   and leave no audit entry.

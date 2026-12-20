@@ -27,7 +27,11 @@ func (e *Engine) rebuildCatalog(ctx context.Context) (*Catalog, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Catalog{Actions: map[string]*action.Action{}, Saved: map[string]*SavedInfo{}, At: time.Now().UTC()}
+	revoked, err := e.store.Revocations(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c := &Catalog{Actions: map[string]*action.Action{}, Saved: map[string]*SavedInfo{}, Revoked: revoked, At: time.Now().UTC()}
 	for i, h := range heads {
 		v := versions[i]
 		info := &SavedInfo{State: h.State}
@@ -59,8 +63,19 @@ func (e *Engine) rebuildCatalog(ctx context.Context) (*Catalog, error) {
 		}
 		c.Loaded = append(c.Loaded, l)
 	}
+	e.auditLapsedRevocations(ctx, e.cat.Load(), c)
 	e.cat.Store(c)
 	return c, nil
+}
+
+// refreshCatalog rebuilds the catalog after a change that is stored already
+// (a submission, an expired one). The caller does not fail for it: the change
+// stands, and the catalog is the old one until the next rebuild. That is
+// logged, so an operator can see why a new version or an expiry does not show.
+func (e *Engine) refreshCatalog(ctx context.Context, after string) {
+	if _, err := e.rebuildCatalog(context.WithoutCancel(ctx)); err != nil {
+		e.log.Error("rebuild catalog failed, the catalog is not up to date", "after", after, "error", err)
+	}
 }
 
 // decodeVersion parses a stored version and checks its pinned hashes.
@@ -86,6 +101,13 @@ func (e *Engine) SubmitAction(ctx context.Context, req Requester, data []byte) (
 	if err != nil {
 		return nil, false, &action.ValidationError{Problems: []string{err.Error()}}
 	}
+	return e.submitParsed(ctx, req, a, nil)
+}
+
+// submitParsed is SubmitAction for a definition that is already parsed. A
+// non-nil origin records that a person created the definition from an
+// approved ad-hoc run (SaveRunAsAction); the storage review is the same.
+func (e *Engine) submitParsed(ctx context.Context, req Requester, a *action.Action, origin *store.VersionOrigin) (*store.SavedVersion, bool, error) {
 	res, err := action.Validate(a, e.opts)
 	if err != nil {
 		e.audit(ctx, req.Actor, "validation_failed", "", a.ID, err.Error())
@@ -99,25 +121,31 @@ func (e *Engine) SubmitAction(ctx context.Context, req Requester, data []byte) (
 		}
 	}
 	e.catMu.Unlock()
+	if !a.ApprovalUntil.IsZero() && !time.Now().Before(a.ApprovalUntil) {
+		err := &action.ValidationError{Problems: []string{"approval_until is in the past: the standing approval would be over before anybody can read it"}}
+		e.audit(ctx, req.Actor, "validation_failed", "", a.ID, err.Error())
+		return nil, false, err
+	}
 	codeHash := action.CodeHash(a)
+	// The open submission of the action and the limit of open approvals are
+	// checked twice, like the guard of create: here, to refuse early, and when
+	// the version is recorded, in the same transaction as the insert. Only
+	// that one holds against submissions at the same moment, which all pass
+	// this check before any of them has recorded its version.
+	guard := &store.CreateGuard{}
+	if req.ClientID != "" {
+		guard.Limits = []store.Limit{{Kind: store.LimitOpenWithReviews, ClientID: req.ClientID, Max: e.cfg.Limits.MaxPendingPerClient}}
+	}
 	if p, err := e.store.PendingSavedVersion(ctx, a.ID); err == nil {
-		if p.CodeHash == codeHash && p.Version == a.Version {
-			return p, true, nil
-		}
-		return nil, false, fmt.Errorf("%w: version %d of %s is still waiting for review", ErrConflict, p.VersionNo, a.ID)
+		return openSubmission(p, a, codeHash)
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return nil, false, err
 	}
-	if req.ClientID != "" {
-		n1, err1 := e.store.CountPending(ctx, req.ClientID)
-		n2, err2 := e.store.CountPendingSaved(ctx, req.ClientID)
-		if err := errors.Join(err1, err2); err != nil {
-			return nil, false, err
+	if err := e.store.CheckGuard(ctx, guard); err != nil {
+		if refusal := e.limitRefusal(ctx, req, a, err); refusal != nil {
+			err = refusal
 		}
-		if n1+n2 >= e.cfg.Limits.MaxPendingPerClient {
-			e.audit(ctx, req.Actor, "rate_limited", "", a.ID, "too many open approvals")
-			return nil, false, fmt.Errorf("%w: too many open approvals (%d)", ErrRateLimited, n1+n2)
-		}
+		return nil, false, err
 	}
 	def, err := json.Marshal(a)
 	if err != nil {
@@ -125,18 +153,57 @@ func (e *Engine) SubmitAction(ctx context.Context, req Requester, data []byte) (
 	}
 	v := &store.SavedVersion{
 		ID: ulid.New(), ActionID: a.ID, Definition: string(def), CodeHash: codeHash, Version: a.Version,
-		Warnings: res.Warnings, ClientID: req.ClientID, ExpiresAt: time.Now().Add(e.cfg.Approvals.TTL.D()),
+		Warnings: res.Warnings, ClientID: req.ClientID, ExpiresAt: time.Now().Add(e.cfg.Approvals.TTL.D()), Origin: origin,
 	}
-	if err := e.store.CreateSavedVersion(ctx, v); err != nil {
-		return nil, false, fmt.Errorf("%w: %w", ErrConflict, err)
+	if e.beforeSubmitInsert != nil {
+		e.beforeSubmitInsert()
+	}
+	if err := e.store.CreateSavedVersionGuarded(ctx, v, guard); err != nil {
+		return e.recordRefused(ctx, req, a, codeHash, err)
 	}
 	e.audit(ctx, req.Actor, "action_submitted", "", a.ID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, codeHash))
 	for _, p := range res.PathHits {
 		e.audit(ctx, req.Actor, "warn_path", "", a.ID, "mentions protected path "+p)
 	}
-	_, _ = e.rebuildCatalog(context.WithoutCancel(ctx))
+	e.refreshCatalog(ctx, "submission")
 	e.emit(Event{Name: EventSubmissionRequested, SubmissionID: v.ID})
 	return v, false, nil
+}
+
+// openSubmission answers a submission while version p of the same action is
+// waiting for review: the identical submission gets p (deduplicated), another
+// one is a conflict.
+func openSubmission(p *store.SavedVersion, a *action.Action, codeHash string) (*store.SavedVersion, bool, error) {
+	if p.CodeHash == codeHash && p.Version == a.Version {
+		return p, true, nil
+	}
+	return nil, false, fmt.Errorf("%w: version %d of %s is still waiting for review", ErrConflict, p.VersionNo, a.ID)
+}
+
+// limitRefusal is the refusal for a reached limit of open approvals, or nil
+// if err is something else. The refusal is audited. The early check and the
+// transaction of the insert give the same answer.
+func (e *Engine) limitRefusal(ctx context.Context, req Requester, a *action.Action, err error) error {
+	var lim *store.LimitError
+	if !errors.As(err, &lim) {
+		return nil
+	}
+	e.audit(ctx, req.Actor, "rate_limited", "", a.ID, "too many open approvals")
+	return fmt.Errorf("%w: too many open approvals (%d)", ErrRateLimited, lim.Count)
+}
+
+// recordRefused turns what the transaction of the insert reported into the
+// answer of submitParsed: another version of the action that was recorded in
+// the meantime (an identical submission gets it as its answer), a limit that
+// is reached in the meantime, or a failed insert. Nothing was recorded.
+func (e *Engine) recordRefused(ctx context.Context, req Requester, a *action.Action, codeHash string, err error) (*store.SavedVersion, bool, error) {
+	if pending, ok := errors.AsType[*store.PendingVersionError](err); ok {
+		return openSubmission(pending.Pending, a, codeHash)
+	}
+	if refusal := e.limitRefusal(ctx, req, a, err); refusal != nil {
+		return nil, false, refusal
+	}
+	return nil, false, fmt.Errorf("%w: %w", ErrConflict, err)
 }
 
 // SubmissionAction decodes the definition of a submission for display.
@@ -153,7 +220,7 @@ func SubmissionAction(v *store.SavedVersion) (*action.Action, error) {
 }
 
 // ApproveSubmission stores a reviewed version as the active fixed action.
-func (e *Engine) ApproveSubmission(ctx context.Context, id string, u *store.User) error {
+func (e *Engine) ApproveSubmission(ctx context.Context, id string, u *store.User, comment string) error {
 	if u == nil || !auth.CanApprove(u.Role) || u.Disabled {
 		return ErrForbidden
 	}
@@ -175,10 +242,39 @@ func (e *Engine) ApproveSubmission(ctx context.Context, id string, u *store.User
 		}
 	}
 	e.catMu.Unlock()
-	if err := e.store.ActivateSavedVersion(ctx, id, "user:"+u.Username); err != nil {
+	required := e.RequiredApprovals()
+	if required > 1 {
+		// The person who saved a run as a template is its requester.
+		o, err := e.store.OriginOfVersion(ctx, id)
+		switch {
+		case errors.Is(err, store.ErrNotFound): // not saved from a run: no requester
+		case err != nil:
+			return err // never skip the check because the lookup failed
+		case o.CreatedBy == "user:"+u.Username:
+			return e.errOwnRequest("storage review")
+		}
+	}
+	// Every approver's comment is stored with the vote; the one of the vote
+	// that activates the version is the comment of the version.
+	comment = clipComment(comment)
+	voter := voteOf(u)
+	voter.Comment = comment
+	done, err := e.store.ActivateVote(ctx, id, voter, required)
+	if err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
-	e.audit(ctx, "user:"+u.Username, "action_submission_approved", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash))
+	withComment := func(detail string) string {
+		if comment != "" {
+			detail += fmt.Sprintf(" comment=%q", comment)
+		}
+		return detail
+	}
+	if !done {
+		e.audit(ctx, "user:"+u.Username, "action_submission_voted", "", v.ActionID, withComment(fmt.Sprintf("version=%d code_hash=%s required=%d", v.VersionNo, v.CodeHash, required)))
+		e.emit(Event{Name: EventSubmissionVoted, SubmissionID: v.ID, Except: []string{u.ID}})
+		return nil
+	}
+	e.audit(ctx, "user:"+u.Username, "action_submission_approved", "", v.ActionID, withComment(fmt.Sprintf("version=%d code_hash=%s", v.VersionNo, v.CodeHash)))
 	e.emit(Event{Name: EventSubmissionApproved, SubmissionID: v.ID})
 	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))
 	return err
@@ -195,12 +291,13 @@ func (e *Engine) DenySubmission(ctx context.Context, id string, u *store.User, r
 	} else if err != nil {
 		return err
 	}
-	if len(reason) > 2000 {
-		reason = reason[:2000]
-	}
+	reason = clipComment(reason)
 	if err := e.store.CloseSavedVersion(ctx, id, store.VersionDenied, "user:"+u.Username, reason); err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
+	voter := voteOf(u)
+	voter.Comment = reason
+	e.logStoreErr("record deny vote", "", e.store.RecordSubmissionDeny(ctx, id, voter))
 	e.audit(ctx, "user:"+u.Username, "action_submission_denied", "", v.ActionID, fmt.Sprintf("version=%d code_hash=%s %s", v.VersionNo, v.CodeHash, reason))
 	e.emit(Event{Name: EventSubmissionDenied, SubmissionID: v.ID})
 	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))
@@ -225,6 +322,11 @@ func (e *Engine) SetSavedState(ctx context.Context, id, state string, u *store.U
 	}
 	event := map[string]string{store.SavedActive: "saved_action_enabled", store.SavedDisabled: "saved_action_disabled", store.SavedDeleted: "saved_action_deleted"}[state]
 	e.audit(ctx, "user:"+u.Username, event, "", id, fmt.Sprintf("version=%d", h.ActiveVersionNo))
+	if state != store.SavedActive {
+		// Open approvals of the action cannot be given any more: close them
+		// now, not when somebody opens one.
+		e.staleApprovals(context.WithoutCancel(ctx), id)
+	}
 	_, err = e.rebuildCatalog(context.WithoutCancel(ctx))
 	return err
 }
@@ -245,7 +347,7 @@ func (e *Engine) expireSubmissions(ctx context.Context) {
 	}
 	if changed {
 		// A version was closed: the catalog must follow even during a shutdown.
-		_, _ = e.rebuildCatalog(context.WithoutCancel(ctx))
+		e.refreshCatalog(ctx, "submission expired")
 	}
 }
 

@@ -3,12 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -78,7 +81,7 @@ func TestCLI(t *testing.T) {
 	}
 
 	// validate: one good, one broken action file.
-	good, _ := os.ReadFile("../../examples/actions/set-log-level.yaml")
+	good, _ := os.ReadFile("../../examples/templates/set-log-level.yaml")
 	good = bytes.ReplaceAll(good, []byte("executor: "), []byte("executor: local #"))
 	os.WriteFile(filepath.Join(dir, "actions", "good.yaml"), good, 0o600)
 	if code, out, e := cli(t, "", "-config", cfg, "validate"); code != 0 || !strings.Contains(out, "ok   good.yaml") {
@@ -90,14 +93,72 @@ func TestCLI(t *testing.T) {
 	}
 }
 
+// A client with the right "review" shows it in the list.
+func TestCLIClientReviewRight(t *testing.T) {
+	cfg, _ := writeConfig(t, "127.0.0.1:0")
+	if code, out, e := cli(t, "", "-config", cfg, "client", "add", "second", "--review"); code != 0 || !strings.HasPrefix(out, "apk_") {
+		t.Fatal(code, out, e)
+	}
+	if code, _, _ := cli(t, "", "-config", cfg, "client", "add", "plain", "--actions", "a"); code != 0 {
+		t.Fatal(code)
+	}
+	code, out, _ := cli(t, "", "-config", cfg, "client", "list")
+	if code != 0 {
+		t.Fatal(code, out)
+	}
+	for line := range strings.SplitSeq(out, "\n") {
+		switch {
+		case strings.Contains(line, "second") && !strings.Contains(line, "review"):
+			t.Errorf("the right is not listed: %q", line)
+		case strings.Contains(line, "plain") && strings.Contains(line, "review"):
+			t.Errorf("a client without the right lists it: %q", line)
+		}
+	}
+}
+
+// freePort returns a loopback address that nothing listens on. serve binds
+// it only after it has opened and migrated the database, and the port is free
+// until then. A port from the kernel's range for ephemeral ports can be taken
+// in that time by any other process: the bind(0) of a test server in another
+// package, which go test runs in parallel, or an outgoing connection. The
+// port is therefore taken from below that range, where only another freePort
+// asks for it.
 func freePort(t *testing.T) string {
 	t.Helper()
+	lo, hi := ephemeralPorts()
+	for range 200 {
+		p := 20000 + rand.IntN(10000)
+		if p >= lo && p <= hi {
+			continue
+		}
+		if l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(p)); err == nil {
+			l.Close()
+			return l.Addr().String()
+		}
+	}
+	// The range covers all candidates, or they are all in use: take any port.
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer l.Close()
 	return l.Addr().String()
+}
+
+// ephemeralPorts is the range of ports that the kernel hands out for bind(0)
+// and for the source of outgoing connections. Where the host does not tell,
+// it is the Linux default.
+func ephemeralPorts() (lo, hi int) {
+	lo, hi = 32768, 60999
+	b, err := os.ReadFile("/proc/sys/net/ipv4/ip_local_port_range")
+	if err != nil {
+		return lo, hi
+	}
+	var l, h int
+	if _, err := fmt.Sscan(string(b), &l, &h); err == nil && l > 0 && h >= l {
+		lo, hi = l, h
+	}
+	return lo, hi
 }
 
 func TestServeBootstrapAndShutdown(t *testing.T) {
@@ -114,10 +175,12 @@ func TestServeBootstrapAndShutdown(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for {
-		resp, err := http.Get("http://" + addr + "/healthz")
-		if err == nil {
-			resp.Body.Close()
-			break
+		if serveListening(&errb) {
+			resp, err := http.Get("http://" + addr + "/healthz")
+			if err == nil {
+				resp.Body.Close()
+				break
+			}
 		}
 		select {
 		case <-ctx.Done():
@@ -241,10 +304,12 @@ func TestServeWarnsAboutRawDockerSocket(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			for {
-				resp, err := http.Get("http://" + addr + "/readyz")
-				if err == nil {
-					resp.Body.Close()
-					break
+				if serveListening(&errb) {
+					resp, err := http.Get("http://" + addr + "/readyz")
+					if err == nil {
+						resp.Body.Close()
+						break
+					}
 				}
 				select {
 				case <-ctx.Done():

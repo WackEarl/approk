@@ -1,0 +1,39 @@
+id: restart-approk
+title: Restart approk to load a changed configuration
+description: Checks the configuration and the actions with `approk validate`, restarts the approk container and waits until it is healthy again. approk reads config.yaml only at start, so use this after you changed it. The run goes on after the restart. Needs the docker executor of examples/config.container-docker.yaml.
+group: setup
+approval: required
+status: [docker/approk]   # live status next to the action: a probe from the executor configuration
+rate_limit: { max: 4, per: 1h }
+
+parts:
+  - id: validate
+    title: Check the configuration and the actions
+    purpose: Do not restart into a configuration that does not start
+    category: safe
+    executor: docker
+    language: docker
+    targets: ["container:approk"]
+    timeout: 60s
+    code: |
+      exec approk-validate
+
+  - id: restart
+    title: Restart approk and wait until it is healthy
+    purpose: Start approk with the changed configuration
+    category: irreversible
+    # approk is down for a few seconds, and a restart cannot be undone.
+    restarts_approk: true
+    executor: docker
+    language: docker
+    targets: ["container:approk"]
+    timeout: 60s
+    code: |
+      restart approk
+    test:
+      # approk resumes the run after the restart and runs this test then.
+      run: |
+        healthy approk
+      retries: 12
+      interval: 5s
+      timeout: 90s

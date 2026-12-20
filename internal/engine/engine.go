@@ -20,6 +20,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/auth"
@@ -46,6 +47,57 @@ type Requester struct {
 	// ApprovalTTL is an optional shorter time to live for the approval of
 	// this one request (see ParseApprovalTTL). Zero means approvals.ttl.
 	ApprovalTTL time.Duration
+	// DocumentID optionally names a shared document that the approver reads
+	// with the approval (see create). It is only a pointer.
+	DocumentID string
+}
+
+// MaxCommentLength is the longest comment of an approval or a denial, in
+// characters; a longer one is cut.
+const MaxCommentLength = 2000
+
+// invisibleFormat reports the characters that change how a text reads
+// without being seen: every format character (Unicode category Cf: the
+// direction overrides and isolates U+202A to U+202E and U+2066 to U+2069, the
+// marks U+200E, U+200F and U+061C, the zero-width space U+200B, the word
+// joiner U+2060, the invisible operators U+2061 to U+2064, the soft hyphen
+// U+00AD, the byte order mark U+FEFF, the tag characters U+E0001 to U+E007F
+// that a language model reads and a person does not), the fillers of Hangul
+// (U+115F, U+1160, U+3164, U+FFA0), the combining grapheme joiner U+034F and
+// the line and paragraph separators U+2028 and U+2029. They are removed from a
+// comment: the text of an approver is shown to the bot and to other approvers
+// and must read as it is written. The zero-width non-joiner and joiner
+// (U+200C, U+200D) stay on purpose: emoji sequences and several scripts need
+// them.
+func invisibleFormat(r rune) bool {
+	switch r {
+	case 0x200C, 0x200D:
+		return false
+	case 0x115F, 0x1160, 0x3164, 0xFFA0, 0x034F, 0x2028, 0x2029:
+		return true
+	}
+	return unicode.Is(unicode.Cf, r)
+}
+
+// clipComment trims a comment, drops control characters except new lines and
+// tabs (a NUL or a CR must not reach the log, a callback or a terminal),
+// drops invisible direction and zero-width characters (invisibleFormat) and
+// cuts it to MaxCommentLength characters.
+func clipComment(s string) string {
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+			return -1
+		}
+		if invisibleFormat(r) {
+			return -1
+		}
+		return r
+	}, s)
+	s = strings.TrimSpace(s)
+	if r := []rune(s); len(r) > MaxCommentLength {
+		return string(r[:MaxCommentLength])
+	}
+	return s
 }
 
 // MinApprovalTTL is the shortest time to live a request can ask for.
@@ -85,7 +137,64 @@ type Catalog struct {
 	Actions map[string]*action.Action
 	Loaded  []action.Loaded // YAML files and saved actions (Path "saved:<id>")
 	Saved   map[string]*SavedInfo
+	// Revoked are the standing approvals (approval: none) that a person
+	// ended, by action ID, the newest first. A revocation only counts for the
+	// version it names (see Revocation).
+	Revoked map[string][]*store.Revocation
 	At      time.Time
+}
+
+// Standing states of an action with approval: none (see StandingState).
+const (
+	StandingActive  = "active"
+	StandingExpired = "expired"
+	StandingRevoked = "revoked"
+)
+
+// StandingState tells whether the standing approval of an action (approval:
+// none) is in force at t: "active", "expired" (approval_until has passed) or
+// "revoked" (a person ended it). It is "" for an action with another approval
+// mode. Expired and revoked mean that a request needs an approval again.
+func (c *Catalog) StandingState(a *action.Action, t time.Time) string {
+	switch {
+	case a.Approval != action.ApprovalNone:
+		return ""
+	case !a.NoApprovalAt(t):
+		return StandingExpired
+	}
+	if c.Revocation(a) != nil {
+		return StandingRevoked
+	}
+	return StandingActive
+}
+
+// Revocation is the revocation of the current version of a, or nil.
+func (c *Catalog) Revocation(a *action.Action) *store.Revocation {
+	for _, r := range c.Revoked[a.ID] {
+		if r.Version == a.Version {
+			return r
+		}
+	}
+	return nil
+}
+
+// EarlierRevocation is the newest revocation of another version of a, when
+// the current version is not revoked: the definition changed since a person
+// ended the standing approval, so it does not apply to this version. Nil if
+// there is none.
+func (c *Catalog) EarlierRevocation(a *action.Action) *store.Revocation {
+	if c.Revocation(a) != nil {
+		return nil
+	}
+	if l := c.Revoked[a.ID]; len(l) > 0 {
+		return l[0]
+	}
+	return nil
+}
+
+// NoApproval reports whether a request for a at t runs without an approval.
+func (c *Catalog) NoApproval(a *action.Action, t time.Time) bool {
+	return c.StandingState(a, t) == StandingActive
 }
 
 // SavedInfo is the state of a saved action.
@@ -123,6 +232,16 @@ type Engine struct {
 	catMu   sync.Mutex
 	probes  *probes
 
+	// beforeSubmitInsert is a hook for tests: submitParsed calls it after its
+	// early checks and before it records the version, the moment at which a
+	// competing submission can overtake it. Nil in production.
+	beforeSubmitInsert func()
+
+	// beforeStartRun is a hook for tests: execute calls it after it checked
+	// that the action is available and before the run is set to running,
+	// the moment at which a human can disable the action. Nil in production.
+	beforeStartRun func(runID string)
+
 	// Tunables (tests shorten them). They are read by run and background
 	// goroutines without locking, so change them only while none is active.
 	LockPoll      time.Duration
@@ -148,6 +267,11 @@ func New(cfg *config.Config, st *store.Store, execs map[string]executor.Executor
 		UnlockPauses: []time.Duration{100 * time.Millisecond, time.Second},
 	}
 	for alias, ex := range execs {
+		if sr, ok := ex.(executor.SelfRestarter); ok && sr.CanRestartApprok() {
+			info := e.opts.Executors[alias]
+			info.CanRestartApprok = true
+			e.opts.Executors[alias] = info
+		}
 		if d, ok := ex.(executor.Declarative); ok {
 			info := e.opts.Executors[alias]
 			info.Language, info.Plan = d.Language(), d.Plan
@@ -256,6 +380,11 @@ func (e *Engine) Start(ctx context.Context) error {
 	if _, err := e.Reload(ctx); err != nil {
 		return err
 	}
+	if err := e.recoverRestarts(ctx); err != nil {
+		return err
+	}
+	e.warnReviewers(ctx)
+	e.warnApprovers(ctx)
 	ids, err := e.store.MarkInterrupted(ctx)
 	if err != nil {
 		return err
@@ -277,7 +406,10 @@ func (e *Engine) Start(ctx context.Context) error {
 		e.logStoreErr("store dry run result", r.ID, e.store.SetDryRun(ctx, r.ID, "failed", "dry run interrupted by a restart"))
 		e.afterDryRun(ctx, r.ID)
 	}
-	e.staleApprovals(ctx)
+	if err := e.resumeRestarting(ctx); err != nil {
+		return err
+	}
+	e.staleApprovals(ctx, "")
 	e.bg.Add(1)
 	go e.background(e.ctx)
 	e.started.Store(true)
@@ -381,12 +513,21 @@ const (
 	EventDenied            = "denied"
 	EventExpired           = "expired"
 	EventRunFinished       = "run_finished"
+	// EventApprovalVoted: one user approved and more approvals are needed
+	// (approvals.min_approvals). For local listeners (push) only; it is not
+	// sent as a callback, the callback event is approved.
+	EventApprovalVoted = "approval_voted"
+	// EventReviewRequested asks a client for a review of a run. The callback
+	// goes to the reviewer client, not to the client that requested the run.
+	EventReviewRequested = "review_requested"
 	// EventSubmissionRequested is for local listeners (push) only; it is
 	// not sent as a callback.
 	EventSubmissionRequested = "action_submission_requested"
 	EventSubmissionApproved  = "action_submission_approved"
 	EventSubmissionDenied    = "action_submission_denied"
 	EventSubmissionExpired   = "action_submission_expired"
+	// EventSubmissionVoted is EventApprovalVoted for a storage review.
+	EventSubmissionVoted = "action_submission_voted"
 )
 
 // Event tells listeners that a run or a storage review changed.
@@ -394,6 +535,10 @@ type Event struct {
 	Name         string
 	RunID        string
 	SubmissionID string
+	ReviewID     string // review_requested
+	// Except lists IDs of users who must not be notified about the event
+	// (approval_voted: the voter and the requester).
+	Except []string
 }
 
 // OnEvent registers a listener. Register before Start to see events from
@@ -504,6 +649,7 @@ func (e *Engine) SubmitAdhoc(ctx context.Context, req Requester, sub *action.Sub
 		return nil, err
 	}
 	req.ApprovalTTL = ttl
+	req.DocumentID = sub.DocumentID
 	id := "adhoc-" + ulid.New()
 	a := sub.ToAction(id)
 	res, err := action.Validate(a, e.opts)
@@ -550,37 +696,78 @@ func (e *Engine) resolveTargets(a *action.Action, params map[string]string) (map
 	return byPart, all, nil
 }
 
-func (e *Engine) checkRate(ctx context.Context, req Requester, a *action.Action) error {
-	t := time.Now()
-	if a.RateLimit != nil {
-		for _, client := range []string{req.ClientID, ""} {
-			n, err := e.store.CountRunsSince(ctx, a.ID, client, t.Add(-a.RateLimit.Per.D()))
-			if err != nil {
-				return err
+// createGuard is what create has to check before it records a run: the
+// store's guard and, for each of its limits, the refusal to answer with.
+type createGuard struct {
+	store.CreateGuard
+	refusals []func(n int) (detail string, err error)
+}
+
+// addLimit appends a limit with its refusal.
+func (g *createGuard) addLimit(l store.Limit, refuse func(n int) (string, error)) {
+	g.Limits = append(g.Limits, l)
+	g.refusals = append(g.refusals, refuse)
+}
+
+// newCreateGuard collects the conditions of a request: the dedup match (nil
+// for none), the rate limit and the cooldown of a fixed action (each for the
+// client, then for all clients) and the open approvals of the client. The
+// order is the order of the checks.
+func (e *Engine) newCreateGuard(req Requester, a *action.Action, dedup *store.DedupMatch, needsApproval bool) *createGuard {
+	g := &createGuard{}
+	g.Dedup = dedup
+	clients := []string{req.ClientID, ""}
+	if req.ClientID == "" {
+		clients = clients[1:]
+	}
+	if a.Kind == action.KindFixed {
+		if rl := a.RateLimit; rl != nil {
+			for _, client := range clients {
+				g.addLimit(store.Limit{Kind: store.LimitRuns, ActionID: a.ID, ClientID: client, Within: rl.Per.D(), Max: rl.Max},
+					func(int) (string, error) {
+						err := fmt.Errorf("%w: at most %d runs per %s", ErrRateLimited, rl.Max, rl.Per)
+						return err.Error(), err
+					})
 			}
-			if n >= a.RateLimit.Max {
-				return fmt.Errorf("%w: at most %d runs per %s", ErrRateLimited, a.RateLimit.Max, a.RateLimit.Per)
-			}
-			if req.ClientID == "" {
-				break
+		}
+		if a.Cooldown > 0 {
+			for _, client := range clients {
+				g.addLimit(store.Limit{Kind: store.LimitRuns, ActionID: a.ID, ClientID: client, Within: a.Cooldown.D(), Max: 1},
+					func(int) (string, error) {
+						err := fmt.Errorf("%w: cooldown of %s", ErrRateLimited, a.Cooldown)
+						return err.Error(), err
+					})
 			}
 		}
 	}
-	if a.Cooldown > 0 {
-		for _, client := range []string{req.ClientID, ""} {
-			n, err := e.store.CountRunsSince(ctx, a.ID, client, t.Add(-a.Cooldown.D()))
-			if err != nil {
-				return err
-			}
-			if n > 0 {
-				return fmt.Errorf("%w: cooldown of %s", ErrRateLimited, a.Cooldown)
-			}
-			if req.ClientID == "" {
-				break
-			}
-		}
+	if needsApproval && req.ClientID != "" {
+		g.addLimit(store.Limit{Kind: store.LimitOpen, ClientID: req.ClientID, Max: e.cfg.Limits.MaxPendingPerClient},
+			func(n int) (string, error) {
+				return "too many open approvals", fmt.Errorf("%w: too many open approvals (%d)", ErrRateLimited, n)
+			})
 	}
-	return nil
+	return g
+}
+
+// refused turns what the store reported for the guard (a duplicate, a limit
+// that is reached, or another error) into the answer of create. A limit
+// that is reached is audited.
+func (e *Engine) refused(ctx context.Context, req Requester, a *action.Action, g *createGuard, err error) (*Created, error) {
+	var dup *store.DuplicateError
+	var lim *store.LimitError
+	switch {
+	case errors.As(err, &dup):
+		full, err := e.store.GetRun(ctx, dup.RunID)
+		if err != nil {
+			return nil, err
+		}
+		return &Created{Run: full, Warnings: full.Warnings, Deduped: true}, nil
+	case errors.As(err, &lim) && lim.Index < len(g.refusals):
+		detail, refusal := g.refusals[lim.Index](lim.Count)
+		e.audit(ctx, req.Actor, "rate_limited", "", a.ID, detail)
+		return nil, refusal
+	}
+	return nil, err
 }
 
 // createOption changes the run that create is about to record.
@@ -591,7 +778,8 @@ type createOption func(*store.Run)
 // runs; the check uses the same action that is recorded, so a configuration
 // reload cannot slip in between.
 func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, params map[string]string, reason, ticket string, res *action.Result, dryRun, mustWait bool, opts ...createOption) (*Created, error) {
-	if mustWait && a.Approval == action.ApprovalNone {
+	noApproval := e.Catalog().NoApproval(a, time.Now())
+	if mustWait && noApproval {
 		return nil, fmt.Errorf("%w: action %s needs no approval any more; run it from the action page", ErrConflict, a.ID)
 	}
 	if res == nil {
@@ -610,6 +798,17 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	if err != nil {
 		return nil, err
 	}
+	if req.DocumentID != "" {
+		// A client attaches its own documents only. The message is the same
+		// for a document that does not exist and one of another client, so
+		// the answer does not tell a client which ids exist.
+		doc, err := e.store.DocumentByID(ctx, req.DocumentID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && req.ClientID != "" && doc.ClientID != req.ClientID) {
+			return nil, &action.ValidationError{Problems: []string{fmt.Sprintf("document_id %q: there is no such document of yours (share it first)", req.DocumentID)}}
+		} else if err != nil {
+			return nil, err
+		}
+	}
 	secret := a.SecretParams()
 	codeHash := action.CodeHash(a)
 	ph := paramsHash(params)
@@ -618,33 +817,24 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	if a.Kind == action.KindAdhoc {
 		dedupKey = ""
 	}
+	needsApproval := !noApproval
 	// A revert run is never deduplicated by what it contains (two runs of
 	// one action have the same revert code): the store allows one open revert
 	// per reverted run instead.
+	var dedup *store.DedupMatch
 	if a.Kind != action.KindRevert {
-		if dup, err := e.store.FindPendingDuplicate(ctx, dedupKey, req.ClientID, req.UserID, ph, codeHash); err == nil {
-			full, _ := e.store.GetRun(ctx, dup.ID)
-			return &Created{Run: full, Warnings: full.Warnings, Deduped: true}, nil
-		} else if !errors.Is(err, store.ErrNotFound) {
-			return nil, err
-		}
+		// The same request with another document is another request: the
+		// approver must see the document that this one names.
+		dedup = &store.DedupMatch{ActionID: dedupKey, ClientID: req.ClientID, UserID: req.UserID, ParamsHash: ph, CodeHash: codeHash, DocumentID: req.DocumentID}
 	}
-	if a.Kind == action.KindFixed {
-		if err := e.checkRate(ctx, req, a); err != nil {
-			e.audit(ctx, req.Actor, "rate_limited", "", a.ID, err.Error())
-			return nil, err
-		}
-	}
-	needsApproval := a.Approval != action.ApprovalNone
-	if needsApproval && req.ClientID != "" {
-		n, err := e.store.CountPending(ctx, req.ClientID)
-		if err != nil {
-			return nil, err
-		}
-		if n >= e.cfg.Limits.MaxPendingPerClient {
-			e.audit(ctx, req.Actor, "rate_limited", "", a.ID, "too many open approvals")
-			return nil, fmt.Errorf("%w: too many open approvals (%d)", ErrRateLimited, n)
-		}
+	// The guard is checked twice. Here, to refuse (or answer with the open
+	// run) before the checks of the calls, which can take seconds, and the
+	// archive. And when the run is recorded, in the same transaction as the
+	// insert: only that one holds against requests at the same moment, which
+	// all pass this check before any of them has recorded its run.
+	guard := e.newCreateGuard(req, a, dedup, needsApproval)
+	if err := e.store.CheckGuard(ctx, &guard.CreateGuard); err != nil {
+		return e.refused(ctx, req, a, guard, err)
 	}
 	targets, _, err := e.resolveTargets(a, params)
 	if err != nil {
@@ -681,7 +871,7 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 		ID: runID, ActionID: a.ID, Kind: a.Kind, ActionVersion: a.Version, Title: a.Title,
 		Category: string(a.Category()), ClientID: req.ClientID, UserID: req.UserID,
 		Params: action.MaskParams(params, secret), ParamsSealed: sealed, ParamsHash: ph,
-		Reason: reason, Ticket: ticket, CodeHash: codeHash, ArchivePath: dir, Warnings: warnings,
+		Reason: reason, Ticket: ticket, CodeHash: codeHash, ArchivePath: dir, Warnings: warnings, DocumentID: req.DocumentID,
 	}
 	hasBackup := false
 	for i, p := range a.Parts {
@@ -707,9 +897,9 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 		r.State = store.StateDryRun
 		r.DryRunState = "running"
 	}
-	if err := e.store.CreateRun(ctx, r, ap); err != nil {
+	if err := e.store.CreateRunGuarded(ctx, r, ap, &guard.CreateGuard); err != nil {
 		os.RemoveAll(dir)
-		return nil, err
+		return e.refused(ctx, req, a, guard, err)
 	}
 	e.audit(ctx, req.Actor, "requested", runID, a.ID, fmt.Sprintf("kind=%s category=%s state=%s", a.Kind, r.Category, r.State))
 	for _, p := range res.PathHits {
@@ -718,8 +908,13 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	if ap != nil {
 		e.audit(ctx, "system", "approval_requested", runID, a.ID, "expires "+ap.ExpiresAt.UTC().Format(time.RFC3339))
 		e.emit(Event{Name: EventApprovalRequested, RunID: runID})
+		e.requestPolicyReviews(ctx, r, a)
 	} else {
-		e.audit(ctx, "system", "run_without_approval", runID, a.ID, "approval: none, category "+r.Category)
+		detail := "approval: none, category " + r.Category
+		if !a.ApprovalUntil.IsZero() {
+			detail += ", until " + a.ApprovalUntil.UTC().Format(time.RFC3339)
+		}
+		e.audit(ctx, "system", "run_without_approval", runID, a.ID, detail)
 	}
 	e.writeRunJSON(ctx, runID)
 	switch r.State {
@@ -820,6 +1015,13 @@ type ApprovalInput struct {
 	Categories    map[string]action.Category
 	BackupEnabled bool
 	DoubleConfirm bool
+	// ConfirmFailedReview confirms that the approver has read the failed
+	// reviews of the run and approves anyway. Without it, Approve refuses
+	// while a valid review of the run failed.
+	ConfirmFailedReview bool
+	// Comment is the optional text of the approver (up to MaxCommentLength
+	// characters). The requester sees it in the approval, like a denial reason.
+	Comment string
 }
 
 // Decide computes the effective categories and the binding hash for an
@@ -921,7 +1123,13 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 		return err
 	}
 	if ap.State != "pending" {
-		return fmt.Errorf("%w: approval is %s", ErrConflict, ap.State)
+		note := ""
+		if ap.State == store.StateStale {
+			if r, err := e.store.GetRun(ctx, ap.RunID); err == nil {
+				note = staleNote(r)
+			}
+		}
+		return fmt.Errorf("%w: approval is %s%s", ErrConflict, ap.State, note)
 	}
 	r, err := e.store.GetRun(ctx, ap.RunID)
 	if err != nil {
@@ -935,17 +1143,33 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 		}
 	}
 	if r.State != store.StatePendingApproval || r.DryRunState == "running" {
-		return fmt.Errorf("%w: run is %s (dry run %s)", ErrConflict, r.State, r.DryRunState)
+		return fmt.Errorf("%w: run is %s (dry run %s)%s", ErrConflict, r.State, r.DryRunState, staleNote(r))
+	}
+	required := e.RequiredApprovals()
+	if required > 1 && r.UserID != "" && r.UserID == u.ID {
+		return e.errOwnRequest("run")
 	}
 	a, err := LoadArchivedAction(r)
 	if err != nil {
+		return err
+	}
+	if err := e.staleIfActionUnavailable(ctx, r, a); err != nil {
 		return err
 	}
 	d, binding, notes, err := e.Decide(r, a, in)
 	if err != nil {
 		return err
 	}
+	reviews, err := e.store.ReviewsOfRun(ctx, r.ID)
+	if err != nil {
+		return err
+	}
+	failed := failedOf(reviews, r)
+	if len(failed) > 0 && !in.ConfirmFailedReview {
+		return failedReviewError(failed)
+	}
 	ap.BindingHash, ap.BackupEnabled, ap.DecidedBy = binding, d.BackupEnabled, "user:"+u.Username
+	ap.Comment = clipComment(in.Comment)
 	ap.ConfirmedCategories = map[string]string{}
 	for k, v := range d.Categories {
 		ap.ConfirmedCategories[k] = string(v)
@@ -953,13 +1177,42 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 	if in.DoubleConfirm {
 		ap.DoubleConfirmedAt = time.Now()
 	}
-	if err := e.store.Approve(ctx, ap); err != nil {
+	// The comment belongs to this vote; the one of the vote that decides is
+	// the comment of the approval, the others stay readable in its votes.
+	voter := voteOf(u)
+	voter.Comment = ap.Comment
+	done, err := e.store.ApproveVote(ctx, ap, voter, required)
+	if err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
 	for _, n := range notes {
 		e.audit(ctx, "user:"+u.Username, "category_changed", r.ID, r.ActionID, n)
 	}
-	e.audit(ctx, "user:"+u.Username, "approved", r.ID, r.ActionID, fmt.Sprintf("binding=%s backup=%v", binding[:16], d.BackupEnabled))
+	detail := fmt.Sprintf("binding=%s backup=%v", binding[:16], d.BackupEnabled)
+	if required > 1 {
+		detail += fmt.Sprintf(" approvals=%d/%d", ap.Given, required)
+	}
+	if !done {
+		if ap.Comment != "" {
+			detail += fmt.Sprintf(" comment=%q", ap.Comment)
+		}
+		// A vote, not yet the decision: nothing starts, the run waits for
+		// the other approvers (who get a notification).
+		e.audit(ctx, "user:"+u.Username, "approval_voted", r.ID, r.ActionID, detail)
+		e.emit(Event{Name: EventApprovalVoted, RunID: r.ID, Except: exceptVoters(u.ID, r.UserID)})
+		return nil
+	}
+	if sum := reviewSummary(reviews, r); sum != "" {
+		detail += " " + sum
+	}
+	if ap.Comment != "" {
+		detail += fmt.Sprintf(" comment=%q", ap.Comment)
+	}
+	e.audit(ctx, "user:"+u.Username, "approved", r.ID, r.ActionID, detail)
+	if len(failed) > 0 {
+		e.audit(ctx, "user:"+u.Username, "approved_despite_failed_review", r.ID, r.ActionID, "confirmed after reading the failed review of "+reviewerNames(failed))
+	}
+	e.recordFingerprint(ctx, r, a, time.Now().UTC())
 	e.emit(Event{Name: EventApproved, RunID: r.ID})
 	e.writeRunJSON(ctx, r.ID)
 	e.goExecute(r.ID)
@@ -967,8 +1220,9 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 }
 
 // CheckApproval closes a pending approval whose configured isolation
-// changed since the request (state stale) and reports it. Callers use it
-// before they show or record a decision.
+// changed or whose fixed action was disabled or deleted since the request
+// (state stale) and reports it. Callers use it before they show or record a
+// decision.
 func (e *Engine) CheckApproval(ctx context.Context, approvalID string) error {
 	ap, err := e.store.GetApproval(ctx, approvalID)
 	if err != nil {
@@ -987,6 +1241,10 @@ func (e *Engine) CheckApproval(ctx context.Context, approvalID string) error {
 		} else if stale {
 			return fmt.Errorf("%w: %s", ErrConflict, staleMsg)
 		}
+		// An unreadable archive is reported when the decision is made.
+		if a, err := LoadArchivedAction(r); err == nil {
+			return e.staleIfActionUnavailable(ctx, r, a)
+		}
 	}
 	return nil
 }
@@ -1002,12 +1260,13 @@ func (e *Engine) Deny(ctx context.Context, approvalID string, u *store.User, rea
 	} else if err != nil {
 		return err
 	}
-	if len(reason) > 2000 {
-		reason = reason[:2000]
-	}
+	reason = clipComment(reason)
 	if err := e.store.CloseApproval(ctx, ap.ID, "denied", "user:"+u.Username, reason, store.StateDenied, reason); err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
+	voter := voteOf(u)
+	voter.Comment = reason
+	e.logStoreErr("record deny vote", ap.RunID, e.store.RecordDeny(ctx, ap.ID, voter))
 	r, _ := e.store.GetRun(ctx, ap.RunID)
 	e.audit(ctx, "user:"+u.Username, "denied", ap.RunID, r.ActionID, reason)
 	e.emit(Event{Name: EventDenied, RunID: ap.RunID})
@@ -1060,7 +1319,7 @@ func (e *Engine) Cancel(ctx context.Context, runID, actor string) error {
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrConflict, err)
 		}
-	case store.StateQueued, store.StateRunning, store.StateReverting:
+	case store.StateQueued, store.StateRunning, store.StateReverting, store.StateRestarting:
 		e.mu.Lock()
 		cancel := e.active[runID]
 		e.mu.Unlock()
@@ -1100,7 +1359,14 @@ func (e *Engine) StartDryRun(ctx context.Context, runID string, u *store.User) e
 		}
 	}
 	if r.State != store.StatePendingApproval || r.DryRunState == "running" {
-		return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
+		return fmt.Errorf("%w: run is %s%s", ErrConflict, r.State, staleNote(r))
+	}
+	a, err := LoadArchivedAction(r)
+	if err != nil {
+		return err
+	}
+	if err := e.staleIfActionUnavailable(ctx, r, a); err != nil {
+		return err
 	}
 	if err := e.store.SetDryRun(ctx, runID, "running", ""); err != nil {
 		return err
@@ -1166,6 +1432,11 @@ func (e *Engine) ReleaseLocks(ctx context.Context, runID string, u *store.User) 
 // directories. Errors are logged; the next run retries.
 func (e *Engine) Janitor(ctx context.Context) {
 	e.purgeArchives(ctx, time.Now().Add(-e.cfg.Retention.Archive.D()))
+	// Fingerprints are kept as long as the archive that a diff needs.
+	if _, err := e.store.PurgeFingerprints(ctx, time.Now().Add(-e.cfg.Retention.Archive.D())); err != nil {
+		e.log.Error("fingerprint retention", "error", err)
+	}
+	e.backfillFingerprints(ctx)
 	if _, err := e.store.PurgeAudit(ctx, time.Now().Add(-e.cfg.Retention.Audit.D())); err != nil {
 		e.log.Error("audit retention", "error", err)
 	}
@@ -1321,17 +1592,104 @@ func (e *Engine) staleIfIsolationChanged(ctx context.Context, r *store.Run) (boo
 	return true, nil
 }
 
+// unavailableReason says why a run of the fixed action a must not start now:
+// the saved action was disabled or deleted, or the YAML action is blocked
+// with `approval: disabled`. It returns "" when nothing speaks against it.
+// Ad-hoc and revert runs have no catalog entry and are never refused here
+// (a revert undoes a finished run and stays possible). The saved state is
+// read from the database, which SetSavedState changes before it rebuilds
+// the catalog; the error is a store failure, the caller fails closed.
+func (e *Engine) unavailableReason(ctx context.Context, r *store.Run, a *action.Action) (string, error) {
+	if r.Kind != action.KindFixed {
+		return "", nil
+	}
+	if a.Source == action.SourceSaved {
+		h, err := e.store.SavedActionByID(ctx, r.ActionID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && h.State == store.SavedDeleted) {
+			return "action " + r.ActionID + " was deleted", nil
+		} else if err != nil {
+			return "", err
+		}
+		if h.State != store.SavedActive {
+			return "action " + r.ActionID + " is disabled", nil
+		}
+		return "", nil
+	}
+	if cur, ok := e.Catalog().Actions[r.ActionID]; ok && cur.Approval == action.ApprovalDisabled {
+		return "action " + r.ActionID + " is disabled", nil
+	}
+	return "", nil
+}
+
+// staleIfActionUnavailable closes the pending approval of a run whose fixed
+// action was disabled or deleted since the request (state stale, like a
+// changed sandbox configuration) and returns a conflict. A decision on it
+// would otherwise start an action that "cannot be started" (SPEC 3.1). The
+// run can be requested again once the action is enabled. The error is safe
+// to show to users.
+func (e *Engine) staleIfActionUnavailable(ctx context.Context, r *store.Run, a *action.Action) error {
+	reason, err := e.unavailableReason(ctx, r, a)
+	if err != nil {
+		e.log.Error("check action state", "run", r.ID, "error", err)
+		return fmt.Errorf("%w: the state of action %s could not be checked; try again or check the server log", ErrConflict, r.ActionID)
+	}
+	if reason == "" {
+		return nil
+	}
+	msg := reason + " since the request, request the run again"
+	ap, err := e.store.ApprovalByRun(ctx, r.ID)
+	if err != nil {
+		e.log.Error("action unavailable, approval not loaded", "run", r.ID, "error", err)
+	} else if ap.State == "pending" {
+		if err := e.store.CloseApproval(ctx, ap.ID, store.StateStale, "system", msg, store.StateStale, msg); err != nil {
+			e.log.Error("close stale approval", "run", r.ID, "error", err)
+		} else {
+			e.audit(ctx, "system", "approval_stale", r.ID, r.ActionID, reason)
+			e.emit(Event{Name: EventRunFinished, RunID: r.ID})
+			e.writeRunJSON(ctx, r.ID)
+		}
+	}
+	return fmt.Errorf("%w: %s", ErrConflict, msg)
+}
+
+// staleNote is the reason a run was closed as stale (": action x is
+// disabled since the request, ..."), for the conflict that answers a decision
+// on it, or "" when the run is not stale.
+func staleNote(r *store.Run) string {
+	if r.State == store.StateStale && r.Message != "" {
+		return ": " + r.Message
+	}
+	return ""
+}
+
 // staleApprovals closes every open approval whose isolation changed, for
-// example by a configuration change before a restart.
-func (e *Engine) staleApprovals(ctx context.Context) {
+// example by a configuration change before a restart, or whose fixed action
+// is disabled or deleted. With a non-empty onlyAction it looks at the open
+// approvals of that action only (SetSavedState calls it, so the inbox and
+// the count of open requests do not keep an approval that cannot be given).
+func (e *Engine) staleApprovals(ctx context.Context, onlyAction string) {
 	list, err := e.store.PendingApprovals(ctx)
 	if err != nil {
 		e.log.Error("check open approvals", "error", err)
 		return
 	}
 	for _, ap := range list {
-		if r, err := e.store.GetRun(ctx, ap.RunID); err == nil && r.State == store.StatePendingApproval {
-			_, _ = e.staleIfIsolationChanged(ctx, r)
+		r, err := e.store.GetRun(ctx, ap.RunID)
+		if err != nil {
+			e.log.Error("check open approvals: load run", "run", ap.RunID, "error", err)
+			continue
+		}
+		if r.State != store.StatePendingApproval || (onlyAction != "" && r.ActionID != onlyAction) {
+			continue
+		}
+		// The errors are logged inside (the cause); the message they carry
+		// is for users and the approval stays open for the checks before
+		// every approve and start, which fail closed.
+		if stale, _ := e.staleIfIsolationChanged(ctx, r); stale {
+			continue
+		}
+		if a, err := LoadArchivedAction(r); err == nil {
+			_ = e.staleIfActionUnavailable(ctx, r, a)
 		}
 	}
 }

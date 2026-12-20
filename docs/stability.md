@@ -11,7 +11,7 @@ From `1.0.0`, a minor or patch release does not break these without a deprecatio
 | **Configuration** (`config.yaml`, environment variables) | Existing keys keep their name, meaning and default. A configuration that starts on `1.0` starts on `1.x`. | New keys, with a default that keeps the old behaviour. A default may become stricter only for a security reason, and the changelog says so. |
 | **REST API** (`/api/v1`) | Paths, methods, request fields, response fields and status codes that exist. | New endpoints and new response fields. Clients must ignore fields they do not know. |
 | **MCP tools** | Names, input schema and result fields of the tools in [docs/mcp.md](mcp.md). | New tools and new optional fields. |
-| **Action YAML** | Existing fields and their meaning ([examples/actions](../examples/actions)). | New optional fields. |
+| **Action YAML** | Existing fields and their meaning ([examples/actions](../examples/actions), [examples/templates](../examples/templates)). | New optional fields. |
 | **Callbacks** | Event names, payload fields and the signature format ([docs/callbacks.md](callbacks.md)). | New events and new payload fields. |
 | **Database** | Migrations are numbered, embedded in the binary and only go forward. Upgrading from any `1.x` to a later `1.x` works without manual steps. | New tables and columns. |
 

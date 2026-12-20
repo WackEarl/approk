@@ -45,6 +45,10 @@ type ExecutorInfo struct {
 	TouchedContainers func(code string) []string
 	// Probes are the names of the status probes of the alias.
 	Probes map[string]bool
+	// CanRestartApprok is set for executors whose parts may restart approk
+	// itself (restarts_approk): the code keeps running on the target when
+	// approk stops (ssh, docker).
+	CanRestartApprok bool
 }
 
 // Options configure validation.
@@ -170,8 +174,14 @@ func (v *validator) action(a *Action) {
 		for _, p := range UnrestrictedParams(a.Params) {
 			v.bad("approval: none needs restricted parameters: %s", p)
 		}
+		if !a.ApprovalUntil.IsZero() && !time.Now().Before(a.ApprovalUntil) {
+			v.warn("approval_until %s has passed: the action needs an approval again", a.ApprovalUntil.UTC().Format(time.RFC3339))
+		}
 	default:
 		v.bad("approval must be required, none or disabled")
+	}
+	if !a.ApprovalUntil.IsZero() && a.Approval != ApprovalNone {
+		v.bad("approval_until only goes with approval: none")
 	}
 	if a.RateLimit != nil && (a.RateLimit.Max < 1 || a.RateLimit.Per <= 0) {
 		v.bad("rate_limit needs max >= 1 and per > 0")
@@ -250,7 +260,7 @@ func (v *validator) params(a *Action) {
 			v.bad("parameter %q: unknown type %q", p.Name, p.Type)
 		}
 		if p.Pattern != "" {
-			if _, err := regexp.Compile(p.Pattern); err != nil {
+			if _, err := compilePattern(p.Pattern); err != nil {
 				v.bad("parameter %q: invalid pattern", p.Name)
 			}
 		}
@@ -346,6 +356,15 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 		}
 	}
 	p.Timeout = v.timeout(label+": timeout", p.Timeout)
+	if p.RestartsApprok {
+		switch {
+		case ok && !info.CanRestartApprok:
+			v.bad("%s: restarts_approk is only allowed on the ssh and docker executors; the code of other executors ends with approk", label)
+		case p.Test == nil:
+			v.bad("%s: a part that restarts approk needs a test: the test alone decides whether the restart worked", label)
+		}
+		v.warn(warnRestarts, label)
+	}
 
 	if strings.TrimSpace(p.Code) == "" {
 		v.bad("%s: code is required", label)
@@ -374,11 +393,24 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 		v.step(label+": backup", p.Language, p.Backup)
 	}
 
-	if p.Category == Safe {
-		for _, re := range v.o.SafePatterns {
-			if re.MatchString(p.Code) {
-				v.warn("%s: safe part contains %q, check that it really changes nothing", label, re.String())
-			}
+	// The patterns are checked in every category. In a safe part a hit
+	// contradicts the category; in the others it is a fact the approver sees
+	// in the risk line.
+	shown := map[string]bool{} // two patterns can have the same name
+	text := withoutCommentLines(p.Code)
+	for _, re := range v.o.SafePatterns {
+		if !re.MatchString(text) {
+			continue
+		}
+		name, what := patternName(re.String())
+		if shown[name] {
+			continue
+		}
+		shown[name] = true
+		if p.Category == Safe {
+			v.warn(warnSafeContains, label, name, what)
+		} else {
+			v.warn(warnContains, label, name, what)
 		}
 	}
 
@@ -467,7 +499,7 @@ func (v *validator) script(label, lang, code string) {
 		return
 	}
 	if v.o.SoftLimitChars > 0 && n > v.o.SoftLimitChars {
-		v.warn("%s: %d characters exceeds the soft limit of %d", label, n, v.o.SoftLimitChars)
+		v.warn(warnLong, label, n, v.o.SoftLimitChars)
 	}
 	v.pathHits(label, code)
 	if v.plan != nil {
@@ -505,7 +537,7 @@ func (v *validator) usedParams(label, code string) {
 		case !ok:
 			v.bad("%s: uses parameter ${%s}, which the action does not define", label, n)
 		case !d.Required && d.Default == nil:
-			v.warn("%s: parameter %q is optional without a default, but the code needs a value", label, n)
+			v.warn(warnOptional, label, n)
 		}
 	}
 }
@@ -540,7 +572,7 @@ func (v *validator) status(a *Action) {
 func (v *validator) pathHits(label, text string) {
 	for _, p := range v.o.WarnPaths {
 		if p != "" && strings.Contains(text, p) {
-			v.warn("%s: mentions protected path %q", label, p)
+			v.warn(warnProtected, label, p)
 			v.res.PathHits = append(v.res.PathHits, p)
 		}
 	}
@@ -597,4 +629,32 @@ func (v *validator) dockerTargets(label string, p *Part) {
 			v.bad("%s: target %q names a container that the code does not touch (code touches: %s)", label, "container:"+c, strings.Join(slices.Sorted(maps.Keys(touched)), ", "))
 		}
 	}
+}
+
+// withoutCommentLines drops the lines that only hold a comment (# ...): they
+// do not run, so a pattern in them is no finding. A comment behind code on
+// the same line stays; there a # can also be part of a string. A line that
+// starts with # is only a comment when it has no quote, backtick or $( in it:
+// it can be the middle of a quoted string that goes over several lines
+// (echo 'a<newline># b'; rm x), and then the rest of the line runs. Only blanks
+// and tabs are skipped before the #: other white space (a no-break space)
+// is part of a word in bash, so the # is no comment there. After a line that
+// ends with a backslash the # line is no comment either: bash joins the two
+// lines (echo foo\<newline># c; rm x runs the rm).
+func withoutCommentLines(code string) string {
+	if !strings.Contains(code, "#") {
+		return code
+	}
+	lines := strings.Split(code, "\n")
+	out := lines[:0]
+	continued := false // the line before ends with a backslash
+	for _, l := range lines {
+		t := strings.Trim(l, " \t")
+		isComment := strings.HasPrefix(t, "#") && !continued && !strings.ContainsAny(t, "'\"`") && !strings.Contains(t, "$(")
+		continued = strings.HasSuffix(l, "\\")
+		if !isComment {
+			out = append(out, l)
+		}
+	}
+	return strings.Join(out, "\n")
 }

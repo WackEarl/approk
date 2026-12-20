@@ -18,9 +18,13 @@ const (
 	StateQueued          = "queued"
 	StateRunning         = "running"
 	StateReverting       = "reverting"
-	StateSucceeded       = "succeeded"
-	StateReverted        = "reverted"
-	StateHalted          = "halted"
+	// StateRestarting: the run restarts approk itself (a part with
+	// restarts_approk) and waits for approk to come back. It keeps its locks
+	// and is not final: the next start resumes it.
+	StateRestarting = "restarting"
+	StateSucceeded  = "succeeded"
+	StateReverted   = "reverted"
+	StateHalted     = "halted"
 	// StateHaltedReverted: a halted run whose remaining revert reverted
 	// everything that can be reverted; irreversible parts stay changed, so a
 	// human still has to look at it.
@@ -34,6 +38,11 @@ const (
 	StateInterrupted   = "interrupted"
 	StateCancelled     = "cancelled"
 )
+
+// PartAwaitingRestart is the state of a part with restarts_approk from the
+// moment its code starts: approk may stop at any time, and when it does the
+// run waits for the restart instead of ending.
+const PartAwaitingRestart = "awaiting_restart"
 
 // Final reports whether a run state is terminal.
 func Final(state string) bool {
@@ -76,6 +85,9 @@ type Run struct {
 	// only on revert runs (kind "revert").
 	RevertOf string     `json:"revert_of,omitempty"`
 	Parts    []*RunPart `json:"parts"`
+	// DocumentID names a shared document that the requester attached for the
+	// approver. It is a pointer to read, not part of any hash.
+	DocumentID string `json:"document_id,omitempty"`
 }
 
 // RunPart is the state of one part of a run.
@@ -112,11 +124,25 @@ type Approval struct {
 	DenyReason          string            `json:"deny_reason,omitempty"`
 	ExpiresAt           time.Time         `json:"expires_at"`
 	CreatedAt           time.Time         `json:"created_at"`
+	// Comment is the optional text of the person who decided, for an approval
+	// as well as for a denial. It is stored in the column deny_reason, which
+	// is older than the comment on approvals. DenyReason is its old name, set
+	// as before whenever the approval did not end as approved (denied,
+	// cancelled, stale).
+	Comment string `json:"comment,omitempty"`
+	// Given is how many users approved so far; Required is how many the
+	// request needs (approvals.min_approvals). The store does not know the
+	// setting: the caller that hands the approval out sets Required.
+	Given    int `json:"approvals_given"`
+	Required int `json:"approvals_required"`
+	// Votes are the decisions of the users, oldest first. They are loaded by
+	// GetApproval and ApprovalByRun only.
+	Votes []*Vote `json:"votes,omitempty"`
 }
 
 const runCols = `id, action_id, kind, action_version, title, category, client_id, user_id, params, params_sealed, params_hash,
 reason, ticket, state, message, dry_run_state, dry_run_result, code_hash, binding_hash, backup_enabled, warnings,
-archive_path, created_at, started_at, finished_at, workdir_cleanup_at, revert_of`
+archive_path, created_at, started_at, finished_at, workdir_cleanup_at, revert_of, document_id`
 
 func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 	var x Run
@@ -125,7 +151,7 @@ func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 	err := r.Scan(&x.ID, &x.ActionID, &x.Kind, &x.ActionVersion, &x.Title, &x.Category, &x.ClientID, &x.UserID,
 		&params, &x.ParamsSealed, &x.ParamsHash, &x.Reason, &x.Ticket, &x.State, &x.Message, &x.DryRunState,
 		&x.DryRunResult, &x.CodeHash, &x.BindingHash, &backup, &warnings, &x.ArchivePath, &created, &started,
-		&finished, &cleanup, &x.RevertOf)
+		&finished, &cleanup, &x.RevertOf, &x.DocumentID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
@@ -145,11 +171,20 @@ func jsonText(v any) string {
 
 // CreateRun inserts a run with its parts and, if a is not nil, its approval.
 func (s *Store) CreateRun(ctx context.Context, r *Run, a *Approval) error {
+	return s.createRun(ctx, r, a, nil)
+}
+
+// createRun is CreateRun with the conditions g (if not nil) checked in the
+// transaction first; see CreateGuard.
+func (s *Store) createRun(ctx context.Context, r *Run, a *Approval, g *CreateGuard) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := checkGuard(ctx, tx, g); err != nil {
+		return err
+	}
 	r.CreatedAt = now()
 	if r.Warnings == nil {
 		r.Warnings = []string{}
@@ -166,11 +201,11 @@ func (s *Store) CreateRun(ctx context.Context, r *Run, a *Approval) error {
 			return ErrRevertOpen
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	_, err = tx.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.ID, r.ActionID, r.Kind, r.ActionVersion, r.Title, r.Category, r.ClientID, r.UserID, jsonText(r.Params),
 		r.ParamsSealed, r.ParamsHash, r.Reason, r.Ticket, r.State, r.Message, r.DryRunState, r.DryRunResult,
 		r.CodeHash, r.BindingHash, b2i(r.BackupEnabled), jsonText(r.Warnings), r.ArchivePath, ts(r.CreatedAt),
-		ts(r.StartedAt), ts(r.FinishedAt), ts(r.WorkdirCleanupAt), r.RevertOf)
+		ts(r.StartedAt), ts(r.FinishedAt), ts(r.WorkdirCleanupAt), r.RevertOf, r.DocumentID)
 	if err != nil {
 		return err
 	}
@@ -278,22 +313,32 @@ func runListQuery(f RunFilter) (string, []any) {
 }
 
 // FindPendingDuplicate returns an open run (pending approval or dry run)
-// with the same requester, parameters and code, for dedup. An empty
-// actionID matches any ad-hoc run.
-func (s *Store) FindPendingDuplicate(ctx context.Context, actionID, clientID, userID, paramsHash, codeHash string) (*Run, error) {
+// with the same requester, parameters, code and attached document (empty
+// for none), for dedup. An empty actionID matches any ad-hoc run. The
+// document is part of the match, not a check afterwards: with another
+// document open the oldest run would hide a later one with the same one.
+func (s *Store) FindPendingDuplicate(ctx context.Context, actionID, clientID, userID, paramsHash, codeHash, documentID string) (*Run, error) {
+	return findPendingDuplicate(ctx, s.db, actionID, clientID, userID, paramsHash, codeHash, documentID)
+}
+
+func findPendingDuplicate(ctx context.Context, q queryer, actionID, clientID, userID, paramsHash, codeHash, documentID string) (*Run, error) {
 	match, arg := `action_id = ?`, actionID
 	if actionID == "" {
 		match, arg = `kind = ?`, "adhoc"
 	}
-	return scanRun(s.db.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE `+match+` AND client_id = ? AND user_id = ?
-		AND params_hash = ? AND code_hash = ? AND state IN (?, ?) ORDER BY created_at LIMIT 1`,
-		arg, clientID, userID, paramsHash, codeHash, StatePendingApproval, StateDryRun))
+	return scanRun(q.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE `+match+` AND client_id = ? AND user_id = ?
+		AND params_hash = ? AND code_hash = ? AND document_id = ? AND state IN (?, ?) ORDER BY created_at LIMIT 1`,
+		arg, clientID, userID, paramsHash, codeHash, documentID, StatePendingApproval, StateDryRun))
 }
 
 // CountRunsSince counts runs of an action created after since. An empty
 // clientID counts all clients. Revert runs are not counted: they undo a run
 // and must not use up the rate limit or start the cooldown of the action.
 func (s *Store) CountRunsSince(ctx context.Context, actionID, clientID string, since time.Time) (int, error) {
+	return countRunsSince(ctx, s.db, actionID, clientID, since)
+}
+
+func countRunsSince(ctx context.Context, db queryer, actionID, clientID string, since time.Time) (int, error) {
 	q := `SELECT COUNT(*) FROM runs WHERE action_id = ? AND created_at > ? AND revert_of = ''`
 	args := []any{actionID, ts(since)}
 	if clientID != "" {
@@ -301,7 +346,7 @@ func (s *Store) CountRunsSince(ctx context.Context, actionID, clientID string, s
 		args = append(args, clientID)
 	}
 	var n int
-	err := s.db.QueryRowContext(ctx, q, args...).Scan(&n)
+	err := db.QueryRowContext(ctx, q, args...).Scan(&n)
 	return n, err
 }
 
@@ -336,8 +381,12 @@ func (s *Store) RevertsOf(ctx context.Context, runID string) ([]*Run, error) {
 
 // CountPending counts open approvals requested by a client.
 func (s *Store) CountPending(ctx context.Context, clientID string) (int, error) {
+	return countPending(ctx, s.db, clientID)
+}
+
+func countPending(ctx context.Context, q queryer, clientID string) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE client_id = ? AND state IN (?, ?)`, clientID, StatePendingApproval, StateDryRun).Scan(&n)
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE client_id = ? AND state IN (?, ?)`, clientID, StatePendingApproval, StateDryRun).Scan(&n)
 	return n, err
 }
 
@@ -360,6 +409,24 @@ func (s *Store) SetRunState(ctx context.Context, id string, from []string, to, m
 		args = append(args, f)
 	}
 	res, err := s.db.ExecContext(ctx, q, args...)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// StartRun moves a queued run to running. With a savedID (the run is of a
+// saved action) it does so only while that action is still active, in the
+// same statement: a check that comes before the update leaves a window in
+// which the action can be disabled or deleted and the run starts anyway. It
+// returns false when the run was not queued or the saved action is not
+// active (the caller looks again to tell the two apart).
+func (s *Store) StartRun(ctx context.Context, id, savedID string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE runs SET state = ?, message = '', started_at = ?
+		WHERE id = ? AND state = ?
+		AND (? = '' OR EXISTS (SELECT 1 FROM saved_actions WHERE id = ? AND state = ?))`,
+		StateRunning, ts(now()), id, StateQueued, savedID, savedID, SavedActive)
 	if err != nil {
 		return false, err
 	}
@@ -414,19 +481,24 @@ func (s *Store) UpdatePart(ctx context.Context, runID string, p *RunPart) error 
 
 // ---- approvals ----
 
-const approvalCols = `id, run_id, state, binding_hash, confirmed_categories, backup_enabled, double_confirmed_at, decided_by, decided_at, deny_reason, expires_at, created_at`
+const approvalCols = `id, run_id, state, binding_hash, confirmed_categories, backup_enabled, double_confirmed_at, decided_by, decided_at, deny_reason, expires_at, created_at,
+(SELECT COUNT(*) FROM approval_votes v WHERE v.approval_id = approvals.id AND v.decision = 'approve'
+ AND (approvals.state != 'pending' OR ` + voterActive + `))`
 
 func scanApproval(r interface{ Scan(...any) error }) (*Approval, error) {
 	var a Approval
 	var cats, dbl, decided, expires, created string
 	var backup int
-	err := r.Scan(&a.ID, &a.RunID, &a.State, &a.BindingHash, &cats, &backup, &dbl, &a.DecidedBy, &decided, &a.DenyReason, &expires, &created)
+	err := r.Scan(&a.ID, &a.RunID, &a.State, &a.BindingHash, &cats, &backup, &dbl, &a.DecidedBy, &decided, &a.Comment, &expires, &created, &a.Given)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
 		return nil, err
 	}
 	_ = json.Unmarshal([]byte(cats), &a.ConfirmedCategories)
+	if a.State != "approved" {
+		a.DenyReason = a.Comment
+	}
 	a.BackupEnabled = backup == 1
 	a.DoubleConfirmedAt, a.DecidedAt, a.ExpiresAt, a.CreatedAt = pt(dbl), pt(decided), pt(expires), pt(created)
 	return &a, nil
@@ -434,12 +506,20 @@ func scanApproval(r interface{ Scan(...any) error }) (*Approval, error) {
 
 // GetApproval returns an approval by ID.
 func (s *Store) GetApproval(ctx context.Context, id string) (*Approval, error) {
-	return scanApproval(s.db.QueryRowContext(ctx, `SELECT `+approvalCols+` FROM approvals WHERE id = ?`, id))
+	a, err := scanApproval(s.db.QueryRowContext(ctx, `SELECT `+approvalCols+` FROM approvals WHERE id = ?`, id))
+	if err != nil {
+		return nil, err
+	}
+	return s.withVotes(ctx, a)
 }
 
 // ApprovalByRun returns the approval of a run.
 func (s *Store) ApprovalByRun(ctx context.Context, runID string) (*Approval, error) {
-	return scanApproval(s.db.QueryRowContext(ctx, `SELECT `+approvalCols+` FROM approvals WHERE run_id = ?`, runID))
+	a, err := scanApproval(s.db.QueryRowContext(ctx, `SELECT `+approvalCols+` FROM approvals WHERE run_id = ?`, runID))
+	if err != nil {
+		return nil, err
+	}
+	return s.withVotes(ctx, a)
 }
 
 // PendingApprovals lists open approvals, oldest first.
@@ -461,44 +541,133 @@ func (s *Store) PendingApprovals(ctx context.Context) ([]*Approval, error) {
 }
 
 // Approve records an approval and queues the run atomically. It fails if
-// the approval is no longer pending or has expired.
+// the approval is no longer pending or has expired. It is the decision of a
+// single approver, without a vote row, and is only used by tests: the engine
+// uses ApproveVote.
 func (s *Store) Approve(ctx context.Context, a *Approval) error {
+	_, err := s.ApproveVote(ctx, a, nil, 1)
+	return err
+}
+
+// ApproveVote records the approving vote of voter and, when required
+// different users have approved with the same binding hash (a.BindingHash),
+// approves the approval and queues the run in the same transaction. It
+// reports whether that happened; false means the vote was recorded and more
+// are needed. A voter that is nil (tests) counts as the only approver and
+// leaves no vote row.
+//
+// It fails with ErrAlreadyVoted when the user voted before, with
+// ErrVoteMismatch when an earlier approval was given for a different decision
+// (the binding hash differs), and when the approval is no longer pending or
+// has expired.
+func (s *Store) ApproveVote(ctx context.Context, a *Approval, voter *Vote, required int) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer tx.Rollback()
+	required = max(required, 1)
 	t := now()
+	var open int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM approvals WHERE id = ? AND state = 'pending' AND expires_at > ?`, a.ID, ts(t)).Scan(&open); err != nil {
+		return false, err
+	}
+	if open != 1 {
+		return false, errors.New("approval is no longer pending")
+	}
+	decidedBy, given := a.DecidedBy, 1
+	mergedComment := a.Comment
+	if voter != nil && required > 1 {
+		rows, err := tx.QueryContext(ctx, `SELECT user_id, username, binding_hash, comment, `+voterActive+` FROM approval_votes v WHERE approval_id = ? AND decision = 'approve' ORDER BY created_at, user_id`, a.ID)
+		if err != nil {
+			return false, err
+		}
+		var names, comments []string
+		for rows.Next() {
+			var uid, name, hash, comment string
+			var counts bool
+			if err := rows.Scan(&uid, &name, &hash, &comment, &counts); err != nil {
+				rows.Close()
+				return false, err
+			}
+			if uid == voter.UserID {
+				rows.Close()
+				return false, ErrAlreadyVoted
+			}
+			if !counts {
+				continue // a vote of a user who is no longer an active approver
+			}
+			if hash != a.BindingHash {
+				rows.Close()
+				return false, ErrVoteMismatch
+			}
+			names = append(names, "user:"+name)
+			comments = append(comments, comment)
+		}
+		if err := rows.Close(); err != nil {
+			return false, err
+		}
+		names = append(names, "user:"+voter.Username)
+		comments = append(comments, voter.Comment)
+		decidedBy = strings.Join(names, ",")
+		// The comment of the approval is what the requester reads: with
+		// several approvers it holds the comment of every vote, not only the
+		// last one.
+		mergedComment = MergeVoteComments(names, comments)
+	}
+	if voter != nil {
+		// A user can never vote twice: the primary key is the second line of
+		// defence behind the check above (and the only one for required 1).
+		_, err := tx.ExecContext(ctx, `INSERT INTO approval_votes (approval_id, user_id, username, decision, binding_hash, confirmed_categories, backup_enabled, comment, created_at)
+			VALUES (?, ?, ?, 'approve', ?, ?, ?, ?, ?)`,
+			a.ID, voter.UserID, voter.Username, a.BindingHash, jsonText(a.ConfirmedCategories), b2i(a.BackupEnabled), voter.Comment, ts(t))
+		if err != nil {
+			if isUnique(err) {
+				return false, ErrAlreadyVoted
+			}
+			return false, err
+		}
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM approval_votes v WHERE approval_id = ? AND decision = 'approve' AND `+voterActive, a.ID).Scan(&given); err != nil {
+			return false, err
+		}
+		if given < required {
+			a.Given = given
+			return false, tx.Commit()
+		}
+	}
 	res, err := tx.ExecContext(ctx, `UPDATE approvals SET state = 'approved', binding_hash = ?, confirmed_categories = ?, backup_enabled = ?,
-		double_confirmed_at = ?, decided_by = ?, decided_at = ? WHERE id = ? AND state = 'pending' AND expires_at > ?`,
-		a.BindingHash, jsonText(a.ConfirmedCategories), b2i(a.BackupEnabled), ts(a.DoubleConfirmedAt), a.DecidedBy, ts(t), a.ID, ts(t))
+		double_confirmed_at = ?, decided_by = ?, decided_at = ?, deny_reason = ? WHERE id = ? AND state = 'pending' AND expires_at > ?`,
+		a.BindingHash, jsonText(a.ConfirmedCategories), b2i(a.BackupEnabled), ts(a.DoubleConfirmedAt), decidedBy, ts(t), mergedComment, a.ID, ts(t))
 	if err != nil {
-		return err
+		return false, err
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		return errors.New("approval is no longer pending")
+		return false, errors.New("approval is no longer pending")
 	}
 	res, err = tx.ExecContext(ctx, `UPDATE runs SET state = ?, binding_hash = ?, backup_enabled = ? WHERE id = ? AND state = ?`,
 		StateQueued, a.BindingHash, b2i(a.BackupEnabled), a.RunID, StatePendingApproval)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if n, _ := res.RowsAffected(); n != 1 {
-		return errors.New("run is not waiting for approval")
+		return false, errors.New("run is not waiting for approval")
 	}
 	for partID, cat := range a.ConfirmedCategories {
 		if _, err := tx.ExecContext(ctx, `UPDATE run_parts SET category = ? WHERE run_id = ? AND part_id = ?`, cat, a.RunID, partID); err != nil {
-			return err
+			return false, err
 		}
 	}
 	// The category of the run is the strictest one of its parts as the
 	// approver confirmed them, which may differ from the proposed one.
 	if _, err := tx.ExecContext(ctx, `UPDATE runs SET category = COALESCE((SELECT CASE MAX(CASE category WHEN 'irreversible' THEN 2 WHEN 'reversible' THEN 1 ELSE 0 END)
 		WHEN 2 THEN 'irreversible' WHEN 1 THEN 'reversible' ELSE 'safe' END FROM run_parts WHERE run_id = ?), category) WHERE id = ?`, a.RunID, a.RunID); err != nil {
-		return err
+		return false, err
 	}
-	a.State, a.DecidedAt = "approved", t
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	a.State, a.DecidedAt, a.DecidedBy, a.Given, a.Comment = "approved", t, decidedBy, given, mergedComment
+	return true, nil
 }
 
 // CloseApproval ends a pending approval (denied, expired or cancelled) and
@@ -645,6 +814,75 @@ func (s *Store) MarkInterrupted(ctx context.Context) ([]string, error) {
 		_, _ = s.db.ExecContext(ctx, `UPDATE run_parts SET message = 'interrupted', finished_at = ? WHERE run_id = ? AND state IN ('backup','running','testing','reverting')`, ts(now()), id)
 	}
 	return ids, nil
+}
+
+// SetRestarting moves a running run to the state "restarting". The run waits
+// until deadline for approk to come back.
+func (s *Store) SetRestarting(ctx context.Context, id string, deadline time.Time, message string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE runs SET state = ?, message = ?, restart_deadline = ? WHERE id = ? AND state = ?`,
+		StateRestarting, message, ts(deadline), id, StateRunning)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// ResumeRun moves a restarting run back to running. Unlike SetRunState it
+// keeps started_at: the run did not start again.
+func (s *Store) ResumeRun(ctx context.Context, id string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE runs SET state = ?, message = '', restart_deadline = '' WHERE id = ? AND state = ?`,
+		StateRunning, id, StateRestarting)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
+// RestartDeadline returns the time until which a restarting run waits.
+func (s *Store) RestartDeadline(ctx context.Context, id string) (time.Time, error) {
+	var d string
+	if err := s.db.QueryRowContext(ctx, `SELECT restart_deadline FROM runs WHERE id = ?`, id).Scan(&d); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return time.Time{}, ErrNotFound
+		}
+		return time.Time{}, err
+	}
+	return pt(d), nil
+}
+
+// MarkRestarting moves the runs that were running when the service stopped
+// and whose active part restarts approk (state awaiting_restart) to
+// "restarting", with the given deadline. It is for the runs that a graceful
+// shutdown did not get to record. It returns their IDs.
+func (s *Store) MarkRestarting(ctx context.Context, deadline time.Time) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM runs WHERE state = ? AND id IN (SELECT run_id FROM run_parts WHERE state = ?)`,
+		StateRunning, PartAwaitingRestart)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	var marked []string
+	for _, id := range ids {
+		ok, err := s.SetRestarting(ctx, id, deadline, "approk stopped while the run restarts it; waiting for the restart")
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			marked = append(marked, id)
+		}
+	}
+	return marked, nil
 }
 
 // CountRunsInStates counts the runs in any of the given states.

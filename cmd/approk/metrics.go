@@ -16,7 +16,7 @@ import (
 const scrapeTimeout = 2 * time.Second
 
 // activeStates are the run states in which approk still has work to do.
-var activeStates = []string{store.StateQueued, store.StateRunning, store.StateReverting}
+var activeStates = []string{store.StateQueued, store.StateRunning, store.StateReverting, store.StateRestarting}
 
 // approkMetrics are approk's metrics. Labels come from small, fixed sets
 // (outcomes, results, route classes, status classes, the version); no user
@@ -82,7 +82,7 @@ func newApprokMetrics(version string, st *store.Store) *approkMetrics {
 			}
 			return []metrics.Sample{{Value: float64(len(list))}}
 		})
-	reg.NewGaugeFunc("approk_runs_active", "Runs that are queued, running or reverting now.",
+	reg.NewGaugeFunc("approk_runs_active", "Runs that are queued, running, reverting or waiting for approk to restart now.",
 		nil, func() []metrics.Sample {
 			ctx, cancel := context.WithTimeout(context.Background(), scrapeTimeout)
 			defer cancel()
