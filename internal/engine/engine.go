@@ -630,7 +630,7 @@ func (e *Engine) requestFixed(ctx context.Context, req Requester, actionID strin
 			return nil, fmt.Errorf("%w: action %s is disabled", ErrForbidden, a.ID)
 		}
 		if err := e.checkSavedPin(ctx, a.ID, a.VersionNo, action.CodeHash(a), a.Version, true); err != nil {
-			e.audit(ctx, req.Actor, "hash_mismatch", "", a.ID, err.Error())
+			e.audit(ctx, req.Actor, pinEvent(err), "", a.ID, err.Error())
 			return nil, fmt.Errorf("%w: %w", ErrConflict, err)
 		}
 	}
@@ -1593,8 +1593,9 @@ func (e *Engine) staleIfIsolationChanged(ctx context.Context, r *store.Run) (boo
 }
 
 // unavailableReason says why a run of the fixed action a must not start now:
-// the saved action was disabled or deleted, or the YAML action is blocked
-// with `approval: disabled`. It returns "" when nothing speaks against it.
+// the saved action was disabled or deleted, the version of the run is refused
+// by revalidateSaved, or the YAML action is blocked with `approval: disabled`.
+// It returns "" when nothing speaks against it.
 // Ad-hoc and revert runs have no catalog entry and are never refused here
 // (a revert undoes a finished run and stays possible). The saved state is
 // read from the database, which SetSavedState changes before it rebuilds
@@ -1612,6 +1613,12 @@ func (e *Engine) unavailableReason(ctx context.Context, r *store.Run, a *action.
 		}
 		if h.State != store.SavedActive {
 			return "action " + r.ActionID + " is disabled", nil
+		}
+		// The version of the run is not offered any more (the check of this
+		// release refuses it): the run would be approved and then not start.
+		//nolint:nilerr // the refusal is the answer (a reason), not a failure of the check
+		if err := revalidateSaved(a); err != nil {
+			return "action " + r.ActionID + " is refused: " + err.Error(), nil
 		}
 		return "", nil
 	}
