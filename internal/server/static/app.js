@@ -57,6 +57,22 @@ if (live && window.EventSource) {
   narrow.addEventListener("change", () => setOpen(false));
 })();
 
+// A link to a closed <details> (for example #template on the run page, from the
+// hint on the approval page) opens it and scrolls to it, also when the hash
+// changes on the page. Without JavaScript the link ends at the closed box.
+(() => {
+  function openTarget() {
+    let id = location.hash.slice(1);
+    try { id = decodeURIComponent(id); } catch (e) { return; }
+    const el = id ? document.getElementById(id) : null;
+    if (!el || el.tagName !== "DETAILS" || el.open) return;
+    el.open = true;
+    el.scrollIntoView();
+  }
+  openTarget();
+  window.addEventListener("hashchange", openTarget);
+})();
+
 // Live status next to fixed actions: one request per executor alias answers all
 // of its probes, so a page with six probes does not send six requests. The
 // server caches the answers; "Check again" asks for a newer one but never causes

@@ -149,7 +149,14 @@ func TestTemplatePagesHaveTheBasics(t *testing.T) {
 			t.Errorf("the form of the run page has no label around the field %q", field)
 		}
 	}
-	if !strings.Contains(run, `aria-labelledby="template-h"`) || !strings.Contains(run, `<h2 id="template-h">Save as template</h2>`) {
-		t.Error("the template form is not a labelled section")
+	// The form sits in a disclosure that a keyboard opens: <details> with a
+	// <summary>, closed until it is asked for.
+	if !strings.Contains(run, "<details id=\"template\" class=\"card\">\n  <summary>Save as template…</summary>") {
+		t.Error("the template form is not a closed disclosure with a summary")
+	}
+	for _, id := range []string{"template-id-help", "template-description-help"} {
+		if !strings.Contains(run, `aria-describedby="`+id+`"`) || !strings.Contains(run, `id="`+id+`"`) {
+			t.Errorf("the help text %s is not tied to its field", id)
+		}
 	}
 }
