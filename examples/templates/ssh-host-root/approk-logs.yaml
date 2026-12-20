@@ -1,0 +1,18 @@
+id: approk-logs
+title: Show the last log lines of approk
+description: Prints the last 200 log lines of the approk container to the run log, for example after a failed start or a failed run. It only reads. The logs are shown to everyone who can read run logs. Variant of the example action of the same name in examples/actions, which needs a docker executor; this one runs through the ssh executor host-root on the Docker host (examples/config.container-ssh.yaml).
+group: setup
+approval: required
+
+parts:
+  - id: logs
+    title: Print the last log lines
+    purpose: Look at what approk logged without a shell on the host
+    category: safe
+    executor: host-root
+    language: bash
+    targets: ["container:approk"]
+    timeout: 30s
+    code: |
+      # --- Print the last 200 log lines of the approk container ---
+      docker logs --tail 200 approk 2>&1

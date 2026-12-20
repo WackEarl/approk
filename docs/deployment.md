@@ -235,8 +235,8 @@ What happens at every start:
   image). The files are also listed as protected paths, so `approk doctor`
   warns when a script could read them.
 
-`approk validate` and `approk doctor` check the files without touching the
-database: `validate` prints `FAIL provisioning: ...` and exits with 1 for what
+`approk validate` and `approk doctor` check the files without changing the
+database (`validate` also reads the saved actions from a copy of it): `validate` prints `FAIL provisioning: ...` and exits with 1 for what
 would stop the start, `doctor` prints the same as a warning. A problem with
 the first-admin file is only a warning there, because it matters only while
 the database has no users.
@@ -341,7 +341,7 @@ limits changes the isolation of the affected executors. An open approval
 whose stored isolation (the one shown on the approval page, recorded when
 the run was requested) differs from the current configuration is closed as
 `stale`: approk checks this at startup, when the approval page is opened
-and before someone approves or starts a manual dry run. The approver cannot
+and before someone approves or starts a manual dry run. An open approval is also closed as `stale` when its fixed action is disabled or deleted: at once for a saved action, at startup and when the approval is opened or decided on for a YAML action with `approval: disabled`. The approver cannot
 approve it; the client or an approver (button "Request again") has to request the run again. An approval that was already given is checked
 before every part, and the run stops as `halted` if the binding no longer
 matches.
@@ -583,7 +583,7 @@ scrape_configs:
 | Metric | Type | Meaning |
 |---|---|---|
 | `approk_approval_requests_created_total` | counter | approval requests created for runs since the start |
-| `approk_approval_requests_decided_total{outcome}` | counter | decided approval requests: `approved`, `denied`, `expired`, `cancelled` (cancelled while waiting) or `stale` (the isolation changed before the decision) |
+| `approk_approval_requests_decided_total{outcome}` | counter | decided approval requests: `approved`, `denied`, `expired`, `cancelled` (cancelled while waiting) or `stale` (the isolation changed, or the action was disabled or deleted, before the decision) |
 | `approk_approval_requests_pending` | gauge | approval requests of runs waiting for a decision |
 | `approk_action_submissions_total{outcome}` | counter | submitted versions of saved actions: `created`, `approved`, `denied`, `expired` |
 | `approk_action_submissions_pending` | gauge | submitted action versions waiting for a decision |
@@ -617,7 +617,29 @@ A new installation starts with a few fixed actions to try and to set up approk. 
 | `restart-approk` | `docker` | Runs `approk validate`, then restarts the approk container and waits until it is healthy: the way to load a changed `config.yaml`. See [A part that restarts approk](actions.md#a-part-that-restarts-approk). |
 | `approk-logs` | `docker` | The last 200 log lines of the approk container in the run log. |
 
-The first two work with [`examples/config.container.yaml`](../examples/config.container.yaml), the configuration of the image. The `docker` ones act on the approk container itself and need a docker executor named `docker`, a container named `approk` and the three commands of [`examples/config.container-docker.yaml`](../examples/config.container-docker.yaml): start from that file instead, and put a Docker socket proxy in front of the daemon (never the raw socket; see the [docker executor](docker-executor.md) for the proxy and its variables: these actions need `CONTAINERS`, `POST`, `EXEC` and `LOGS`). **`POST` with `CONTAINERS` and `EXEC` means that whoever reaches the proxy can create containers and run commands in every container**, so approk's allowlist of containers and commands is then the only layer: give approk a proxy of its own (not the one that Traefik or another service shares), and use the stricter regular-expression variant of the [docker executor](docker-executor.md) if you want the proxy to refuse more. Every run of an example needs an approval like any other action; read its code in the approval.
+The first two work with [`examples/config.container.yaml`](../examples/config.container.yaml), the configuration of the image, or with any configuration that has an executor `local` of type `script` (see [below](#the-executor-local-for-check-disk-space-and-check-sandbox)). The `docker` ones act on the approk container itself and need a docker executor named `docker`, a container named `approk` and the three commands of [`examples/config.container-docker.yaml`](../examples/config.container-docker.yaml): start from that file instead, and put a Docker socket proxy in front of the daemon (never the raw socket; see the [docker executor](docker-executor.md) for the proxy and its variables: these actions need `CONTAINERS`, `POST`, `EXEC` and `LOGS`). **`POST` with `CONTAINERS` and `EXEC` means that whoever reaches the proxy can create containers and run commands in every container**, so approk's allowlist of containers and commands is then the only layer: give approk a proxy of its own (not the one that Traefik or another service shares), and use the stricter regular-expression variant of the [docker executor](docker-executor.md) if you want the proxy to refuse more. Every run of an example needs an approval like any other action; read its code in the approval.
+
+### The executor `local` for `check-disk-space` and `check-sandbox`
+
+The two script examples run on an executor named `local` of type `script`. `examples/config.container.yaml` has one; a configuration that was written without it (for example a production configuration with only `ssh` and `http` executors) loads every other action but not these two: `approk validate` says `unknown executor "local"` for them, and at the first start they are left out of the installed examples (`example actions skipped`). To run them, add the executor:
+
+```yaml
+executors:
+  local:
+    type: script
+    work_dir: /work       # the work volume of the container (see Container, above)
+    allow_adhoc: false    # no ad-hoc scripts on this executor; the two examples are fixed actions and run all the same
+```
+
+- **`allow_adhoc: false`** is the safe choice for a production configuration: nobody can submit an ad-hoc script to this executor, and the fixed actions that name it still run, each after an approval. `config.container.yaml` sets `true` so that a new installation can try ad-hoc scripts.
+- **The executor is a real one.** Anything a fixed action puts on it runs as a script of the container (as `65532:65532`, or as the separate script user when approk runs as root), so the rules of [Hardening](#hardening) apply: a kernel with Landlock, or approk as root with `sandbox.run_as`, or `sandbox.allow_unconfined: true` (not recommended). Without one of them a script part is refused. Run `approk doctor` after you add it: it shows what the executor enforces and warns when the script user could read a secret or a key file (the key of an `ssh` executor, for example).
+- **`/work` must exist and be writable for the user approk runs as**: the image has it, a bind mount needs `chown 65532:65532`. The two examples use the paths of the image: `check-disk-space` measures the volume of the work directory of the run (below `work_dir`), `/data` and `/archive`, and skips one that is not mounted; `check-sandbox` tries `/data/approk.db`, `/config/config.yaml`, `/data` and `/archive`, and a path that does not exist counts as protected. With other mount points, change the paths in your copy.
+- **Installing them.** An actions directory that already holds an action gets no examples, so copy `examples/actions/check-disk-space.yaml` and `check-sandbox.yaml` from the repository into it by hand, then run `approk validate`. If your script executor has another name, change `executor: local` in the copies; the example files in the repository stay as they are.
+- **Template configurations.** `config.container-docker.yaml` and `config.container-ssh.yaml` both have the `local` executor of `config.container.yaml`, so every file derived from them has it. `config.container-docker.yaml` keeps `allow_adhoc: true` like the image configuration; `config.container-ssh.yaml` sets `allow_adhoc: false` (it is meant for an installation with root access to the host). Set it to `false` in the other two when the instance is not for trying things out.
+
+### The same actions through ssh
+
+When you do not want a Docker socket proxy that allows `POST` and `EXEC`, the five `docker` examples exist in a second form for an `ssh` executor on the Docker host, and `check-disk-space` in a form that reads the file systems of the host instead of the container volumes: [`examples/templates/ssh-host-root`](../examples/templates/ssh-host-root) with [`examples/config.container-ssh.yaml`](../examples/config.container-ssh.yaml). They are templates and are never installed, because they run as root on the host. What that means, how to set the host up, and what the backup (6 runs per hour, no rotation) and `restart-approk` (`restarts_approk`, a second confirmation) need to know is in [Actions for the approk container through ssh](ssh-executor.md#actions-for-the-approk-container-through-ssh-host-root).
 
 Actions for your own containers, hosts, HTTP APIs and MCP servers are in [`examples/templates`](../examples/templates). They name executors and containers of the example configuration, so adapt them first. They are never installed.
 
@@ -667,7 +689,7 @@ A cleanup job removes old data. The periods are in the `retention` and `document
 | `retention.audit` | 8760 h (365 days) | audit log entries |
 | `retention.workdir` | 168 h (7 days) | work directories that were kept for inspection after a reverted, halted or interrupted run |
 | `documents.retention` | 4320 h (180 days) | shared documents |
-| `auth.session_ttl` | 12 h | sign-in sessions, once they have expired |
+| `auth.session_ttl` | 12 h | sign-in sessions, once they have expired (a user also keeps at most 20 sessions: the 21st sign-in ends the oldest, audit entry `sessions_ended`) |
 
 Archived code and logs may contain sensitive content; shorten the periods if that matters to you.
 

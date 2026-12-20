@@ -341,7 +341,7 @@ For health checks, `GET /livez` answers 200 while the process runs, and `GET /re
 | Command | What it does |
 |---|---|
 | `approk serve` | Runs the service. |
-| `approk validate` | Checks the configuration and all action files without starting anything. A misspelled key is reported with its line and a "did you mean" hint. |
+| `approk validate` | Checks the configuration, all action files and the saved actions in the database (read-only, on a copy) without starting anything. A misspelled key is reported with its line and a "did you mean" hint. |
 | `approk user add <name> <role>` | Adds a user (`admin`, `approver` or `viewer`); the password is read from standard input. |
 | `approk user reset-password <name>` | Sets a new password, read from standard input. |
 | `approk user disable <name>`, `approk user enable <name>` | Disables a user (its sessions end) or enables it again. |
@@ -391,7 +391,7 @@ approk is an MCP server over Streamable HTTP at `/mcp` (configurable with `serve
 }
 ```
 
-The tool list follows the client's permissions: `approk_list_actions`, one typed `action_<id>` tool per fixed or saved action, `approk_run_action`, `approk_submit_script`, `approk_submit_action`, `approk_get_run`, `approk_get_logs`, `approk_list_runs`, `approk_get_approval`, `approk_get_action_submission`, `approk_cancel_run`, `approk_search_audit` and `approk_share_document`. No MCP tool can approve or deny. See [MCP server](docs/mcp.md).
+The tool list follows the client's permissions: `approk_list_actions`, one typed `action_<id>` tool per fixed or saved action, `approk_run_action`, `approk_submit_script`, `approk_submit_action`, `approk_get_run`, `approk_get_logs`, `approk_list_runs`, `approk_get_approval`, `approk_get_action_submission`, `approk_list_reviews`, `approk_get_review`, `approk_answer_review`, `approk_cancel_run`, `approk_search_audit` and `approk_share_document`. No MCP tool can approve or deny. See [MCP server](docs/mcp.md).
 
 <a id="security-model"></a>
 
@@ -440,6 +440,7 @@ Details: [docs/security.md](docs/security.md) (what approk protects against and 
 | [Releases](docs/releasing.md) | What a release contains and how to verify binaries and images |
 | [Stability](docs/stability.md) | What stays compatible between versions: configuration, API, action YAML, database; upgrades and downgrades |
 | [Docker example action](examples/templates/restart-web.yaml) (a template: adapt it first) | Configuration test and restart through the `docker` executor |
+| [ssh variants of the approk examples](docs/ssh-executor.md#actions-for-the-approk-container-through-ssh-host-root) ([`examples/templates/ssh-host-root`](examples/templates/ssh-host-root), configuration [`examples/config.container-ssh.yaml`](examples/config.container-ssh.yaml)) | `approk doctor`, `approk validate`, logs, a database backup and a restart as root on the Docker host, for an installation without a Docker socket proxy; templates, never installed |
 | [HTTP example action](examples/templates/enable-maintenance.yaml) | Health check, maintenance mode with test and revert through the `http` executor |
 | [MCP example action](examples/templates/pause-backups.yaml) | Pause backups with test and revert through the `mcp` executor |
 | [Ad-hoc submission](examples/adhoc.json) | JSON body for `POST /api/v1/runs` |

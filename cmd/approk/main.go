@@ -585,6 +585,45 @@ func pruneDocuments(ctx context.Context, h documentPruner, log *slog.Logger) {
 	}
 }
 
+// copyDatabase copies the database at src to dst without changing it, and
+// says whether there was one. The source is opened read-only (no migration,
+// no write), so a running service is not disturbed.
+func copyDatabase(ctx context.Context, src, dst string) (bool, error) {
+	if _, err := os.Stat(src); errors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	// A service that is stopped has no -wal and -shm file. Reading creates
+	// them and a read-only connection cannot remove them again: they would
+	// stay, owned by whoever runs validate (root, in a docker exec), and the
+	// service could not open its own database with them. What this call
+	// created is removed again. A -wal file that holds something is the
+	// service's, and stays.
+	var created []string
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Lstat(src + suffix); errors.Is(err, fs.ErrNotExist) {
+			created = append(created, src+suffix)
+		}
+	}
+	defer func() {
+		for _, p := range created {
+			if fi, err := os.Lstat(p); err == nil && (fi.Size() == 0 || strings.HasSuffix(p, "-shm")) {
+				_ = os.Remove(p)
+			}
+		}
+	}()
+	ro, err := store.OpenReadOnly(ctx, src)
+	if err != nil {
+		return false, fmt.Errorf("open database %s: %w", src, err)
+	}
+	defer ro.Close()
+	if err := ro.Backup(ctx, dst); err != nil {
+		return false, fmt.Errorf("read database %s: %w", src, err)
+	}
+	return true, nil
+}
+
 func (a *app) validate(ctx context.Context) error {
 	if err := removedBootstrapPassword(os.LookupEnv); err != nil {
 		return err
@@ -598,8 +637,22 @@ func (a *app) validate(ctx context.Context) error {
 		return err
 	}
 	defer os.RemoveAll(dir)
-	// Validate against an empty scratch database so saved actions never interfere.
-	st, err := store.Open(ctx, filepath.Join(dir, "v.db"))
+	// Validate against a copy of the real database, so that the saved actions
+	// are checked the way the service will check them (and the YAML files
+	// against their ids). The real database is opened read-only and is not
+	// migrated; the copy is migrated, which is what the next start of this
+	// version does, and is removed with the scratch directory. What the check
+	// writes (audit entries) goes to the copy.
+	dbPath := filepath.Join(cfg.Paths.Data, "approk.db")
+	scratch := filepath.Join(dir, "v.db")
+	copied, err := copyDatabase(ctx, dbPath, scratch)
+	if err != nil {
+		return err
+	}
+	if !copied {
+		fmt.Fprintf(a.out, "note: no database at %s, saved actions were not checked\n", dbPath)
+	}
+	st, err := store.Open(ctx, scratch)
 	if err != nil {
 		return err
 	}
@@ -643,7 +696,7 @@ func (a *app) validate(ctx context.Context) error {
 		provisioning = provisionReport(a.out, cfg, so)
 	}
 	if bad > 0 {
-		return fmt.Errorf("%d action file(s) failed validation", bad)
+		return fmt.Errorf("%d action(s) failed validation", bad)
 	}
 	script := provision.ScriptUser{}
 	if so, err := sandboxOptions(cfg); err == nil {

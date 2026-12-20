@@ -37,7 +37,7 @@ What confines a script therefore depends on the kernel and the settings. `approk
 
 - **An approved malicious script.** Approval is the main control. If an approver confirms code that does harm, approk runs it with the rights of its executor. Read the code, especially for `irreversible` parts.
 - **A compromised approver account.** Whoever can sign in as an approver can approve. Use strong passwords and TOTP, and give the role only to people who review.
-- **Targets that trust the executor too much.** For `ssh`, the target should confine what a script can do (the forced-command wrapper in `contrib/` helps). The `docker` executor needs a socket proxy with minimal permissions; never give approk the raw Docker socket.
+- **Targets that trust the executor too much.** For `ssh`, the target should confine what a script can do (the forced-command wrapper in `contrib/` helps). An `ssh` executor that logs in as root, such as `host-root` in `examples/config.container-ssh.yaml`, gives every approved part the whole host, and its key is as good as root ([what that means](ssh-executor.md#what-host-root-means)). The `docker` executor needs a socket proxy with minimal permissions; never give approk the raw Docker socket.
 - **Exposing approk without TLS.** approk speaks plain HTTP and expects a reverse proxy with HTTPS in front of it.
 - **Resource exhaustion by an approved script.** Memory, total disk usage and CPU time are not limited by approk; use container limits. The part timeout bounds the run time.
 - **Concurrent runs of the `script` executor** share the script user. Landlock separates their work directories, the user alone does not.

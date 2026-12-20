@@ -237,6 +237,11 @@ type Engine struct {
 	// competing submission can overtake it. Nil in production.
 	beforeSubmitInsert func()
 
+	// beforeStartRun is a hook for tests: execute calls it after it checked
+	// that the action is available and before the run is set to running,
+	// the moment at which a human can disable the action. Nil in production.
+	beforeStartRun func(runID string)
+
 	// Tunables (tests shorten them). They are read by run and background
 	// goroutines without locking, so change them only while none is active.
 	LockPoll      time.Duration
@@ -404,7 +409,7 @@ func (e *Engine) Start(ctx context.Context) error {
 	if err := e.resumeRestarting(ctx); err != nil {
 		return err
 	}
-	e.staleApprovals(ctx)
+	e.staleApprovals(ctx, "")
 	e.bg.Add(1)
 	go e.background(e.ctx)
 	e.started.Store(true)
@@ -625,7 +630,7 @@ func (e *Engine) requestFixed(ctx context.Context, req Requester, actionID strin
 			return nil, fmt.Errorf("%w: action %s is disabled", ErrForbidden, a.ID)
 		}
 		if err := e.checkSavedPin(ctx, a.ID, a.VersionNo, action.CodeHash(a), a.Version, true); err != nil {
-			e.audit(ctx, req.Actor, "hash_mismatch", "", a.ID, err.Error())
+			e.audit(ctx, req.Actor, pinEvent(err), "", a.ID, err.Error())
 			return nil, fmt.Errorf("%w: %w", ErrConflict, err)
 		}
 	}
@@ -1118,7 +1123,13 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 		return err
 	}
 	if ap.State != "pending" {
-		return fmt.Errorf("%w: approval is %s", ErrConflict, ap.State)
+		note := ""
+		if ap.State == store.StateStale {
+			if r, err := e.store.GetRun(ctx, ap.RunID); err == nil {
+				note = staleNote(r)
+			}
+		}
+		return fmt.Errorf("%w: approval is %s%s", ErrConflict, ap.State, note)
 	}
 	r, err := e.store.GetRun(ctx, ap.RunID)
 	if err != nil {
@@ -1132,7 +1143,7 @@ func (e *Engine) Approve(ctx context.Context, approvalID string, u *store.User, 
 		}
 	}
 	if r.State != store.StatePendingApproval || r.DryRunState == "running" {
-		return fmt.Errorf("%w: run is %s (dry run %s)", ErrConflict, r.State, r.DryRunState)
+		return fmt.Errorf("%w: run is %s (dry run %s)%s", ErrConflict, r.State, r.DryRunState, staleNote(r))
 	}
 	required := e.RequiredApprovals()
 	if required > 1 && r.UserID != "" && r.UserID == u.ID {
@@ -1348,7 +1359,7 @@ func (e *Engine) StartDryRun(ctx context.Context, runID string, u *store.User) e
 		}
 	}
 	if r.State != store.StatePendingApproval || r.DryRunState == "running" {
-		return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
+		return fmt.Errorf("%w: run is %s%s", ErrConflict, r.State, staleNote(r))
 	}
 	a, err := LoadArchivedAction(r)
 	if err != nil {
@@ -1582,8 +1593,9 @@ func (e *Engine) staleIfIsolationChanged(ctx context.Context, r *store.Run) (boo
 }
 
 // unavailableReason says why a run of the fixed action a must not start now:
-// the saved action was disabled or deleted, or the YAML action is blocked
-// with `approval: disabled`. It returns "" when nothing speaks against it.
+// the saved action was disabled or deleted, the version of the run is refused
+// by revalidateSaved, or the YAML action is blocked with `approval: disabled`.
+// It returns "" when nothing speaks against it.
 // Ad-hoc and revert runs have no catalog entry and are never refused here
 // (a revert undoes a finished run and stays possible). The saved state is
 // read from the database, which SetSavedState changes before it rebuilds
@@ -1601,6 +1613,12 @@ func (e *Engine) unavailableReason(ctx context.Context, r *store.Run, a *action.
 		}
 		if h.State != store.SavedActive {
 			return "action " + r.ActionID + " is disabled", nil
+		}
+		// The version of the run is not offered any more (the check of this
+		// release refuses it): the run would be approved and then not start.
+		//nolint:nilerr // the refusal is the answer (a reason), not a failure of the check
+		if err := revalidateSaved(a); err != nil {
+			return "action " + r.ActionID + " is refused: " + err.Error(), nil
 		}
 		return "", nil
 	}
@@ -1641,9 +1659,22 @@ func (e *Engine) staleIfActionUnavailable(ctx context.Context, r *store.Run, a *
 	return fmt.Errorf("%w: %s", ErrConflict, msg)
 }
 
+// staleNote is the reason a run was closed as stale (": action x is
+// disabled since the request, ..."), for the conflict that answers a decision
+// on it, or "" when the run is not stale.
+func staleNote(r *store.Run) string {
+	if r.State == store.StateStale && r.Message != "" {
+		return ": " + r.Message
+	}
+	return ""
+}
+
 // staleApprovals closes every open approval whose isolation changed, for
-// example by a configuration change before a restart.
-func (e *Engine) staleApprovals(ctx context.Context) {
+// example by a configuration change before a restart, or whose fixed action
+// is disabled or deleted. With a non-empty onlyAction it looks at the open
+// approvals of that action only (SetSavedState calls it, so the inbox and
+// the count of open requests do not keep an approval that cannot be given).
+func (e *Engine) staleApprovals(ctx context.Context, onlyAction string) {
 	list, err := e.store.PendingApprovals(ctx)
 	if err != nil {
 		e.log.Error("check open approvals", "error", err)
@@ -1655,11 +1686,17 @@ func (e *Engine) staleApprovals(ctx context.Context) {
 			e.log.Error("check open approvals: load run", "run", ap.RunID, "error", err)
 			continue
 		}
-		if r.State == store.StatePendingApproval {
-			// Its errors are logged inside (the cause); the message it
-			// returns is for users and the approval stays open for the
-			// checks before every approve and start, which fail closed.
-			_, _ = e.staleIfIsolationChanged(ctx, r)
+		if r.State != store.StatePendingApproval || (onlyAction != "" && r.ActionID != onlyAction) {
+			continue
+		}
+		// The errors are logged inside (the cause); the message they carry
+		// is for users and the approval stays open for the checks before
+		// every approve and start, which fail closed.
+		if stale, _ := e.staleIfIsolationChanged(ctx, r); stale {
+			continue
+		}
+		if a, err := LoadArchivedAction(r); err == nil {
+			_ = e.staleIfActionUnavailable(ctx, r, a)
 		}
 	}
 }

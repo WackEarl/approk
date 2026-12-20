@@ -64,6 +64,24 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	return &Store{db: db}, nil
 }
 
+// OpenReadOnly opens the existing database at path for reading only: nothing
+// is migrated and nothing can be written, not even by accident (the driver
+// refuses). It is for a command that looks at a database that a running
+// service may own; Backup makes a copy of it that can be opened and migrated
+// with Open.
+func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
+	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if err := db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Store{db: db}, nil
+}
+
 // Ping checks that the database is reachable.
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 
@@ -217,6 +235,39 @@ func (s *Store) CreateSession(ctx context.Context, se *Session) error {
 	_, err := s.db.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, csrf, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
 		se.TokenHash, se.UserID, se.CSRF, ts(now()), ts(se.ExpiresAt))
 	return err
+}
+
+// StartSession stores a session and keeps at most limit sessions of its user:
+// the expired ones go first, then the oldest of the valid ones, so the new
+// session always stays. Insert and cleanup are one transaction, so parallel
+// logins of one user cannot all see room that is not there. It returns how
+// many valid sessions it ended. A limit below 1 keeps no limit.
+func (s *Store) StartSession(ctx context.Context, se *Session, limit int) (ended int64, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	t := now()
+	if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (token_hash, user_id, csrf, created_at, expires_at) VALUES (?, ?, ?, ?, ?)`,
+		se.TokenHash, se.UserID, se.CSRF, ts(t), ts(se.ExpiresAt)); err != nil {
+		return 0, err
+	}
+	if limit > 0 {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND expires_at < ?`, se.UserID, ts(t)); err != nil {
+			return 0, err
+		}
+		res, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = ? AND token_hash NOT IN (
+			SELECT token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?)`,
+			se.UserID, se.UserID, limit)
+		if err != nil {
+			return 0, err
+		}
+		if ended, err = res.RowsAffected(); err != nil {
+			return 0, err
+		}
+	}
+	return ended, tx.Commit()
 }
 
 // SessionByHash returns a valid session and its (enabled) user.
@@ -443,6 +494,30 @@ func (s *Store) SearchAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, e
 		out = append(out, e)
 	}
 	return out, rows.Err()
+}
+
+// LatestAuditOf returns the newest audit entry of an action whose event is one
+// of events, or nil when there is none.
+func (s *Store) LatestAuditOf(ctx context.Context, actionID string, events ...string) (*AuditEntry, error) {
+	if len(events) == 0 {
+		return nil, nil
+	}
+	args := []any{actionID}
+	for _, ev := range events {
+		args = append(args, ev)
+	}
+	q := `SELECT id, at, actor, event, run_id, action_id, details FROM audit WHERE action_id = ? AND event IN (?` + strings.Repeat(",?", len(events)-1) + `) ORDER BY id DESC LIMIT 1`
+	var e AuditEntry
+	var at string
+	err := s.db.QueryRowContext(ctx, q, args...).Scan(&e.ID, &at, &e.Actor, &e.Event, &e.RunID, &e.ActionID, &e.Details)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	e.At = pt(at)
+	return &e, nil
 }
 
 // PurgeAudit deletes entries older than before (retention).
