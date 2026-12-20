@@ -95,12 +95,14 @@ func TestReleaseLocksSaysWhenThereAreNone(t *testing.T) {
 }
 
 // The page of an interrupted run explains what interrupted means (approk
-// stopped, nothing was reverted, the locks are kept) and what to do next.
+// stopped, it did not revert the run as a whole, a revert in progress may be
+// partly done, the locks are kept) and what to do next. The part about
+// releasing the locks is shown only while the run holds locks.
 func TestRunPageExplainsInterruptedRun(t *testing.T) {
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"hello"}}))
 	alice := webLogin(t, en, "alice")
-	page := func(who, state string) string {
+	page := func(who, state string, locks ...string) string {
 		t.Helper()
 		var rr runResponse
 		if st := bot.do("POST", "/api/v1/actions/hello/runs", map[string]any{"params": map[string]any{"who": who}, "reason": "test " + state}, &rr); st != 201 {
@@ -109,11 +111,23 @@ func TestRunPageExplainsInterruptedRun(t *testing.T) {
 		if ok, err := en.st.SetRunState(t.Context(), rr.RunID, []string{store.StatePendingApproval}, state, ""); !ok || err != nil {
 			t.Fatal(ok, err)
 		}
+		if len(locks) > 0 {
+			if holder, err := en.st.TryLock(t.Context(), rr.RunID, locks); holder != "" || err != nil {
+				t.Fatal(holder, err)
+			}
+		}
 		_, p := alice.page("/runs/" + rr.RunID)
 		return p
 	}
-	if p := page("moon", store.StateInterrupted); !strings.Contains(p, "interrupted-hint") || !strings.Contains(p, "release the locks") {
-		t.Error("the page of an interrupted run does not explain what happened and what to do")
+	p := page("moon", store.StateInterrupted, "file:/moon")
+	if !strings.Contains(p, "interrupted-hint") || !strings.Contains(p, "release the locks") {
+		t.Error("the page of an interrupted run that holds locks does not explain what happened and what to do")
+	}
+	if strings.Contains(p, "nothing was reverted") || !strings.Contains(p, "approk did not revert it as a whole; if it was reverting, part of the revert may already be done.") {
+		t.Error("the interrupted hint does not say that a revert in progress may be partly done")
+	}
+	if p := page("world", store.StateInterrupted); !strings.Contains(p, "interrupted-hint") || strings.Contains(p, "release the locks") || !strings.Contains(p, "part of the revert may already be done") {
+		t.Error("the interrupted hint of a run without locks offers to release locks or lost its text")
 	}
 	if p := page("world", store.StateSucceeded); strings.Contains(p, "interrupted-hint") {
 		t.Error("the interrupted hint is shown for a run that succeeded")
