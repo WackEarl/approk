@@ -62,6 +62,36 @@ func TestLimiter(t *testing.T) {
 	}
 }
 
+// Release gives back one reserved attempt and nothing more: the failures of
+// other attempts stay, and a locked key stays locked.
+func TestLimiterRelease(t *testing.T) {
+	l := NewLimiter(3, time.Minute)
+	now := time.Now()
+	l.now = func() time.Time { return now }
+	l.Release("none") // unknown key: nothing happens
+	l.Reserve("k")
+	l.Reserve("k")
+	l.Release("k")
+	// One attempt is still counted: two more reach the limit of 3.
+	if !l.Reserve("k") || !l.Allowed("k") {
+		t.Fatal("locked after 2 counted attempts")
+	}
+	if l.Reserve("k"); l.Allowed("k") {
+		t.Fatal("the failure that was not released is gone")
+	}
+	// A locked key is not unlocked by a release of an attempt that was
+	// counted before the lock.
+	l.Release("k")
+	if l.Allowed("k") {
+		t.Fatal("Release unlocked a locked key")
+	}
+	l.Reserve("only")
+	l.Release("only")
+	if _, ok := l.failures["only"]; ok {
+		t.Fatal("an emptied entry stays in the limiter")
+	}
+}
+
 // The limiter keeps at most maxKeys entries, so failures for many distinct
 // keys (random usernames) cannot grow it without bound. Locked keys are
 // evicted last.

@@ -48,7 +48,7 @@ func newDockerEnv(t *testing.T) (*env, *dockerfake.Server) {
 
 func addExampleAction(t *testing.T, en *env, name string) {
 	t.Helper()
-	data, err := os.ReadFile("../../examples/actions/" + name)
+	data, err := os.ReadFile("../../examples/templates/" + name)
 	if err != nil {
 		t.Fatal(err)
 	}

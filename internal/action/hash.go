@@ -16,7 +16,17 @@ func sum(v any) string {
 	return hex.EncodeToString(h[:])
 }
 
-// Version is a hash over the canonical definition of an action.
+// The hashes below are stored (saved versions, approvals, runs, archives), so
+// their format is fixed: each one is the SHA-256, as lower-case hex, of the
+// json.Marshal of a Go value, which makes the json names, the order of the
+// struct fields and omitempty/omitzero part of the format. A new field must
+// be omitted while it has its zero value (as restarts_approk and
+// approval_until are), or every stored hash stops matching. The golden values
+// in hash_golden_test.go catch such a change; SPEC 4.7 describes what is
+// bound.
+
+// Version is a hash over the canonical definition of an action: the action as
+// JSON without Version, Source, VersionNo and the live Status.
 func Version(a *Action) string {
 	c := *a
 	c.Version, c.Source, c.VersionNo = "", "", 0
@@ -47,8 +57,11 @@ func scriptRun(s *Script) string {
 	return s.Run
 }
 
-// CodeHash is the SHA-256 over every script of every part plus the files.
-// It is fixed when a run is created.
+// CodeHash is the SHA-256 over every script of every part (code, precheck,
+// test, revert, backup and their tests, by part ID and in the order of the
+// action) plus the files (name and SHA-256 of the decoded content, sorted by
+// name). Nothing else of the definition is in it. It is fixed when a run is
+// created.
 func CodeHash(a *Action) string {
 	var c struct {
 		Parts []codePart `json:"parts"`
@@ -87,6 +100,9 @@ type bindingPart struct {
 	Timeouts []string `json:"timeouts"`
 	DryRun   bool     `json:"dry_run"`
 	Sandbox  string   `json:"sandbox"`
+	// RestartsApprok is left out when false, so the hashes of parts that do
+	// not restart approk stay what they were.
+	RestartsApprok bool `json:"restarts_approk,omitempty"`
 }
 
 func timeouts(p Part) []string {
@@ -134,7 +150,7 @@ func BindingHash(codeHash string, a *Action, params map[string]string, targets m
 		}
 		b.Parts = append(b.Parts, bindingPart{
 			ID: p.ID, Category: c, Executor: p.Executor, Targets: targets[p.ID],
-			Timeouts: timeouts(p), DryRun: p.DryRunEnabled(), Sandbox: isolation[p.ID],
+			Timeouts: timeouts(p), DryRun: p.DryRunEnabled(), Sandbox: isolation[p.ID], RestartsApprok: p.RestartsApprok,
 		})
 	}
 	return sum(b)

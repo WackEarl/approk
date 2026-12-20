@@ -17,8 +17,16 @@ func skipRoot(t *testing.T) {
 	}
 }
 
+// needLandlock is for tests that run an action's script as approk's own
+// user: without Landlock approk refuses to run it. Skips there, fails in CI.
+func needLandlock(t *testing.T) {
+	t.Helper()
+	sandbox.RequireLandlock(t)
+}
+
 func TestDoctor(t *testing.T) {
 	skipRoot(t)
+	needLandlock(t) // doctor exits with 1 when script parts would be refused
 	cfg, _ := writeConfig(t, "127.0.0.1:0")
 	code, out, e := cli(t, "", "-config", cfg, "doctor")
 	if code != 0 || !strings.Contains(out, "Landlock:") || !strings.Contains(out, "Executor local (script): profile workdir, network allow") ||

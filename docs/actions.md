@@ -1,6 +1,6 @@
 # Action reference
 
-An action is a named, reviewable sequence of **parts**. Fixed actions are YAML files in the actions directory (`paths.actions`, one action per file, subdirectories allowed). The files are loaded at start and reloaded when they change; `approk validate` checks them without starting the server. A complete example is [`examples/actions/set-log-level.yaml`](../examples/actions/set-log-level.yaml), the smallest one is [`examples/quickstart/actions/hello.yaml`](../examples/quickstart/actions/hello.yaml). The design behind it is in [SPEC.md](../SPEC.md#5-action-yaml).
+An action is a named, reviewable sequence of **parts**. Fixed actions are YAML files in the actions directory (`paths.actions`, one action per file, subdirectories allowed). The files are loaded at start and reloaded when they change; `approk validate` checks them without starting the server. A complete example is [`examples/templates/set-log-level.yaml`](../examples/templates/set-log-level.yaml), the smallest one is [`examples/quickstart/actions/hello.yaml`](../examples/quickstart/actions/hello.yaml). An empty actions directory gets the [example actions](deployment.md#example-actions) at start. The design behind it is in [SPEC.md](../SPEC.md#5-action-yaml).
 
 Unknown keys are rejected on purpose, so a typo cannot silently turn a safety setting off.
 
@@ -12,7 +12,7 @@ Unknown keys are rejected on purpose, so a typo cannot silently turn a safety se
 | `title` | yes | Short title shown in the approval and in the lists. |
 | `description` | no | Longer text for people and for bots that list the actions. |
 | `group` | no | Group name. A client's permission can name a group (`group:maintenance`) instead of single actions. |
-| `approval` | no | `required` (default): a person approves every run. `none`: runs without approval, only with restricted parameters (see below). `disabled`: the action cannot be run. |
+| `approval` | no | `required` (default): a person approves every run. `none`: runs without approval, only with restricted parameters (see below). `disabled`: the action cannot be run; an open approval of it ends as `stale` and an approved run that has not started yet halts. |
 | `params` | no | Typed parameters, see [Parameters](#parameters). |
 | `env` | no | Fixed environment values for all parts (not secret). Names are uppercase (`CONFIG_FILE`); names that change how interpreters or the loader behave are refused. |
 | `files` | no | Files shipped with the action, see [Files](#files). |
@@ -37,6 +37,7 @@ A part is one step. Every part, and its `precheck`, `test`, `revert` and `backup
 | `targets` | no | What the part touches, for the approver, for example `file:${CONFIG_FILE}` or `container:${container}`. `${name}` stands for a parameter or an `env` value. |
 | `inputs` / `outputs` | no | Values passed between parts. A part writes each declared output as a file `$APPROK_OUT/<name>`; a later part lists it under `inputs` and reads the path in `$APPROK_IN_<NAME>`. Output names are unique in the action, and a part never lists its own output as input. |
 | `timeout` | no | Time limit of `code`. |
+| `restarts_approk` | no | `true` if the part stops approk itself, for example a self-update. `ssh` and `docker` executors only, and a `test` is required. See [A part that restarts approk](#a-part-that-restarts-approk). Shown to the approver and part of the approval binding. |
 | `precheck` | no | Exit 0 means "already done": the part is skipped, the test still runs. A skipped part is never reverted. |
 | `test` | see below | `{run, retries, interval, timeout}`: checks the effect, not only the exit code. Exit 0 passes; failed attempts are repeated up to `retries` at `interval`, within `timeout`. |
 | `revert` | see below | `{run, timeout, test}`: undoes the part. Needs its own `test`. |
@@ -56,6 +57,50 @@ The client (or the file author) proposes the category; the approver confirms or 
 | Approval | once | once | once, plus a second confirmation by a person |
 
 The category of an action is the strictest of its parts. If a part fails, the parts that changed something and can be reverted are reverted in reverse order; an `irreversible` part stops the way back (the run ends `halted`).
+
+### A part that restarts approk
+
+An action can update approk itself. Mark the part that stops approk with `restarts_approk: true`:
+
+```yaml
+- id: update
+  title: Update approk
+  purpose: Pull the new image and restart the container.
+  category: reversible
+  executor: host-ssh
+  language: sh
+  restarts_approk: true
+  code: |
+    docker compose pull approk && docker compose up -d approk
+  test:
+    run: curl -fsS http://127.0.0.1:8080/status | grep -q '"version":"1.2.3"'
+    retries: 30
+    interval: 5s
+    timeout: 10s
+  revert: { run: "...", test: { run: "..." } }
+```
+
+What happens:
+
+1. The approval shows "Restarts approk itself".
+2. Before the code starts, the part gets the state `awaiting_restart`. When approk is shut down by the restart, the run goes to `restarting` (not `interrupted`), and the exit code of the restart command is not evaluated. Output of the restart command after that point is not collected.
+3. When approk starts again it resumes the run: it reconnects to the target, runs the `test` of this part (with its retries), then runs the remaining parts and ends the run as usual.
+4. If the test fails, the normal revert path applies. If approk is not back, or the test does not pass, within `limits.restart_wait` (default 5 minutes, see [deployment](deployment.md)), the run ends `interrupted` and its locks stay, as for any interrupted run. A restart normally takes seconds to a minute; raise the setting for slow hosts.
+
+Rules and advice:
+
+- Ready-made examples: [`restart-approk`](../examples/actions/restart-approk.yaml) for the `docker` executor and [its ssh variant](../examples/templates/ssh-host-root/restart-approk.yaml) for an `ssh` executor on the Docker host (see [ssh executor](ssh-executor.md#actions-for-the-approk-container-through-ssh-host-root)).
+- A restart is allowed in any part. Put it **last** in `code`; what runs after the restart in the same script is not seen.
+- **The test must prove the new instance**, for example a changed version or a short uptime. A test that also passes on the old instance defeats the purpose: it is the only thing that decides success.
+- The resumed run executes exactly the approved parts. approk checks the binding hash again before every part. On a mismatch the run is `halted` **without any revert**: the archived revert scripts would run against a configuration that was not approved. The parts that changed something are marked `not_reverted`, and a person decides about the remaining revert (which checks the binding again). A self-update that changes how the hash is computed therefore halts the run: keep the binding stable between the two versions.
+- A second flagged part later in the run starts a new wait; the deadline begins again. The same happens when approk is stopped again while the test after the restart runs.
+- With the `ssh` executor, the script keeps running on the target while approk is down. After the restart approk first waits (within `limits.restart_wait`) until it has ended, and only then runs the test, the later parts and the cleanup. The test still has to tell the new instance from the old one: it may run while approk answers again but before the update is complete in your sense.
+- With the `docker` executor, approk keeps the restart request alive while it shuts down, but whether the Docker daemon completes it is Docker's behaviour. The `ssh` executor is the safer choice: the script runs detached on the target and survives the shutdown. The `docker` executor has no outputs, so nothing is read back after the restart. In practice `docker restart approk` often ends with approk being killed when its shutdown timeout is over; the run is then recognised at the next start (audit `restarting` appears then, not before).
+- The wait starts when approk stops. If approk was killed hard and could not record that, it starts at the next start instead: the upper bound is then `restart_wait` after approk came back.
+- A run in `restarting` cannot be cancelled until it has resumed; the run page hides the Cancel button meanwhile.
+- If the run is given up (approk not back, or the test not passing within `limits.restart_wait`), it ends `interrupted` and the part stays `awaiting_restart`: whether the restart code ran to its end is not known.
+- Only `code` can restart approk. If the *revert* script of a part restarts approk, the run ends `interrupted` as before: the shutdown stops the revert, and no run waits for it.
+- A dry run does not execute the restart code, and a shutdown during a dry run is never treated as a restart.
 
 ### Environment of a part
 
@@ -84,7 +129,20 @@ Parameters reach the code only as environment variables, never spliced into the 
 | `min`, `max` | Range of an `int` or `number`. |
 | `values` | The allowed values of a `choice`. |
 
-With `approval: none` every parameter must restrict its values: `choice` and `bool` always do, an `int` or `number` needs `min` and `max`, and a `string` needs an anchored pattern (`^…$`) that does not allow arbitrary text. `approk validate` names the offenders.
+With `approval: none` every parameter must restrict its values: `choice` and `bool` always do, an `int` or `number` needs `min` and `max`, and a `string` needs an anchored pattern (`^…$`) that cannot match a shell metacharacter anywhere in a value: a newline, a carriage return, `;`, a backtick, `$`, `|`, `&`, `<` or `>`. approk reads the syntax tree of the pattern, so `.`, `.+`, `\S`, `[^;]`, `^id:.+$` and `^[a-z]+;[0-9]+$` are refused, because they can match one of these characters (a space, quotes and brackets are not in the list). Prefer a list of what is allowed (`^[a-z0-9._-]{1,64}$`) over a list of what is not: a negated class passes when it names all nine, and then still lets everything else through. A pattern that starts with `^` and ends with `$` always has to match the whole value, also with an alternation (`^foo|bar$`) or an inline flag such as `(?m)`. `approk validate` names the offenders.
+
+### Standing approval with an end (`approval_until`)
+
+`approval: none` is a standing approval: the definition was approved once and every request runs without a human. `approval_until` gives it an end:
+
+```yaml
+approval: none
+approval_until: 2027-03-31T23:59:00+02:00   # a full time stamp. An unquoted bare date means 00:00 UTC of that day: the window ends at the start of it, not at its end
+```
+
+Write the time **unquoted** (a full time stamp, or an unquoted date). A quoted date such as `"2027-01-01"` is a string, not a time, and is refused (it does not load, a submission is refused with `400`); in JSON only a full time stamp (`"2027-01-01T00:00:00Z"`) is a time. From that moment on a request needs an approval again, like with `approval: required`: the run waits in `pending_approval`, the parameters stay as restricted as before (the rule above still applies), and a person can approve it as usual. The action is not disabled. `approval_until` only goes with `approval: none`. The key is either a time or left out: `null`, an empty string and the zero time `0001-01-01T00:00:00Z` are refused (a standing approval without an end leaves the key out). A time in the past loads, with a warning (the action needs an approval); a **saved action** whose definition has a time in the past is refused when it is submitted. The end is part of the definition and of its version: a saved action changes it only with a new storage review, which shows the end to the approver. Runs that were created inside the window are not affected by its end (they were decided when they were requested).
+
+An approver or admin can end a standing approval earlier with **Revoke** on the action page (or `POST /api/v1/actions/{id}/standing/revoke`), also for an action without `approval_until`; **Restore** takes it back. A revocation names the version of the definition that was revoked: when the definition changes (an edited file, a new saved version) the new version has a standing approval that nobody revoked. The audit log says so (`standing_revocation_lapsed`) and the action page shows an "earlier revocation" note. The revocation of the old version is kept: if that exact definition comes back, it is revoked again. **Restore** is refused (`409`) while `approvals.min_approvals` is above 1: one person can end a standing approval, but to bring it back the action needs a new definition (a new storage review with that many approvals). **Restore** deletes the revocation of the current version only, and only while it is in force: after `approval_until` there is nothing left to restore (`409`). Revoking again what is revoked already is `409`. When an action file is edited while the service is stopped, the start writes no `standing_revocation_lapsed` entry (the page still shows the earlier revocation). A revocation does not stop runs that were already queued or are restarting (they were decided when they were requested): the answer of the revocation lists the newest 50 (`open_runs`, `open_runs_more`; `open_runs_unknown` when the list could not be read) and the action page offers to cancel them. While `approvals.min_approvals` is above 1 the page shows no Restore button. The action list and page show "no approval until …", "approval required again: the window ended …" or "revoked by …"; the audit log has `standing_revoked`, `standing_restored` and, for a run inside the window, `run_without_approval` with the end.
 
 ## Files
 
@@ -93,6 +151,8 @@ With `approval: none` every parameter must restrict its values: `choice` and `bo
 ## Validation and lint
 
 On load, `approk validate` and on submission approk checks, among other things: part count and the character limit, known categories and executors, `test` and `revert` where the category requires them, parameter definitions, that `inputs` refer to `outputs` of earlier parts, and the syntax of the scripts (`bash -n`, `sh -n`, `python -m py_compile`). `shellcheck` findings are warnings and never block.
+
+The approval page condenses all warnings into one line at the top of the summary (for example "2 warnings: rm, protected path") and folds the details away. The patterns of `ui.safe_patterns` (by default `rm`, `mv`, `dd`, `sed -i`, `docker rm`/`rmi`/`prune`, a redirect `>` to a file, `>>`, `tee`, `shred`, `truncate`, `find -delete`, `rsync --delete`, `chmod`/`chown`/`chgrp`, `systemctl start|stop|restart|…`, `mkfs` and `kill -9`) are checked in the code of every part: in a safe part a hit is a warning that the part claims to change nothing, in any other part it only names what the code does. `ui.warn_paths` works the same way for protected paths. Full-line comments are left out before the patterns apply. **No warning does not mean harmless:** the patterns are hints and not a parser. They name a `>` in a heredoc or in `[[ a > b ]]`, and they miss what a shell builds at run time (`eval`, a variable that holds a command, a command in a downloaded script). The approver reads the code; the risk line only points at what is easy to overlook.
 
 **Block headings.** Comments such as `# --- Restart the web container ---` in the
 code of a part help the approver read longer scripts, and the examples use them.

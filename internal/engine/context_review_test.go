@@ -74,7 +74,7 @@ func TestApproveSubmissionRebuildsCatalogWhenContextEnds(t *testing.T) {
 			cancel()
 		}
 	})
-	if err := en.e.ApproveSubmission(ctx, v.ID, approver); err != nil {
+	if err := en.e.ApproveSubmission(ctx, v.ID, approver, ""); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	if a := en.e.Catalog().Actions["late"]; a == nil || a.Source != action.SourceSaved {

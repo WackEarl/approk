@@ -1,0 +1,20 @@
+id: backup-database
+title: Back up the database
+description: Writes a consistent copy of the database to /data/backup in the approk container (approk backup). The file is new, private to approk, and never overwrites another one. It does not contain the secret key, the archive, the actions or the configuration; copy those and the backup file off the host (see "Backup" in docs/deployment.md). The file stays in the data volume next to the database and is never rotated, so copy it away and delete old ones. Needs the docker executor of examples/config.container-docker.yaml.
+group: setup
+approval: required
+status: [docker/approk]   # live status next to the action: a probe from the executor configuration
+rate_limit: { max: 6, per: 1h }
+
+parts:
+  - id: backup
+    title: Write the database copy
+    purpose: Keep a restorable copy of users, clients, runs, approvals and the audit log
+    category: safe
+    # The only change is a new file; nothing existing is touched.
+    executor: docker
+    language: docker
+    targets: ["container:approk"]
+    timeout: 120s
+    code: |
+      exec approk-backup

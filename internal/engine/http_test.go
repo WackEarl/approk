@@ -143,7 +143,7 @@ func TestHTTPFailedTestRunsRevert(t *testing.T) {
 	en, a := newHTTPEnv(t)
 	a.ignorePut = true
 	// The example with a single try for the test, so the test is fast.
-	data, err := os.ReadFile("../../examples/actions/enable-maintenance.yaml")
+	data, err := os.ReadFile("../../examples/templates/enable-maintenance.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,7 @@ func TestCallbackEventNamesMatchTheEngine(t *testing.T) {
 	engineEvents := []string{
 		engine.EventApprovalRequested, engine.EventApproved, engine.EventDenied, engine.EventExpired, engine.EventRunFinished,
 		engine.EventSubmissionApproved, engine.EventSubmissionDenied, engine.EventSubmissionExpired,
+		engine.EventReviewRequested,
 	}
 	if !slices.Equal(config.CallbackEvents, engineEvents) {
 		t.Errorf("config.CallbackEvents = %q, engine events %q", config.CallbackEvents, engineEvents)

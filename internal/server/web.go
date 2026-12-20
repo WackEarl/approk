@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"html/template"
@@ -31,6 +33,7 @@ var staticFS embed.FS
 type pages struct{ t map[string]*template.Template }
 
 var funcs = template.FuncMap{
+	"digest": action.DescribeWarnings,
 	"when": func(t time.Time) string {
 		if t.IsZero() {
 			return "–"
@@ -170,8 +173,6 @@ type view struct {
 	Flash   string
 	Error   string
 	Data    any
-	// Version is the running version, shown in the footer of every page.
-	Version string
 	// Section is the part of the site the page belongs to ("inbox", "runs",
 	// ...); the header marks its link with aria-current.
 	Section string
@@ -183,7 +184,7 @@ func navSection(path string) string {
 	if path == "/" || strings.HasPrefix(path, "/approvals/") || strings.HasPrefix(path, "/submissions/") {
 		return "inbox"
 	}
-	for _, sec := range []string{"actions", "runs", "documents", "audit", "account", "admin"} {
+	for _, sec := range []string{"actions", "runs", "documents", "audit", "account", "admin", "status"} {
 		if path == "/"+sec || strings.HasPrefix(path, "/"+sec+"/") {
 			return sec
 		}
@@ -192,7 +193,7 @@ func navSection(path string) string {
 }
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, p *principal, status int, page, title string, data any) {
-	v := view{Title: title, Data: data, Flash: r.URL.Query().Get("msg"), Section: navSection(r.URL.Path), Version: s.build.Version}
+	v := view{Title: title, Data: data, Flash: r.URL.Query().Get("msg"), Section: navSection(r.URL.Path)}
 	if p != nil && p.user != nil {
 		v.User, v.CSRF, v.Admin, v.Approve = p.user, p.session.CSRF, p.isAdmin(), p.canApprove()
 		if items, err := s.inbox(r.Context()); err == nil {
@@ -299,7 +300,7 @@ func (s *Server) routesWeb() {
 	m.HandleFunc("GET /approvals/{id}", s.web(userOnly, s.webApproval))
 	m.HandleFunc("POST /approvals/{id}/approve", s.web(approverReq, s.webApprove))
 	m.HandleFunc("POST /approvals/{id}/deny", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.Deny(r.Context(), r.PathValue("id"), p.user, r.PostFormValue("reason")); err != nil {
+		if err := s.e.Deny(r.Context(), r.PathValue("id"), p.user, decisionText(r.PostFormValue("comment"), r.PostFormValue("reason"))); err != nil {
 			return err
 		}
 		redirect(w, r, "/", "Denied.")
@@ -307,14 +308,18 @@ func (s *Server) routesWeb() {
 	}))
 	m.HandleFunc("GET /submissions/{id}", s.web(userOnly, s.webSubmission))
 	m.HandleFunc("POST /submissions/{id}/approve", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.ApproveSubmission(r.Context(), r.PathValue("id"), p.user); err != nil {
+		if err := s.e.ApproveSubmission(r.Context(), r.PathValue("id"), p.user, r.PostFormValue("comment")); err != nil {
 			return err
+		}
+		if v, err := s.st.SavedVersionByID(r.Context(), r.PathValue("id")); err == nil && v.State == store.VersionPending {
+			redirect(w, r, "/submissions/"+v.ID, "Your approval is recorded. The action is saved when the others have approved.")
+			return nil
 		}
 		redirect(w, r, "/", "Action saved.")
 		return nil
 	}))
 	m.HandleFunc("POST /submissions/{id}/deny", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := s.e.DenySubmission(r.Context(), r.PathValue("id"), p.user, r.PostFormValue("reason")); err != nil {
+		if err := s.e.DenySubmission(r.Context(), r.PathValue("id"), p.user, decisionText(r.PostFormValue("comment"), r.PostFormValue("reason"))); err != nil {
 			return err
 		}
 		redirect(w, r, "/", "Submission denied.")
@@ -326,6 +331,34 @@ func (s *Server) routesWeb() {
 	m.HandleFunc("GET /probes/{alias}", s.web(userOnly, s.webProbes))
 	m.HandleFunc("GET /probes/{alias}/{name}", s.web(userOnly, s.webProbe))
 	m.HandleFunc("POST /actions/{id}/run", s.web(approverReq, s.webRunAction))
+	m.HandleFunc("POST /actions/{id}/standing", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		id := r.PathValue("id")
+		msg := "Standing approval restored."
+		switch r.PostFormValue("op") {
+		case "revoke":
+			open, err := s.e.RevokeStanding(r.Context(), id, p.user)
+			if err != nil {
+				return err
+			}
+			msg = "Standing approval revoked: requests need an approval now."
+			switch {
+			case open.Unknown:
+				msg += " The runs of this action that are queued or restarting could not be listed: look in the run list for runs that were created before and cancel them if they should not run."
+			case open.More:
+				msg += fmt.Sprintf(" More than %d runs of this action are queued or restarting and were created before: the newest are listed below, cancel the others in the run list if they should not run.", engine.OpenRunsLimit)
+			case len(open.Runs) > 0:
+				msg += fmt.Sprintf(" %d run(s) of this action are queued or restarting and were created before: cancel them below if they should not run.", len(open.Runs))
+			}
+		case "restore":
+			if err := s.e.RestoreStanding(r.Context(), id, p.user, r.PostFormValue("version")); err != nil {
+				return err
+			}
+		default:
+			return &action.ValidationError{Problems: []string{"unknown operation"}}
+		}
+		redirect(w, r, "/actions/"+id, msg)
+		return nil
+	}))
 	m.HandleFunc("POST /actions/{id}/state", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		state := r.PostFormValue("state")
 		switch state {
@@ -434,7 +467,7 @@ func (s *Server) routesWeb() {
 			SubmitAdhoc: r.PostFormValue("submit_adhoc") != "", SubmitAction: r.PostFormValue("submit_action") != "",
 			ReadAllRuns: r.PostFormValue("read_all_runs") != "", ReadAudit: r.PostFormValue("read_audit") != "",
 			Cancel: r.PostFormValue("cancel") != "", ShareDocument: r.PostFormValue("share_document") != "",
-			RequestRevert: r.PostFormValue("request_revert") != "",
+			RequestRevert: r.PostFormValue("request_revert") != "", Review: r.PostFormValue("review") != "",
 		}
 		perms.Actions = append(perms.Actions, strings.FieldsFunc(r.PostFormValue("actions"), func(c rune) bool { return c == ',' || c == ' ' || c == '\n' })...)
 		c, tok, err := admin.CreateClient(r.Context(), s.st, p.actor(), r.PostFormValue("name"), perms)
@@ -513,7 +546,7 @@ func (s *Server) webInbox(w http.ResponseWriter, r *http.Request, p *principal) 
 	if err != nil {
 		return err
 	}
-	active, err := s.st.ListRuns(r.Context(), store.RunFilter{States: []string{store.StateQueued, store.StateRunning, store.StateReverting}, Limit: 50})
+	active, err := s.st.ListRuns(r.Context(), store.RunFilter{States: []string{store.StateQueued, store.StateRunning, store.StateReverting, store.StateRestarting}, Limit: 50})
 	if err != nil {
 		return err
 	}
@@ -608,7 +641,50 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 	}
 	dryLog, _, _ := readLog(d.Run, d.Action, "", 300, true)
 	parts := s.runPartViews(r.Context(), d.Action, d.Run)
+	var reviewers []*store.Client
+	if d.Approval.State == "pending" && d.Blocked == "" && p.canApprove() {
+		if reviewers, err = s.e.Reviewers(r.Context(), d.Run); err != nil {
+			return err
+		}
+	}
+	var sim *engine.Similar
+	// The hint is for approvers (SPEC 3.3, docs/api.md); a viewer sees the
+	// approval but not what was approved before.
+	if d.Approval.State == "pending" && d.Blocked == "" && p.canApprove() {
+		if sim, err = s.e.SimilarApprovals(r.Context(), d.Run, d.Action); err != nil {
+			s.log.Warn("similar approvals", "run", d.Run.ID, "error", err) // a hint: the page works without it
+			sim = nil
+		}
+	}
+	// The document that the requester attached. It may have been removed by
+	// the retention since; the approval then says so.
+	var docView map[string]any
+	docGone := false
+	if id := d.Run.DocumentID; id != "" {
+		doc, err := s.st.DocumentByID(r.Context(), id)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			docGone = true
+		case err != nil:
+			return err
+		default:
+			if docView, err = s.documentView(r.Context(), doc); err != nil {
+				s.log.Warn("document preview", "document", id, "error", err) // the link still works
+				docView = map[string]any{"Doc": doc, "Client": s.clientNames(r.Context())[doc.ClientID]}
+			}
+		}
+	}
+	d.Approval.Required = s.e.RequiredApprovals()
+	voted, own := false, false
+	if p.user != nil {
+		for _, v := range d.Approval.Votes {
+			voted = voted || (v.UserID == p.user.ID && v.Decision == "approve")
+		}
+		// With several approvals needed the requester's own vote is refused.
+		own = d.Approval.Required > 1 && d.Run.UserID != "" && d.Run.UserID == p.user.ID
+	}
 	s.render(w, r, p, 200, "approval", "Approval", map[string]any{
+		"Document": docView, "DocumentGone": docGone, "Voted": voted, "Own": own, "Reviews": d.Reviews, "Reviewers": reviewers, "Similar": sim,
 		"D": d, "Parts": parts, "Risk": overallRisk(parts, string(d.Action.Category())), "Requester": s.requesterName(r.Context(), d.Run.ClientID, d.Run.UserID),
 		"HasBackup": hasBackup(d.Action), "DryRunLog": dryLog, "CodeHash": d.Run.CodeHash,
 		"Pending": d.Approval.State == "pending", "Blocked": d.Blocked,
@@ -617,7 +693,8 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 }
 
 func approvalInput(r *http.Request, a *action.Action) engine.ApprovalInput {
-	in := engine.ApprovalInput{Categories: map[string]action.Category{}, BackupEnabled: r.PostFormValue("backup") == "on"}
+	in := engine.ApprovalInput{Categories: map[string]action.Category{}, BackupEnabled: r.PostFormValue("backup") == "on",
+		Comment: r.PostFormValue("comment")}
 	for _, p := range a.Parts {
 		if v := r.PostFormValue("cat_" + p.ID); v != "" {
 			in.Categories[p.ID] = action.Category(v)
@@ -636,6 +713,21 @@ func (s *Server) webApprove(w http.ResponseWriter, r *http.Request, p *principal
 		return err
 	}
 	in := approvalInput(r, d.Action)
+	// A failed review needs its own confirmation, before the one for
+	// irreversible parts. The engine enforces it too (API: confirm_failed_review).
+	failed, err := s.e.FailedReviews(r.Context(), d.Run)
+	if err != nil {
+		return err
+	}
+	// The confirmation is bound to the failed reviews that were shown: when
+	// another one arrives after the page was read, the page comes again.
+	token := reviewToken(failed)
+	reviewConfirmed := len(failed) > 0 && r.PostFormValue("confirm_review") == token
+	if len(failed) > 0 && !reviewConfirmed {
+		s.render(w, r, p, 200, "reviewconfirm", "Failed review", map[string]any{"D": d, "In": in, "Failed": failed, "Token": token})
+		return nil
+	}
+	in.ConfirmFailedReview = reviewConfirmed
 	preview := in
 	preview.DoubleConfirm = true
 	dec, binding, notes, err := s.e.Decide(d.Run, d.Action, preview)
@@ -655,12 +747,17 @@ func (s *Server) webApprove(w http.ResponseWriter, r *http.Request, p *principal
 		}
 		sort.Strings(ids)
 		s.render(w, r, p, 200, "confirm", "Confirm", map[string]any{"D": d, "In": in, "Binding": binding,
-			"Notes": notes, "Irreversible": ids, "Backup": dec.BackupEnabled})
+			"Notes": notes, "Irreversible": ids, "Backup": dec.BackupEnabled, "ReviewConfirmed": reviewConfirmed, "Token": token})
 		return nil
 	}
 	in.DoubleConfirm = irreversible
 	if err := s.e.Approve(r.Context(), d.Approval.ID, p.user, in); err != nil {
 		return err
+	}
+	if ap, err := s.st.GetApproval(r.Context(), d.Approval.ID); err == nil && ap.State == "pending" {
+		// One approval of several: nothing runs yet.
+		redirect(w, r, "/approvals/"+ap.ID, fmt.Sprintf("Your approval is recorded (%d of %d). The run starts when the others have approved.", ap.Given, s.e.RequiredApprovals()))
+		return nil
 	}
 	redirect(w, r, "/runs/"+d.Run.ID, "Approved.")
 	return nil
@@ -679,8 +776,29 @@ func (s *Server) webSubmission(w http.ResponseWriter, r *http.Request, p *princi
 	if cur := s.e.Catalog().Actions[v.ActionID]; cur != nil && cur.Source == action.SourceSaved {
 		active = cur
 	}
+	origin, err := s.originOf(r, v.ID)
+	if err != nil {
+		return err
+	}
+	votes, err := s.st.SubmissionVotes(r.Context(), v.ID)
+	if err != nil {
+		return err
+	}
+	required, given, voted := s.e.RequiredApprovals(), 0, false
+	for _, vt := range votes {
+		if vt.Decision == "approve" {
+			// Of an open review only the votes of active approvers count.
+			if vt.Counts || v.State != store.VersionPending {
+				given++
+			}
+			voted = voted || (p.user != nil && vt.UserID == p.user.ID)
+		}
+	}
+	// With several approvals needed the person who saved the run as a
+	// template cannot approve it.
+	own := required > 1 && p.user != nil && origin != nil && origin.CreatedBy == "user:"+p.user.Username
 	s.render(w, r, p, 200, "submission", "Storage review", map[string]any{
-		"V": v, "A": a, "Active": active, "Requester": s.requesterName(r.Context(), v.ClientID, ""),
+		"Votes": votes, "Given": given, "Required": required, "Voted": voted, "Own": own, "Origin": origin, "V": v, "A": a, "Active": active, "Requester": s.requesterName(r.Context(), v.ClientID, ""),
 		"Pending": v.State == store.VersionPending, "NoApproval": a.Approval == action.ApprovalNone,
 		"Irreversible": hasIrreversible(a),
 	})
@@ -725,6 +843,14 @@ func (s *Server) webAction(w http.ResponseWriter, r *http.Request, p *principal)
 		data["A"], data["S"], data["CodeHash"] = a, summarize(a, c), action.CodeHash(a)
 		data["DryRunnable"] = anyDryRun(a)
 		data["Probes"] = s.probeViews(a)
+		data["IsSaved"] = c.Saved[id] != nil
+		if n := s.e.RequiredApprovals(); n > 1 {
+			data["FourEyes"] = n // one person cannot restore a standing approval
+		}
+		if c.StandingState(a, time.Now()) == engine.StandingRevoked {
+			// A revocation does not stop runs that were queued before it.
+			data["OpenRuns"] = s.e.OpenRunsOf(r.Context(), id)
+		}
 	} else {
 		sa, err := s.st.SavedActionByID(r.Context(), id)
 		if err != nil || sa.State == store.SavedDeleted {
@@ -798,7 +924,7 @@ func (s *Server) webRuns(w http.ResponseWriter, r *http.Request, p *principal) e
 		return err
 	}
 	s.render(w, r, p, 200, "runs", "Runs", map[string]any{"Runs": runs, "Q": r.URL.Query(), "States": []string{
-		store.StatePendingApproval, store.StateQueued, store.StateRunning, store.StateReverting, store.StateSucceeded,
+		store.StatePendingApproval, store.StateQueued, store.StateRunning, store.StateRestarting, store.StateReverting, store.StateSucceeded,
 		store.StateReverted, store.StateHalted, store.StateHaltedReverted, store.StateDenied, store.StateExpired, store.StateQueuedTimeout,
 		store.StateInterrupted, store.StateCancelled}})
 	return nil
@@ -825,6 +951,11 @@ func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) er
 	}
 	if ap, err := s.st.ApprovalByRun(r.Context(), run.ID); err == nil {
 		data["Approval"] = ap
+		// An approved ad-hoc run can become a template (a storage review).
+		data["CanTemplate"] = ap.State == "approved" && run.Kind == action.KindAdhoc && aerr == nil
+		if a != nil {
+			data["TemplateTitle"] = a.Title
+		}
 	}
 	if locks, err := s.st.LocksOf(r.Context(), run.ID); err == nil {
 		data["Locks"] = locks
@@ -883,4 +1014,20 @@ func deleteUserError(err error) error {
 		return &action.ValidationError{Problems: []string{"the last active admin cannot be deleted"}}
 	}
 	return err
+}
+
+// reviewToken identifies the failed reviews that an approver was shown, by
+// their IDs and the time of their answer (an answer that is changed gets a new
+// time). It is the value of the hidden field confirm_review, so a confirmation
+// only covers what was on the page. It is no secret, and the engine does not
+// look at it: the engine asks for confirm_failed_review.
+func reviewToken(failed []*store.Review) string {
+	if len(failed) == 0 {
+		return ""
+	}
+	h := sha256.New()
+	for _, v := range failed {
+		fmt.Fprintf(h, "%s|%d\n", v.ID, v.DecidedAt.UnixNano())
+	}
+	return hex.EncodeToString(h.Sum(nil))[:32]
 }

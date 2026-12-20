@@ -320,6 +320,24 @@ func (l *Limiter) evict(t time.Time) {
 	delete(l.failures, victim)
 }
 
+// Release takes back one Reserve of the same attempt, for an attempt that
+// turned out not to be a failure (the login succeeded, or only the second
+// factor is missing). It returns only what that attempt counted itself: the
+// failures of other attempts stay, so a successful login cannot be used to
+// clear the count that guesses built up. A key that is locked stays locked,
+// because the lockout may stem from other attempts that are still running.
+func (l *Limiter) Release(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	f := l.failures[key]
+	if f == nil || f.count >= l.max {
+		return
+	}
+	if f.count--; f.count <= 0 {
+		delete(l.failures, key)
+	}
+}
+
 // Reset clears failures after a successful login.
 func (l *Limiter) Reset(key string) {
 	l.mu.Lock()

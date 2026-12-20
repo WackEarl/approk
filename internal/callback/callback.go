@@ -109,21 +109,24 @@ type Part struct {
 // Payload is the JSON body of a callback. It never contains code,
 // parameter values or secrets.
 type Payload struct {
-	Source       string     `json:"source"`
-	Event        string     `json:"event"`
-	DeliveryID   string     `json:"delivery_id"`
-	RunID        string     `json:"run_id,omitempty"`
-	SubmissionID string     `json:"submission_id,omitempty"`
-	Action       string     `json:"action"`
-	Kind         string     `json:"kind,omitempty"`
-	Title        string     `json:"title,omitempty"`
-	Ticket       string     `json:"ticket,omitempty"`
-	Reason       string     `json:"reason,omitempty"`
-	VersionNo    int        `json:"version_no,omitempty"`
-	State        string     `json:"state"`
-	Started      *time.Time `json:"started,omitempty"`
-	Finished     *time.Time `json:"finished,omitempty"`
-	Parts        []Part     `json:"parts,omitempty"`
+	Source       string `json:"source"`
+	Event        string `json:"event"`
+	DeliveryID   string `json:"delivery_id"`
+	RunID        string `json:"run_id,omitempty"`
+	SubmissionID string `json:"submission_id,omitempty"`
+	Action       string `json:"action"`
+	Kind         string `json:"kind,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Ticket       string `json:"ticket,omitempty"`
+	Reason       string `json:"reason,omitempty"`
+	// Comment is the optional text of the person who decided, for the events
+	// approved and denied and for the action submissions.
+	Comment   string     `json:"comment,omitempty"`
+	VersionNo int        `json:"version_no,omitempty"`
+	State     string     `json:"state"`
+	Started   *time.Time `json:"started,omitempty"`
+	Finished  *time.Time `json:"finished,omitempty"`
+	Parts     []Part     `json:"parts,omitempty"`
 	// LogTail is the end of the run log (secrets are masked when the log is
 	// written), only for clients with callbacks.clients.<name>.log_lines.
 	// LogTruncated says that the log has more lines before them.
@@ -131,6 +134,13 @@ type Payload struct {
 	LogTruncated bool     `json:"log_truncated,omitempty"`
 	RunURL       string   `json:"run_url,omitempty"`
 	ApprovalURL  string   `json:"approval_url,omitempty"`
+	// ReviewID, ReviewURL, CodeHash and ParamsHash are set for the event
+	// review_requested, which goes to the client that is asked for the
+	// review. The hashes are the ones to send back with the answer.
+	ReviewID   string `json:"review_id,omitempty"`
+	ReviewURL  string `json:"review_url,omitempty"`
+	CodeHash   string `json:"code_hash,omitempty"`
+	ParamsHash string `json:"params_hash,omitempty"`
 }
 
 func tp(t time.Time) *time.Time {
@@ -258,6 +268,9 @@ func (d *Dispatcher) build(ctx context.Context, ev engine.Event) (string, *Paylo
 		}
 		p.SubmissionID, p.Action, p.VersionNo, p.State = v.ID, v.ActionID, v.VersionNo, v.State
 		p.ApprovalURL = d.base() + "/submissions/" + v.ID
+		if ev.Name == engine.EventSubmissionApproved || ev.Name == engine.EventSubmissionDenied {
+			p.Comment = v.Comment
+		}
 		return v.ClientID, p, nil, nil
 	}
 	r, err := d.st.GetRun(ctx, ev.RunID)
@@ -273,6 +286,24 @@ func (d *Dispatcher) build(ctx context.Context, ev engine.Event) (string, *Paylo
 			p.ApprovalURL = d.base() + "/approvals/" + ap.ID
 		}
 	}
+	if ev.Name == engine.EventApproved || ev.Name == engine.EventDenied {
+		if ap, err := d.st.ApprovalByRun(ctx, r.ID); err == nil {
+			p.Comment = ap.Comment
+		}
+	}
+	if ev.Name == engine.EventReviewRequested {
+		// The reviewer is asked, not the client that requested the run, and
+		// it gets neither the log nor the approval link: it reads the run
+		// through the review.
+		v, err := d.st.ReviewByID(ctx, ev.ReviewID)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		p.ReviewID, p.ReviewURL = v.ID, d.base()+"/api/v1/reviews/"+v.ID
+		p.CodeHash, p.ParamsHash = v.CodeHash, v.ParamsHash
+		p.RunURL = ""
+		return v.ReviewerClientID, p, nil, nil
+	}
 	for _, rp := range r.Parts {
 		p.Parts = append(p.Parts, Part{ID: rp.PartID, Category: rp.Category, State: rp.State,
 			ExitCode: rp.ExitCode, TestPassed: rp.TestPassed, Reverted: rp.Reverted})
@@ -281,7 +312,7 @@ func (d *Dispatcher) build(ctx context.Context, ev engine.Event) (string, *Paylo
 }
 
 func (d *Dispatcher) handle(ctx context.Context, ev engine.Event) {
-	if ev.Name == engine.EventSubmissionRequested {
+	if ev.Name == engine.EventSubmissionRequested || ev.Name == engine.EventApprovalVoted || ev.Name == engine.EventSubmissionVoted {
 		return // for local listeners; the callback events are documented in docs/callbacks.md
 	}
 	clientID, p, r, err := d.build(ctx, ev)

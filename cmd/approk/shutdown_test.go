@@ -77,6 +77,7 @@ func TestServeShutdownKillsScriptThatIgnoresTerm(t *testing.T) {
 // and returns the pid the script wrote to its out directory (0 if none).
 func serveShutdownWithActiveRun(t *testing.T, actionYAML string) int {
 	t.Helper()
+	needLandlock(t) // the run's script must start for the shutdown to interrupt it
 	addr := freePort(t)
 	cfg, dir := writeConfig(t, addr)
 	if err := os.WriteFile(filepath.Join(dir, "actions", "slow.yaml"), []byte(actionYAML), 0o600); err != nil {
@@ -189,16 +190,20 @@ func scriptPID(t *testing.T, dir string) (pid int) {
 	return pid
 }
 
+// waitReady waits until the serve that logs to log answers /readyz with 200.
+// A probe counts only once that serve has bound its socket (serveListening).
 func waitReady(t *testing.T, base string, log *bytes.Buffer) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	for {
-		resp, err := http.Get(base + "/readyz")
-		if err == nil {
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return
+		if serveListening(log) {
+			resp, err := http.Get(base + "/readyz")
+			if err == nil {
+				resp.Body.Close()
+				if resp.StatusCode == http.StatusOK {
+					return
+				}
 			}
 		}
 		select {

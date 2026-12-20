@@ -46,7 +46,22 @@ type SavedVersion struct {
 	ExpiresAt   time.Time `json:"expires_at"`
 	DecidedBy   string    `json:"decided_by,omitempty"`
 	DecidedAt   time.Time `json:"decided_at"`
-	DenyReason  string    `json:"deny_reason,omitempty"`
+	// Comment is the optional text of the person who decided (approved or
+	// denied). It is stored in the column deny_reason. DenyReason is the old
+	// name for it and is set when the version was not approved.
+	Comment    string `json:"comment,omitempty"`
+	DenyReason string `json:"deny_reason,omitempty"`
+	// Origin is set on a version that a person created from an approved
+	// ad-hoc run (CreateSavedVersion stores it with the version).
+	Origin *VersionOrigin `json:"-"`
+}
+
+// setAlias fills DenyReason, the old name of Comment, for a version that was
+// not approved.
+func (v *SavedVersion) setAlias() {
+	if v.State != VersionActive && v.State != VersionSuperseded {
+		v.DenyReason = v.Comment
+	}
 }
 
 const versionCols = `id, action_id, version_no, state, definition, code_hash, version, warnings, client_id, submitted_at, expires_at, decided_by, decided_at, deny_reason`
@@ -55,7 +70,7 @@ func scanVersion(r interface{ Scan(...any) error }) (*SavedVersion, error) {
 	var v SavedVersion
 	var warnings, sub, exp, dec string
 	err := r.Scan(&v.ID, &v.ActionID, &v.VersionNo, &v.State, &v.Definition, &v.CodeHash, &v.Version, &warnings,
-		&v.ClientID, &sub, &exp, &v.DecidedBy, &dec, &v.DenyReason)
+		&v.ClientID, &sub, &exp, &v.DecidedBy, &dec, &v.Comment)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
@@ -63,6 +78,7 @@ func scanVersion(r interface{ Scan(...any) error }) (*SavedVersion, error) {
 	}
 	_ = json.Unmarshal([]byte(warnings), &v.Warnings)
 	v.SubmittedAt, v.ExpiresAt, v.DecidedAt = pt(sub), pt(exp), pt(dec)
+	v.setAlias()
 	return &v, nil
 }
 
@@ -83,20 +99,41 @@ func (s *Store) queryVersions(ctx context.Context, q string, args ...any) ([]*Sa
 	return out, rows.Err()
 }
 
+// PendingVersionError is returned when another version of the same action is
+// waiting for review. Pending is that version, so the caller can tell an
+// identical submission (which gets that version as its answer) from another one.
+type PendingVersionError struct{ Pending *SavedVersion }
+
+func (e *PendingVersionError) Error() string {
+	return "another version of this action is waiting for review"
+}
+
 // CreateSavedVersion inserts a pending version with the next version
-// number. It fails if another version of the same action is pending.
+// number. It fails with a *PendingVersionError if another version of the
+// same action is pending.
 func (s *Store) CreateSavedVersion(ctx context.Context, v *SavedVersion) error {
+	return s.CreateSavedVersionGuarded(ctx, v, nil)
+}
+
+// CreateSavedVersionGuarded is CreateSavedVersion with g checked in the same
+// transaction, after the check for a pending version and before the insert;
+// see CreateGuard. With a *LimitError (or the *PendingVersionError) nothing is
+// recorded. A nil g checks nothing.
+func (s *Store) CreateSavedVersionGuarded(ctx context.Context, v *SavedVersion, g *CreateGuard) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	var pending int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM saved_action_versions WHERE action_id = ? AND state = ?`, v.ActionID, VersionPending).Scan(&pending); err != nil {
+	p, err := scanVersion(tx.QueryRowContext(ctx, `SELECT `+versionCols+` FROM saved_action_versions WHERE action_id = ? AND state = ?`, v.ActionID, VersionPending))
+	switch {
+	case err == nil:
+		return &PendingVersionError{Pending: p}
+	case !errors.Is(err, ErrNotFound):
 		return err
 	}
-	if pending > 0 {
-		return errors.New("another version of this action is waiting for review")
+	if err := checkGuard(ctx, tx, g); err != nil {
+		return err
 	}
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version_no), 0) + 1 FROM saved_action_versions WHERE action_id = ?`, v.ActionID).Scan(&v.VersionNo); err != nil {
 		return err
@@ -110,6 +147,13 @@ func (s *Store) CreateSavedVersion(ctx context.Context, v *SavedVersion) error {
 		ts(v.SubmittedAt), ts(v.ExpiresAt), "", "", "")
 	if err != nil {
 		return err
+	}
+	if o := v.Origin; o != nil {
+		o.VersionID, o.CreatedAt = v.ID, v.SubmittedAt
+		if _, err := tx.ExecContext(ctx, `INSERT INTO saved_version_origins (version_id, run_id, created_by, created_at) VALUES (?, ?, ?, ?)`,
+			o.VersionID, o.RunID, o.CreatedBy, ts(o.CreatedAt)); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
 }
@@ -141,20 +185,38 @@ func (s *Store) ExpiredSavedVersions(ctx context.Context, at time.Time) ([]*Save
 
 // CountPendingSaved counts pending versions submitted by a client.
 func (s *Store) CountPendingSaved(ctx context.Context, clientID string) (int, error) {
+	return countPendingSaved(ctx, s.db, clientID)
+}
+
+func countPendingSaved(ctx context.Context, q queryer, clientID string) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM saved_action_versions WHERE client_id = ? AND state = ?`, clientID, VersionPending).Scan(&n)
+	err := q.QueryRowContext(ctx, `SELECT COUNT(*) FROM saved_action_versions WHERE client_id = ? AND state = ?`, clientID, VersionPending).Scan(&n)
 	return n, err
 }
 
 // ActivateSavedVersion approves a pending version: it becomes active, the
 // previous active version is superseded. A disabled action stays
-// disabled; a deleted one becomes active again.
+// disabled; a deleted one becomes active again. It records no vote and is
+// only used by tests: the engine uses ActivateVote.
 func (s *Store) ActivateSavedVersion(ctx context.Context, id, by string) error {
+	return s.ActivateSavedVersionWithComment(ctx, id, by, "")
+}
+
+// ActivateSavedVersionWithComment is ActivateSavedVersion with the optional
+// comment of the approver, stored with the decision.
+func (s *Store) ActivateSavedVersionWithComment(ctx context.Context, id, by, comment string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if err := activateVersion(ctx, tx, id, by, comment); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func activateVersion(ctx context.Context, tx *sql.Tx, id, by, comment string) error {
 	t := now()
 	var actionID string
 	var no int
@@ -168,16 +230,14 @@ func (s *Store) ActivateSavedVersion(ctx context.Context, id, by string) error {
 	if _, err := tx.ExecContext(ctx, `UPDATE saved_action_versions SET state = ? WHERE action_id = ? AND state = ?`, VersionSuperseded, actionID, VersionActive); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE saved_action_versions SET state = ?, decided_by = ?, decided_at = ? WHERE id = ?`, VersionActive, by, ts(t), id); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE saved_action_versions SET state = ?, decided_by = ?, decided_at = ?, deny_reason = ? WHERE id = ?`, VersionActive, by, ts(t), comment, id); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO saved_actions (id, state, active_version_no, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
+	_, err := tx.ExecContext(ctx, `INSERT INTO saved_actions (id, state, active_version_no, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
 		ON CONFLICT (id) DO UPDATE SET active_version_no = excluded.active_version_no, updated_at = excluded.updated_at,
 		state = CASE WHEN saved_actions.state = 'deleted' THEN 'active' ELSE saved_actions.state END`,
-		actionID, SavedActive, no, ts(t), ts(t)); err != nil {
-		return err
-	}
-	return tx.Commit()
+		actionID, SavedActive, no, ts(t), ts(t))
+	return err
 }
 
 // CloseSavedVersion ends a pending version as denied or expired.
@@ -211,12 +271,13 @@ func (s *Store) SavedActions(ctx context.Context) ([]*SavedAction, []*SavedVersi
 		var v SavedVersion
 		var c, u, warnings, sub, exp, dec string
 		if err := rows.Scan(&h.ID, &h.State, &h.ActiveVersionNo, &c, &u, &v.ID, &v.ActionID, &v.VersionNo, &v.State,
-			&v.Definition, &v.CodeHash, &v.Version, &warnings, &v.ClientID, &sub, &exp, &v.DecidedBy, &dec, &v.DenyReason); err != nil {
+			&v.Definition, &v.CodeHash, &v.Version, &warnings, &v.ClientID, &sub, &exp, &v.DecidedBy, &dec, &v.Comment); err != nil {
 			return nil, nil, err
 		}
 		h.CreatedAt, h.UpdatedAt = pt(c), pt(u)
 		_ = json.Unmarshal([]byte(warnings), &v.Warnings)
 		v.SubmittedAt, v.ExpiresAt, v.DecidedAt = pt(sub), pt(exp), pt(dec)
+		v.setAlias()
 		heads = append(heads, &h)
 		versions = append(versions, &v)
 	}

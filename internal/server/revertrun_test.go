@@ -37,6 +37,7 @@ func succeededDeploy(t *testing.T, en *env, perms store.Permissions) (runID stri
 }
 
 func TestRunPageOffersRequestRevertToApproversOnly(t *testing.T) {
+	needLandlock(t)
 	en := newEnv(t, deployAction(), hello())
 	id, _ := succeededDeploy(t, en, store.Permissions{})
 	path := "/runs/" + id + "/request-revert"
@@ -62,6 +63,7 @@ func TestRunPageOffersRequestRevertToApproversOnly(t *testing.T) {
 }
 
 func TestRequestRevertWeb(t *testing.T) {
+	needLandlock(t)
 	en := newEnv(t, deployAction())
 	id, _ := succeededDeploy(t, en, store.Permissions{})
 	alice := webLogin(t, en, "alice")
@@ -153,6 +155,7 @@ func TestRequestRevertWeb(t *testing.T) {
 }
 
 func TestRequestRevertAPI(t *testing.T) {
+	needLandlock(t)
 	en := newEnv(t, deployAction())
 	id, owner := succeededDeploy(t, en, store.Permissions{RequestRevert: true})
 	path := "/api/v1/runs/" + id + "/request-revert"

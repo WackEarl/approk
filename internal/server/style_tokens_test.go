@@ -218,7 +218,7 @@ func TestStatusBadgesHaveColourAndIcon(t *testing.T) {
 	}
 	// pending_approval and dry_run keep the neutral badge with the ring icon.
 	for _, s := range []string{
-		store.StateQueued, store.StateRunning, store.StateReverting, store.StateSucceeded,
+		store.StateQueued, store.StateRunning, store.StateReverting, store.StateRestarting, store.StateSucceeded,
 		store.StateReverted, store.StateHalted, store.StateHaltedReverted, store.StateDenied,
 		store.StateExpired, store.StateStale, store.StateQueuedTimeout, store.StateInterrupted,
 		store.StateCancelled, "active", "disabled", "failed",
@@ -250,7 +250,7 @@ func TestNavSection(t *testing.T) {
 		"/actions": "actions", "/actions/backup": "actions",
 		"/runs": "runs", "/runs/r1": "runs",
 		"/documents": "documents", "/documents/api": "documents",
-		"/audit": "audit", "/account": "account", "/admin": "admin", "/admin/users": "admin",
+		"/audit": "audit", "/account": "account", "/admin": "admin", "/admin/users": "admin", "/status": "status",
 		"/login": "", "/runsx": "", "/adminx": "", "/nope": "",
 	} {
 		if got := navSection(path); got != want {
@@ -263,7 +263,7 @@ func TestHeaderMarksTheCurrentSection(t *testing.T) {
 	en := newEnv(t, mixedAction(), hello())
 	admin := en.session("admin")
 	for path, href := range map[string]string{
-		"/": "/", "/actions": "/actions", "/runs": "/runs", "/audit": "/audit", "/admin": "/admin", "/account": "/account",
+		"/": "/", "/actions": "/actions", "/runs": "/runs", "/audit": "/audit", "/admin": "/admin", "/account": "/account", "/status": "/status",
 	} {
 		_, body := admin.page(path)
 		links := regexp.MustCompile(`<a href="[^"]*"[^>]*aria-current="page"[^>]*>`).FindAllString(body, -1)

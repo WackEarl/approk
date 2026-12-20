@@ -1,14 +1,17 @@
-{{define "content"}}{{$d := .Data.D}}{{$csrf := .CSRF}}{{$pending := .Data.Pending}}{{$blocked := .Data.Blocked}}{{$decide := and $pending (not $blocked) .Approve}}{{$parts := .Data.Parts}}{{$risk := str .Data.Risk}}
+{{define "content"}}{{$d := .Data.D}}{{$csrf := .CSRF}}{{$pending := .Data.Pending}}{{$blocked := .Data.Blocked}}{{$decide := and $pending (not $blocked) .Approve (not .Data.Own) (not .Data.Voted)}}{{$parts := .Data.Parts}}{{$risk := str .Data.Risk}}
 <section class="summary cat-{{$risk}}">
   <h1>{{$d.Run.Title}}</h1>
   {{template "riskline" (dict "Risk" $risk "Parts" (len $parts) "Confirm" $pending)}}
+  {{template "warnings" $d.Run.Warnings}}
   <dl class="kv">
     <dt>Requested by</dt><dd>{{.Data.Requester}}</dd>
     {{with $d.Run.Reason}}<dt>Reason</dt><dd>{{.}}</dd>{{end}}
     {{with $d.Run.Ticket}}<dt>Ticket</dt><dd>{{.}}</dd>{{end}}
     {{with $d.Run.RevertOf}}<dt>Reverts</dt><dd><a href="/runs/{{.}}">run {{.}}</a></dd>{{end}}
     <dt>Deadline</dt><dd>{{when $d.Approval.ExpiresAt}}{{if $pending}} <span class="muted">({{left $d.Approval.ExpiresAt}})</span>{{end}}</dd>
+    {{with $d.Approval.Comment}}<dt>Comment</dt><dd class="comment-text">{{.}}</dd>{{end}}
     <dt>Status</dt><dd><span class="state {{$d.Run.State}}">{{$d.Run.State}}</span>{{if eq $d.Run.State "stale"}}{{with $d.Run.Message}} – {{.}}{{end}}{{else if ne $d.Approval.State "pending"}} · {{$d.Approval.State}}{{end}}</dd>
+    {{if gt $d.Approval.Required 1}}<dt>Approvals</dt><dd>{{$d.Approval.Given}} of {{$d.Approval.Required}} approved{{range $d.Approval.Votes}}<br>{{.Username}}: {{.Decision}}, {{when .At}}{{with .Comment}}: &ldquo;{{.}}&rdquo;{{end}}{{if and $pending (not .Counts) (eq .Decision "approve")}} <span class="muted">(does not count: not an active approver any more)</span>{{end}}{{with .ConfirmedCategories}} (categories: {{range $k, $v := .}}{{$k}} {{$v}}; {{end}}){{end}}{{end}}</dd>{{end}}
   </dl>
   {{template "params" $d.Run.Params}}
   <details class="info">
@@ -26,7 +29,49 @@
 </section>
 {{if and (eq $d.Run.State "stale") .Approve}}{{template "again" (dict "ID" $d.Run.ID "CSRF" $csrf)}}{{end}}
 {{with $blocked}}<div class="warn" role="alert"><strong>This approval cannot be decided.</strong> {{.}}. approk could not record this in its database, so it refuses every decision on it. Check the logs and the database, then request the run again.</div>{{end}}
-{{template "warnings" $d.Run.Warnings}}
+{{template "attached" (dict "ID" $d.Run.DocumentID "Doc" .Data.Document "Gone" .Data.DocumentGone)}}
+{{if and $pending .Approve (gt $d.Approval.Required 1)}}
+{{if .Data.Own}}<p class="warn" role="note"><strong>You requested this run.</strong> It needs {{$d.Approval.Required}} approvals from other people (approvals.min_approvals); your own approval does not count.</p>
+{{else if .Data.Voted}}<p role="note"><strong>You approved this run.</strong> It needs {{$d.Approval.Required}} approvals; the others have to approve it.</p>
+{{else if $d.Approval.Given}}<p role="note"><strong>{{$d.Approval.Given}} of {{$d.Approval.Required}} approvals are in.</strong> Your approval must confirm the same categories and backup choice as the earlier one.</p>{{end}}
+{{end}}
+{{if or .Data.Reviews .Data.Reviewers}}
+<h2 class="section" id="reviews">Reviews</h2>
+<p class="muted">A review is the opinion of another client about exactly this code and these parameters. It is a hint: you can approve with every result.</p>
+{{if .Data.Reviews}}
+<ul class="reviews">
+{{range .Data.Reviews}}
+  <li>
+    <strong>{{.ReviewerName}}</strong>
+    {{if not .Valid}}<span class="state stale">invalid</span> – the run is not what was reviewed{{else if eq .State "ok"}}<span class="state succeeded">ok</span>{{else if eq .State "failed"}}<span class="state failed">failed</span>{{else}}<span class="state queued">no answer yet</span>{{end}}
+    <span class="muted">asked {{when .RequestedAt}} by {{.RequestedBy}}{{if not .DecidedAt.IsZero}}, answered {{when .DecidedAt}}{{end}}</span>
+    {{with .Comment}}<blockquote class="comment-text">{{.}}</blockquote>{{end}}
+  </li>
+{{end}}
+</ul>
+{{end}}
+{{if .Data.Reviewers}}
+<form method="post" action="/approvals/{{$d.Approval.ID}}/reviews" class="card inline">
+  <input type="hidden" name="csrf" value="{{$csrf}}">
+  <label>Ask for a review <select name="reviewer">{{range .Data.Reviewers}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
+  <button>Request review</button>
+</form>
+{{end}}
+{{end}}
+{{with .Data.Similar}}{{$sug := .Suggest}}
+<h2 class="section" id="similar">Similar earlier approvals</h2>
+<div class="{{if .Suggest}}warn{{else}}card{{end}}">
+  {{if .Suggest}}<p><strong>Scripts like this one from the same client were approved {{.Count}} times before.</strong> If this is a routine, a template saves you from reading it again and again: it is a fixed action that you review once. Every run of a template still needs its own approval.</p>
+  {{else}}<p>{{.Count}} similar script{{if ne .Count 1}}s{{end}} of the same client {{if eq .Count 1}}was{{else}}were{{end}} approved before.</p>{{end}}
+  {{with .Best}}<p>Closest: <a href="/runs/{{.RunID}}">{{.Title}}</a>, approved {{when .ApprovedAt}}{{if .Identical}}, with exactly this code{{else if eq .Distance 0}}, the same except for comments, white space, quoted text or numbers (read the diff){{else}}, {{.Distance}} of 64 hash bits differ{{end}}.{{if and $.Approve $sug}} <a href="/runs/{{.RunID}}#template">Save it as a template</a>{{end}}</p>{{end}}
+  <p class="muted">Similar is not the same: the comparison ignores comments, white space, quoted text and numbers, and it does not compare the sandbox of the executor. It does not shorten or replace your decision. You approve exactly the code on this page; the diff shows the exact difference to the closest earlier approval, including executor, category, targets, timeout and dry run of each part.</p>
+  {{if .Same}}<p>The scripts and the settings of the parts are line for line the same as in that run.</p>
+  {{else if .Diff}}
+  <p class="muted" id="similar-diff-h">Difference to the closest earlier approval. Removed lines start with a minus, added lines with a plus.</p>
+  <pre class="diff" role="group" aria-labelledby="similar-diff-h">{{range .Diff}}{{if eq .Op "+"}}<span class="ln add">+ {{.Text}}</span>{{else if eq .Op "-"}}<span class="ln del">- {{.Text}}</span>{{else if eq .Op "~"}}<span class="ln skip">  ({{.Text}})</span>{{else}}<span class="ln">  {{.Text}}</span>{{end}}{{end}}</pre>
+  {{else if .DiffNote}}<p class="muted">{{.DiffNote}}</p>{{end}}
+</div>
+{{end}}
 {{with $d.Run.DryRunState}}
 <h3>Dry run: {{.}}</h3>
 <p class="muted">Reported by the script: each part prints its own plan. approk does not verify that a dry run changes nothing.</p>
@@ -47,13 +92,13 @@
 {{if and $decide .Data.HasBackup}}<label class="check"><input type="checkbox" name="backup" checked> Run the backup before irreversible parts</label>{{end}}
 </form>
 {{if $decide}}
-<form method="post" action="/approvals/{{$d.Approval.ID}}/deny" id="deny" class="card">
-  <input type="hidden" name="csrf" value="{{$csrf}}">
-  <label>Reason for denying (optional) <input name="reason" maxlength="2000"></label>
-</form>
+<div class="card" id="decision">
+  {{/* One comment for both buttons: it belongs to the approve form and Deny posts that form to the deny address. */}}
+  <label>Comment for the requester (optional) <input name="comment" form="approve" maxlength="2000"{{with $d.Run.DocumentID}} placeholder="for example which draft"{{end}}></label>
+</div>
 <div class="actionbar" role="group" aria-label="Decision">
   <span class="bar-risk">{{template "chip" $risk}}</span>
-  <button class="danger" form="deny">Deny</button>
+  <button class="danger" form="approve" formaction="/approvals/{{$d.Approval.ID}}/deny">Deny</button>
   <button class="primary" form="approve">Approve</button>
 </div>
 {{end}}

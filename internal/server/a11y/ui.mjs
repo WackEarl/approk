@@ -1,6 +1,6 @@
 // Browser checks of the web UI in a real browser: the sun/moon theme toggle,
 // the users table on the admin page (desktop and 390 px) and the structured
-// arguments of an approval, and the version footer with the status page.
+// arguments of an approval, and the status link in the navigation with the status page.
 // Called by TestThemeToggleBrowser, TestUsersTableMobile,
 // TestArgumentsViewBrowser and TestStatusPageBrowser:
 //   node ui.mjs <base url> <theme|users|args|status> [path]
@@ -370,9 +370,9 @@ async function nestedSuite() {
   }
 }
 
-// The footer shows the version on every page and leads to the status page,
+// The navigation of every page leads to the status page (no version footer),
 // which lists the build, the checks and the update hint. Checked on a phone
-// and on a desktop.
+// (menu opened with its button) and on a desktop.
 async function statusSuite() {
   for (const width of [1280, 390]) {
     const tag = `[${width}px]`;
@@ -380,21 +380,27 @@ async function statusSuite() {
     const page = await ctx.newPage();
     for (const path of ["/", "/actions", "/status"]) {
       await page.goto(base + path, { waitUntil: "load" });
+      const toggle = page.locator("#menu-toggle");
+      if (await toggle.isVisible()) await toggle.click();
       const f = await page.evaluate(() => {
-        const a = document.querySelector("footer.site-footer a");
+        const a = document.querySelector('nav[aria-label="Main"] a[href="/status"]');
         if (!a) return null;
         const r = a.getBoundingClientRect();
-        return { text: a.textContent.trim(), href: a.getAttribute("href"), size: parseFloat(getComputedStyle(a).fontSize), left: r.left, right: r.right, height: r.height, scrollWidth: document.documentElement.scrollWidth, innerWidth };
+        return { text: a.textContent.trim(), current: a.getAttribute("aria-current"), visible: r.width > 0 && r.height > 0, left: r.left, right: r.right, height: r.height, footer: !!document.querySelector("footer"), version: document.body.innerText.includes("v9.8.7"), scrollWidth: document.documentElement.scrollWidth, innerWidth };
       });
-      check(!!f, `${tag} ${path}: the footer has a link`);
+      check(!!f, `${tag} ${path}: the navigation has a status link`);
       if (!f) continue;
-      check(f.text === "approk v9.8.7" && f.href === "/status", `${tag} ${path}: footer link "${f.text}" -> ${f.href}`);
-      check(f.size <= 14, `${tag} ${path}: the footer text is small (${f.size}px)`);
-      check(f.left >= 0 && f.right <= f.innerWidth && f.height >= 44, `${tag} ${path}: the footer link is inside the viewport and big enough to tap (${Math.round(f.height)}px)`);
+      check(f.text === "Status" && f.visible, `${tag} ${path}: the status link "${f.text}" is visible`);
+      check(f.current === (path === "/status" ? "page" : null), `${tag} ${path}: aria-current is ${f.current}`);
+      check(f.left >= 0 && f.right <= f.innerWidth && (width > 500 || f.height >= 44), `${tag} ${path}: the status link is inside the viewport (${Math.round(f.height)}px high)`);
+      check(!f.footer, `${tag} ${path}: there is no footer`);
+      check(path === "/status" ? f.version : !f.version, `${tag} ${path}: the version ${path === "/status" ? "is" : "is not"} shown`);
       check(f.scrollWidth <= f.innerWidth, `${tag} ${path}: no horizontal page scroll (${f.scrollWidth} > ${f.innerWidth})`);
     }
     await page.goto(base + "/", { waitUntil: "load" });
-    await page.click("footer.site-footer a");
+    const toggle = page.locator("#menu-toggle");
+    if (await toggle.isVisible()) await toggle.click();
+    await page.click('nav[aria-label="Main"] a[href="/status"]');
     await page.waitForURL("**/status");
     const info = await page.evaluate(() => {
       const kv = Object.fromEntries([...document.querySelectorAll("dl.kv dt")].map((dt) => [dt.textContent.trim(), dt.nextElementSibling.innerText.replace(/\s+/g, " ").trim()]));
@@ -402,7 +408,7 @@ async function statusSuite() {
       const upd = document.getElementById("status-updates");
       return { h1: document.querySelector("h1")?.textContent.trim(), kv, lights, update: upd ? upd.parentElement.innerText.replace(/\s+/g, " ").trim() : "", updateLink: upd ? upd.parentElement.querySelector("a")?.getAttribute("href") : "", scrollWidth: document.documentElement.scrollWidth, innerWidth, text: document.body.innerText };
     });
-    check(info.h1 === "Status", `${tag} the footer link opens the status page`);
+    check(info.h1 === "Status", `${tag} the navigation link opens the status page`);
     check(info.kv.Version === "v9.8.7", `${tag} version ${info.kv.Version}`);
     check(info.kv.Commit === "0123456789ab", `${tag} commit ${info.kv.Commit}`);
     check(info.kv.Built === "2026-12-13 10:20 UTC", `${tag} built ${info.kv.Built}`);

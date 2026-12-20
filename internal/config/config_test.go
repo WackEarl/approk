@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/WackEarl/approk/internal/action"
 )
 
 func TestDefaults(t *testing.T) {
@@ -24,6 +26,25 @@ func TestDefaults(t *testing.T) {
 	}
 	if len(c.SafeRegexps) == 0 || c.SecureCookies() {
 		t.Fatal("safe patterns or cookies")
+	}
+}
+
+func TestRestartWait(t *testing.T) {
+	c, err := Parse([]byte(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Limits.RestartWait.D() != 5*time.Minute {
+		t.Errorf("limits.restart_wait default = %v, want 5m", c.Limits.RestartWait.D())
+	}
+	c, err = Parse([]byte("limits:\n  restart_wait: 12m\n"))
+	if err != nil || c.Limits.RestartWait.D() != 12*time.Minute {
+		t.Errorf("limits.restart_wait: 12m = %v, %v", c.Limits.RestartWait.D(), err)
+	}
+	for _, bad := range []string{"500ms", "48h"} {
+		if _, err := Parse([]byte("limits:\n  restart_wait: " + bad + "\n")); err == nil || !strings.Contains(err.Error(), "limits.restart_wait") {
+			t.Errorf("limits.restart_wait: %s = %v, want a refusal that names the setting", bad, err)
+		}
 	}
 }
 
@@ -559,5 +580,162 @@ func TestProvisionConfigErrors(t *testing.T) {
 				t.Error("the error has the plain password")
 			}
 		})
+	}
+}
+
+func TestReviewConfig(t *testing.T) {
+	c, err := Parse([]byte(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Review.RequiredFor)+len(c.Review.Reviewers) != 0 {
+		t.Fatalf("reviews must be off by default: %+v", c.Review)
+	}
+	c, err = Parse([]byte("review: { required_for: [adhoc, 'group:ops', 'deploy-*'], reviewers: [second, third] }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(c.Review.RequiredFor, ",") != "adhoc,group:ops,deploy-*" || strings.Join(c.Review.Reviewers, ",") != "second,third" {
+		t.Fatalf("review: %+v", c.Review)
+	}
+	c, err = Parse([]byte("provision: { clients: { rev: { token_file: /t, review: true } } }\n"))
+	if err != nil || !c.Provision.Clients["rev"].Review {
+		t.Fatalf("provisioned review right: %+v %v", c.Provision.Clients, err)
+	}
+}
+
+func TestReviewConfigErrors(t *testing.T) {
+	for name, tc := range map[string]struct{ yaml, want string }{
+		"no reviewers":     {"review: { required_for: [adhoc] }", "needs review.reviewers"},
+		"no required_for":  {"review: { reviewers: [second] }", "set review.required_for"},
+		"bad client name":  {"review: { required_for: [adhoc], reviewers: ['a b'] }", "not a client name"},
+		"double reviewer":  {"review: { required_for: [adhoc], reviewers: [a, a] }", "listed twice"},
+		"empty entry":      {"review: { required_for: [''], reviewers: [a] }", "is empty"},
+		"empty group":      {"review: { required_for: ['group:'], reviewers: [a] }", "is empty"},
+		"bad pattern":      {"review: { required_for: ['['], reviewers: [a] }", "not a valid pattern"},
+		"unknown key":      {"review: { bogus: 1 }", "config"},
+		"unknown callback": {"callbacks: { clients: { a: { events: [review_done] } } }", "review_done"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Parse([]byte(tc.yaml))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want one with %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestReviewRequestedIsACallbackEvent(t *testing.T) {
+	c, err := Parse([]byte("callbacks: { clients: { second: { events: [review_requested] } } }\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.Callbacks.Clients["second"].Events; len(got) != 1 || got[0] != "review_requested" {
+		t.Fatalf("events %v", got)
+	}
+}
+
+func TestInstallExamplesSetting(t *testing.T) {
+	for _, tc := range []struct {
+		yaml string
+		want bool
+	}{
+		{"", true},
+		{"actions: {}\n", true},
+		{"actions:\n  install_examples: true\n", true},
+		{"actions:\n  install_examples: false\n", false},
+	} {
+		c, err := Parse([]byte(tc.yaml))
+		if err != nil {
+			t.Fatalf("%q: %v", tc.yaml, err)
+		}
+		if got := c.InstallExamplesEnabled(); got != tc.want {
+			t.Errorf("%q: InstallExamplesEnabled() = %v, want %v", tc.yaml, got, tc.want)
+		}
+	}
+	if _, err := Parse([]byte("actions:\n  install_examples: maybe\n")); err == nil {
+		t.Error("a value that is no boolean was accepted")
+	}
+	if _, err := Parse([]byte("actions:\n  install_example: false\n")); err == nil {
+		t.Error("a misspelled key was accepted")
+	}
+	c, err := Load("../../examples/config.yaml")
+	if err != nil || !c.InstallExamplesEnabled() {
+		t.Fatalf("examples/config.yaml: %v %v", c, err)
+	}
+}
+
+func TestTemplatesSettings(t *testing.T) {
+	c, err := Parse([]byte(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.TemplateHintsEnabled() || c.Templates.MinSimilar != 3 || c.Templates.MaxDistance != 8 {
+		t.Fatalf("defaults: %+v", c.Templates)
+	}
+	c, err = Parse([]byte("templates:\n  hints: false\n  min_similar: 5\n  max_distance: 4\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.TemplateHintsEnabled() || c.Templates.MinSimilar != 5 || c.Templates.MaxDistance != 4 {
+		t.Fatalf("set: %+v", c.Templates)
+	}
+	for _, bad := range []string{
+		"templates:\n  min_similar: -1\n", "templates:\n  min_similar: 1001\n",
+		"templates:\n  max_distance: 33\n", "templates:\n  max_distance: -2\n",
+		"templates:\n  hints: maybe\n", "templates:\n  max_distanc: 4\n",
+	} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}
+
+// The default ui.safe_patterns are the table of the action package, every one
+// with a plain name for the risk line, and they all compile (a bad default
+// would stop approk from starting).
+func TestDefaultSafePatternsAreNamedAndCompile(t *testing.T) {
+	c, err := Parse([]byte(`server: { base_url: "https://approk.example" }`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.UI.SafePatterns) == 0 || len(c.SafeRegexps) != len(c.UI.SafePatterns) {
+		t.Fatalf("patterns %d, compiled %d", len(c.UI.SafePatterns), len(c.SafeRegexps))
+	}
+	for i, expr := range DefaultSafePatterns {
+		if c.UI.SafePatterns[i] != expr {
+			t.Errorf("pattern %d: %q, want %q", i, c.UI.SafePatterns[i], expr)
+		}
+		named := false
+		for _, p := range action.DefaultSafePatterns {
+			named = named || (p.Expr == expr && p.Name != "" && p.What != "")
+		}
+		if !named {
+			t.Errorf("%q has no plain name in action.DefaultSafePatterns", expr)
+		}
+	}
+	// A configuration that sets its own list keeps it, with names by expression.
+	own, err := Parse([]byte("server: { base_url: \"https://approk.example\" }\nui: { safe_patterns: ['foo'] }\n"))
+	if err != nil || len(own.UI.SafePatterns) != 1 || own.UI.SafePatterns[0] != "foo" {
+		t.Fatalf("own list: %v %+v", err, own.UI.SafePatterns)
+	}
+}
+
+func TestMinApprovalsSetting(t *testing.T) {
+	c, err := Parse([]byte(""))
+	if err != nil || c.Approvals.MinApprovals != 1 {
+		t.Fatalf("default: %v %v", c.Approvals.MinApprovals, err)
+	}
+	c, err = Parse([]byte("approvals:\n  min_approvals: 2\n"))
+	if err != nil || c.Approvals.MinApprovals != 2 || c.Approvals.TTL.D() == 0 {
+		t.Fatalf("set: %+v %v", c.Approvals, err)
+	}
+	for _, bad := range []string{
+		"approvals:\n  min_approvals: -1\n", "approvals:\n  min_approvals: 11\n",
+		"approvals:\n  min_approvals: two\n", "approvals:\n  min_approval: 2\n",
+	} {
+		if _, err := Parse([]byte(bad)); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
 	}
 }

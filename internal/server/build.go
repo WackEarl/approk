@@ -38,7 +38,7 @@ func NewBuild(version, commit, date string) Build {
 	return b
 }
 
-// SetBuild sets what the footer and the status page show about the build.
+// SetBuild sets what the status page shows about the build.
 // Call it before the server handles requests.
 func (s *Server) SetBuild(b Build) {
 	if b.Version == "" {

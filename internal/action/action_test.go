@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,11 +28,11 @@ func opts() Options {
 
 func loadExample(t *testing.T) *Action {
 	t.Helper()
-	data, err := os.ReadFile("../../examples/actions/set-log-level.yaml")
+	data, err := os.ReadFile("../../examples/templates/set-log-level.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := ParseYAML(data, "../../examples/actions")
+	a, err := ParseYAML(data, "../../examples/templates")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,12 +211,147 @@ func TestUnrestrictedParams(t *testing.T) {
 		{Param{Name: "a", Type: "string", Pattern: `^[a-z]+\$`}, true},
 		{Param{Name: "a", Type: "int", Min: &one}, true},
 		{Param{Name: "a", Type: "number"}, true},
+		// Legitimate patterns stay restricted.
+		{Param{Name: "a", Type: "string", Pattern: "^(start|stop|restart)$"}, false},
+		{Param{Name: "a", Type: "string", Pattern: "^[A-Za-z0-9 .,:-]{1,120}$"}, false},
+		// These accept shell metacharacters and are refused. The newline
+		// cases also pass a probe without one: a class that lists \n.
+		{Param{Name: "a", Type: "string", Pattern: `^[a-z;]+$`}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z\\n]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[^;]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z`]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z$()]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z|&>]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "(?m)^[a-z]+$"}, true},
+		// One metacharacter per row, so that dropping one probe is noticed.
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z\\r]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z|]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z&]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z>]+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z<]+$"}, true},
+		// The check reads the pattern as the validation of a value does:
+		// wrapped, ^[a-z]+|[0-9]$ is a whole value of letters or a digit.
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z]+|[0-9]$"}, false},
+		// ... and a whole value of ^[a-z]+|;$ can be a single ;, which the
+		// sample values of 1.1.0 (a;b) did not find.
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z]+|;$"}, true},
+		// The patterns of the review of 1.1.0 (#411).
+		{Param{Name: "a", Type: "string", Pattern: "^(a|b|c.*)$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^id:.+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^/srv/.+$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^backup-.*$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^.{7}$"}, true},
+		{Param{Name: "a", Type: "string", Pattern: "^[a-z]+;[0-9]+$"}, true},
 	}
 	for _, c := range cases {
 		got := len(UnrestrictedParams([]Param{c.p})) > 0
 		if got != c.free {
 			t.Errorf("%+v: unrestricted=%v, want %v", c.p, got, c.free)
 		}
+	}
+}
+
+// The pattern of a parameter is anchored as a whole before it is compiled:
+// an alternation or an inline flag must not break out of ^ and $, because
+// the values end up in the environment of a script that runs without a
+// human for approval: none.
+func TestParamPatternIsFullyAnchored(t *testing.T) {
+	evil := []string{"foo; rm -rf /", "abc\n; rm -rf /", "abc\n", "\nabc", "bar; id"}
+	cases := []struct {
+		pattern string
+		good    []string
+		bad     []string
+	}{
+		{"^foo|bar$", []string{"foo", "bar"}, append([]string{"xfoo", "barx"}, evil...)},
+		{"^(?m)[a-z]+$", []string{"abc"}, evil},
+		{"^[a-z]+(?m)$", []string{"abc"}, evil},
+		{"^(?s)[a-z]+$", []string{"abc"}, evil},
+		{"^a$|^b$", []string{"a", "b"}, []string{"a\nb", "a; b", "ab"}},
+		{"^[a-z0-9-]+$", []string{"web-1", "a"}, []string{"a b", "a\n", "A", ""}},
+		{"^(start|stop|restart)$", []string{"start", "stop", "restart"}, []string{"start\n", "starts", "stop; id", "xstart"}},
+	}
+	for _, c := range cases {
+		d := Param{Name: "p", Type: "string", Pattern: c.pattern}
+		if u := UnrestrictedParams([]Param{d}); len(u) > 0 {
+			t.Errorf("%q: legitimate pattern reported as unrestricted: %v", c.pattern, u)
+		}
+		for _, v := range c.good {
+			if _, err := ResolveParams([]Param{d}, map[string]any{"p": v}); err != nil {
+				t.Errorf("%q: %q refused: %v", c.pattern, v, err)
+			}
+		}
+		for _, v := range c.bad {
+			if _, err := ResolveParams([]Param{d}, map[string]any{"p": v}); err == nil {
+				t.Errorf("%q: %q accepted", c.pattern, v)
+			}
+		}
+	}
+}
+
+// The error of approk validate names the metacharacter the pattern allows.
+func TestUnrestrictedParamsNamesTheMetacharacter(t *testing.T) {
+	for pattern, want := range map[string]string{
+		"^[a-z;]+$":   "a semicolon",
+		"^[a-z\\n]+$": "a newline",
+		"^[a-z\\r]+$": "a carriage return",
+		"^[a-z`]+$":   "a backtick",
+		"^[a-z$()]+$": "a dollar sign $",
+		"^[a-z|]+$":   "a pipe |",
+		"^[a-z&]+$":   "an ampersand &",
+		"^[a-z>]+$":   "a greater-than sign >",
+		"^[a-z<]+$":   "a less-than sign <",
+		"^[a-z ;]+$":  "a semicolon",
+		"^.{1,100}$":  "a carriage return, a semicolon, a backtick and 5 more",
+		"^[^;]{1,5}$": "a newline, a carriage return, a backtick and 5 more",
+		"^(?s).+$":    "a newline, a carriage return, a semicolon and 6 more",
+	} {
+		got := UnrestrictedParams([]Param{{Name: "a", Type: "string", Pattern: pattern}})
+		if len(got) != 1 || !strings.Contains(got[0], "shell metacharacters: "+want) {
+			t.Errorf("%q: got %q, want a message with %q", pattern, got, want)
+		}
+	}
+}
+
+// Validate and the check of a value use the same compiled pattern: an
+// action with approval: none passes Validate exactly when the wrapped
+// pattern is restricted, and the value check refuses what the wrapped
+// pattern refuses.
+func TestValidateUsesTheWrappedPattern(t *testing.T) {
+	a := loadExample(t)
+	a.Approval = ApprovalNone
+	a.Params = []Param{{Name: "p", Type: "string", Pattern: "^[a-z]+|[0-9]$"}}
+	if _, err := Validate(a, opts()); err != nil && strings.Contains(err.Error(), "metacharacters") {
+		t.Fatalf("Validate = %v, want the wrapped pattern to count as restricted", err)
+	}
+	if _, err := ResolveParams(a.Params, map[string]any{"p": "ab; id"}); err == nil {
+		t.Fatal("accepted a value that the wrapped pattern does not match as a whole")
+	}
+	a.Params = []Param{{Name: "p", Type: "string", Pattern: "^[a-z|]+$"}}
+	if _, err := Validate(a, opts()); err == nil || !strings.Contains(err.Error(), "shell metacharacters: a pipe") {
+		t.Fatalf("Validate = %v, want the pipe named", err)
+	}
+}
+
+// A pattern that is broken on its own stays invalid even when wrapping it
+// would make it compile (^a)(b$).
+func TestParamPatternBrokenStaysInvalid(t *testing.T) {
+	d := Param{Name: "p", Type: "string", Pattern: "^a)(b$"}
+	if _, err := ResolveParams([]Param{d}, map[string]any{"p": "ab"}); err == nil {
+		t.Fatal("accepted a value for an invalid pattern")
+	}
+	a := loadExample(t)
+	a.Params = []Param{d}
+	if _, err := Validate(a, opts()); err == nil || !strings.Contains(err.Error(), "invalid pattern") {
+		t.Fatalf("Validate = %v, want invalid pattern", err)
+	}
+}
+
+// An unanchored pattern keeps its search semantics for actions that need
+// an approval (the human sees the value); only approval: none refuses it.
+func TestParamPatternUnanchoredStillSearches(t *testing.T) {
+	d := Param{Name: "p", Type: "string", Pattern: "[a-z]+"}
+	if _, err := ResolveParams([]Param{d}, map[string]any{"p": "123 abc"}); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -299,7 +435,7 @@ func TestUnknownYAMLFieldMessage(t *testing.T) {
 
 func TestLoadDirIsolatesBrokenFiles(t *testing.T) {
 	dir := t.TempDir()
-	good, _ := os.ReadFile("../../examples/actions/set-log-level.yaml")
+	good, _ := os.ReadFile("../../examples/templates/set-log-level.yaml")
 	os.WriteFile(dir+"/a.yaml", good, 0o600)
 	os.Mkdir(dir+"/sub", 0o700)
 	os.WriteFile(dir+"/sub/broken.yaml", []byte("id: broken\ntitle: x\nparts: []\n"), 0o600)
@@ -434,5 +570,169 @@ func TestRequiredFieldsFor(t *testing.T) {
 	}
 	if err := RequiredFieldsFor(a.Parts[1], Irreversible); err != nil {
 		t.Error(err)
+	}
+}
+
+// A part may restart approk only on an executor whose code survives approk,
+// and only with a test: the test alone says whether the restart worked.
+func TestRestartsApprokValidation(t *testing.T) {
+	canRestart := func() Options {
+		o := opts()
+		o.Executors = map[string]ExecutorInfo{"host-ssh": {AllowAdhoc: true, CanRestartApprok: true}, "local": {}}
+		return o
+	}
+	a := loadExample(t)
+	a.Parts[0].RestartsApprok = true
+	res, err := Validate(a, canRestart())
+	if err != nil {
+		t.Fatalf("restarts_approk on an ssh part with a test: %v", err)
+	}
+	if !slices.ContainsFunc(res.Warnings, func(w string) bool { return strings.Contains(w, "restarts approk itself") }) {
+		t.Errorf("warnings %q, want one that says the part restarts approk", res.Warnings)
+	}
+
+	a = loadExample(t)
+	a.Parts[0].RestartsApprok = true
+	a.Parts[0].Executor = "local"
+	if _, err := Validate(a, canRestart()); err == nil || !strings.Contains(err.Error(), "only allowed on the ssh and docker executors") {
+		t.Errorf("restarts_approk on the local executor: %v", err)
+	}
+
+	a = loadExample(t)
+	a.Parts[0].RestartsApprok = true
+	a.Parts[0].Test = nil
+	a.Parts[0].Category, a.Parts[0].Revert = Safe, nil
+	if _, err := Validate(a, canRestart()); err == nil || !strings.Contains(err.Error(), "needs a test") {
+		t.Errorf("restarts_approk without a test: %v", err)
+	}
+}
+
+// The binding hash covers restarts_approk, and leaves it out when false, so
+// the hash of every part that does not restart approk is what it was before.
+func TestBindingHashCoversRestartsApprok(t *testing.T) {
+	a := loadExample(t)
+	if _, err := Validate(a, opts()); err != nil {
+		t.Fatal(err)
+	}
+	h := func() string {
+		return BindingHash("code", a, nil, map[string][]string{}, map[string]string{}, Decision{})
+	}
+	plain := h()
+	a.Parts[0].RestartsApprok = true
+	if h() == plain {
+		t.Error("restarts_approk is not part of the binding hash")
+	}
+	b, _ := json.Marshal(bindingPart{ID: "x"})
+	if strings.Contains(string(b), "restarts_approk") {
+		t.Errorf("a part that does not restart approk marshals as %s", b)
+	}
+}
+
+// The binding hash of an action that does not restart approk is the one that
+// version 1.0.5 computed. Approvals and archived runs carry such hashes, so a
+// change to the hashed fields or their order must show up here.
+func TestBindingHashIsStableForExistingActions(t *testing.T) {
+	a := loadExample(t)
+	if _, err := Validate(a, opts()); err != nil {
+		t.Fatal(err)
+	}
+	const want = "4494aeef095b02d8def6bc86d8e14789cfc78356f9ff413868802dc231550ed1"
+	if got := BindingHash("code", a, nil, map[string][]string{}, map[string]string{}, Decision{}); got != want {
+		t.Errorf("BindingHash() = %s, want the hash of 1.0.5 (%s)", got, want)
+	}
+}
+
+func TestApprovalUntil(t *testing.T) {
+	until := time.Now().Add(time.Hour)
+	a := loadExample(t)
+	a.Approval, a.ApprovalUntil = ApprovalNone, until
+	if _, err := Validate(a, opts()); err != nil {
+		t.Fatalf("approval none with approval_until: %v", err)
+	}
+	if !a.NoApprovalAt(time.Now()) || a.NoApprovalAt(until) || a.NoApprovalAt(until.Add(time.Second)) {
+		t.Fatal("the window must be open before approval_until and closed from it on")
+	}
+	// An end in the past loads (the action then needs approval) with a warning.
+	b := loadExample(t)
+	b.Approval, b.ApprovalUntil = ApprovalNone, time.Now().Add(-time.Hour)
+	res, err := Validate(b, opts())
+	if err != nil || !slices.ContainsFunc(res.Warnings, func(w string) bool { return strings.Contains(w, "approval_until") }) {
+		t.Fatalf("expired window: %v %v", err, res)
+	}
+	if b.NoApprovalAt(time.Now()) {
+		t.Fatal("an ended window runs without approval")
+	}
+	// It only goes with approval: none.
+	for _, mode := range []string{"", ApprovalRequired, ApprovalDisabled} {
+		c := loadExample(t)
+		c.Approval, c.ApprovalUntil = mode, until
+		if _, err := Validate(c, opts()); err == nil || !strings.Contains(err.Error(), "approval_until only goes with approval: none") {
+			t.Errorf("approval %q: %v", mode, err)
+		}
+	}
+	// Without it nothing changes: no new field in the hash of old actions.
+	d := loadExample(t)
+	d.Approval = ApprovalNone
+	if _, err := Validate(d, opts()); err != nil {
+		t.Fatal(err)
+	}
+	if !d.NoApprovalAt(time.Now().Add(1000 * time.Hour)) {
+		t.Fatal("approval: none without a window never ends")
+	}
+	before := Version(d)
+	d.ApprovalUntil = until
+	if Version(d) == before {
+		t.Fatal("approval_until is not part of Version")
+	}
+	d.ApprovalUntil = time.Time{}
+	if Version(d) != before {
+		t.Fatal("a zero approval_until changes the version")
+	}
+}
+
+// approval_until that is there but empty (null, the zero time, "") would mean
+// "no end" in Go: it is refused instead. Quoted and plain time stamps and an
+// unquoted date (midnight UTC) are the same time; a quoted date and any date
+// in JSON are strings, not times, and are refused.
+func TestApprovalUntilMustBeATime(t *testing.T) {
+	doc := func(until string) []byte {
+		return []byte("id: a\ntitle: t\napproval: none\napproval_until: " + until + "\nparts: []\n")
+	}
+	for _, until := range []string{"null", "~", "0001-01-01T00:00:00Z", `"0001-01-01T00:00:00Z"`, `""`, "tomorrow", `"2030-01-31"`, `'2030-01-31'`} {
+		if _, err := ParseDefinition(doc(until)); err == nil {
+			t.Errorf("ParseDefinition accepted approval_until: %s", until)
+		}
+		if _, err := ParseYAML(doc(until), t.TempDir()); err == nil {
+			t.Errorf("ParseYAML accepted approval_until: %s", until)
+		}
+	}
+	if _, err := ParseDefinition(doc("null")); err == nil || !strings.Contains(err.Error(), "leave the key out") {
+		t.Errorf("the message does not say what to do: %v", err)
+	}
+	want := time.Date(2030, 1, 31, 0, 0, 0, 0, time.UTC)
+	for _, until := range []string{"2030-01-31", "2030-01-31T00:00:00Z", `"2030-01-31T00:00:00Z"`, `"2030-01-31T01:00:00+01:00"`} {
+		a, err := ParseDefinition(doc(until))
+		if err != nil || !a.ApprovalUntil.Equal(want) {
+			t.Errorf("approval_until: %s -> %v, %v", until, a, err)
+		}
+	}
+	// In JSON only a full time stamp is a time: a date is a string there and
+	// fails closed like a quoted date in YAML.
+	for _, j := range []string{`{"id":"a","title":"t","approval":"none","approval_until":"2030-01-31","parts":[]}`, `{"id":"a","title":"t","approval":"none","approval_until":"","parts":[]}`} {
+		if _, err := ParseDefinition([]byte(j)); err == nil {
+			t.Errorf("JSON accepted: %s", j)
+		}
+	}
+	if a, err := ParseDefinition([]byte(`{"id":"a","title":"t","approval":"none","approval_until":"2030-01-31T00:00:00Z","parts":[]}`)); err != nil || !a.ApprovalUntil.Equal(want) {
+		t.Errorf("JSON with a full time stamp: %v %v", a, err)
+	}
+	// The key left out is no end.
+	a, err := ParseDefinition([]byte("id: a\ntitle: t\napproval: none\nparts: []\n"))
+	if err != nil || !a.ApprovalUntil.IsZero() {
+		t.Errorf("without the key: %v %v", a, err)
+	}
+	// An empty document of another kind is not this check's business.
+	if _, err := ParseDefinition([]byte("[]")); err == nil {
+		t.Error("a list is no action")
 	}
 }

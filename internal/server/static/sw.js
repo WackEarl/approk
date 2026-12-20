@@ -1,7 +1,7 @@
 // Caches the UI shell and the offline page only. Pages and API responses always
 // come from the network and are never stored. It also shows Web Push
 // notifications and opens the page they name.
-const CACHE = "approk-ui-v22";
+const CACHE = "approk-ui-v25";
 // Small state of the push handler (see withdraw); it is not part of the UI cache.
 const PUSH_STATE = "approk-push-state";
 const OFFLINE = "/static/offline.html";
@@ -149,6 +149,11 @@ self.addEventListener("push", (e) => {
     icon: "/static/icon-192.png",
     data: { url: localPath(m.url) },
   };
+  // A request with a document: a second button opens the document itself.
+  if (typeof m.doc === "string" && m.doc.startsWith("/documents/")) {
+    options.data.doc = localPath(m.doc);
+    options.actions = [{ action: "document", title: "Document" }];
+  }
   if (tag) {
     options.tag = tag;
     // The tag of an approval, a review or a run belongs to that one item, so a
@@ -165,7 +170,9 @@ self.addEventListener("push", (e) => {
 
 self.addEventListener("notificationclick", (e) => {
   e.notification.close();
-  const target = new URL(localPath(e.notification.data && e.notification.data.url), self.location.origin).href;
+  const data = e.notification.data || {};
+  const path = e.action === "document" && data.doc ? data.doc : data.url;
+  const target = new URL(localPath(path), self.location.origin).href;
   e.waitUntil(
     self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
       // Never navigate a window that is open: someone may be typing in it.

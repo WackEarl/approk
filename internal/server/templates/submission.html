@@ -1,15 +1,21 @@
-{{define "content"}}{{$pending := .Data.Pending}}{{$v := .Data.V}}{{$a := .Data.A}}{{$risk := str $a.Category}}{{$decide := and $pending .Approve}}
+{{define "content"}}{{$pending := .Data.Pending}}{{$v := .Data.V}}{{$a := .Data.A}}{{$risk := str $a.Category}}{{$decide := and $pending .Approve (not .Data.Own) (not .Data.Voted)}}
 <section class="summary cat-{{$risk}}">
   <h1>Storage review: {{$a.Title}}</h1>
   {{template "riskline" (dict "Risk" $risk "Parts" (len $a.Parts))}}
   {{with $a.Description}}<p>{{.}}</p>{{end}}
   <dl class="kv">
-    <dt>Submitted by</dt><dd>{{.Data.Requester}}</dd>
-    <dt>Approval mode</dt><dd>{{if .Data.NoApproval}}<span class="chip irreversible">{{template "icon" "irreversible"}}no approval</span>{{if .Data.Irreversible}} <span class="chip irreversible">{{template "icon" "irreversible"}}irreversible, runs without confirmation</span>{{end}}{{else}}{{or $a.Approval "required"}}{{end}}</dd>
+    {{with .Data.Origin}}<dt>Saved from</dt><dd>the approved ad-hoc run <a href="/runs/{{.RunID}}">{{.RunID}}</a>, by {{.CreatedBy}}. The code is the code of that run; this review is a new decision.</dd>
+    {{else}}<dt>Submitted by</dt><dd>{{.Data.Requester}}</dd>{{end}}
+    <dt>Approval mode</dt><dd>{{if .Data.NoApproval}}<span class="chip irreversible">{{template "icon" "irreversible"}}no approval{{with $a.ApprovalUntil}}{{if not .IsZero}} until {{when .}}{{end}}{{end}}</span>{{if .Data.Irreversible}} <span class="chip irreversible">{{template "icon" "irreversible"}}irreversible, runs without confirmation</span>{{end}}{{else}}{{or $a.Approval "required"}}{{end}}</dd>
     <dt>Version</dt><dd>{{$v.VersionNo}}{{with .Data.Active}} <span class="muted">(active: version {{.VersionNo}})</span>{{end}}</dd>
     <dt>Deadline</dt><dd>{{when $v.ExpiresAt}}{{if .Data.Pending}} <span class="muted">({{left $v.ExpiresAt}})</span>{{end}}</dd>
     <dt>State</dt><dd>{{$v.State}}</dd>
+    {{if gt .Data.Required 1}}<dt>Approvals</dt><dd>{{.Data.Given}} of {{.Data.Required}} approved{{range .Data.Votes}}<br>{{.Username}}: {{.Decision}}, {{when .At}}{{with .Comment}}: &ldquo;{{.}}&rdquo;{{end}}{{if and $pending (not .Counts) (eq .Decision "approve")}} <span class="muted">(does not count: not an active approver any more)</span>{{end}}{{end}}</dd>{{end}}
   </dl>
+  {{if and $pending .Approve (gt .Data.Required 1)}}
+  {{if .Data.Own}}<p class="warn" role="note"><strong>You saved this run as a template.</strong> It needs {{.Data.Required}} approvals from other people (approvals.min_approvals); your own approval does not count.</p>
+  {{else if .Data.Voted}}<p role="note"><strong>You approved this version.</strong> It needs {{.Data.Required}} approvals; the others have to approve it.</p>{{end}}
+  {{end}}
   <details class="info">
     <summary>{{template "infoicon"}} Details</summary>
     <dl class="kv">
@@ -30,13 +36,12 @@
 {{template "files" $a.Files}}
 {{if $decide}}
 <form method="post" action="/submissions/{{$v.ID}}/approve" id="approve"><input type="hidden" name="csrf" value="{{.CSRF}}"></form>
-<form method="post" action="/submissions/{{$v.ID}}/deny" id="deny" class="card">
-  <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <label>Reason for denying (optional) <input name="reason" maxlength="2000"></label>
-</form>
+<div class="card" id="decision">
+  <label>Comment for the requester (optional) <input name="comment" form="approve" maxlength="2000"></label>
+</div>
 <div class="actionbar" role="group" aria-label="Decision">
   <span class="bar-risk">{{template "chip" $risk}}</span>
-  <button class="danger" form="deny">Deny</button>
+  <button class="danger" form="approve" formaction="/submissions/{{$v.ID}}/deny">Deny</button>
   <button class="primary" form="approve">Save action</button>
 </div>
 {{end}}

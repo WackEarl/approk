@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -111,6 +112,12 @@ func writeArchive(dir string, a *action.Action) error {
 	return nil
 }
 
+// ErrArchiveMismatch is wrapped by LoadArchivedAction when the archived
+// definition does not match the code hash or the action version of the run.
+// A missing archive is fs.ErrNotExist; any other error (permissions, broken
+// JSON) is a real failure and is neither of the two.
+var ErrArchiveMismatch = errors.New("archive does not match the run")
+
 // LoadArchivedAction reads the archived definition of a run and checks it
 // against the run's code hash and action version.
 func LoadArchivedAction(r *store.Run) (*action.Action, error) {
@@ -123,13 +130,13 @@ func LoadArchivedAction(r *store.Run) (*action.Action, error) {
 		return nil, fmt.Errorf("archive: %w", err)
 	}
 	if got := action.CodeHash(&a); got != r.CodeHash {
-		return nil, fmt.Errorf("code hash mismatch: archive %s, run %s", got[:12], r.CodeHash[:12])
+		return nil, fmt.Errorf("%w: code hash mismatch: archive %s, run %s", ErrArchiveMismatch, got[:12], r.CodeHash[:12])
 	}
 	// env and language are not part of the code hash; they are bound through
 	// the version, which is recomputed here instead of trusted from the file.
 	if r.ActionVersion != "" {
 		if got := action.Version(&a); got != r.ActionVersion {
-			return nil, fmt.Errorf("action version mismatch: archive %s, run %s", got[:12], r.ActionVersion[:min(12, len(r.ActionVersion))])
+			return nil, fmt.Errorf("%w: action version mismatch: archive %s, run %s", ErrArchiveMismatch, got[:12], r.ActionVersion[:min(12, len(r.ActionVersion))])
 		}
 	}
 	return &a, nil

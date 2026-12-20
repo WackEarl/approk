@@ -2,11 +2,14 @@ package server
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/WackEarl/approk/internal/store"
 )
 
 // TestAccessibilityAxe runs axe-core in a real browser against the main pages,
@@ -37,12 +40,48 @@ func TestAccessibilityAxe(t *testing.T) {
 	// The status page with its update hint.
 	rel := releaseServer(t, `{"tag_name":"v99.0.0"}`, 200)
 	withBuild(t, Build{Version: "v1.0.0", Commit: testCommit, Date: "2026-12-13T10:20:30Z"}, rel.URL)
-	en := newEnv(t, mixedAction(), hello(), argsAction())
+	en := newEnv(t, mixedAction(), hello(), argsAction(), cleanAction(), windowAction(time.Now().Add(30*24*time.Hour)))
 	runID, apID := requestMixed(t, en)
+	// The approval page with a failed review and the form to ask for another.
+	addFailedReview(t, en, runID, apID)
+	// An approval with an attached document and its preview.
+	docApproval := requestWithDocument(t, en)
+	// An approval with the one-line warnings and the folded details.
+	warnApproval := requestClean(t, en)
 	// An approval and a run with long script arguments, shown as a structure.
 	callRun, callApproval := requestCall(t, en, map[string]any{"server": "box", "tool": "exec", "arguments": callArguments(longScript(40), "echo second")})
 	_, nestedApproval := requestCall(t, en, map[string]any{"server": "approk", "tool": "call_tool", "arguments": callToolArguments(submitScriptArgs(longScript(30)))})
-	pages := []string{"/", "/actions", "/actions/mixed", "/approvals/" + apID, "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
+	// An approval with the hint about similar earlier approvals and its diff,
+	// and the page of an approved ad-hoc run with the form "Save as template".
+	adhoc, alice := en.bearer(en.client("adhoc", store.Permissions{SubmitAdhoc: true})), en.session("alice")
+	var savedRun string
+	for i, w := range []string{"alpha", "beta", "gamma"} {
+		savedRun = approvedAdhoc(t, en, adhoc, alice, deploy(i+1, w))
+	}
+	var hint runResponse
+	if st := adhoc.do("POST", "/api/v1/runs", deploy(7, "delta"), &hint); st != 201 {
+		t.Fatalf("ad-hoc run for the hint: %d", st)
+	}
+	// With two approvals needed: a run and a storage review that one user
+	// approved already (progress, the list of approvals, the note).
+	en.cfg.Approvals.MinApprovals = 2
+	_, twoAp := requestHello(t, en.bearer(en.client("two", store.Permissions{Actions: []string{"*"}, SubmitAction: true})))
+	if st := alice.do("POST", "/api/v1/approvals/"+twoAp+"/approve", map[string]any{"comment": "Draft A, please"}, nil); st != 200 {
+		t.Fatalf("first approval: %d", st)
+	}
+	var twoSub struct {
+		ID string `json:"submission_id"`
+	}
+	twoDef := map[string]any{"id": "saved-two", "title": "Saved two", "parts": []any{map[string]any{
+		"id": "a", "title": "a", "purpose": "p", "category": "safe", "executor": "local", "language": "bash",
+		"code": "# --- a ---\necho saved", "test": map[string]any{"run": "true"}}}}
+	if st := en.bearer(en.client("two-sub", store.Permissions{Actions: []string{"*"}, SubmitAction: true})).do("POST", "/api/v1/action-submissions", twoDef, &twoSub); st != 201 {
+		t.Fatalf("submit: %d", st)
+	}
+	if st, _, _ := alice.form("/submissions/"+twoSub.ID+"/approve", url.Values{"comment": {"ok for me"}}); st != 303 {
+		t.Fatalf("first approval of the review: %d", st)
+	}
+	pages := []string{"/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + docApproval, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
 
 	// run checks the pages as the user with the given environment
 	// (APPROK_UI_USER and APPROK_UI_PASSWORD), or signed out without one.

@@ -6,13 +6,22 @@ public `https://` URL so approval links are correct and cookies are marked
 `Secure`. `approk validate`, `approk doctor` and the start log warn when it
 points at the approk host itself (the default `http://localhost:8080`,
 `localhost` or a loopback address), because approval links would then only
-open there.
+open there, and when it is a plain `http://` address of another machine: the
+sign-in cookie is then not marked `Secure`, no HSTS header is sent and passwords
+cross the network in clear text. A TLS-terminating proxy in front of approk
+therefore needs the `https://` address in `server.base_url`; approk does not
+look at `X-Forwarded-Proto`.
 
 ## Container
 
+The examples publish the port on the loopback address only
+(`127.0.0.1:8080`), so that the plain-HTTP login is reachable by the reverse
+proxy on the same host and not by the whole network. Publish it on another
+address only when something in front of it terminates TLS.
+
 ```sh
 docker run -d --name approk \
-  -p 8080:8080 \
+  -p 127.0.0.1:8080:8080 \
   -v <APPDATA>/config:/config:ro \
   -v <APPDATA>/actions:/actions:ro \
   -v <APPDATA>/data:/data \
@@ -103,7 +112,7 @@ A client token is printed once. Clients send it as
 ```
 approk client add <name> [--actions a,b,group:x] [--submit-adhoc] [--submit-action]
                          [--read-all-runs] [--read-audit] [--cancel] [--request-revert]
-                         [--share-document]
+                         [--share-document] [--review]
 ```
 
 | Flag | Lets the client |
@@ -116,6 +125,7 @@ approk client add <name> [--actions a,b,group:x] [--submit-adhoc] [--submit-acti
 | `--cancel` | cancel its own open requests and queued runs. |
 | `--request-revert` | ask for the revert of a `succeeded` run it may see. The revert needs its own approval; a client can never approve it. |
 | `--share-document` | share documents. |
+| `--review` | answer reviews that are asked of it (a hint for the approver; see [Reviews](api.md#reviews)). It never approves. |
 
 Without flags the client can only read its own runs. The flags give
 permissions; they do not skip approvals. Runs still need an approval by a
@@ -179,7 +189,7 @@ provision:
       token_file: /run/secrets/approk-callback-token
       actions: [deploy, "group:maintenance"]   # same as --actions
       read_all_runs: true            # the other flags of "approk client add", in snake_case:
-      # submit_adhoc, submit_action, share_document, read_audit, cancel, request_revert
+      # submit_adhoc, submit_action, share_document, read_audit, cancel, request_revert, review
 ```
 
 Relative paths are made absolute against the working directory, like the other
@@ -331,7 +341,7 @@ limits changes the isolation of the affected executors. An open approval
 whose stored isolation (the one shown on the approval page, recorded when
 the run was requested) differs from the current configuration is closed as
 `stale`: approk checks this at startup, when the approval page is opened
-and before someone approves or starts a manual dry run. The approver cannot
+and before someone approves or starts a manual dry run. An open approval is also closed as `stale` when its fixed action is disabled or deleted: at once for a saved action, at startup and when the approval is opened or decided on for a YAML action with `approval: disabled`. The approver cannot
 approve it; the client or an approver (button "Request again") has to request the run again. An approval that was already given is checked
 before every part, and the run stops as `halted` if the binding no longer
 matches.
@@ -475,7 +485,7 @@ out from the user's own address, while a guess that is spread over many
 addresses still stops at the limit per user name. Attempts that are refused
 because the name is locked for the address count against the address too,
 so a client cannot go on with one account after the other. Every attempt is counted before the password is checked, so
-parallel attempts cannot get past the limit. Passwords are at most 1024
+parallel attempts cannot get past the limit. A successful sign-in (and one that only lacks the second factor) takes back its own count from the name and the address limit, so many users behind one address do not lock it; the failures of other attempts stay counted. A user name that is not a valid name (longer than 64 characters, or with other characters than letters, digits, `.`, `_` and `-`) is answered like an unknown user and written to the audit log in a shortened form. Passwords are at most 1024
 bytes; a longer one is refused without checking it. At most 4 password
 checks run at the same time (each needs 64 MiB), further ones wait.
 
@@ -538,7 +548,7 @@ None of them needs a sign-in, and none reveals details (no paths, no error text)
 
 ## Status page
 
-Every page of the web interface shows the running version in its footer, linked to the status page at `/status`. The page needs a sign-in (any role) and shows:
+The navigation of every signed-in page of the web interface has a "Status" link to the status page at `/status`; the pages have no version footer, and the sign-in page shows neither the link nor the version. The status page needs a sign-in (any role) and shows:
 
 - the version, the commit and the build date of the binary, and how long approk has been running;
 - a traffic light for the database, which is the check behind `/readyz`, and for Web Push (on, or off when it is not configured);
@@ -573,7 +583,7 @@ scrape_configs:
 | Metric | Type | Meaning |
 |---|---|---|
 | `approk_approval_requests_created_total` | counter | approval requests created for runs since the start |
-| `approk_approval_requests_decided_total{outcome}` | counter | decided approval requests: `approved`, `denied`, `expired`, `cancelled` (cancelled while waiting) or `stale` (the isolation changed before the decision) |
+| `approk_approval_requests_decided_total{outcome}` | counter | decided approval requests: `approved`, `denied`, `expired`, `cancelled` (cancelled while waiting) or `stale` (the isolation changed, or the action was disabled or deleted, before the decision) |
 | `approk_approval_requests_pending` | gauge | approval requests of runs waiting for a decision |
 | `approk_action_submissions_total{outcome}` | counter | submitted versions of saved actions: `created`, `approved`, `denied`, `expired` |
 | `approk_action_submissions_pending` | gauge | submitted action versions waiting for a decision |
@@ -586,6 +596,52 @@ scrape_configs:
 | `metrics_series_dropped_total` | counter | label combinations dropped at the limit of 1,000 series per metric |
 
 Counters count since the start of the process. The metrics never contain user or client names, action names, run IDs, paths, addresses or secrets.
+
+## Example actions
+
+A new installation starts with a few fixed actions to try and to set up approk. At start, when the actions directory (`paths.actions`) has **no action file** (no `*.yaml` or `*.yml` at any depth: it is missing or empty), approk writes the example actions into it. They are the files of [`examples/actions`](../examples/actions), built into the binary and the image, so the repository, this page and the image show the same actions. Nothing is written when the directory already holds an action, and an existing file is never overwritten. The files are `0600`, belong to approk, and can be edited or deleted like your own actions.
+
+- approk installs an example only when it **loads with your configuration**: the executors, commands and probes it names have to exist. The others are left out and listed in one log line (`example actions skipped`). No example in the directory fails to load.
+- The directory must be writable for approk (user `65532` in the image). A read-only mount (the `:ro` of the Compose files) or a directory of another user is fine: approk logs that it could not install the examples and starts without them. To get them, hand the directory to the user (`sudo chown 65532:65532 actions`) and drop the `:ro`.
+- The installation is all or nothing: when a file cannot be written, the files written before it are removed again, so the next start tries the whole set again.
+- Deleting every action brings the examples back at the next start. To stop that, set `actions.install_examples: false`. Do so too when the directory is filled later by `git clone` or by configuration management: approk writes first at the first start, and a clone into a directory that is not empty fails.
+- `approk validate` never installs anything.
+
+| Action | Executor | What it does |
+|---|---|---|
+| `check-disk-space` | `local` | Size and free space of the volumes (work, data, archive); fails below `min_free_percent` (default 10). Only reads. |
+| `check-sandbox` | `local` | Tries to open the database, the configuration and the archive from a script; fails when the sandbox lets it. Only tries to open, never reads. |
+| `approk-doctor` | `docker` | `approk doctor` in the approk container: what the sandbox enforces, permissions, executors. Only reads. |
+| `validate-config` | `docker` | `approk validate` in the approk container: the configuration and every action file. Only reads. |
+| `backup-database` | `docker` | `approk backup /data/backup/approk-<date>.db`: a new, private copy of the database. The secret key, the archive and the files are not part of it (see [Backup](#backup)). The file stays in the data volume next to the database and is never rotated (at the limit of 6 runs per hour that can be 144 files a day): copy it away and delete old ones. |
+| `restart-approk` | `docker` | Runs `approk validate`, then restarts the approk container and waits until it is healthy: the way to load a changed `config.yaml`. See [A part that restarts approk](actions.md#a-part-that-restarts-approk). |
+| `approk-logs` | `docker` | The last 200 log lines of the approk container in the run log. |
+
+The first two work with [`examples/config.container.yaml`](../examples/config.container.yaml), the configuration of the image, or with any configuration that has an executor `local` of type `script` (see [below](#the-executor-local-for-check-disk-space-and-check-sandbox)). The `docker` ones act on the approk container itself and need a docker executor named `docker`, a container named `approk` and the three commands of [`examples/config.container-docker.yaml`](../examples/config.container-docker.yaml): start from that file instead, and put a Docker socket proxy in front of the daemon (never the raw socket; see the [docker executor](docker-executor.md) for the proxy and its variables: these actions need `CONTAINERS`, `POST`, `EXEC` and `LOGS`). **`POST` with `CONTAINERS` and `EXEC` means that whoever reaches the proxy can create containers and run commands in every container**, so approk's allowlist of containers and commands is then the only layer: give approk a proxy of its own (not the one that Traefik or another service shares), and use the stricter regular-expression variant of the [docker executor](docker-executor.md) if you want the proxy to refuse more. Every run of an example needs an approval like any other action; read its code in the approval.
+
+### The executor `local` for `check-disk-space` and `check-sandbox`
+
+The two script examples run on an executor named `local` of type `script`. `examples/config.container.yaml` has one; a configuration that was written without it (for example a production configuration with only `ssh` and `http` executors) loads every other action but not these two: `approk validate` says `unknown executor "local"` for them, and at the first start they are left out of the installed examples (`example actions skipped`). To run them, add the executor:
+
+```yaml
+executors:
+  local:
+    type: script
+    work_dir: /work       # the work volume of the container (see Container, above)
+    allow_adhoc: false    # no ad-hoc scripts on this executor; the two examples are fixed actions and run all the same
+```
+
+- **`allow_adhoc: false`** is the safe choice for a production configuration: nobody can submit an ad-hoc script to this executor, and the fixed actions that name it still run, each after an approval. `config.container.yaml` sets `true` so that a new installation can try ad-hoc scripts.
+- **The executor is a real one.** Anything a fixed action puts on it runs as a script of the container (as `65532:65532`, or as the separate script user when approk runs as root), so the rules of [Hardening](#hardening) apply: a kernel with Landlock, or approk as root with `sandbox.run_as`, or `sandbox.allow_unconfined: true` (not recommended). Without one of them a script part is refused. Run `approk doctor` after you add it: it shows what the executor enforces and warns when the script user could read a secret or a key file (the key of an `ssh` executor, for example).
+- **`/work` must exist and be writable for the user approk runs as**: the image has it, a bind mount needs `chown 65532:65532`. The two examples use the paths of the image: `check-disk-space` measures the volume of the work directory of the run (below `work_dir`), `/data` and `/archive`, and skips one that is not mounted; `check-sandbox` tries `/data/approk.db`, `/config/config.yaml`, `/data` and `/archive`, and a path that does not exist counts as protected. With other mount points, change the paths in your copy.
+- **Installing them.** An actions directory that already holds an action gets no examples, so copy `examples/actions/check-disk-space.yaml` and `check-sandbox.yaml` from the repository into it by hand, then run `approk validate`. If your script executor has another name, change `executor: local` in the copies; the example files in the repository stay as they are.
+- **Template configurations.** `config.container-docker.yaml` and `config.container-ssh.yaml` both have the `local` executor of `config.container.yaml`, so every file derived from them has it. `config.container-docker.yaml` keeps `allow_adhoc: true` like the image configuration; `config.container-ssh.yaml` sets `allow_adhoc: false` (it is meant for an installation with root access to the host). Set it to `false` in the other two when the instance is not for trying things out.
+
+### The same actions through ssh
+
+When you do not want a Docker socket proxy that allows `POST` and `EXEC`, the five `docker` examples exist in a second form for an `ssh` executor on the Docker host, and `check-disk-space` in a form that reads the file systems of the host instead of the container volumes: [`examples/templates/ssh-host-root`](../examples/templates/ssh-host-root) with [`examples/config.container-ssh.yaml`](../examples/config.container-ssh.yaml). They are templates and are never installed, because they run as root on the host. What that means, how to set the host up, and what the backup (6 runs per hour, no rotation) and `restart-approk` (`restarts_approk`, a second confirmation) need to know is in [Actions for the approk container through ssh](ssh-executor.md#actions-for-the-approk-container-through-ssh-host-root).
+
+Actions for your own containers, hosts, HTTP APIs and MCP servers are in [`examples/templates`](../examples/templates). They name executors and containers of the example configuration, so adapt them first. They are never installed.
 
 ## Backup
 
@@ -633,7 +689,7 @@ A cleanup job removes old data. The periods are in the `retention` and `document
 | `retention.audit` | 8760 h (365 days) | audit log entries |
 | `retention.workdir` | 168 h (7 days) | work directories that were kept for inspection after a reverted, halted or interrupted run |
 | `documents.retention` | 4320 h (180 days) | shared documents |
-| `auth.session_ttl` | 12 h | sign-in sessions, once they have expired |
+| `auth.session_ttl` | 12 h | sign-in sessions, once they have expired (a user also keeps at most 20 sessions: the 21st sign-in ends the oldest, audit entry `sessions_ended`) |
 
 Archived code and logs may contain sensitive content; shorten the periods if that matters to you.
 
@@ -641,3 +697,13 @@ Archived code and logs may contain sensitive content; shorten the periods if tha
 
 See [`examples/config.yaml`](../examples/config.yaml) for every option and its
 default. `limits.parts.max_count` sets how many parts an action may have.
+`approvals.min_approvals` (default 1) is how many different users must approve
+a run or a storage review (the four-eyes principle, see
+[Several approvals](api.md#several-approvals-four-eyes-principle)). Set it to 2
+only when at least two users can approve (role `approver` or `admin`); approk
+warns at start when fewer can. It counts accounts: give each person their own.
+`limits.restart_wait` (default 5m) sets how long a run waits for approk to come
+back when a part restarts approk itself; see
+[A part that restarts approk](actions.md#a-part-that-restarts-approk).
+`actions.install_examples` (default true) lets approk put the
+[example actions](#example-actions) into an actions directory that has none.

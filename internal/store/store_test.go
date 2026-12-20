@@ -99,11 +99,11 @@ func TestRunsApprovalsAndDedup(t *testing.T) {
 	if err := s.CreateRun(t.Context(), r, ap); err != nil {
 		t.Fatal(err)
 	}
-	dup, err := s.FindPendingDuplicate(t.Context(), "act", "c1", "", "ph", "ch")
+	dup, err := s.FindPendingDuplicate(t.Context(), "act", "c1", "", "ph", "ch", "")
 	if err != nil || dup.ID != "r1" {
 		t.Fatalf("dedup: %v %v", dup, err)
 	}
-	if _, err := s.FindPendingDuplicate(t.Context(), "act", "c2", "", "ph", "ch"); !errors.Is(err, ErrNotFound) {
+	if _, err := s.FindPendingDuplicate(t.Context(), "act", "c2", "", "ph", "ch", ""); !errors.Is(err, ErrNotFound) {
 		t.Fatal("other client matched")
 	}
 	if n, _ := s.CountPending(t.Context(), "c1"); n != 1 {
@@ -121,7 +121,7 @@ func TestRunsApprovalsAndDedup(t *testing.T) {
 	if got.State != StateQueued || got.BindingHash != "bh" || got.Parts[0].Category != "safe" {
 		t.Fatalf("after approve: %+v %+v", got, got.Parts[0])
 	}
-	if _, err := s.FindPendingDuplicate(t.Context(), "act", "c1", "", "ph", "ch"); !errors.Is(err, ErrNotFound) {
+	if _, err := s.FindPendingDuplicate(t.Context(), "act", "c1", "", "ph", "ch", ""); !errors.Is(err, ErrNotFound) {
 		t.Fatal("queued run must not dedup")
 	}
 

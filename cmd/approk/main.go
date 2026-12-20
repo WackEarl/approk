@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"net"
@@ -21,6 +22,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/WackEarl/approk/examples"
 	"github.com/WackEarl/approk/internal/admin"
 	"github.com/WackEarl/approk/internal/callback"
 	"github.com/WackEarl/approk/internal/config"
@@ -54,7 +56,7 @@ Usage:
   approk user delete <name>             delete a user (its sessions end; runs keep its name)
   approk user disable-totp <name>       remove the second factor (lost device and recovery codes)
   approk client add <name> [flags]      add an API client and print its token once
-      --actions a,b,group:x  --submit-adhoc  --submit-action  --read-all-runs  --read-audit  --cancel  --request-revert  --share-document
+      --actions a,b,group:x  --submit-adhoc  --submit-action  --read-all-runs  --read-audit  --cancel  --request-revert  --review  --share-document
   approk client list
   approk client rotate <name|id>        print a new token, the old one stops working
   approk client revoke <name|id>
@@ -297,7 +299,7 @@ func provisionOptions(cfg *config.Config, so executor.SandboxOptions, getenv fun
 		c := cfg.Provision.Clients[name]
 		opts.Clients = append(opts.Clients, provision.Client{Name: name, TokenFile: c.TokenFile, Permissions: store.Permissions{
 			Actions: c.Actions, SubmitAdhoc: c.SubmitAdhoc, SubmitAction: c.SubmitAction, ShareDocument: c.ShareDocument,
-			ReadAllRuns: c.ReadAllRuns, ReadAudit: c.ReadAudit, Cancel: c.Cancel, RequestRevert: c.RequestRevert,
+			ReadAllRuns: c.ReadAllRuns, ReadAudit: c.ReadAudit, Cancel: c.Cancel, RequestRevert: c.RequestRevert, Review: c.Review,
 		}})
 	}
 	return opts
@@ -418,6 +420,9 @@ func (a *app) serve(ctx context.Context, args []string) error {
 	e, err := buildEngine(cfg, st, a.log)
 	if err != nil {
 		return err
+	}
+	if cfg.InstallExamplesEnabled() {
+		a.installExamples(ctx, e)
 	}
 	cb, err := callback.New(st, cfg, e.Box(), a.log, version)
 	if err != nil {
@@ -737,7 +742,7 @@ func rights(p store.Permissions) string {
 	out := []string{"actions=" + strings.Join(p.Actions, ",")}
 	for name, on := range map[string]bool{"submit_adhoc": p.SubmitAdhoc, "submit_action": p.SubmitAction,
 		"share_document": p.ShareDocument, "read_all_runs": p.ReadAllRuns, "read_audit": p.ReadAudit, "cancel": p.Cancel,
-		"request_revert": p.RequestRevert} {
+		"request_revert": p.RequestRevert, "review": p.Review} {
 		if on {
 			out = append(out, name)
 		}
@@ -764,6 +769,7 @@ func (a *app) client(ctx context.Context, args []string) error {
 			fs.BoolVar(&p.ReadAudit, "read-audit", false, "")
 			fs.BoolVar(&p.Cancel, "cancel", false, "")
 			fs.BoolVar(&p.RequestRevert, "request-revert", false, "")
+			fs.BoolVar(&p.Review, "review", false, "")
 			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
 				return errUsage
 			}
@@ -878,4 +884,31 @@ func removedBootstrapPassword(lookup func(string) (string, bool)) error {
 		return errors.New("APPROK_BOOTSTRAP_PASSWORD is no longer supported: put the password in a file, set APPROK_BOOTSTRAP_PASSWORD_FILE to its path and remove APPROK_BOOTSTRAP_PASSWORD from the environment")
 	}
 	return nil
+}
+
+// installExamples puts the example actions into an actions directory that has
+// none, before the engine loads it. A failure is only logged: approk starts
+// without the examples, for example when the directory is a read-only mount.
+func (a *app) installExamples(ctx context.Context, e *engine.Engine) {
+	res, err := e.InstallExamples(examples.Actions())
+	if len(res.Skipped) > 0 {
+		files := make([]string, len(res.Skipped))
+		for i, s := range res.Skipped {
+			files[i] = s.File
+		}
+		a.log.Info("example actions skipped: this configuration has no executor or probe they need (docs/deployment.md, Example actions)", "files", files)
+	}
+	if err != nil {
+		// A read-only mount or a directory of another user is a normal setup
+		// (the Compose example mounts ./actions read-only): no warning.
+		level := slog.LevelWarn
+		if errors.Is(err, fs.ErrPermission) || errors.Is(err, syscall.EROFS) {
+			level = slog.LevelInfo
+		}
+		a.log.Log(ctx, level, "example actions: not installed (set actions.install_examples: false to stop trying)", "dir", e.Config().Paths.Actions, "error", err)
+		return
+	}
+	if len(res.Installed) > 0 {
+		a.log.Info("example actions installed into the empty actions directory", "dir", e.Config().Paths.Actions, "files", res.Installed)
+	}
 }

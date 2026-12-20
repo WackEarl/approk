@@ -1,0 +1,22 @@
+id: backup-database
+title: Back up the database
+description: Writes a consistent copy of the database to /data/backup in the approk container (approk backup). The file is new, private to approk, and never overwrites another one. It does not contain the secret key, the archive, the actions or the configuration; copy those and the backup file off the host (see "Backup" in docs/deployment.md). The file stays in the data volume next to the database (on the host in the directory that is mounted as /data) and is never rotated, so copy it away and delete old ones; at the limit of 6 runs per hour that can be 144 files a day. Variant of the example action of the same name in examples/actions, which needs a docker executor; this one runs through the ssh executor host-root on the Docker host (examples/config.container-ssh.yaml).
+group: setup
+approval: required
+rate_limit: { max: 6, per: 1h }
+
+parts:
+  - id: backup
+    title: Write the database copy
+    purpose: Keep a restorable copy of users, clients, runs, approvals and the audit log
+    category: safe
+    # The only change is a new file; nothing existing is touched.
+    executor: host-root
+    language: bash
+    targets: ["container:approk"]
+    timeout: 120s
+    code: |
+      # --- Write a new database copy (a shell inside the container only for the date in the file name) ---
+      docker exec approk sh -c 'approk backup /data/backup/approk-$(date +%Y%m%d-%H%M%S).db'
+      # --- Show the newest copies ---
+      docker exec approk sh -c 'ls -lt /data/backup | head -n 5'

@@ -71,6 +71,7 @@ func TestRemovedPlainBootstrapPasswordStopsCommands(t *testing.T) {
 // Only the file variable: serve starts and the first admin from the file can
 // sign in.
 func TestBootstrapPasswordFileOnlyWorks(t *testing.T) {
+	needLandlock(t) // doctor exits with 1 when script parts would be refused
 	addr := freePort(t)
 	cfg, dir := writeConfig(t, addr)
 	f := filepath.Join(dir, "bootstrap.password")
