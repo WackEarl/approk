@@ -217,7 +217,7 @@ Secrets are masked in the log before it is written, as everywhere else.
 
 ### Request a stale run again
 
-An approval whose sandbox configuration changed before the decision ends as `stale` and cannot be approved. `POST /runs/{id}/request-again` creates a **new run** for the same action, parameters, ticket and reason (the reason gets a note with the old run ID), checked under the current configuration, and answers like a new request: `201` with `run_id`, `state: pending_approval` and `approval_url`. The new run waits for a human decision; this call never approves or starts anything. If the same request is already open, it answers `200` with that run and `deduped: true`.
+An approval whose sandbox configuration changed before the decision, or whose fixed action was disabled or deleted, ends as `stale` and cannot be approved (the `409` of a decision on it says why). `POST /runs/{id}/request-again` creates a **new run** for the same action, parameters, ticket and reason (the reason gets a note with the old run ID), checked under the current configuration, and answers like a new request: `201` with `run_id`, `state: pending_approval` and `approval_url`. The new run waits for a human decision; this call never approves or starts anything. If the same request is already open, it answers `200` with that run and `deduped: true`.
 
 It needs a **user session of an approver or admin** (with the CSRF token); API tokens of clients are refused (`403`). It answers `409` when the run is not `stale`, when the fixed action no longer exists or needs no approval any more, or when an ad-hoc script no longer validates. In the web UI the stale approval page and run page have the button "Request again".
 

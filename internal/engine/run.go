@@ -476,9 +476,27 @@ func (e *Engine) execute(runID string) {
 		finish(store.StateHalted, "not started: "+reason)
 		return
 	}
-	if ok, err := e.store.SetRunState(bk, runID, []string{store.StateQueued}, store.StateRunning, ""); !ok {
+	// The check above and the start are two statements, and the saved action
+	// can be disabled or deleted between them (a human clicks while the lock
+	// is taken). The start repeats the check in its own UPDATE, so a run
+	// never becomes running after the action was locked.
+	if e.beforeStartRun != nil {
+		e.beforeStartRun(runID)
+	}
+	savedID := ""
+	if r.Kind == action.KindFixed && rc.act.Source == action.SourceSaved {
+		savedID = r.ActionID
+	}
+	if ok, err := e.store.StartRun(bk, runID, savedID); !ok {
 		e.logStoreErr("start run", runID, err)
 		e.releaseRunLocks(bk, runID, r.ActionID)
+		if err == nil && savedID != "" {
+			// Either the run is not queued any more (cancelled: finish does
+			// nothing then) or the action was locked just now.
+			if reason, rerr := e.unavailableReason(bk, r, rc.act); rerr == nil && reason != "" {
+				finish(store.StateHalted, "not started: "+reason)
+			}
+		}
 		return
 	}
 	e.audit(bk, "system", "run_started", runID, r.ActionID, "")
