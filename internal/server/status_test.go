@@ -314,3 +314,7 @@ func TestProbeCollectionEndpoint(t *testing.T) {
 // The page script asks once per executor alias (not once per probe) and shows
 // what it gets, also when an answer is missing or fails.
 func TestProbeScriptAsksOncePerAlias(t *testing.T) { node(t, "probes_test.js", "app.js") }
+
+// A link to a closed <details> (#template on the run page) opens it, on load
+// and when the address changes, and leaves everything else alone.
+func TestOpenDetailsByHash(t *testing.T) { node(t, "hash_test.js", "app.js") }

@@ -129,7 +129,7 @@ Parameters reach the code only as environment variables, never spliced into the 
 | `min`, `max` | Range of an `int` or `number`. |
 | `values` | The allowed values of a `choice`. |
 
-With `approval: none` every parameter must restrict its values: `choice` and `bool` always do, an `int` or `number` needs `min` and `max`, and a `string` needs an anchored pattern (`^…$`) that does not allow arbitrary text or shell metacharacters (a newline, `;`, a backtick, `$(`, `|`, `&`, `<`, `>`). A pattern that starts with `^` and ends with `$` always has to match the whole value, also with an alternation (`^foo|bar$`) or an inline flag such as `(?m)`. `approk validate` names the offenders.
+With `approval: none` every parameter must restrict its values: `choice` and `bool` always do, an `int` or `number` needs `min` and `max`, and a `string` needs an anchored pattern (`^…$`) that cannot match a shell metacharacter anywhere in a value: a newline, a carriage return, `;`, a backtick, `$`, `|`, `&`, `<` or `>`. approk reads the syntax tree of the pattern, so `.`, `.+`, `\S`, `[^;]`, `^id:.+$` and `^[a-z]+;[0-9]+$` are refused, because they can match one of these characters (a space, quotes and brackets are not in the list). Prefer a list of what is allowed (`^[a-z0-9._-]{1,64}$`) over a list of what is not: a negated class passes when it names all nine, and then still lets everything else through. A pattern that starts with `^` and ends with `$` always has to match the whole value, also with an alternation (`^foo|bar$`) or an inline flag such as `(?m)`. `approk validate` names the offenders.
 
 ### Standing approval with an end (`approval_until`)
 
@@ -160,6 +160,8 @@ This is a tip for readability only: validation does not check for headings and
 never warns when they are missing. Only syntax errors block.
 
 An action that fails validation is not loaded, and `/admin` lists it with the reason. The other actions keep working.
+
+A **saved action** with `approval: none` is checked again each time it is loaded, not only when it is submitted: a version that was stored by an earlier release and does not pass the check of this release (a parameter pattern that can match a shell metacharacter, see above) is not offered any more. It appears in `/admin` and in `approk validate` as `saved:<id>` with the reason (`FAIL saved:<id>: ...`, exit 1; `validate` reads the database of the service read-only and checks a copy of it), the audit log has `saved_action_refused` (once per version and reason, not at every start), and requests for it get `404`. The stored version stays as it was reviewed. Submit a new version with a restricted pattern (it needs a storage review like any version) to bring the action back. A refused version cannot be enabled again (`400` with the reason). Saved actions that need an approval are not affected.
 
 ## Approval, bindings and changes
 

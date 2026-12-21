@@ -427,6 +427,24 @@ func (s *Store) SetRunState(ctx context.Context, id string, from []string, to, m
 	return n == 1, nil
 }
 
+// StartRun moves a queued run to running. With a savedID (the run is of a
+// saved action) it does so only while that action is still active, in the
+// same statement: a check that comes before the update leaves a window in
+// which the action can be disabled or deleted and the run starts anyway. It
+// returns false when the run was not queued or the saved action is not
+// active (the caller looks again to tell the two apart).
+func (s *Store) StartRun(ctx context.Context, id, savedID string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE runs SET state = ?, message = '', started_at = ?
+		WHERE id = ? AND state = ?
+		AND (? = '' OR EXISTS (SELECT 1 FROM saved_actions WHERE id = ? AND state = ?))`,
+		StateRunning, ts(now()), id, StateQueued, savedID, savedID, SavedActive)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
 // SetDryRun stores the dry-run state and result of a run.
 func (s *Store) SetDryRun(ctx context.Context, id, state, result string) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE runs SET dry_run_state = ?, dry_run_result = ? WHERE id = ?`, state, result, id)

@@ -235,8 +235,8 @@ What happens at every start:
   image). The files are also listed as protected paths, so `approk doctor`
   warns when a script could read them.
 
-`approk validate` and `approk doctor` check the files without touching the
-database: `validate` prints `FAIL provisioning: ...` and exits with 1 for what
+`approk validate` and `approk doctor` check the files without changing the
+database (`validate` also reads the saved actions from a copy of it): `validate` prints `FAIL provisioning: ...` and exits with 1 for what
 would stop the start, `doctor` prints the same as a warning. A problem with
 the first-admin file is only a warning there, because it matters only while
 the database has no users.
@@ -341,7 +341,7 @@ limits changes the isolation of the affected executors. An open approval
 whose stored isolation (the one shown on the approval page, recorded when
 the run was requested) differs from the current configuration is closed as
 `stale`: approk checks this at startup, when the approval page is opened
-and before someone approves or starts a manual dry run. The approver cannot
+and before someone approves or starts a manual dry run. An open approval is also closed as `stale` when its fixed action is disabled or deleted: at once for a saved action, at startup and when the approval is opened or decided on for a YAML action with `approval: disabled`. The approver cannot
 approve it; the client or an approver (button "Request again") has to request the run again. An approval that was already given is checked
 before every part, and the run stops as `halted` if the binding no longer
 matches.
@@ -583,7 +583,7 @@ scrape_configs:
 | Metric | Type | Meaning |
 |---|---|---|
 | `approk_approval_requests_created_total` | counter | approval requests created for runs since the start |
-| `approk_approval_requests_decided_total{outcome}` | counter | decided approval requests: `approved`, `denied`, `expired`, `cancelled` (cancelled while waiting) or `stale` (the isolation changed before the decision) |
+| `approk_approval_requests_decided_total{outcome}` | counter | decided approval requests: `approved`, `denied`, `expired`, `cancelled` (cancelled while waiting) or `stale` (the isolation changed, or the action was disabled or deleted, before the decision) |
 | `approk_approval_requests_pending` | gauge | approval requests of runs waiting for a decision |
 | `approk_action_submissions_total{outcome}` | counter | submitted versions of saved actions: `created`, `approved`, `denied`, `expired` |
 | `approk_action_submissions_pending` | gauge | submitted action versions waiting for a decision |
@@ -689,7 +689,7 @@ A cleanup job removes old data. The periods are in the `retention` and `document
 | `retention.audit` | 8760 h (365 days) | audit log entries |
 | `retention.workdir` | 168 h (7 days) | work directories that were kept for inspection after a reverted, halted or interrupted run |
 | `documents.retention` | 4320 h (180 days) | shared documents |
-| `auth.session_ttl` | 12 h | sign-in sessions, once they have expired |
+| `auth.session_ttl` | 12 h | sign-in sessions, once they have expired (a user also keeps at most 20 sessions: the 21st sign-in ends the oldest, audit entry `sessions_ended`) |
 
 Archived code and logs may contain sensitive content; shorten the periods if that matters to you.
 

@@ -47,6 +47,15 @@ var funcs = template.FuncMap{
 		return s
 	},
 	"join": strings.Join,
+	// people turns "user:ben,user:cleo" (who decided an approval) into
+	// "ben, cleo".
+	"people": func(s string) string {
+		names := strings.Split(s, ",")
+		for i, n := range names {
+			names[i] = strings.TrimPrefix(strings.TrimSpace(n), "user:")
+		}
+		return strings.Join(names, ", ")
+	},
 	// breaks escapes s and adds a line break opportunity (<wbr>) after each
 	// ":", "_", "-" and "=", so identifiers wrap at these boundaries
 	// instead of inside a word. A <wbr> is ignored when the text is copied.
@@ -965,9 +974,13 @@ func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) er
 	if ap, err := s.st.ApprovalByRun(r.Context(), run.ID); err == nil {
 		data["Approval"] = ap
 		// An approved ad-hoc run can become a template (a storage review).
-		data["CanTemplate"] = ap.State == "approved" && run.Kind == action.KindAdhoc && aerr == nil
+		canTemplate := ap.State == "approved" && run.Kind == action.KindAdhoc && aerr == nil
+		data["CanTemplate"] = canTemplate
 		if a != nil {
 			data["TemplateTitle"] = a.Title
+			if canTemplate && p.canApprove() {
+				data["TemplateID"] = s.suggestFreeTemplateID(r.Context(), a.Title)
+			}
 		}
 	}
 	if locks, err := s.st.LocksOf(r.Context(), run.ID); err == nil {

@@ -115,9 +115,17 @@ func (s *Server) secondFactor(ctx context.Context, u *store.User, code string) e
 	return nil
 }
 
+// maxCodeLen is the longest second-factor code that is looked at. A TOTP
+// code has 6 digits and a recovery code 16 characters with dashes (19
+// bytes); a longer string is a wrong code and is not hashed or looked up.
+const maxCodeLen = 64
+
 // checkCode accepts a current TOTP code (each time step once) or an unused
 // recovery code.
 func (s *Server) checkCode(ctx context.Context, u *store.User, code string) (bool, error) {
+	if len(code) > maxCodeLen {
+		return false, nil
+	}
 	t, err := s.st.UserTOTP(ctx, u.ID)
 	if err != nil {
 		return false, err

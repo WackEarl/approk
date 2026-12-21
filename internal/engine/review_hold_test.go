@@ -84,8 +84,8 @@ func (en *env) answerBy(r *store.Run, name, result string) {
 	}
 }
 
-// auditOf returns the details of the audit entries of the run named event.
-func (en *env) auditOf(r *store.Run, event string) []string {
+// holdAuditOf returns the details of the audit entries of the run named event.
+func (en *env) holdAuditOf(r *store.Run, event string) []string {
 	en.t.Helper()
 	es, err := en.st.SearchAudit(context.Background(), store.AuditFilter{RunID: r.ID, Limit: 200})
 	if err != nil {
@@ -135,10 +135,10 @@ func TestHoldKeepsTheApprovalBack(t *testing.T) {
 	if got := log.named(EventApprovalHeld); len(got) != 1 || got[0].RunID != r.ID {
 		t.Errorf("approval_held events %v, want one (for the metrics)", got)
 	}
-	if got := en.auditOf(r, "approval_held"); len(got) != 1 || !strings.Contains(got[0], "until ") {
+	if got := en.holdAuditOf(r, "approval_held"); len(got) != 1 || !strings.Contains(got[0], "until ") {
 		t.Errorf("audit approval_held: %v", got)
 	}
-	if got := en.auditOf(r, "approval_released"); len(got) != 0 {
+	if got := en.holdAuditOf(r, "approval_released"); len(got) != 0 {
 		t.Errorf("audit approval_released while held: %v", got)
 	}
 	if held, err := en.st.HeldApprovals(t.Context()); err != nil || len(held) != 1 || held[0].ID != ap.ID {
@@ -166,7 +166,7 @@ func TestHoldEndsWithTheAnswer(t *testing.T) {
 			if len(got) != 1 || got[0].Review != tc.want || got[0].RunID != r.ID || !got[0].Released {
 				t.Fatalf("events %s, want one approval_requested with review %q", names(got), tc.want)
 			}
-			if a := en.auditOf(r, "approval_released"); len(a) != 1 || !strings.Contains(a[0], "reason=answered") || !strings.Contains(a[0], tc.result+"=1") {
+			if a := en.holdAuditOf(r, "approval_released"); len(a) != 1 || !strings.Contains(a[0], "reason=answered") || !strings.Contains(a[0], tc.result+"=1") {
 				t.Errorf("audit approval_released: %v", a)
 			}
 			// A failed review is still only a hint: the approval stays open.
@@ -220,7 +220,7 @@ func TestHoldDoesNotEndBeforeAllReviewsAreAsked(t *testing.T) {
 	if en.approvalFor(r).Held() || len(got) != 1 {
 		t.Fatalf("after the hold time: %s", names(got))
 	}
-	if a := en.auditOf(r, "approval_released"); len(a) != 1 || !strings.Contains(a[0], "reason=timeout") {
+	if a := en.holdAuditOf(r, "approval_released"); len(a) != 1 || !strings.Contains(a[0], "reason=timeout") {
 		t.Errorf("audit approval_released: %v", a)
 	}
 }
@@ -303,7 +303,7 @@ func TestHoldTimesOut(t *testing.T) {
 			if en.approvalFor(r).Held() || len(got) != 1 || got[0].Review != tc.want {
 				t.Fatalf("after the hold time: %s, want review %q", names(got), tc.want)
 			}
-			if a := en.auditOf(r, "approval_released"); len(a) != 1 || !strings.Contains(a[0], "reason=timeout") || !strings.Contains(a[0], "pending=") {
+			if a := en.holdAuditOf(r, "approval_released"); len(a) != 1 || !strings.Contains(a[0], "reason=timeout") || !strings.Contains(a[0], "pending=") {
 				t.Errorf("audit approval_released: %v", a)
 			}
 			// The sweeper runs again: nothing is announced a second time.
@@ -349,7 +349,7 @@ func TestHoldOffAnnouncesAtOnce(t *testing.T) {
 	if got := names(log.got); got != "approval_requested:,review_requested:" {
 		t.Errorf("events %q, want approval_requested then review_requested", got)
 	}
-	if a := en.auditOf(r, "approval_held"); len(a) != 0 {
+	if a := en.holdAuditOf(r, "approval_held"); len(a) != 0 {
 		t.Errorf("audit approval_held: %v", a)
 	}
 }
@@ -402,10 +402,10 @@ func TestHoldNotWhenNoReviewWasAsked(t *testing.T) {
 	if got := log.named(EventApprovalRequested); len(got) != 1 || got[0].Review != "" {
 		t.Fatalf("events %s, want one approval_requested without a review result", names(got))
 	}
-	if a := en.auditOf(r, "approval_released"); len(a) != 1 || !strings.Contains(a[0], "reason=no_review") {
+	if a := en.holdAuditOf(r, "approval_released"); len(a) != 1 || !strings.Contains(a[0], "reason=no_review") {
 		t.Errorf("audit approval_released: %v", a)
 	}
-	if a := en.auditOf(r, "review_skipped"); len(a) != 2 {
+	if a := en.holdAuditOf(r, "review_skipped"); len(a) != 2 {
 		t.Errorf("audit review_skipped: %v", a)
 	}
 }
@@ -437,7 +437,7 @@ func TestHoldPastItsTimeIsReleasedAtStart(t *testing.T) {
 	if ap := en.approvalFor(r); ap.Held() || ap.ReleasedAt.IsZero() {
 		t.Fatalf("still held after the start: %+v", ap)
 	}
-	if a := en.auditOf(r, "approval_released"); len(a) != 1 || !strings.Contains(a[0], "reason=timeout") {
+	if a := en.holdAuditOf(r, "approval_released"); len(a) != 1 || !strings.Contains(a[0], "reason=timeout") {
 		t.Errorf("audit approval_released: %v", a)
 	}
 }
@@ -483,7 +483,7 @@ func TestHoldIsReleasedOnce(t *testing.T) {
 	if got := log.named(EventApprovalRequested); len(got) != 1 {
 		t.Fatalf("%d approval_requested events, want 1", len(got))
 	}
-	if a := en.auditOf(r, "approval_released"); len(a) != 1 {
+	if a := en.holdAuditOf(r, "approval_released"); len(a) != 1 {
 		t.Fatalf("%d approval_released entries, want 1", len(a))
 	}
 }
