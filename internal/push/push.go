@@ -283,6 +283,20 @@ func (s *Service) reviewPending(id string) func(context.Context) bool {
 	}
 }
 
+// reviewNote is the line of a notification about the reviews of an approval
+// that was held until they were answered; empty when it was not held.
+func reviewNote(result string) string {
+	switch result {
+	case engine.HoldOK:
+		return "Review ok"
+	case engine.HoldFailed:
+		return "Review failed"
+	case engine.HoldTimeout:
+		return "Review not answered (timeout)"
+	}
+	return ""
+}
+
 // message turns an event into a notification, or nil when nobody needs to
 // hear about it (already decided, or a run that ended well).
 func (s *Service) message(ctx context.Context, ev engine.Event) *outgoing {
@@ -306,8 +320,8 @@ func (s *Service) message(ctx context.Context, ev engine.Event) *outgoing {
 			return nil
 		}
 		ap, err := s.st.ApprovalByRun(ctx, r.ID)
-		if err != nil || ap.State != "pending" {
-			return nil
+		if err != nil || ap.State != "pending" || ap.Held() {
+			return nil // a held approval is announced when its hold ends
 		}
 		// After a vote the same tag replaces the first notification on the
 		// devices that already show it.
@@ -317,6 +331,9 @@ func (s *Service) message(ctx context.Context, ev engine.Event) *outgoing {
 		}
 		m := &Message{Title: title, Body: clip(r.ActionID), URL: "/approvals/" + ap.ID,
 			Tag: KindApproval + ":" + ap.ID, Kind: KindApproval, TS: ts}
+		if note := reviewNote(ev.Review); note != "" {
+			m.Body += "\n" + note
+		}
 		if r.DocumentID != "" {
 			m.Doc = "/documents/" + r.DocumentID
 		}
@@ -360,8 +377,8 @@ func (s *Service) closing(ctx context.Context, ev engine.Event) *outgoing {
 			return nil
 		}
 		ap, err := s.st.ApprovalByRun(ctx, r.ID)
-		if err != nil || ap.State == "pending" {
-			return nil
+		if err != nil || ap.State == "pending" || ap.Unannounced() {
+			return nil // a held approval was never announced, so nothing is withdrawn
 		}
 		// A finished run only withdraws a notification that nothing else
 		// has withdrawn: approvals that were approved, denied or expired

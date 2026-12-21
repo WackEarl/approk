@@ -58,6 +58,8 @@ are text typed by the requester, not secrets; do not put secrets in them.
 `log_tail` is only sent to clients with `log_lines` (see
 [Log excerpt](#log-excerpt)).
 
+The event `approval_requested` goes out when the approvers are told about the request. With `review.required_for` and `review.reviewers` set it waits until the asked reviews are answered or `review.hold_timeout` has passed (`review.hold_until_answered`, see [Reviews](api.md#reviews)); the request answers with `review_hold_until` meanwhile. A request that is decided while it is held (a person opened it by its link) sends no `approval_requested`, only the decision.
+
 The event `review_requested` goes to the client that is asked for a review
 (see [Reviews](api.md#reviews)), not to the one that requested the run, and it is
 signed with the secret of the asked client. It carries `review_id`,

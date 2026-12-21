@@ -30,6 +30,8 @@ approvals:
 # review:
 #   required_for: [adhoc, "group:ops"]   # adhoc, fixed, revert, action ID patterns, group:<name>
 #   reviewers: [second]                  # client names
+#   hold_until_answered: true            # default: no inbox entry and no push until the reviews are answered; false: at once
+#   hold_timeout: 10m                    # default 10m (10s to 1h): the longest hold; the deadline of the approval does not move (a short deadline shortens the hold)
 # Hints about ad-hoc scripts that were approved before (SPEC 3.3, docs/api.md "Ad-hoc scripts as templates").
 # They never approve or skip anything; templates.hints: false turns them off.
 # templates:

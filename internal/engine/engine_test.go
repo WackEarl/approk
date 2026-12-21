@@ -32,6 +32,9 @@ type env struct {
 	// opened lists every engine and store this env opened, including ones a
 	// simulated crash replaced, so the cleanup can stop all of them.
 	opened []openedEngine
+	// sweep is the interval of the background sweeper of an opened engine;
+	// zero means an hour, so that no sweep runs during a test.
+	sweep time.Duration
 }
 
 type openedEngine struct {
@@ -44,6 +47,13 @@ var viewer = &store.User{ID: "u2", Username: "bob", Role: "viewer"}
 var bot = Requester{ClientID: "c1", Actor: "client:bot"}
 
 func newEnv(t *testing.T, tweak func(c *config.Config)) *env {
+	t.Helper()
+	return newEnvSweep(t, 0, tweak)
+}
+
+// newEnvSweep is newEnv with the interval of the background sweeper of the
+// engine (zero: an hour, no sweep during a test).
+func newEnvSweep(t *testing.T, sweep time.Duration, tweak func(c *config.Config)) *env {
 	t.Helper()
 	dir := t.TempDir()
 	cfg, err := config.Parse([]byte(`
@@ -61,7 +71,7 @@ executors:
 		tweak(cfg)
 	}
 	os.MkdirAll(cfg.Paths.Data, 0o700)
-	en := &env{t: t, cfg: cfg, fake: newFake(), dbDir: cfg.Paths.Data}
+	en := &env{t: t, cfg: cfg, fake: newFake(), dbDir: cfg.Paths.Data, sweep: sweep}
 	en.open()
 	return en
 }
@@ -88,6 +98,9 @@ func (en *env) open() {
 	en.e = New(en.cfg, st, execs, nil, secretbox.New("test-key"), log)
 	en.e.LockPoll = 20 * time.Millisecond
 	en.e.SweepInterval = time.Hour
+	if en.sweep > 0 {
+		en.e.SweepInterval = en.sweep
+	}
 	en.e.ReloadPoll = time.Hour
 	if err := en.e.Start(context.Background()); err != nil {
 		en.t.Fatal(err)
