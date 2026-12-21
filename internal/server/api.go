@@ -71,7 +71,7 @@ func (s *Server) routesAPI() {
 
 	m.HandleFunc("POST /api/v1/auth/login", s.apiLogin)
 	m.HandleFunc("POST /api/v1/auth/logout", s.api(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		s.logout(r.Context(), w, p)
+		s.logout(w, r, p)
 		writeJSON(w, 200, map[string]string{"status": "logged out"})
 		return nil
 	}))

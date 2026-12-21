@@ -251,6 +251,26 @@ func csrfOK(r *http.Request, p *principal) bool {
 	return got != "" && subtle.ConstantTimeCompare([]byte(got), []byte(p.session.CSRF)) == 1
 }
 
+// secureCookie reports whether the cookies set in response to r get the Secure
+// flag: base_url is https://, the request came in over TLS, or a trusted proxy
+// (server.trusted_proxies) says the client used https. The last entry of
+// X-Forwarded-Proto is the one the nearest proxy wrote; the header of a peer
+// that is not a trusted proxy is ignored, because anybody could send it.
+func (s *Server) secureCookie(r *http.Request) bool {
+	return s.cfg.SecureCookies() || r.TLS != nil || s.viaTrustedHTTPSProxy(r)
+}
+
+// viaTrustedHTTPSProxy reports whether the peer of r is in
+// server.trusted_proxies and the last entry of its X-Forwarded-Proto is https.
+// The answer is computed from the request, never a fixed value, so a static
+// analysis can see that the Secure flag follows the connection.
+func (s *Server) viaTrustedHTTPSProxy(r *http.Request) bool {
+	peer, ok := parseHostAddr(r.RemoteAddr)
+	proto := strings.Split(strings.Join(r.Header.Values("X-Forwarded-Proto"), ","), ",")
+	last := strings.TrimSpace(proto[len(proto)-1])
+	return ok && inPrefixes(peer, s.cfg.TrustedProxyNets) && strings.EqualFold(last, "https")
+}
+
 // resolveClient is the address of the client of r: the TCP peer, or, when the
 // peer is a trusted proxy, the rightmost X-Forwarded-For entry that is not a
 // trusted proxy itself. Entries left of it were written by the client and
@@ -503,8 +523,8 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 	if ended > 0 {
 		s.audit(r.Context(), "user:"+u.Username, "sessions_ended", "", "", fmt.Sprintf("%d oldest sessions ended (limit %d per user); %s", ended, maxSessionsPerUser, client))
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", Expires: exp, //nolint:gosec // G124: Secure follows the configured base URL so plain-HTTP LAN setups keep working
-		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: tok, Path: "/", Expires: exp, //nolint:gosec // G124: Secure follows the connection (secureCookie) so plain-HTTP LAN setups keep working
+		HttpOnly: true, Secure: s.secureCookie(r), SameSite: http.SameSiteLaxMode})
 	s.audit(r.Context(), "user:"+u.Username, "login", "", "", client)
 	s.loginResult("succeeded")
 	return u, csrf, nil
@@ -521,15 +541,16 @@ func (s *Server) audit(ctx context.Context, actor, event, runID, actionID, detai
 	}
 }
 
-func (s *Server) logout(ctx context.Context, w http.ResponseWriter, p *principal) {
+func (s *Server) logout(w http.ResponseWriter, r *http.Request, p *principal) {
+	ctx := r.Context()
 	if p != nil && p.session != nil {
 		if err := s.st.DeleteSession(ctx, p.session.TokenHash); err != nil {
 			s.log.Warn("delete session", "error", err)
 		}
 		s.audit(ctx, p.actor(), "logout", "", "", "")
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, //nolint:gosec // G124: Secure follows the configured base URL so plain-HTTP LAN setups keep working
-		HttpOnly: true, Secure: s.cfg.SecureCookies(), SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Value: "", Path: "/", MaxAge: -1, //nolint:gosec // G124: Secure follows the connection (secureCookie) so plain-HTTP LAN setups keep working
+		HttpOnly: true, Secure: s.secureCookie(r), SameSite: http.SameSiteLaxMode})
 }
 
 var (
