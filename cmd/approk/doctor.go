@@ -212,8 +212,9 @@ func dockerWarnings(cfg *config.Config) []string {
 // sign-in cookie is only marked Secure then, over TLS, or when a proxy in
 // server.trusted_proxies sends X-Forwarded-Proto: https. A TLS-terminating
 // proxy in front of approk needs the https:// address here, and without a
-// proxy the passwords and tokens cross the network in clear text. These are warnings, not errors:
-// a local trial on one machine or a plain-HTTP lab network is a normal setup.
+// proxy the passwords and tokens cross the network in clear text. These are
+// warnings, not errors: a local trial on one machine or a plain-HTTP lab
+// network is a normal setup.
 func baseURLWarning(cfg *config.Config) string {
 	u, err := url.Parse(cfg.Server.BaseURL)
 	if err != nil {

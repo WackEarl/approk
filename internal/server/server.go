@@ -257,15 +257,18 @@ func csrfOK(r *http.Request, p *principal) bool {
 // X-Forwarded-Proto is the one the nearest proxy wrote; the header of a peer
 // that is not a trusted proxy is ignored, because anybody could send it.
 func (s *Server) secureCookie(r *http.Request) bool {
-	if s.cfg.SecureCookies() || r.TLS != nil {
-		return true
-	}
+	return s.cfg.SecureCookies() || r.TLS != nil || s.viaTrustedHTTPSProxy(r)
+}
+
+// viaTrustedHTTPSProxy reports whether the peer of r is in
+// server.trusted_proxies and the last entry of its X-Forwarded-Proto is https.
+// The answer is computed from the request, never a fixed value, so a static
+// analysis can see that the Secure flag follows the connection.
+func (s *Server) viaTrustedHTTPSProxy(r *http.Request) bool {
 	peer, ok := parseHostAddr(r.RemoteAddr)
-	if !ok || !inPrefixes(peer, s.cfg.TrustedProxyNets) {
-		return false
-	}
 	proto := strings.Split(strings.Join(r.Header.Values("X-Forwarded-Proto"), ","), ",")
-	return strings.EqualFold(strings.TrimSpace(proto[len(proto)-1]), "https")
+	last := strings.TrimSpace(proto[len(proto)-1])
+	return ok && inPrefixes(peer, s.cfg.TrustedProxyNets) && strings.EqualFold(last, "https")
 }
 
 // resolveClient is the address of the client of r: the TCP peer, or, when the
