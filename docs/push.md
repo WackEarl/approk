@@ -22,7 +22,7 @@ The action name appears on the lock screen like any notification. Hide previews 
 
 ## Who gets what
 
-- **Always (approvers and admins with a registered device):** a new approval for a run, and a new storage review of an action definition. A notification is only sent while the approval or review is still open, and it is withdrawn when it is decided.
+- **Always (approvers and admins with a registered device):** a new approval for a run, and a new storage review of an action definition. A notification is only sent while the approval or review is still open, and it is withdrawn when it is decided. A request that asked for reviews by policy is announced when they are answered or after `review.hold_timeout` (see [Reviews](api.md#reviews)), and the second line of the notification says what the reviews said: `Review ok`, `Review failed` or `Review not answered (timeout)`.
 - **Optional per user** (Account → Notifications): a run that **halts** (`halted`, and `halted_reverted` after a remaining revert, with the title `Run halted, the rest was reverted`), and a run that **fails** (ends `reverted`, `interrupted`, or `queued_timeout`). Both are off by default. Cancelled, denied, expired and successful runs never notify.
 - Viewers and disabled users get nothing, whatever they registered.
 

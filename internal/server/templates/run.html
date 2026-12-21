@@ -7,7 +7,7 @@
     <dt>Requested by</dt><dd>{{.Data.Requester}}</dd>
     {{with $r.Reason}}<dt>Reason</dt><dd>{{.}}</dd>{{end}}
     {{with $r.Ticket}}<dt>Ticket</dt><dd>{{.}}</dd>{{end}}
-    {{with .Data.Approval}}<dt>Approval</dt><dd><a href="/approvals/{{.ID}}">{{.State}}</a>{{with .DecidedBy}} by {{people .}}{{end}}{{with .Comment}}<br><span class="comment-text muted">{{.}}</span>{{end}}</dd>{{end}}
+    {{with .Data.Approval}}<dt>Approval</dt><dd><a href="/approvals/{{.ID}}">{{.State}}</a>{{if .Held}} <span class="muted">(held until the reviews are answered, at the latest {{when .HoldUntil}})</span>{{end}}{{with .DecidedBy}} by {{people .}}{{end}}{{with .Comment}}<br><span class="comment-text muted">{{.}}</span>{{end}}</dd>{{end}}
     {{with $r.DocumentID}}<dt>Document</dt><dd><a href="/documents/{{.}}">{{.}}</a></dd>{{end}}
     {{with .Data.Locks}}<dt>Locks</dt><dd>{{join . ", "}}</dd>{{end}}
     {{with .Data.RevertRun}}

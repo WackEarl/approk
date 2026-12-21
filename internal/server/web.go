@@ -122,26 +122,39 @@ var funcs = template.FuncMap{
 	// lines counts the lines of a script.
 	"lines": func(s string) int { return strings.Count(strings.TrimRight(s, "\n"), "\n") + 1 },
 	// left describes the time until a deadline.
-	"left": func(t time.Time) string {
-		d := time.Until(t)
-		switch {
-		case t.IsZero():
-			return "no deadline"
-		case d <= 0:
-			return "expired"
-		case d < time.Minute:
-			return "in under a minute"
-		case d < time.Hour:
-			return fmt.Sprintf("in %d min", int(d.Minutes()))
-		case d < 48*time.Hour:
-			return fmt.Sprintf("in %d h %d min", int(d.Hours()), int(d.Minutes())%60)
+	"left": untilText,
+	// holdleft describes the time until the end of a review hold. Unlike left
+	// it does not say "expired" for a time that has passed: the sweeper ends
+	// a hold up to one sweep after its time, and the deadline of the approval
+	// is another time that may still be far away.
+	"holdleft": func(t time.Time) string {
+		if !t.IsZero() && time.Until(t) <= 0 {
+			return "that time is over, it is announced at the next check"
 		}
-		return fmt.Sprintf("in %d days", int(d.Hours()/24))
+		return untilText(t)
 	},
 	"categories": func() []string {
 		return []string{string(action.Safe), string(action.Reversible), string(action.Irreversible)}
 	},
 	"final": store.Final,
+}
+
+// untilText describes the time until a deadline.
+func untilText(t time.Time) string {
+	d := time.Until(t)
+	switch {
+	case t.IsZero():
+		return "no deadline"
+	case d <= 0:
+		return "expired"
+	case d < time.Minute:
+		return "in under a minute"
+	case d < time.Hour:
+		return fmt.Sprintf("in %d min", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("in %d h %d min", int(d.Hours()), int(d.Minutes())%60)
+	}
+	return fmt.Sprintf("in %d days", int(d.Hours()/24))
 }
 
 // loadPages parses every page. plan describes declarative executor code for
