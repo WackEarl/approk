@@ -343,8 +343,8 @@ func TestServiceWorkerShellIsServed(t *testing.T) {
 // The cache version changes with the UI assets. It is the only place that
 // names it, so a change of the assets is one edit here and one in sw.js.
 func TestServiceWorkerCacheVersion(t *testing.T) {
-	if sw := readFile(t, "static/sw.js"); !strings.Contains(sw, `const CACHE = "approk-ui-v26";`) {
-		t.Error("sw.js: the cache version must be approk-ui-v26 after the closed Save as template box (bump it with every change of the UI assets)")
+	if sw := readFile(t, "static/sw.js"); !strings.Contains(sw, `const CACHE = "approk-ui-v27";`) {
+		t.Error("sw.js: the cache version must be approk-ui-v27 after the wrapping standing chip (bump it with every change of the UI assets)")
 	}
 }
 
