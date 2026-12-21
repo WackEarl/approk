@@ -300,7 +300,7 @@ func (s *Server) routesWeb() {
 	})
 	m.HandleFunc("POST /login", s.webLogin)
 	m.HandleFunc("POST /logout", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		s.logout(r.Context(), w, p)
+		s.logout(w, r, p)
 		redirect(w, r, "/login", "")
 		return nil
 	}))

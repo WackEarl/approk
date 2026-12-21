@@ -2,15 +2,16 @@
 
 approk is a single static binary. It speaks plain HTTP and is meant to run
 behind a reverse proxy that terminates TLS. Set `server.base_url` to the
-public `https://` URL so approval links are correct and cookies are marked
-`Secure`. `approk validate`, `approk doctor` and the start log warn when it
+public `https://` URL so approval links are correct, cookies are marked
+`Secure` and HSTS is sent. `approk validate`, `approk doctor` and the start log warn when it
 points at the approk host itself (the default `http://localhost:8080`,
 `localhost` or a loopback address), because approval links would then only
 open there, and when it is a plain `http://` address of another machine: the
-sign-in cookie is then not marked `Secure`, no HSTS header is sent and passwords
-cross the network in clear text. A TLS-terminating proxy in front of approk
-therefore needs the `https://` address in `server.base_url`; approk does not
-look at `X-Forwarded-Proto`.
+sign-in cookie is then not marked `Secure` (unless the request comes over TLS or
+from a trusted proxy that sends `X-Forwarded-Proto: https`, see below), no HSTS
+header is sent and passwords cross the network in clear text. A TLS-terminating
+proxy in front of approk therefore needs the `https://` address in
+`server.base_url`.
 
 ## Container
 
@@ -513,10 +514,20 @@ client address in the audit log: the entries `login`, `login_failed` and
 the rules above (the full address, also for IPv6; the throttle itself counts
 an IPv6 client by its /64).
 
+The session cookie is marked `Secure` when `server.base_url` is `https://`,
+when the request reaches approk over TLS, or when it comes from a trusted proxy
+and its `X-Forwarded-Proto` is `https` (the last entry of the header counts, the
+spelling does not). The header of a peer that is not a trusted proxy is
+ignored. So a proxy that terminates TLS still gets `Secure` cookies when
+`base_url` is wrong; HSTS and the links approk builds follow `base_url` only, so
+set it to the `https://` address anyway. The proxy must set the header (nginx
+`proxy_set_header X-Forwarded-Proto $scheme`; Caddy and Traefik do it by
+default).
+
 Make sure that approk is not reachable directly from other peers inside a
 trusted proxy network (for example other containers in the same Docker
 network), because such a peer could forge `X-Forwarded-For` and pick its own
-throttling address.
+throttling address (or send `X-Forwarded-Proto` for the cookie flag).
 
 The live log (`GET /api/v1/runs/{id}/stream`) uses Server-Sent Events; turn
 off response buffering for it (approk sends `X-Accel-Buffering: no`). The MCP

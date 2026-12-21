@@ -758,7 +758,10 @@ func checkProbe(alias, name string, p Probe) []string {
 	return out
 }
 
-// SecureCookies reports whether cookies get the Secure flag.
+// SecureCookies reports whether base_url is https://: then cookies get the
+// Secure flag and responses carry HSTS. A request over TLS or one that a
+// trusted proxy marks X-Forwarded-Proto: https also gets Secure cookies
+// (Server.secureCookie), but no HSTS.
 func (c *Config) SecureCookies() bool { return strings.HasPrefix(c.Server.BaseURL, "https://") }
 
 // ValidateOptions returns action validation options for this config.

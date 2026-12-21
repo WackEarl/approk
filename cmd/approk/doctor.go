@@ -208,10 +208,11 @@ func dockerWarnings(cfg *config.Config) []string {
 // address. approk puts it into every approval, run and document link it hands
 // out (also to clients and in callbacks), so those links would only open on
 // the approk host itself. It also flags a plain http:// address on another
-// machine: the sign-in cookie is only marked Secure (and HSTS is only sent)
-// when base_url starts with https://, so a TLS-terminating proxy in front of
-// approk needs the https:// address here, and without a proxy the passwords
-// and tokens cross the network in clear text. These are warnings, not errors:
+// machine: HSTS is only sent when base_url starts with https://, and the
+// sign-in cookie is only marked Secure then, over TLS, or when a proxy in
+// server.trusted_proxies sends X-Forwarded-Proto: https. A TLS-terminating
+// proxy in front of approk needs the https:// address here, and without a
+// proxy the passwords and tokens cross the network in clear text. These are warnings, not errors:
 // a local trial on one machine or a plain-HTTP lab network is a normal setup.
 func baseURLWarning(cfg *config.Config) string {
 	u, err := url.Parse(cfg.Server.BaseURL)
@@ -222,7 +223,7 @@ func baseURLWarning(cfg *config.Config) string {
 		return fmt.Sprintf("server.base_url %s points at this machine, so approval and run links (also those handed to clients and sent in callbacks) only open on the approk host; set it to the address that approvers open (docs/deployment.md)", cfg.Server.BaseURL)
 	}
 	if strings.EqualFold(u.Scheme, "http") {
-		return fmt.Sprintf("server.base_url %s is plain http://: the sign-in cookie is not marked Secure and no HSTS header is sent, so passwords and session cookies cross the network in clear text; put TLS in front of approk and set base_url to its https:// address (docs/deployment.md)", cfg.Server.BaseURL)
+		return fmt.Sprintf("server.base_url %s is plain http://: the sign-in cookie is not marked Secure (unless a proxy listed in server.trusted_proxies sends X-Forwarded-Proto: https) and no HSTS header is sent, so passwords and session cookies cross the network in clear text without TLS; put TLS in front of approk and set base_url to its https:// address (docs/deployment.md)", cfg.Server.BaseURL)
 	}
 	return ""
 }
