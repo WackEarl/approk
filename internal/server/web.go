@@ -47,6 +47,15 @@ var funcs = template.FuncMap{
 		return s
 	},
 	"join": strings.Join,
+	// people turns "user:ben,user:cleo" (who decided an approval) into
+	// "ben, cleo".
+	"people": func(s string) string {
+		names := strings.Split(s, ",")
+		for i, n := range names {
+			names[i] = strings.TrimPrefix(strings.TrimSpace(n), "user:")
+		}
+		return strings.Join(names, ", ")
+	},
 	// breaks escapes s and adds a line break opportunity (<wbr>) after each
 	// ":", "_", "-" and "=", so identifiers wrap at these boundaries
 	// instead of inside a word. A <wbr> is ignored when the text is copied.
@@ -113,26 +122,39 @@ var funcs = template.FuncMap{
 	// lines counts the lines of a script.
 	"lines": func(s string) int { return strings.Count(strings.TrimRight(s, "\n"), "\n") + 1 },
 	// left describes the time until a deadline.
-	"left": func(t time.Time) string {
-		d := time.Until(t)
-		switch {
-		case t.IsZero():
-			return "no deadline"
-		case d <= 0:
-			return "expired"
-		case d < time.Minute:
-			return "in under a minute"
-		case d < time.Hour:
-			return fmt.Sprintf("in %d min", int(d.Minutes()))
-		case d < 48*time.Hour:
-			return fmt.Sprintf("in %d h %d min", int(d.Hours()), int(d.Minutes())%60)
+	"left": untilText,
+	// holdleft describes the time until the end of a review hold. Unlike left
+	// it does not say "expired" for a time that has passed: the sweeper ends
+	// a hold up to one sweep after its time, and the deadline of the approval
+	// is another time that may still be far away.
+	"holdleft": func(t time.Time) string {
+		if !t.IsZero() && time.Until(t) <= 0 {
+			return "that time is over, it is announced at the next check"
 		}
-		return fmt.Sprintf("in %d days", int(d.Hours()/24))
+		return untilText(t)
 	},
 	"categories": func() []string {
 		return []string{string(action.Safe), string(action.Reversible), string(action.Irreversible)}
 	},
 	"final": store.Final,
+}
+
+// untilText describes the time until a deadline.
+func untilText(t time.Time) string {
+	d := time.Until(t)
+	switch {
+	case t.IsZero():
+		return "no deadline"
+	case d <= 0:
+		return "expired"
+	case d < time.Minute:
+		return "in under a minute"
+	case d < time.Hour:
+		return fmt.Sprintf("in %d min", int(d.Minutes()))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("in %d h %d min", int(d.Hours()), int(d.Minutes())%60)
+	}
+	return fmt.Sprintf("in %d days", int(d.Hours()/24))
 }
 
 // loadPages parses every page. plan describes declarative executor code for
@@ -291,7 +313,7 @@ func (s *Server) routesWeb() {
 	})
 	m.HandleFunc("POST /login", s.webLogin)
 	m.HandleFunc("POST /logout", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		s.logout(r.Context(), w, p)
+		s.logout(w, r, p)
 		redirect(w, r, "/login", "")
 		return nil
 	}))
@@ -952,9 +974,13 @@ func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) er
 	if ap, err := s.st.ApprovalByRun(r.Context(), run.ID); err == nil {
 		data["Approval"] = ap
 		// An approved ad-hoc run can become a template (a storage review).
-		data["CanTemplate"] = ap.State == "approved" && run.Kind == action.KindAdhoc && aerr == nil
+		canTemplate := ap.State == "approved" && run.Kind == action.KindAdhoc && aerr == nil
+		data["CanTemplate"] = canTemplate
 		if a != nil {
 			data["TemplateTitle"] = a.Title
+			if canTemplate && p.canApprove() {
+				data["TemplateID"] = s.suggestFreeTemplateID(r.Context(), a.Title)
+			}
 		}
 	}
 	if locks, err := s.st.LocksOf(r.Context(), run.ID); err == nil {

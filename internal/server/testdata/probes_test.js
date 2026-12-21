@@ -32,7 +32,7 @@ function page(keys, respond) {
     assert.equal(opts.credentials, "same-origin");
     return respond(url);
   };
-  const ctx = vm.createContext({ document: doc, window: { fetch }, fetch, setInterval: (f, ms) => intervals.push([f, ms]), encodeURIComponent, Promise, Set, Date, isNaN });
+  const ctx = vm.createContext({ document: doc, window: { fetch, addEventListener() {} }, location: { hash: "" }, fetch, setInterval: (f, ms) => intervals.push([f, ms]), encodeURIComponent, Promise, Set, Date, isNaN });
   vm.runInContext(src, ctx);
   return { marks, urls, again, intervals };
 }

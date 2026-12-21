@@ -161,6 +161,8 @@ never warns when they are missing. Only syntax errors block.
 
 An action that fails validation is not loaded, and `/admin` lists it with the reason. The other actions keep working.
 
+A **saved action** with `approval: none` is checked again each time it is loaded, not only when it is submitted: a version that was stored by an earlier release and does not pass the check of this release (a parameter pattern that can match a shell metacharacter, see above) is not offered any more. It appears in `/admin` and in `approk validate` as `saved:<id>` with the reason (`FAIL saved:<id>: ...`, exit 1; `validate` reads the database of the service read-only and checks a copy of it), the audit log has `saved_action_refused` (once per version and reason, not at every start), and requests for it get `404`. The stored version stays as it was reviewed. Submit a new version with a restricted pattern (it needs a storage review like any version) to bring the action back. A refused version cannot be enabled again (`400` with the reason). Saved actions that need an approval are not affected.
+
 ## Approval, bindings and changes
 
 An approval is bound to a hash over the code, the parameters, the decisions and the isolation of each part. If the action file changes after a request, or the sandbox configuration changes, the approval goes **stale** and the run has to be requested again. Execution is always from the archived copy of what the approver saw.

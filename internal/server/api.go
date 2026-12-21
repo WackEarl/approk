@@ -71,7 +71,7 @@ func (s *Server) routesAPI() {
 
 	m.HandleFunc("POST /api/v1/auth/login", s.apiLogin)
 	m.HandleFunc("POST /api/v1/auth/logout", s.api(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		s.logout(r.Context(), w, p)
+		s.logout(w, r, p)
 		writeJSON(w, 200, map[string]string{"status": "logged out"})
 		return nil
 	}))
@@ -296,6 +296,19 @@ type runResponse struct {
 	ApprovalURL string   `json:"approval_url,omitempty"`
 	Warnings    []string `json:"warnings"`
 	Deduped     bool     `json:"deduped,omitempty"`
+	// ReviewHoldUntil is set while the approval is held for its reviews
+	// (review.hold_until_answered): approvers are not told about it before
+	// the reviews are answered or this time has passed.
+	ReviewHoldUntil *time.Time `json:"review_hold_until,omitempty"`
+}
+
+// holdUntil is the end of the review hold of ap, or nil when it is not held.
+func holdUntil(ap *store.Approval) *time.Time {
+	if !ap.Held() {
+		return nil
+	}
+	t := ap.HoldUntil
+	return &t
 }
 
 func (s *Server) respondCreated(ctx context.Context, w http.ResponseWriter, c *engine.Created) {
@@ -305,6 +318,7 @@ func (s *Server) respondCreated(ctx context.Context, w http.ResponseWriter, c *e
 	}
 	if ap, err := s.st.ApprovalByRun(ctx, c.Run.ID); err == nil {
 		resp.ApprovalURL = strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/approvals/" + ap.ID
+		resp.ReviewHoldUntil = holdUntil(ap)
 	}
 	status := http.StatusCreated
 	if c.Deduped {

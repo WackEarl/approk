@@ -341,7 +341,7 @@ For health checks, `GET /livez` answers 200 while the process runs, and `GET /re
 | Command | What it does |
 |---|---|
 | `approk serve` | Runs the service. |
-| `approk validate` | Checks the configuration and all action files without starting anything. A misspelled key is reported with its line and a "did you mean" hint. |
+| `approk validate` | Checks the configuration, all action files and the saved actions in the database (read-only, on a copy) without starting anything. A misspelled key is reported with its line and a "did you mean" hint. |
 | `approk user add <name> <role>` | Adds a user (`admin`, `approver` or `viewer`); the password is read from standard input. |
 | `approk user reset-password <name>` | Sets a new password, read from standard input. |
 | `approk user disable <name>`, `approk user enable <name>` | Disables a user (its sessions end) or enables it again. |

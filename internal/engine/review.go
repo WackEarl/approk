@@ -54,11 +54,13 @@ func (e *Engine) reviewRequired(a *action.Action) bool {
 // requestPolicyReviews asks the clients of review.reviewers for a review of
 // a run that was just created and waits for approval. A reviewer that cannot
 // review (unknown, revoked, without the right, or the requester itself) is
-// skipped with an audit entry: the review is a hint, the run goes on.
-func (e *Engine) requestPolicyReviews(ctx context.Context, r *store.Run, a *action.Action) {
+// skipped with an audit entry: the review is a hint, the run goes on. It
+// returns how many reviews were asked.
+func (e *Engine) requestPolicyReviews(ctx context.Context, r *store.Run, a *action.Action) int {
 	if !e.reviewRequired(a) {
-		return
+		return 0
 	}
+	asked := 0
 	for _, name := range e.cfg.Review.Reviewers {
 		c, err := e.store.ActiveClientByName(ctx, name)
 		if err == nil {
@@ -68,8 +70,11 @@ func (e *Engine) requestPolicyReviews(ctx context.Context, r *store.Run, a *acti
 		}
 		if err != nil {
 			e.audit(ctx, "system", "review_skipped", r.ID, r.ActionID, fmt.Sprintf("reviewer %s: %v", name, err))
+			continue
 		}
+		asked++
 	}
+	return asked
 }
 
 // addReview creates the review request of c for the run and tells c. The
@@ -192,6 +197,10 @@ func (e *Engine) SubmitReview(ctx context.Context, c *store.Client, reviewID str
 	}
 	e.audit(ctx, "client:"+c.Name, "review_submitted", r.ID, r.ActionID, detail)
 	e.writeRunJSON(ctx, r.ID)
+	// The answer may have been the last one that a held approval waits for.
+	if ap, err := e.store.ApprovalByRun(ctx, r.ID); err == nil && ap.Held() {
+		e.evaluateHold(ctx, ap)
+	}
 	return e.store.ReviewByID(ctx, v.ID)
 }
 

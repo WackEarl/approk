@@ -453,7 +453,7 @@ func (e *Engine) execute(runID string) {
 	defer rc.runFile.Close()
 	if rc.act.Source == action.SourceSaved {
 		if err := e.checkSavedPin(bk, rc.act.ID, rc.act.VersionNo, r.CodeHash, r.ActionVersion, false); err != nil {
-			e.audit(bk, "system", "hash_mismatch", runID, r.ActionID, err.Error())
+			e.audit(bk, "system", pinEvent(err), runID, r.ActionID, err.Error())
 			finish(store.StateHalted, "not started: "+err.Error())
 			return
 		}
