@@ -1317,8 +1317,15 @@ func (e *Engine) Deny(ctx context.Context, approvalID string, u *store.User, rea
 	voter := voteOf(u)
 	voter.Comment = reason
 	e.logStoreErr("record deny vote", ap.RunID, e.store.RecordDeny(ctx, ap.ID, voter))
-	r, _ := e.store.GetRun(ctx, ap.RunID)
-	e.audit(ctx, "user:"+u.Username, "denied", ap.RunID, r.ActionID, reason)
+	// The approval is closed: read the run for the audit entry even if ctx
+	// ends now, and write the entry without an action if it cannot be read.
+	var actionID string
+	if r, err := e.store.GetRun(context.WithoutCancel(ctx), ap.RunID); err != nil {
+		e.log.Error("read the denied run for the audit entry", "run", ap.RunID, "error", err)
+	} else {
+		actionID = r.ActionID
+	}
+	e.audit(ctx, "user:"+u.Username, "denied", ap.RunID, actionID, reason)
 	e.emit(Event{Name: EventDenied, RunID: ap.RunID})
 	e.writeRunJSON(ctx, ap.RunID)
 	return nil
