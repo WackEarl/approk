@@ -3,7 +3,9 @@ package executor
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -31,7 +33,16 @@ type SSH struct {
 	command string
 	cfg     *ssh.ClientConfig
 	grace   time.Duration
+	// isolation describes where and as whom code runs; see Isolation.
+	isolation string
 }
+
+// Isolation implements Isolator. It names what the code of a part runs
+// against: the host and port, the user, the wrapper and a fingerprint of the
+// known_hosts file (the host keys that are trusted). It is part of the
+// binding hash, so changing the target after an approval makes the approval
+// stale. The private key is never part of it, nor its path.
+func (s *SSH) Isolation() string { return s.isolation }
 
 func newSSH(alias string, c config.Executor, o Options) (Executor, error) {
 	var missing []string
@@ -56,10 +67,15 @@ func newSSH(alias string, c config.Executor, o Options) (Executor, error) {
 	if err != nil {
 		return nil, fmt.Errorf("executor %s: known_hosts: %w", alias, err)
 	}
+	known, err := os.ReadFile(c.KnownHosts)
+	if err != nil {
+		return nil, fmt.Errorf("executor %s: known_hosts: %w", alias, err)
+	}
 	port := c.Port
 	if port == 0 {
 		port = 22
 	}
+	sum := sha256.Sum256(known)
 	timeout := c.ConnectTimeout.D()
 	if timeout == 0 {
 		timeout = 15 * time.Second
@@ -69,10 +85,11 @@ func newSSH(alias string, c config.Executor, o Options) (Executor, error) {
 		g = 10 * time.Second
 	}
 	return &SSH{
-		alias:   alias,
-		addr:    net.JoinHostPort(c.Host, strconv.Itoa(port)),
-		command: c.Wrapper,
-		grace:   g,
+		alias:     alias,
+		addr:      net.JoinHostPort(c.Host, strconv.Itoa(port)),
+		command:   c.Wrapper,
+		grace:     g,
+		isolation: fmt.Sprintf("ssh as %s@%s, wrapper %s, known_hosts %s", c.User, net.JoinHostPort(c.Host, strconv.Itoa(port)), c.Wrapper, hex.EncodeToString(sum[:6])),
 		cfg: &ssh.ClientConfig{
 			User:            c.User,
 			Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
