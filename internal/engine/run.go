@@ -67,8 +67,16 @@ func (e *Engine) afterDryRun(ctx context.Context, runID string) {
 	if err != nil || r.State != store.StateDryRun {
 		return
 	}
-	if _, err := e.store.ApprovalByRun(ctx, runID); err == nil {
+	_, err = e.store.ApprovalByRun(ctx, runID)
+	switch {
+	case err == nil:
 		_, _ = e.store.SetRunState(ctx, runID, []string{store.StateDryRun}, store.StatePendingApproval, "")
+		return
+	case !errors.Is(err, store.ErrNotFound):
+		// Only "no approval" means that none is needed. A run whose approval
+		// cannot be looked up must not start as if it needed none: it stays
+		// in dry_run, and the next start sorts it out.
+		e.log.Error("look up the approval after the dry run", "run", runID, "error", err)
 		return
 	}
 	if ok, _ := e.store.SetRunState(ctx, runID, []string{store.StateDryRun}, store.StateQueued, ""); ok {
