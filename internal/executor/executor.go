@@ -141,7 +141,7 @@ func EnforcedIsolation(ex Executor) string {
 }
 
 // Isolation returns the configured confinement of ex, or "" if ex does not
-// confine scripts (for example ssh, which runs on another host).
+// confine scripts and names no target.
 func Isolation(ex Executor) string {
 	if i, ok := ex.(Isolator); ok {
 		return i.Isolation()
