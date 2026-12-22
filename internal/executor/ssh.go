@@ -3,6 +3,8 @@ package executor
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -93,10 +95,121 @@ func newSSH(alias string, c config.Executor, o Options) (Executor, error) {
 		cfg: &ssh.ClientConfig{
 			User:            c.User,
 			Auth:            []ssh.AuthMethod{ssh.PublicKeys(signer)},
-			HostKeyCallback: hostKeys,
-			Timeout:         timeout,
+			HostKeyCallback: explainHostKey(hostKeys),
+			// Offer only the host key types that known_hosts has for this
+			// host (like OpenSSH). Otherwise the server may pick a type that
+			// is not in the file, and the check fails with "key mismatch".
+			HostKeyAlgorithms: hostKeyAlgorithms(hostKeys, known, net.JoinHostPort(c.Host, strconv.Itoa(port))),
+			Timeout:           timeout,
 		},
 	}, nil
+}
+
+// hostKeyAlgorithms returns the host key algorithms to offer for addr
+// (host:port), derived from the lines of known_hosts that match it, in file
+// order. x/crypto has no public way to list them, so the callback is asked
+// once with a throw-away key: for a host with lines it answers with a
+// *knownhosts.KeyError whose Want lists them all (the throw-away key is never
+// among them, so it is never accepted). The result is nil when there is
+// nothing usable (unknown host, only unsupported types), and also when a
+// @cert-authority line matches the host: Want lists those lines too (the
+// public API does not say which they are, so known, the file content, is
+// read for the line numbers in Want), and a host that may present a
+// certificate needs the certificate algorithms in the default list.
+func hostKeyAlgorithms(cb ssh.HostKeyCallback, known []byte, addr string) []string {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil
+	}
+	probe, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		return nil
+	}
+	// The remote address only matters when addr is empty.
+	err = cb(addr, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 22}, probe.PublicKey())
+	var keyErr *knownhosts.KeyError
+	if !errors.As(err, &keyErr) {
+		return nil
+	}
+	lines := strings.Split(string(known), "\n")
+	types := make([]string, 0, len(keyErr.Want))
+	for _, k := range keyErr.Want {
+		if k.Line >= 1 && k.Line <= len(lines) && strings.HasPrefix(strings.TrimSpace(lines[k.Line-1]), "@cert-authority") {
+			return nil
+		}
+		types = append(types, k.Key.Type())
+	}
+	return algorithmsForKeyTypes(types)
+}
+
+// algorithmsForKeyTypes maps known_hosts key types to the algorithms a client
+// offers for them: ssh-rsa keys sign with rsa-sha2-512/256 (never the SHA-1
+// ssh-rsa), the other types use their own name. Certificate types and
+// anything the library does not support are left out. Order is kept, no
+// duplicates; nil when nothing is left.
+func algorithmsForKeyTypes(types []string) []string {
+	supported := map[string]bool{}
+	for _, a := range ssh.SupportedAlgorithms().HostKeys {
+		supported[a] = true
+	}
+	var out []string
+	seen := map[string]bool{}
+	add := func(a string) {
+		if supported[a] && !seen[a] && !strings.Contains(a, "-cert-") {
+			seen[a] = true
+			out = append(out, a)
+		}
+	}
+	for _, t := range types {
+		if t == ssh.KeyAlgoRSA {
+			add(ssh.KeyAlgoRSASHA512)
+			add(ssh.KeyAlgoRSASHA256)
+			continue
+		}
+		add(t)
+	}
+	return out
+}
+
+// hostKeyError is the error of a host key that known_hosts does not accept.
+// It says what to do and wraps the *knownhosts.KeyError, so errors.As still
+// finds it.
+type hostKeyError struct {
+	msg string
+	err *knownhosts.KeyError
+}
+
+func (e *hostKeyError) Error() string { return e.msg }
+func (e *hostKeyError) Unwrap() error { return e.err }
+
+// explainHostKey wraps a known_hosts callback so that a key error reads as an
+// instruction. Only the type and the SHA256 fingerprint of the presented key
+// appear in the message.
+func explainHostKey(cb ssh.HostKeyCallback) ssh.HostKeyCallback {
+	return func(hostname string, remote net.Addr, key ssh.PublicKey) error {
+		err := cb(hostname, remote, key)
+		var keyErr *knownhosts.KeyError
+		if err == nil || !errors.As(err, &keyErr) {
+			return err
+		}
+		host, port := hostname, "22"
+		if h, p, splitErr := net.SplitHostPort(hostname); splitErr == nil {
+			host, port = h, p
+		}
+		keyscan := "ssh-keyscan -p " + port + " " + host
+		if len(keyErr.Want) == 0 {
+			return &hostKeyError{err: keyErr, msg: fmt.Sprintf("no host key for %s in known_hosts; add it with %s and restart approk (known_hosts is read at start only).", hostname, keyscan)}
+		}
+		var have []string
+		seen := map[string]bool{}
+		for _, k := range keyErr.Want {
+			if t := k.Key.Type(); !seen[t] {
+				seen[t] = true
+				have = append(have, t)
+			}
+		}
+		return &hostKeyError{err: keyErr, msg: fmt.Sprintf("host key mismatch for %s: the server presented a %s key (%s) that is not in known_hosts (known_hosts has: %s). If the host key really changed, replace the entry (%s), then restart approk; otherwise this may be an attack.", hostname, key.Type(), ssh.FingerprintSHA256(key), strings.Join(have, ", "), keyscan)}
+	}
 }
 
 func (s *SSH) dial(ctx context.Context) (*ssh.Client, error) {
