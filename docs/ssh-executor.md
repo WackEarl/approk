@@ -42,6 +42,17 @@ the wrapper with a forced command, and the host key is checked against a
    ssh-keyscan -p <PORT> <HOST> > <APPDATA>/keys/known_hosts
    ```
 
+   approk offers the server only the host key types that `known_hosts` has
+   for this host (as OpenSSH does), so a file with the `ssh-ed25519` line
+   alone works with a server that has more host keys. `known_hosts` is read
+   **at start only**: after you change it, restart approk. On a failed host
+   key check the error says what is wrong: `no host key for <host:port> in
+   known_hosts` (add it with `ssh-keyscan`), or `host key mismatch for ...`
+   (the server presented a key, named by type and SHA256 fingerprint, that
+   is not in the file: if the host key really changed, replace the entry
+   and restart approk; otherwise this may be an attack). A host with a
+   `@cert-authority` line keeps the default list of types.
+
 ## Configuration
 
 ```yaml
