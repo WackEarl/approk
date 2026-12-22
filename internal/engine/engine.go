@@ -470,6 +470,23 @@ func (e *Engine) unregister(runID string) {
 	e.mu.Unlock()
 }
 
+// errRunEnded is the cancellation cause of a dry run whose run was
+// cancelled, denied or expired while the dry run was still running.
+var errRunEnded = errors.New("the run ended during its dry run")
+
+// stopDryRun stops the script of a dry run that is running for runID, if
+// there is one. It is called after the run was ended in the store: only a
+// run in pending_approval or dry_run has a dry run, and such a run is not
+// executing.
+func (e *Engine) stopDryRun(runID string) {
+	e.mu.Lock()
+	cancel := e.active[runID]
+	e.mu.Unlock()
+	if cancel != nil {
+		cancel(errRunEnded)
+	}
+}
+
 // shuttingDown reports whether ctx was cancelled because of Shutdown.
 func shuttingDown(ctx context.Context) bool {
 	return errors.Is(context.Cause(ctx), ErrShutdown)
@@ -1296,6 +1313,7 @@ func (e *Engine) Deny(ctx context.Context, approvalID string, u *store.User, rea
 	if err := e.store.CloseApproval(ctx, ap.ID, "denied", "user:"+u.Username, reason, store.StateDenied, reason); err != nil {
 		return fmt.Errorf("%w: %w", ErrConflict, err)
 	}
+	e.stopDryRun(ap.RunID)
 	voter := voteOf(u)
 	voter.Comment = reason
 	e.logStoreErr("record deny vote", ap.RunID, e.store.RecordDeny(ctx, ap.ID, voter))
@@ -1318,6 +1336,7 @@ func (e *Engine) ExpireApprovals(ctx context.Context) {
 		if err := e.store.CloseApproval(ctx, ap.ID, "expired", "system", "", store.StateExpired, "approval deadline passed"); err != nil {
 			continue
 		}
+		e.stopDryRun(ap.RunID)
 		// The approval is closed: record it even if a shutdown begins now.
 		bk := context.WithoutCancel(ctx)
 		r, _ := e.store.GetRun(bk, ap.RunID)
@@ -1351,6 +1370,7 @@ func (e *Engine) Cancel(ctx context.Context, runID, actor string) error {
 		if err != nil {
 			return fmt.Errorf("%w: %w", ErrConflict, err)
 		}
+		e.stopDryRun(runID)
 	case store.StateQueued, store.StateRunning, store.StateReverting, store.StateRestarting:
 		e.mu.Lock()
 		cancel := e.active[runID]

@@ -331,6 +331,14 @@ func (e *Engine) prepareRun(ctx context.Context, r *store.Run, dry bool) (*runCt
 // never runs backup, revert or test scripts.
 func (e *Engine) dryRun(runID string) {
 	bk := e.detached()
+	// The dry run is registered under the run's ID like a run, so that
+	// Cancel, Deny and ExpireApprovals can stop its script (stopDryRun).
+	base, cancelBase := context.WithCancelCause(e.ctx)
+	defer cancelBase(nil)
+	if !e.register(runID, cancelBase) {
+		return // shutting down: the restart marks the dry run as interrupted
+	}
+	defer e.unregister(runID)
 	r, err := e.store.GetRun(bk, runID)
 	if err != nil {
 		return
@@ -342,7 +350,7 @@ func (e *Engine) dryRun(runID string) {
 	}
 	defer rc.runFile.Close()
 	// Unlike a run, a dry run changes nothing, so a shutdown may stop it.
-	ctx, cancel := context.WithTimeout(e.ctx, e.cfg.Limits.RunTimeoutMax.D())
+	ctx, cancel := context.WithTimeout(base, e.cfg.Limits.RunTimeoutMax.D())
 	defer cancel()
 	var plan strings.Builder
 	state := "done"
@@ -379,6 +387,12 @@ func (e *Engine) dryRun(runID string) {
 	if rc.closeSessions(true) {
 		// The dry run work directory could not be removed: let the janitor retry.
 		e.logStoreErr("store work directory cleanup time", runID, e.store.SetWorkdirCleanup(bk, runID, time.Now().Add(e.cfg.Retention.Workdir.D())))
+	}
+	if errors.Is(context.Cause(ctx), errRunEnded) {
+		// The run was cancelled, denied or expired meanwhile: what the stopped
+		// script printed is no plan, so none is kept.
+		e.logStoreErr("store dry run result", runID, e.store.SetDryRun(bk, runID, "failed", ""))
+		return
 	}
 	e.logStoreErr("store dry run result", runID, e.store.SetDryRun(bk, runID, state, plan.String()))
 	e.audit(bk, "system", "dry_run", runID, r.ActionID, state)
