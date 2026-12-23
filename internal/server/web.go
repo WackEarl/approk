@@ -192,9 +192,11 @@ type view struct {
 	Admin   bool
 	Approve bool
 	Inbox   int
-	Flash   string
-	Error   string
-	Data    any
+	// Decisions is the number of open decisions (the counter in the header).
+	Decisions int
+	Flash     string
+	Error     string
+	Data      any
 	// Section is the part of the site the page belongs to ("inbox", "runs",
 	// ...); the header marks its link with aria-current.
 	Section string
@@ -206,7 +208,7 @@ func navSection(path string) string {
 	if path == "/" || strings.HasPrefix(path, "/approvals/") || strings.HasPrefix(path, "/submissions/") {
 		return "inbox"
 	}
-	for _, sec := range []string{"actions", "runs", "documents", "audit", "account", "admin", "status"} {
+	for _, sec := range []string{"actions", "runs", "documents", "decisions", "audit", "account", "admin", "status"} {
 		if path == "/"+sec || strings.HasPrefix(path, "/"+sec+"/") {
 			return sec
 		}
@@ -220,6 +222,9 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, p *principal, st
 		v.User, v.CSRF, v.Admin, v.Approve = p.user, p.session.CSRF, p.isAdmin(), p.canApprove()
 		if items, err := s.inbox(r.Context()); err == nil {
 			v.Inbox = len(items)
+		}
+		if ds, err := s.e.Decisions(r.Context(), "", store.DecisionOpen); err == nil {
+			v.Decisions = len(ds)
 		}
 	}
 	if e, ok := data.(error); ok {
@@ -435,6 +440,7 @@ func (s *Server) routesWeb() {
 		return nil
 	}))
 
+	s.routesDecisionsWeb()
 	m.HandleFunc("GET /audit", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		es, err := s.st.SearchAudit(r.Context(), auditFilter(r))
 		if err != nil {
@@ -489,7 +495,7 @@ func (s *Server) routesWeb() {
 			SubmitAdhoc: r.PostFormValue("submit_adhoc") != "", SubmitAction: r.PostFormValue("submit_action") != "",
 			ReadAllRuns: r.PostFormValue("read_all_runs") != "", ReadAudit: r.PostFormValue("read_audit") != "",
 			Cancel: r.PostFormValue("cancel") != "", ShareDocument: r.PostFormValue("share_document") != "",
-			RequestRevert: r.PostFormValue("request_revert") != "", Review: r.PostFormValue("review") != "",
+			RequestRevert: r.PostFormValue("request_revert") != "", Review: r.PostFormValue("review") != "", AskDecision: r.PostFormValue("ask_decision") != "",
 		}
 		perms.Actions = append(perms.Actions, strings.FieldsFunc(r.PostFormValue("actions"), func(c rune) bool { return c == ',' || c == ' ' || c == '\n' })...)
 		c, tok, err := admin.CreateClient(r.Context(), s.st, p.actor(), r.PostFormValue("name"), perms)

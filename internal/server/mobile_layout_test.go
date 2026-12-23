@@ -43,6 +43,28 @@ func TestCheckboxesKeepTheirSize(t *testing.T) {
 	}
 }
 
+// The answer buttons of a decision are big and apart (56 px, 12 px) and fill
+// the width; the browser test (TestDecisionPageBrowser) measures them at 390 px.
+func TestDecisionButtonsMobileLayout(t *testing.T) {
+	css := readStyle(t)
+	for _, want := range []string{
+		".choices { display: flex; flex-direction: column; gap: .75rem;",
+		".choices button.choice { display: flex; align-items: center; justify-content: space-between; gap: .75rem; width: 100%; min-height: 3.5rem;",
+	} {
+		if !cssHas(t, css, want) {
+			t.Errorf("style.css lacks %q", want)
+		}
+	}
+}
+
+// The inert default button of the answer form is hidden; the generic button
+// rule (display: inline-block) would override the UA [hidden] and show it.
+func TestHiddenButtonStaysHidden(t *testing.T) {
+	if !cssHas(t, readStyle(t), "button[hidden] { display: none; }") {
+		t.Error("style.css lacks button[hidden] { display: none; }: the inert dummy button of the decision form is visible")
+	}
+}
+
 func TestParameterMarkupOnRunAndApprovalPages(t *testing.T) {
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
