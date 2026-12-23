@@ -99,19 +99,35 @@ func TestQueuedRunWaitingForSlotTimesOut(t *testing.T) {
 }
 
 func TestQueuedRunTooOldAfterRestartDoesNotStart(t *testing.T) {
+	// Many too old runs, not one: without the check right after GetRun, the
+	// wait for a slot against the (already fired) age timer is a coin flip per
+	// run, so one run would catch a missing check only half of the time. With 16
+	// runs a missing check lets one start with a chance of 1 - 2^-16.
+	const n = 16
 	en := newEnv(t, func(c *config.Config) { c.Limits.MaxParallelRuns = 1 }) // default age: 3h
-	r2 := en.runBehindTheSlot(t)
+	runs := []*store.Run{en.runBehindTheSlot(t)}
+	for len(runs) < n {
+		r := en.request("fast", nil)
+		if err := en.approve(r.ID, ApprovalInput{}); err != nil {
+			t.Fatal(err)
+		}
+		runs = append(runs, r)
+	}
 	en.e.Shutdown(5 * time.Second)
-	if got, _ := en.st.GetRun(t.Context(), r2.ID); got == nil || got.State != store.StateQueued {
-		t.Fatalf("waiting run after Shutdown is %v, want it still queued", got)
+	for _, r := range runs {
+		if got, _ := en.st.GetRun(t.Context(), r.ID); got == nil || got.State != store.StateQueued {
+			t.Fatalf("waiting run after Shutdown is %v, want it still queued", got)
+		}
+		en.ageRun(t, r.ID, 4*time.Hour, 4*time.Hour)
 	}
-	en.ageRun(t, r2.ID, 4*time.Hour, 4*time.Hour)
 	en.reopen()
-	got := en.wait(r2.ID)
-	if got.State != store.StateQueuedTimeout || !strings.Contains(got.Message, queuedAgeMessage) {
-		t.Fatalf("run %s %q, want queued_timeout: %s", got.State, got.Message, queuedAgeMessage)
+	for _, r := range runs {
+		got := en.wait(r.ID)
+		if got.State != store.StateQueuedTimeout || !strings.Contains(got.Message, queuedAgeMessage) {
+			t.Fatalf("run %s %q, want queued_timeout: %s", got.State, got.Message, queuedAgeMessage)
+		}
+		en.neverStarted(t, got)
 	}
-	en.neverStarted(t, got)
 }
 
 func TestQueuedAgeCountsFromTheDecision(t *testing.T) {
