@@ -385,7 +385,7 @@ stateDiagram-v2
 
 If the dry run fails, the run still proceeds to approval or to the queue; the error is shown in the plan in the approval view.
 
-Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted` (run failed, way back stopped, a human must intervene), `halted_reverted` ("halted, rest reverted": the remaining revert reverted everything that can be reverted, only irreversible parts stay changed, a human still has to look), `denied`, `expired`, `invalid`, `stale` (open approval closed because the configured isolation changed; a human can request it again, 12.2), `queued_timeout` (lock not free in time), `interrupted`. `restarting` is not final: the run waits for approk to come back.
+Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted` (run failed, way back stopped, a human must intervene), `halted_reverted` ("halted, rest reverted": the remaining revert reverted everything that can be reverted, only irreversible parts stay changed, a human still has to look), `denied`, `expired`, `invalid`, `stale` (open approval closed because the configured isolation changed; a human can request it again, 12.2), `queued_timeout` (lock not free in time, or queued longer than `limits.queued_max_age`), `interrupted`. `restarting` is not final: the run waits for approk to come back.
 
 ### 7.1 Flow of a part
 
@@ -414,7 +414,7 @@ Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted
 
 - Time limit per part (`timeout`), per test (`test.timeout`), per revert and backup. When exceeded: terminate the process; the part counts as `timeout` (like `failed`).
 - An overall limit per run (server configuration, `limits.run_timeout_max`).
-- **Lock per target:** Before a run starts, the service takes all `targets` of all parts exclusively in sorted order (prevents deadlocks). If they are taken, the run waits in `queued` up to `locks.wait_timeout`, then `queued_timeout` with a note about who holds the lock. Locks live in SQLite. After a restart, locks of runs marked `interrupted` are **not** released immediately while it is unclear from the PID file whether the process on the target is still running. The UI then shows a warning, and the human releases the lock.
+- **Lock per target:** Before a run starts, the service takes all `targets` of all parts exclusively in sorted order (prevents deadlocks). If they are taken, the run waits in `queued` up to `locks.wait_timeout`, then `queued_timeout` with a note about who holds the lock. A run that stays `queued` longer than `limits.queued_max_age` (default 3h, 1m to 720h, counted from the decision; while it waits for a slot and at the start after a restart) also ends as `queued_timeout` and must be requested again. Locks live in SQLite. After a restart, locks of runs marked `interrupted` are **not** released immediately while it is unclear from the PID file whether the process on the target is still running. The UI then shows a warning, and the human releases the lock.
 - Global upper limit of parallel runs (server configuration).
 
 ### 7.4 Revert of a run that finished cleanly
@@ -853,6 +853,7 @@ limits:
   part_timeout_max: <DURATION>
   run_timeout_max: <DURATION>
   restart_wait: <DURATION>   # default 5m
+  queued_max_age: <DURATION> # default 3h, 1m to 720h
   max_parallel_runs: <NUMBER>
 approvals: { ttl: <DURATION>, min_approvals: <NUMBER> }   # min_approvals: default 1, up to 10 (9.1)
 review:                        # optional, 9.5

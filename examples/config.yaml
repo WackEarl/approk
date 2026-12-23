@@ -20,6 +20,7 @@ limits:
   run_timeout_max: 3h
   restart_wait: 5m       # how long a run waits for approk to come back after a part that restarts approk
   max_parallel_runs: 4
+  queued_max_age: 3h     # a run queued longer than this (waiting for a slot, or at the start) ends as queued_timeout
   max_pending_per_client: 20
   kill_grace: 10s
 approvals:

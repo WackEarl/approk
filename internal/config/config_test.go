@@ -29,6 +29,32 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+func TestQueuedAgeLimitIsValidated(t *testing.T) {
+	for _, bad := range []string{"30s", "59s", "721h"} {
+		if _, err := Parse([]byte("limits:\n  queued_max_age: " + bad + "\n")); err == nil || !strings.Contains(err.Error(), "limits.queued_max_age must be between 1m and 720h") {
+			t.Errorf("limits.queued_max_age: %s = %v, want a refusal that names the setting", bad, err)
+		}
+	}
+	for _, good := range []struct {
+		in   string
+		want time.Duration
+	}{{"1m", time.Minute}, {"720h", 720 * time.Hour}} {
+		c, err := Parse([]byte("limits:\n  queued_max_age: " + good.in + "\n"))
+		if err != nil || c.Limits.QueuedMaxAge.D() != good.want {
+			t.Errorf("limits.queued_max_age: %s = %v, %v", good.in, c.Limits.QueuedMaxAge.D(), err)
+		}
+	}
+}
+
+func TestQueuedMaxAgeDefaultIsThreeHours(t *testing.T) {
+	for _, in := range []string{"", "limits:\n  queued_max_age: 0\n"} { // 0 is not "off": it is the default
+		c, err := Parse([]byte(in))
+		if err != nil || c.Limits.QueuedMaxAge.D() != 3*time.Hour {
+			t.Errorf("%q: limits.queued_max_age = %v, %v; want 3h", in, c.Limits.QueuedMaxAge.D(), err)
+		}
+	}
+}
+
 func TestRestartWait(t *testing.T) {
 	c, err := Parse([]byte(""))
 	if err != nil {

@@ -455,10 +455,27 @@ func (e *Engine) execute(runID string) {
 		e.writeRunJSON(bk, runID)
 	}
 
+	// A run that has been queued for too long does not start: whoever still
+	// wants it requests it again (a new decision).
+	maxAge := e.cfg.Limits.QueuedMaxAge.D()
+	age := time.Since(e.queuedSince(bk, r))
+	tooOld := func() {
+		finish(store.StateQueuedTimeout, "queued for longer than limits.queued_max_age ("+maxAge.String()+")")
+	}
+	if age >= maxAge {
+		tooOld()
+		return
+	}
+	ageTimer := time.NewTimer(maxAge - age)
+	defer ageTimer.Stop()
+
 	// Wait for a slot.
 	select {
 	case e.sem <- struct{}{}:
 		defer func() { <-e.sem }()
+	case <-ageTimer.C:
+		tooOld()
+		return
 	case <-ctx.Done():
 		if !shuttingDown(ctx) {
 			finish(store.StateCancelled, "cancelled while queued")
@@ -527,6 +544,18 @@ func (e *Engine) execute(runID string) {
 
 	state, msg := rc.runParts(runCtxT)
 	e.conclude(bk, rc, r, state, msg, finish)
+}
+
+// queuedSince is when the run began to wait: its creation, or the decision
+// when that is later (a request can wait for its approval for a day). A run
+// without an approval counts from its creation, and so does a run whose
+// approval cannot be read.
+func (e *Engine) queuedSince(ctx context.Context, r *store.Run) time.Time {
+	since := r.CreatedAt
+	if ap, err := e.store.ApprovalByRun(ctx, r.ID); err == nil && ap.DecidedAt.After(since) {
+		since = ap.DecidedAt
+	}
+	return since
 }
 
 // conclude records how a run that holds its locks ended: it closes the
