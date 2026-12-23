@@ -104,16 +104,16 @@ a.card:hover { text-decoration: none; }
 /* Status badge: an icon and the state as text, so the colour is never the only signal. The icon is a CSS mask (a data: image, allowed by the CSP). */
 .state { display: inline-flex; align-items: center; gap: .35rem; white-space: nowrap; padding: .1rem .6rem .1rem .5rem; border-radius: var(--radius-sm); font-size: .8rem; font-weight: 600; line-height: 1.4; vertical-align: middle; background: var(--chip-bg); color: var(--chip-fg); --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5' fill='none' stroke='black' stroke-width='2'/%3E%3C/svg%3E"); }
 .state::before { content: ""; flex: none; width: .9rem; height: .9rem; background: currentColor; -webkit-mask: var(--ico) center / contain no-repeat; mask: var(--ico) center / contain no-repeat; }
-.state.succeeded, .state.active { background: var(--cat-safe-bg); color: var(--cat-safe); }
+.state.succeeded, .state.active, .state.answered { background: var(--cat-safe-bg); color: var(--cat-safe); }
 .state.halted, .state.halted_reverted, .state.denied, .state.failed { background: var(--cat-irreversible-bg); color: var(--cat-irreversible); }
 .state.interrupted, .state.stale, .state.expired, .state.queued_timeout { background: var(--cat-reversible-bg); color: var(--cat-reversible); }
-.state.running, .state.reverting, .state.queued, .state.restarting, .state.awaiting_restart { background: var(--info-bg); color: var(--info); }
-.state.succeeded::before { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3 3 7-7' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
+.state.running, .state.reverting, .state.queued, .state.open, .state.restarting, .state.awaiting_restart { background: var(--info-bg); color: var(--info); }
+.state.succeeded::before, .state.answered::before { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 8.5l3 3 7-7' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 .state.active::before { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='4' fill='black'/%3E%3C/svg%3E"); }
 .state.halted::before, .state.halted_reverted::before, .state.denied::before, .state.failed::before { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M4 4l8 8M12 4l-8 8' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E"); }
 .state.interrupted::before, .state.stale::before, .state.expired::before, .state.queued_timeout::before { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5.5 3v10M10.5 3v10' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E"); }
 .state.running::before, .state.reverting::before, .state.restarting::before, .state.awaiting_restart::before { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 2a6 6 0 1 0 6 6' fill='none' stroke='black' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E"); animation: state-spin 1.2s linear infinite; }
-.state.queued::before { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5.5' fill='none' stroke='black' stroke-width='2'/%3E%3Cpath d='M8 5v3.2l2 1.3' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E"); }
+.state.queued::before, .state.open::before { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='5.5' fill='none' stroke='black' stroke-width='2'/%3E%3Cpath d='M8 5v3.2l2 1.3' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E"); }
 .state.reverted::before { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3 6.5h6.5a3.2 3.2 0 0 1 0 6.4H6M3 6.5l3-3M3 6.5l3 3' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
 .state.disabled::before, .state.cancelled::before { --ico: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8h9' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'/%3E%3C/svg%3E"); }
 @keyframes state-spin { to { transform: rotate(360deg); } }
@@ -450,3 +450,20 @@ a.button { text-decoration: none; }
 .light-label { min-width: 7rem; color: var(--muted); }
 .light.ok .probe-mark, .light.failed .probe-mark, .light.off .probe-mark { display: inline-flex; align-items: center; justify-content: center; width: 1.4rem; height: 1.4rem; border-radius: var(--radius-sm); border: 2px solid currentColor; font-size: .85rem; }
 #status-updates ~ p a { text-decoration: underline; text-underline-offset: .2em; }
+
+/* Decisions: one big button per answer; the comment comes first because the tap sends it. */
+.choices { display: flex; flex-direction: column; gap: .75rem; margin: 1rem 0; max-width: 32rem; }
+.choices button.choice { display: flex; align-items: center; justify-content: space-between; gap: .75rem; width: 100%; min-height: 3.5rem; padding: .75rem 1rem; font-size: 1.05rem; text-align: left; }
+.choices .choice-label { overflow-wrap: anywhere; }
+.choices .choice-tag { flex: none; font-size: .8rem; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
+.answer-form label { display: block; max-width: 32rem; }
+table.decisions td.decision-q { overflow-wrap: anywhere; }
+.answer-text { font-size: 1.1rem; }
+@media (max-width: 40rem) {
+  table.decisions, table.decisions tbody { display: block; }
+  table.decisions tr:first-child { display: none; }
+  table.decisions tr { display: grid; grid-template-columns: minmax(0, 1fr); gap: .15rem; padding: .75rem 1rem; margin: 0 0 .6rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+  table.decisions td { display: block; border: 0; border-radius: 0; background: transparent; padding: .1rem 0; }
+  table.decisions td.decision-q { font-weight: 600; }
+  table.decisions td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+}

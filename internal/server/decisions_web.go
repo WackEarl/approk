@@ -1,0 +1,158 @@
+package server
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+
+	"github.com/WackEarl/approk/internal/engine"
+	"github.com/WackEarl/approk/internal/store"
+)
+
+// The web pages of decisions: the list, one decision with a big button per
+// option, and the answer (docs/api.md, "Decisions"). The answer is the one of
+// the API: Engine.AnswerDecision.
+
+const (
+	// decisionListDone is how many answered or expired decisions the list shows.
+	decisionListDone = 50
+	// ticketTextRunes cuts the visible text of a ticket link.
+	ticketTextRunes = 48
+)
+
+func (s *Server) routesDecisionsWeb() {
+	m := s.mux
+	m.HandleFunc("GET /decisions", s.web(userOnly, s.webDecisions))
+	m.HandleFunc("GET /decisions/{id}", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
+		return s.renderDecision(w, r, p, http.StatusOK, r.PathValue("id"), "")
+	}))
+	m.HandleFunc("POST /decisions/{id}/answer", s.web(approverReq, s.webAnswerDecision))
+}
+
+// decisionRow is a line of the list.
+type decisionRow struct {
+	*store.Decision
+	Requester string
+}
+
+func (s *Server) webDecisions(w http.ResponseWriter, r *http.Request, p *principal) error {
+	all, err := s.e.Decisions(r.Context(), "", "")
+	if err != nil {
+		return err
+	}
+	names := s.clientNames(r.Context())
+	var open, done []decisionRow
+	for _, d := range all {
+		row := decisionRow{Decision: d, Requester: requesterOf(names, d.ClientID)}
+		if d.State == store.DecisionOpen {
+			open = append(open, row)
+		} else if len(done) < decisionListDone {
+			done = append(done, row)
+		}
+	}
+	s.render(w, r, p, http.StatusOK, "decisions", "Decisions", map[string]any{"Open": open, "Done": done})
+	return nil
+}
+
+func requesterOf(names map[string]string, id string) string {
+	if n := names[id]; n != "" {
+		return n
+	}
+	return "a client"
+}
+
+// ticketLink is the ticket of a decision as a link. Only an https address
+// with a host is a link: the value is not trusted (the database may hold
+// anything), so other schemes show nothing.
+type ticketLink struct {
+	Href, Text string
+}
+
+func ticketOf(raw string) *ticketLink {
+	if !strings.HasPrefix(raw, "https://") {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+		return nil
+	}
+	text := u.Hostname() + u.EscapedPath()
+	if r := []rune(text); len(r) > ticketTextRunes {
+		text = string(r[:ticketTextRunes-1]) + "…"
+	}
+	return &ticketLink{Href: u.String(), Text: text}
+}
+
+// sortedOptions puts the recommended options first, else in the order of the
+// client.
+func sortedOptions(opts []store.DecisionOption) []store.DecisionOption {
+	out := append([]store.DecisionOption(nil), opts...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Recommended && !out[j].Recommended })
+	return out
+}
+
+func optionLabel(d *store.Decision, key string) string {
+	for _, o := range d.Options {
+		if o.Key == key {
+			return o.Label
+		}
+	}
+	return key
+}
+
+// renderDecision shows one decision. notice is a message for the top of the
+// page (the refusal of a second answer).
+func (s *Server) renderDecision(w http.ResponseWriter, r *http.Request, p *principal, status int, id, notice string) error {
+	d, err := s.e.Decision(r.Context(), id, "")
+	if err != nil {
+		return err
+	}
+	var docView map[string]any
+	docGone := false
+	if d.DocumentID != "" {
+		doc, err := s.st.DocumentByID(r.Context(), d.DocumentID)
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			docGone = true
+		case err != nil:
+			return err
+		default:
+			if docView, err = s.documentView(r.Context(), doc); err != nil {
+				s.log.Warn("document preview", "document", d.DocumentID, "error", err) // the link still works
+				docView = map[string]any{"Doc": doc, "Client": s.clientNames(r.Context())[doc.ClientID]}
+			}
+		}
+	}
+	s.render(w, r, p, status, "decision", "Decision", map[string]any{
+		"D": d, "Requester": requesterOf(s.clientNames(r.Context()), d.ClientID), "Ticket": ticketOf(d.TicketURL),
+		"Options": sortedOptions(d.Options), "Open": d.State == store.DecisionOpen, "CanAnswer": d.State == store.DecisionOpen && p.canApprove(),
+		"Answered": d.State == store.DecisionAnswered, "Label": optionLabel(d, d.AnswerKey),
+		"Document": docView, "DocumentGone": docGone, "Notice": notice,
+	})
+	return nil
+}
+
+// webAnswerDecision answers with the key of the tapped button. A decision
+// that is answered or expired is shown again with a note, not as an error page.
+func (s *Server) webAnswerDecision(w http.ResponseWriter, r *http.Request, p *principal) error {
+	id := r.PathValue("id")
+	_, err := s.e.AnswerDecision(r.Context(), id, r.PostFormValue("key"), r.PostFormValue("comment"), p.user.Username)
+	if errors.Is(err, engine.ErrConflict) {
+		d, derr := s.e.Decision(r.Context(), id, "")
+		if derr != nil {
+			return derr
+		}
+		note := "Already answered. Your answer was not recorded."
+		if d.State == store.DecisionExpired {
+			note = "Expired. Your answer was not recorded."
+		}
+		return s.renderDecision(w, r, p, http.StatusConflict, id, note)
+	}
+	if err != nil {
+		return err
+	}
+	redirect(w, r, "/decisions/"+id, "")
+	return nil
+}

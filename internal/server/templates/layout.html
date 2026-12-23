@@ -42,6 +42,7 @@
     <a href="/actions"{{if eq .Section "actions"}} aria-current="page"{{end}}>Actions</a>
     <a href="/runs"{{if eq .Section "runs"}} aria-current="page"{{end}}>Runs</a>
     <a href="/documents"{{if eq .Section "documents"}} aria-current="page"{{end}}>Documents</a>
+    <a href="/decisions"{{if eq .Section "decisions"}} aria-current="page"{{end}}>Decisions{{if .Decisions}} <span class="count">{{.Decisions}}<span class="sr-only"> open</span></span>{{end}}</a>
     <a href="/audit"{{if eq .Section "audit"}} aria-current="page"{{end}}>Audit</a>
     <a href="/account"{{if eq .Section "account"}} aria-current="page"{{end}}>Account</a>
     {{if .Admin}}<a href="/admin"{{if eq .Section "admin"}} aria-current="page"{{end}}>Admin</a>{{end}}
@@ -133,7 +134,7 @@
   {{if .Gone}}<p class="muted">The requester attached the document <code>{{.ID}}</code>, but it is not available any more.</p>
   {{else}}
   <p><a href="/documents/{{.ID}}">{{with .Doc}}{{.Doc.Title}}{{end}}</a>{{with .Doc}} <span class="muted">{{.Doc.Format}} · {{when .Doc.CreatedAt}}</span>{{end}}</p>
-  <p class="muted attached-note">Attached by {{with .Doc}}{{with .Client}}client <strong>{{.}}</strong>{{else}}a client{{end}}{{else}}the requester{{end}}. approk has not checked it, and it is not part of what you approve: the code, the parameters and the hash below are.</p>
+  <p class="muted attached-note">Attached by {{with .Doc}}{{with .Client}}client <strong>{{.}}</strong>{{else}}a client{{end}}{{else}}the requester{{end}}. {{with .Note}}{{.}}{{else}}approk has not checked it, and it is not part of what you approve: the code, the parameters and the hash below are.{{end}}</p>
   {{with .Doc}}<details class="docpreview" open><summary>Preview</summary>
     {{with .HTML}}<article class="card doc" tabindex="0" role="region" aria-label="Document preview">{{.}}</article>{{end}}
     {{with .Text}}<pre class="doc-text" tabindex="0" role="region" aria-label="Document preview">{{.}}</pre>{{end}}

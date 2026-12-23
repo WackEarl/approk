@@ -1,0 +1,42 @@
+{{define "content"}}{{$d := .Data.D}}
+<section class="summary decision">
+  <h1>{{$d.Question}}</h1>
+  <dl class="kv">
+    <dt>Requested by</dt><dd>{{.Data.Requester}}</dd>
+    <dt>Deadline</dt><dd>{{when $d.ExpiresAt}}{{if .Data.Open}} <span class="muted">({{left $d.ExpiresAt}})</span>{{end}}</dd>
+    {{with .Data.Ticket}}<dt>Ticket</dt><dd><a href="{{.Href}}" rel="noopener noreferrer">{{.Text}}</a></dd>{{end}}
+    <dt>Status</dt><dd><span class="state {{$d.State}}">{{$d.State}}</span></dd>
+  </dl>
+</section>
+{{with .Data.Notice}}<p class="warn" role="alert"><strong>{{.}}</strong></p>{{end}}
+{{template "attached" (dict "ID" $d.DocumentID "Doc" .Data.Document "Gone" .Data.DocumentGone "Note" "approk has not checked it. It is the context of the question, not something you approve.")}}
+{{if .Data.Answered}}
+<section class="card answer" aria-labelledby="answer-h">
+  <h2 id="answer-h" class="section">Answer</h2>
+  <p role="status" aria-live="polite" class="answer-text">Answered: <strong>{{.Data.Label}}</strong></p>
+  <dl class="kv">
+    <dt>When</dt><dd>{{when $d.AnsweredAt}}</dd>
+    {{if .User}}{{with $d.AnsweredBy}}<dt>By</dt><dd>{{.}}</dd>{{end}}{{end}}
+    {{with $d.AnswerNote}}<dt>Comment</dt><dd class="comment-text">{{.}}</dd>{{end}}
+  </dl>
+</section>
+{{else if eq $d.State "expired"}}
+<p class="muted" role="status">Expired. This decision can not be answered any more.</p>
+{{else if .Data.CanAnswer}}
+<h2 class="section" id="options-h">Your answer</h2>
+<form method="post" action="/decisions/{{$d.ID}}/answer" class="answer-form" aria-labelledby="options-h">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  {{if $d.AllowComment}}<label>Comment (optional) <input name="comment" maxlength="2000" autocomplete="off"></label>
+  <p class="muted">Write the comment first: the tap on an answer sends it.</p>{{end}}
+  <div class="choices">
+  {{range .Data.Options}}<button type="submit" name="key" value="{{.Key}}" class="choice{{if .Recommended}} primary recommended{{end}}"><span class="choice-label">{{.Label}}</span>{{if .Recommended}}<span class="choice-tag">Recommended</span>{{end}}</button>
+  {{end}}
+  </div>
+</form>
+{{else}}
+<h2 class="section">Options</h2>
+<p class="muted">Only an approver can answer.</p>
+<ul class="options">{{range .Data.Options}}<li>{{.Label}}{{if .Recommended}} <span class="chip">Recommended</span>{{end}}</li>{{end}}</ul>
+{{end}}
+<p><a href="/decisions">All decisions</a></p>
+{{end}}
