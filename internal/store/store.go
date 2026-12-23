@@ -326,6 +326,9 @@ type Permissions struct {
 	// runs it is asked about and says ok or failed. A review is only a hint
 	// for the approver; the client still cannot approve anything.
 	Review bool `json:"review"`
+	// AskDecision lets the client ask a person a question with a few options
+	// (a decision) and read the answer. It cannot answer one.
+	AskDecision bool `json:"ask_decision"`
 }
 
 // Client is a bot, script or service with an API token.
