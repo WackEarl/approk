@@ -16,7 +16,7 @@
   <p role="status" aria-live="polite" class="answer-text">Answered: <strong>{{.Data.Label}}</strong></p>
   <dl class="kv">
     <dt>When</dt><dd>{{when $d.AnsweredAt}}</dd>
-    {{if .User}}{{with $d.AnsweredBy}}<dt>By</dt><dd>{{.}}</dd>{{end}}{{end}}
+    {{with $d.AnsweredBy}}<dt>By</dt><dd>{{.}}</dd>{{end}}
     {{with $d.AnswerNote}}<dt>Comment</dt><dd class="comment-text">{{.}}</dd>{{end}}
   </dl>
 </section>
@@ -25,6 +25,7 @@
 {{else if .Data.CanAnswer}}
 <h2 class="section" id="options-h">Your answer</h2>
 <form method="post" action="/decisions/{{$d.ID}}/answer" class="answer-form" aria-labelledby="options-h">
+  <button type="submit" disabled hidden tabindex="-1" aria-hidden="true"></button>
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   {{if $d.AllowComment}}<label>Comment (optional) <input name="comment" maxlength="2000" autocomplete="off"></label>
   <p class="muted">Write the comment first: the tap on an answer sends it.</p>{{end}}

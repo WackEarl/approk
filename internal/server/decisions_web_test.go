@@ -328,7 +328,7 @@ func TestDecisionWebTicketLink(t *testing.T) {
 	if m := regexp.MustCompile(`rel="noopener noreferrer">([^<]*)</a>`).FindStringSubmatch(long); m == nil || len([]rune(m[1])) > 48 || !strings.HasSuffix(m[1], "…") {
 		t.Errorf("the visible text of a long address: %q", m)
 	}
-	for _, bad := range []string{"http://vikunja.example/tasks/1", "javascript:alert(1)", "JAVASCRIPT:alert(1)", "HTTPS://vikunja.example/1", "https:///nohost", "data:text/html,<b>x</b>", " https://vikunja.example/1", "//vikunja.example/1"} {
+	for _, bad := range []string{"http://vikunja.example/tasks/1", "javascript:alert(1)", "JAVASCRIPT:alert(1)", "HTTPS://vikunja.example/1", "https:///nohost", "data:text/html,<b>x</b>", " https://vikunja.example/1", "//vikunja.example/1", "https://user:pw@vikunja.example/tasks/1"} {
 		body := page(bad)
 		lacks(t, body, "<dt>Ticket</dt>", `href="http`, `href="javascript`, `href="JAVASCRIPT`, `href="data`, `href="//`)
 		if t.Failed() {
@@ -402,5 +402,116 @@ func TestDecisionWebAdminCanGiveTheRight(t *testing.T) {
 	}
 	if st, _, _ := webLogin(t, en, "alice").form("/admin/clients", url.Values{"name": {"x"}, "ask_decision": {"on"}}); st != 403 {
 		t.Errorf("approver creates a client: %d", st)
+	}
+}
+
+// Enter in the comment field must not answer with the first option: the first
+// button of the form is an inert default button (disabled, no name), so the
+// implicit submission of the browser has nothing to press. ui.mjs proves it in
+// a real browser; this test keeps the markup in place.
+func TestDecisionWebFormStartsWithAnInertDefaultButton(t *testing.T) {
+	en := newEnv(t)
+	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
+	id := webDecision(t, bot, func(m map[string]any) { m["allow_comment"] = true })
+	alice := webLogin(t, en, "alice")
+	_, body := alice.page("/decisions/" + id)
+	form := strings.Index(body, `<form method="post" action="/decisions/`+id+`/answer"`)
+	if form < 0 {
+		t.Fatalf("no answer form: %s", body)
+	}
+	rest := body[form:]
+	end := strings.Index(rest, "</form>")
+	if end < 0 {
+		t.Fatalf("form not closed: %s", rest)
+	}
+	rest = rest[:end]
+	btn := regexp.MustCompile(`<button\b[^>]*>`).FindString(rest)
+	if want := `<button type="submit" disabled hidden tabindex="-1" aria-hidden="true">`; btn != want {
+		t.Errorf("the first button of the form is %q, want %q", btn, want)
+	}
+	if strings.Contains(btn, "name=") {
+		t.Errorf("the default button has a name and would send a key: %q", btn)
+	}
+	// It comes before the comment field and before every answer.
+	first := strings.Index(rest, "<button")
+	if c := strings.Index(rest, `name="comment"`); c < 0 || first > c {
+		t.Errorf("the default button (%d) is not before the comment field (%d)", first, c)
+	}
+	if n := strings.Count(rest, "<button"); n != 3 {
+		t.Errorf("%d buttons in the form, want 3 (the default button and two answers)", n)
+	}
+}
+
+// A key that is no option and a comment on a decision without comments are
+// refused with 400, and nothing is stored.
+func TestDecisionWebRefusesBadKeyAndComment(t *testing.T) {
+	en := newEnv(t)
+	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
+	alice := webLogin(t, en, "alice")
+
+	id := webDecision(t, bot, nil)
+	for _, key := range []string{"zzz", "", "A"} {
+		if st, _, _ := alice.form("/decisions/"+id+"/answer", url.Values{"key": {key}}); st != http.StatusBadRequest {
+			t.Errorf("key %q: %d, want 400", key, st)
+		}
+	}
+	if d := storedDecision(t, en, id); d.State != store.DecisionOpen || d.AnswerKey != "" || d.AnswerNote != "" {
+		t.Errorf("a bad key was stored: %+v", d)
+	}
+
+	no := webDecision(t, bot, func(m map[string]any) { m["allow_comment"] = false })
+	st, _, body := alice.form("/decisions/"+no+"/answer", url.Values{"key": {"a"}, "comment": {"hello"}})
+	if st != http.StatusBadRequest {
+		t.Errorf("comment without allow_comment: %d, want 400 (%s)", st, body)
+	}
+	if d := storedDecision(t, en, no); d.State != store.DecisionOpen || d.AnswerKey != "" || d.AnswerNote != "" {
+		t.Errorf("a comment was stored although allow_comment is false: %+v", d)
+	}
+	// The same decision still takes an answer without a comment.
+	if st, _, _ := alice.form("/decisions/"+no+"/answer", url.Values{"key": {"a"}}); st != http.StatusSeeOther {
+		t.Errorf("answer without a comment: %d", st)
+	}
+}
+
+// The counter in the header counts the open decisions only: an answered and an
+// expired one do not count, and with none open there is no counter at all.
+func TestDecisionWebHeaderCountsOpenOnly(t *testing.T) {
+	en := newEnv(t)
+	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
+	alice := webLogin(t, en, "alice")
+	count := func() string {
+		t.Helper()
+		st, body := alice.page("/decisions")
+		if st != 200 {
+			t.Fatalf("list: %d", st)
+		}
+		if m := regexp.MustCompile(`Decisions <span class="count">(\d+)<span class="sr-only"> open</span>`).FindStringSubmatch(body); m != nil {
+			return m[1]
+		}
+		if strings.Contains(body, `class="count"`) {
+			t.Errorf("a counter that is not the open decisions: %s", body)
+		}
+		return ""
+	}
+	if c := count(); c != "" {
+		t.Errorf("no decision, counter %q", c)
+	}
+	first := webDecision(t, bot, nil)
+	second := webDecision(t, bot, nil)
+	storeDecision(t, en, "bot", func(d *store.Decision) { d.ExpiresAt = time.Now().Add(-time.Minute) })
+	if c := count(); c != "2" {
+		t.Errorf("two open and one expired: counter %q, want 2", c)
+	}
+	if st, _, _ := alice.form("/decisions/"+first+"/answer", url.Values{"key": {"a"}}); st != http.StatusSeeOther {
+		t.Fatalf("answer: %d", st)
+	}
+	if c := count(); c != "1" {
+		t.Errorf("one answered, one open, one expired: counter %q, want 1", c)
+	}
+	if st, _, _ := alice.form("/decisions/"+second+"/answer", url.Values{"key": {"a"}}); st != http.StatusSeeOther {
+		t.Fatalf("answer: %d", st)
+	}
+	if c := count(); c != "" {
+		t.Errorf("nothing open: counter %q, want none", c)
 	}
 }

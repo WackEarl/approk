@@ -558,6 +558,25 @@ async function decisionSuite() {
       return { isChoice: el.classList.contains("choice"), outline: s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2 };
     });
     check(f.isChoice && f.outline, `${tag} Tab reaches the first answer with a visible focus`);
+    // Enter (on a phone: the Go/Send key) in the comment field must not answer
+    // with the first option: the inert default button of the form takes it.
+    const posts = [];
+    const onRequest = (rq) => { if (rq.method() !== "GET") posts.push(`${rq.method()} ${rq.url()}`); };
+    page.on("request", onRequest);
+    await page.locator('input[name="comment"]').fill("only a comment");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(600);
+    page.off("request", onRequest);
+    const after = await page.evaluate(() => ({
+      n: document.querySelectorAll(".choices button").length,
+      text: document.body.innerText,
+      comment: document.querySelector('input[name="comment"]') ? document.querySelector('input[name="comment"]').value : null,
+      first: document.querySelector("form.answer-form")?.firstElementChild?.outerHTML ?? "(no form)",
+    }));
+    check(posts.length === 0, `${tag} Enter in the comment field sends nothing (${posts.join(", ")})`);
+    check(after.n === 3 && !after.text.includes("Answered:") && after.comment === "only a comment", `${tag} Enter in the comment field does not answer: still three buttons, no "Answered:" (${after.n})`);
+    check(/^<button type="submit" disabled="" hidden="" tabindex="-1" aria-hidden="true"><\/button>$/.test(after.first), `${tag} the first child of the form is the inert default button (${after.first})`);
+    await page.locator('input[name="comment"]').fill("");
     await shot(page, `decision-open-${scheme}-${width}`);
 
     for (const [path, what] of [[nestedPath, "answered"], [decidedPath, "expired"]]) {
