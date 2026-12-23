@@ -30,6 +30,9 @@ func TestDefaults(t *testing.T) {
 }
 
 func TestQueuedAgeLimitIsValidated(t *testing.T) {
+	if _, err := Parse([]byte("limits:\n  queued_max_age: -5m\n")); err == nil || !strings.Contains(err.Error(), "negative duration") {
+		t.Errorf("limits.queued_max_age: -5m = %v, want a refusal (negative duration)", err)
+	}
 	for _, bad := range []string{"30s", "59s", "721h"} {
 		if _, err := Parse([]byte("limits:\n  queued_max_age: " + bad + "\n")); err == nil || !strings.Contains(err.Error(), "limits.queued_max_age must be between 1m and 720h") {
 			t.Errorf("limits.queued_max_age: %s = %v, want a refusal that names the setting", bad, err)

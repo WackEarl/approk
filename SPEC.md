@@ -360,7 +360,7 @@ stateDiagram-v2
     pending_approval --> stale: sandbox configuration changed, or the action was disabled or deleted, before the decision
     pending_approval --> queued: approved
     queued --> running: locks acquired
-    queued --> queued_timeout: lock not free in time
+    queued --> queued_timeout: lock not free in time, or queued too long
     running --> succeeded: all parts ok
     running --> reverting: part failed or cancelled
     reverting --> reverted: everything changed was reverted
