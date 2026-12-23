@@ -331,7 +331,7 @@ type CallbackClient struct {
 var CallbackEvents = []string{
 	"approval_requested", "approved", "denied", "expired", "run_finished",
 	"action_submission_approved", "action_submission_denied", "action_submission_expired",
-	"review_requested",
+	"review_requested", "decision_answered", "decision_expired",
 }
 
 // HTTPHeader is a header value of the http executor: either a plain Value
