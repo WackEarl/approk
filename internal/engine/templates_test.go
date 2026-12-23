@@ -25,7 +25,13 @@ func scriptOf(n int, word string) string {
 
 func (en *env) adhoc(req Requester, code string) *store.Run {
 	en.t.Helper()
-	sub := &action.Submission{Title: "deploy", Reason: "r", Parts: []action.Part{part("a", action.Safe, code)}}
+	return en.adhocAs(req, "deploy", code)
+}
+
+// adhocAs is adhoc with a title: a client has one open request per title.
+func (en *env) adhocAs(req Requester, title, code string) *store.Run {
+	en.t.Helper()
+	sub := &action.Submission{Title: title, Reason: "r", Parts: []action.Part{part("a", action.Safe, code)}}
 	c, err := en.e.SubmitAdhoc(context.Background(), req, sub)
 	if err != nil {
 		en.t.Fatal(err)
@@ -36,7 +42,13 @@ func (en *env) adhoc(req Requester, code string) *store.Run {
 // approved submits an ad-hoc script and approves it.
 func (en *env) approved(req Requester, code string) *store.Run {
 	en.t.Helper()
-	r := en.adhoc(req, code)
+	return en.approvedAs(req, "deploy", code)
+}
+
+// approvedAs is approved with a title.
+func (en *env) approvedAs(req Requester, title, code string) *store.Run {
+	en.t.Helper()
+	r := en.adhocAs(req, title, code)
 	if err := en.approve(r.ID, ApprovalInput{}); err != nil {
 		en.t.Fatal(err)
 	}
@@ -60,12 +72,12 @@ func TestFingerprintOnlyForApprovedAdhocRuns(t *testing.T) {
 	en := newEnv(t, nil)
 	ctx := t.Context()
 	pending := en.adhoc(bot, scriptOf(1, "a"))
-	denied := en.adhoc(bot, scriptOf(2, "b"))
+	denied := en.adhocAs(bot, "deploy (denied)", scriptOf(2, "b"))
 	ap, _ := en.st.ApprovalByRun(ctx, denied.ID)
 	if err := en.e.Deny(ctx, ap.ID, approver, "no"); err != nil {
 		t.Fatal(err)
 	}
-	ok := en.approved(bot, scriptOf(3, "c"))
+	ok := en.approvedAs(bot, "deploy (approved)", scriptOf(3, "c"))
 	en.addAction(action.Action{ID: "fixed", Title: "t", Parts: []action.Part{part("a", action.Safe, "echo hi")}})
 	fx := en.request("fixed", nil)
 	en.approve(fx.ID, ApprovalInput{})
@@ -448,7 +460,7 @@ func TestSaveRunAsActionRefusals(t *testing.T) {
 	if _, _, err := en.e.SaveRunAsAction(ctx, approver, pending.ID, in); !errors.Is(err, ErrConflict) {
 		t.Fatalf("a run that waits for approval: %v", err)
 	}
-	denied := en.adhoc(bot, scriptOf(2, "b"))
+	denied := en.adhocAs(bot, "deploy (denied)", scriptOf(2, "b"))
 	ap, _ := en.st.ApprovalByRun(ctx, denied.ID)
 	en.e.Deny(ctx, ap.ID, approver, "no")
 	if _, _, err := en.e.SaveRunAsAction(ctx, approver, denied.ID, in); !errors.Is(err, ErrConflict) {
@@ -462,7 +474,7 @@ func TestSaveRunAsActionRefusals(t *testing.T) {
 		t.Fatalf("a fixed run: %v", err)
 	}
 
-	ok := en.approved(bot, scriptOf(3, "c"))
+	ok := en.approvedAs(bot, "deploy (approved)", scriptOf(3, "c"))
 	// Taken IDs: a YAML action, a saved action; and an ID that is no slug.
 	if _, _, err := en.e.SaveRunAsAction(ctx, approver, ok.ID, TemplateInput{ID: "fixed"}); !errors.Is(err, ErrConflict) {
 		t.Fatalf("YAML id: %v", err)

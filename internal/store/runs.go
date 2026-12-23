@@ -342,6 +342,15 @@ func findPendingDuplicate(ctx context.Context, q queryer, actionID, clientID, us
 		arg, clientID, userID, paramsHash, codeHash, documentID, StatePendingApproval, StateDryRun))
 }
 
+// findOpenAdhocByTitle returns the oldest open ad-hoc run (pending approval
+// or dry run) of a client with exactly this title, or ErrNotFound. The title
+// is compared byte for byte: SQLite's lower() folds ASCII only, and another
+// title is another request. It runs on q like the other checks of the guard.
+func findOpenAdhocByTitle(ctx context.Context, q queryer, clientID, title string) (*Run, error) {
+	return scanRun(q.QueryRowContext(ctx, `SELECT `+runCols+` FROM runs WHERE kind = 'adhoc' AND client_id = ? AND title = ?
+		AND state IN (?, ?) ORDER BY created_at LIMIT 1`, clientID, title, StatePendingApproval, StateDryRun))
+}
+
 // CountRunsSince counts runs of an action created after since. An empty
 // clientID counts all clients. Revert runs are not counted: they undo a run
 // and must not use up the rate limit or start the cooldown of the action.
