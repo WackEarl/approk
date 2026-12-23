@@ -49,6 +49,7 @@ var (
 const (
 	KindApproval = "approval"
 	KindReview   = "review"
+	KindDecision = "decision"
 	KindHalted   = "halted"
 	KindFailed   = "failed"
 	KindTest     = "test"
@@ -90,6 +91,9 @@ type Options struct {
 	// approval notification (the approval TTL; a device that is offline
 	// longer would only get a stale one).
 	ApprovalTTL time.Duration
+	// DecisionTTL is the same for the close message of a decision, which
+	// must outlive the longest decision (decisions.max_ttl). Default 7 days.
+	DecisionTTL time.Duration
 	// Client sends the requests; the default reaches public addresses
 	// only, because the endpoint comes from the user.
 	Client webpush.HTTPClient
@@ -138,6 +142,9 @@ func New(st *store.Store, log *slog.Logger, o Options) (*Service, error) {
 	}
 	if o.ApprovalTTL <= 0 {
 		o.ApprovalTTL = 24 * time.Hour
+	}
+	if o.DecisionTTL <= 0 {
+		o.DecisionTTL = 7 * 24 * time.Hour
 	}
 	if o.Client == nil {
 		o.Client = netguard.NewPublicHTTPClient(o.Timeout)
@@ -209,7 +216,8 @@ func (s *Service) Notify(ev engine.Event) {
 	switch ev.Name {
 	case engine.EventApprovalRequested, engine.EventSubmissionRequested, engine.EventRunFinished,
 		engine.EventApprovalVoted, engine.EventSubmissionVoted, engine.EventApproved, engine.EventDenied, engine.EventExpired,
-		engine.EventSubmissionApproved, engine.EventSubmissionDenied, engine.EventSubmissionExpired:
+		engine.EventSubmissionApproved, engine.EventSubmissionDenied, engine.EventSubmissionExpired,
+		engine.EventDecisionRequested, engine.EventDecisionAnswered, engine.EventDecisionExpired:
 	default:
 		return
 	}
@@ -283,6 +291,22 @@ func (s *Service) reviewPending(id string) func(context.Context) bool {
 	}
 }
 
+// decisionOpen is approvalPending for a decision: it is open until it is
+// answered or its time has passed.
+func (s *Service) decisionOpen(id string) func(context.Context) bool {
+	return func(ctx context.Context) bool {
+		d, err := s.st.DecisionByID(ctx, id)
+		switch {
+		case err == nil:
+			return d.State == store.DecisionOpen && s.Now().Before(d.ExpiresAt)
+		case errors.Is(err, store.ErrNotFound):
+			return false
+		}
+		s.log.Warn("push: check decision", "decision", id, "error", err)
+		return true
+	}
+}
+
 // reviewNote is the line of a notification about the reviews of an approval
 // that was held until they were answered; empty when it was not held.
 func reviewNote(result string) string {
@@ -338,6 +362,23 @@ func (s *Service) message(ctx context.Context, ev engine.Event) *outgoing {
 			m.Doc = "/documents/" + r.DocumentID
 		}
 		return &outgoing{msg: m, ttl: s.o.ApprovalTTL, urgency: webpush.UrgencyHigh, topic: topicFor(m.Tag), current: s.approvalPending(ap.ID)}
+	case engine.EventDecisionRequested:
+		d, err := s.st.DecisionByID(ctx, ev.DecisionID)
+		if err != nil || d.State != store.DecisionOpen {
+			return nil
+		}
+		// The question is the content of the notification and shows on the
+		// lock screen, like the name of an action; it is cut like that.
+		ttl := d.ExpiresAt.Sub(s.Now())
+		if ttl <= 0 {
+			return nil
+		}
+		m := &Message{Title: "Decision needed", Body: clip(d.Question), URL: "/decisions/" + d.ID,
+			Tag: KindDecision + ":" + d.ID, Kind: KindDecision, TS: ts}
+		if d.DocumentID != "" {
+			m.Doc = "/documents/" + d.DocumentID
+		}
+		return &outgoing{msg: m, ttl: ttl, urgency: webpush.UrgencyHigh, topic: topicFor(m.Tag), current: s.decisionOpen(d.ID)}
 	case engine.EventRunFinished:
 		r, err := s.st.GetRun(ctx, ev.RunID)
 		if err != nil {
@@ -395,6 +436,14 @@ func (s *Service) closing(ctx context.Context, ev engine.Event) *outgoing {
 		}
 		m = &Message{Title: "Action review closed", Body: clip(v.ActionID), URL: "/submissions/" + v.ID,
 			Tag: KindReview + ":" + v.ID, Kind: KindReview, TS: ts, Close: true}
+	case engine.EventDecisionAnswered, engine.EventDecisionExpired:
+		d, err := s.st.DecisionByID(ctx, ev.DecisionID)
+		if err != nil || d.State == store.DecisionOpen {
+			return nil
+		}
+		m = &Message{Title: "Decision closed", Body: clip(d.Question), URL: "/decisions/" + d.ID,
+			Tag: KindDecision + ":" + d.ID, Kind: KindDecision, TS: ts, Close: true}
+		return &outgoing{msg: m, ttl: s.o.DecisionTTL, urgency: webpush.UrgencyNormal, topic: topicFor(m.Tag)}
 	default:
 		return nil
 	}
