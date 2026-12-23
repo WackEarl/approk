@@ -1,0 +1,302 @@
+package engine
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/docs"
+	"github.com/WackEarl/approk/internal/store"
+	"github.com/WackEarl/approk/internal/ulid"
+)
+
+// Limits of a decision (docs/api.md, Decisions).
+const (
+	MaxDecisionQuestion = 300
+	MaxDecisionLabel    = 80
+	MinDecisionOptions  = 2
+	MaxDecisionOptions  = 6
+	MaxTicketURL        = 500
+	// decisionTitleRunes is the longest title of a document: the question,
+	// cut, is the title of the document that holds the context.
+	decisionTitleRunes = 200
+)
+
+var decisionKeyRE = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+
+// DecisionRequest is the input of AskDecision (approk_ask_decision and
+// POST /api/v1/decisions).
+type DecisionRequest struct {
+	Question string                 `json:"question"`
+	Options  []store.DecisionOption `json:"options"`
+	// Context is Markdown that approk keeps as a document of the client;
+	// DocumentID names a document the client shared before. Not both.
+	Context    string `json:"context"`
+	DocumentID string `json:"document_id"`
+	TicketURL  string `json:"ticket_url"`
+	// TTL is a Go duration such as 2h; empty means decisions.default_ttl.
+	TTL string `json:"ttl"`
+	// AllowComment says whether the answer may carry a comment (default
+	// true).
+	AllowComment *bool `json:"allow_comment"`
+}
+
+func decisionInvalid(format string, args ...any) error {
+	return &action.ValidationError{Problems: []string{fmt.Sprintf(format, args...)}}
+}
+
+// plainLine reports whether s is text of one line without control or invisible
+// format characters: it is shown on a lock screen and must read as written.
+func plainLine(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool {
+		return unicode.IsControl(r) || invisibleFormat(r)
+	})
+}
+
+func (e *Engine) decisionTTL(s string) (time.Duration, error) {
+	if s == "" {
+		return e.cfg.Decisions.DefaultTTL.D(), nil
+	}
+	d, err := time.ParseDuration(s)
+	if err != nil {
+		return 0, decisionInvalid("ttl %q is not a duration such as 15m or 2h", s)
+	}
+	if d < MinApprovalTTL {
+		return 0, decisionInvalid("ttl must be at least %s", MinApprovalTTL)
+	}
+	if max := e.cfg.Decisions.MaxTTL.D(); d > max {
+		return 0, decisionInvalid("ttl must be at most %s (decisions.max_ttl)", max)
+	}
+	return d, nil
+}
+
+// checkTicketURL accepts an absolute https URL without user info and without
+// a fragment.
+func checkTicketURL(raw string) error {
+	if raw == "" {
+		return nil
+	}
+	bad := decisionInvalid("ticket_url must be an absolute https:// URL (at most %d characters, no user info, no fragment)", MaxTicketURL)
+	if len(raw) > MaxTicketURL || !plainLine(raw) || strings.ContainsAny(raw, " #") {
+		return bad
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.Hostname() == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" {
+		return bad
+	}
+	return nil
+}
+
+// validateDecision checks the input and returns the cleaned options.
+func validateDecision(in *DecisionRequest) ([]store.DecisionOption, error) {
+	q := strings.TrimSpace(in.Question)
+	if n := utf8.RuneCountInString(q); n < 1 || n > MaxDecisionQuestion || !plainLine(q) {
+		return nil, decisionInvalid("question is required (one line, at most %d characters)", MaxDecisionQuestion)
+	}
+	in.Question = q
+	if n := len(in.Options); n < MinDecisionOptions || n > MaxDecisionOptions {
+		return nil, decisionInvalid("options must have %d to %d entries", MinDecisionOptions, MaxDecisionOptions)
+	}
+	seen := map[string]bool{}
+	out := make([]store.DecisionOption, 0, len(in.Options))
+	recommended := 0
+	for i, o := range in.Options {
+		if !decisionKeyRE.MatchString(o.Key) {
+			return nil, decisionInvalid("options[%d].key must match %s", i, decisionKeyRE)
+		}
+		if seen[o.Key] {
+			return nil, decisionInvalid("options[%d].key %q is used twice", i, o.Key)
+		}
+		seen[o.Key] = true
+		o.Label = strings.TrimSpace(o.Label)
+		if n := utf8.RuneCountInString(o.Label); n < 1 || n > MaxDecisionLabel || !plainLine(o.Label) {
+			return nil, decisionInvalid("options[%d].label is required (one line, at most %d characters)", i, MaxDecisionLabel)
+		}
+		if o.Recommended {
+			recommended++
+		}
+		out = append(out, o)
+	}
+	if recommended > 1 {
+		return nil, decisionInvalid("at most one option can be recommended")
+	}
+	if in.Context != "" && in.DocumentID != "" {
+		return nil, decisionInvalid("send context or document_id, not both")
+	}
+	return out, checkTicketURL(in.TicketURL)
+}
+
+// AskDecision records a question of a client with options and tells the
+// approvers (EventDecisionRequested). The context becomes a document of the
+// client; a document_id must be one of its own documents.
+func (e *Engine) AskDecision(ctx context.Context, c *store.Client, in DecisionRequest) (*store.Decision, error) {
+	if !c.Permissions.AskDecision {
+		return nil, fmt.Errorf("%w: client lacks the ask_decision right", ErrForbidden)
+	}
+	opts, err := validateDecision(&in)
+	if err != nil {
+		return nil, err
+	}
+	ttl, err := e.decisionTTL(in.TTL)
+	if err != nil {
+		return nil, err
+	}
+	docID := in.DocumentID
+	if docID != "" {
+		// The message is the same for a document that does not exist and one
+		// of another client (see create).
+		doc, err := e.store.DocumentByID(ctx, docID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && doc.ClientID != c.ID) {
+			return nil, &action.ValidationError{Problems: []string{fmt.Sprintf("document_id %q: there is no such document of yours (share it first)", docID)}}
+		} else if err != nil {
+			return nil, err
+		}
+	}
+	var made *store.Document
+	if in.Context != "" {
+		title := in.Question
+		if r := []rune(title); len(r) > decisionTitleRunes {
+			title = string(r[:decisionTitleRunes])
+		}
+		made, err = e.docs.Create(ctx, c.ID, docs.Input{Title: title, Format: docs.FormatMarkdown, Content: in.Context})
+		switch {
+		case errors.Is(err, docs.ErrInvalid), errors.Is(err, docs.ErrTooLarge):
+			return nil, &action.ValidationError{Problems: []string{"context: " + err.Error()}}
+		case err != nil:
+			return nil, err
+		}
+		docID = made.ID
+	}
+	allow := in.AllowComment == nil || *in.AllowComment
+	d := &store.Decision{
+		ID: ulid.New(), ClientID: c.ID, Question: in.Question, Options: opts, DocumentID: docID,
+		TicketURL: in.TicketURL, AllowComment: allow, ExpiresAt: time.Now().UTC().Add(ttl),
+	}
+	if err := e.store.CreateDecision(ctx, d, e.cfg.Decisions.MaxOpenPerClient); err != nil {
+		if made != nil {
+			// The decision was not recorded: do not leave its document.
+			_ = e.docs.Remove(context.WithoutCancel(ctx), made)
+		}
+		var le *store.LimitError
+		if errors.As(err, &le) {
+			e.audit(ctx, "client:"+c.Name, "rate_limited", "", "", "too many open decisions")
+			return nil, fmt.Errorf("%w: too many open decisions (%d)", ErrRateLimited, le.Count)
+		}
+		return nil, err
+	}
+	doc := "-"
+	if docID != "" {
+		doc = docID
+	}
+	e.audit(ctx, "client:"+c.Name, "decision_asked", "", "", fmt.Sprintf("decision=%s options=%d document=%s", d.ID, len(opts), doc))
+	e.emit(Event{Name: EventDecisionRequested, DecisionID: d.ID})
+	return d, nil
+}
+
+// AnswerDecision records the answer of a person: key is one of the options,
+// comment an optional note (cut like the comment of an approval). The
+// decision can be answered once and only before it expires, else the error
+// is ErrConflict.
+func (e *Engine) AnswerDecision(ctx context.Context, id, key, comment, user string) (*store.Decision, error) {
+	d, err := e.store.DecisionByID(ctx, id)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	found := false
+	for _, o := range d.Options {
+		if o.Key == key {
+			found = true
+		}
+	}
+	if !found {
+		return nil, decisionInvalid("key %q is not one of the options", key)
+	}
+	comment = clipComment(comment)
+	if comment != "" && !d.AllowComment {
+		return nil, decisionInvalid("this decision takes no comment (allow_comment is false)")
+	}
+	ok, err := e.store.AnswerDecision(ctx, id, key, comment, user)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("%w: the decision is answered or expired", ErrConflict)
+	}
+	e.audit(ctx, "user:"+user, "decision_answered", "", "", fmt.Sprintf("decision=%s key=%s comment_chars=%d", id, key, utf8.RuneCountInString(comment)))
+	d, err = e.store.DecisionByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	e.emit(Event{Name: EventDecisionAnswered, DecisionID: id})
+	return d, nil
+}
+
+// Decision returns a decision. A client (clientID not empty) sees only its
+// own, another one is ErrNotFound. An open decision past its time reads as
+// expired before the sweep has recorded it.
+func (e *Engine) Decision(ctx context.Context, id, clientID string) (*store.Decision, error) {
+	d, err := e.store.DecisionByID(ctx, id)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && clientID != "" && d.ClientID != clientID) {
+		return nil, ErrNotFound
+	} else if err != nil {
+		return nil, err
+	}
+	showExpired(d)
+	return d, nil
+}
+
+// Decisions lists decisions, the newest first, at most 200; clientID and
+// state (open, answered, expired) filter when not empty.
+func (e *Engine) Decisions(ctx context.Context, clientID, state string) ([]*store.Decision, error) {
+	switch state {
+	case "", store.DecisionOpen, store.DecisionAnswered, store.DecisionExpired:
+	default:
+		return nil, decisionInvalid("state must be open, answered or expired")
+	}
+	// The time is applied after the query, so the filter runs on the
+	// recorded state and is corrected below.
+	ds, err := e.store.Decisions(ctx, clientID, "", 1000)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*store.Decision, 0, len(ds))
+	for _, d := range ds {
+		showExpired(d)
+		if state == "" || d.State == state {
+			out = append(out, d)
+		}
+	}
+	if len(out) > 200 {
+		out = out[:200]
+	}
+	return out, nil
+}
+
+func showExpired(d *store.Decision) {
+	if d.State == store.DecisionOpen && time.Now().After(d.ExpiresAt) {
+		d.State = store.DecisionExpired
+	}
+}
+
+// ExpireDecisions ends the open decisions whose time has passed. The sweep
+// calls it.
+func (e *Engine) ExpireDecisions(ctx context.Context) {
+	list, err := e.store.ExpireDecisionsBefore(ctx, time.Now())
+	if err != nil {
+		e.log.Error("expire decisions", "error", err)
+	}
+	bk := context.WithoutCancel(ctx)
+	for _, d := range list {
+		e.audit(bk, "system", "decision_expired", "", "", "decision="+d.ID)
+		e.emit(Event{Name: EventDecisionExpired, DecisionID: d.ID})
+	}
+}
