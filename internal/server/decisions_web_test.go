@@ -151,7 +151,7 @@ func TestDecisionWebListIsEmptyAndOrdered(t *testing.T) {
 	contains(t, list, `<span class="state answered">answered</span>`, `<span class="state open">open</span>`)
 	lacks(t, list, "No open decisions")
 	i1, i2, i3 := strings.Index(list, first), strings.Index(list, second), strings.Index(list, done)
-	if i1 < 0 || i2 < 0 || i3 < 0 || !(i2 < i1 && i1 < i3) {
+	if i1 < 0 || i2 < 0 || i3 < 0 || i2 >= i1 || i1 >= i3 {
 		t.Errorf("order: second open %d, first open %d, answered %d (open first, newest first)", i2, i1, i3)
 	}
 }
