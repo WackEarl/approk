@@ -80,6 +80,9 @@ fails the tests.
 | `POST /admin/reload`, `GET /admin/validation` | admin | reload actions, validation results |
 | `POST /documents` | client with `share_document` | share a read-only document (see below) |
 | `GET /documents`, `GET /documents/{id}` | user | list and read shared documents |
+| `POST /decisions` | client with `ask_decision` | ask a person a question with 2 to 6 options `{question, options, context, document_id, ticket_url, ttl, allow_comment}` ([Decisions](#decisions)) |
+| `GET /decisions`, `GET /decisions/{id}` | client with `ask_decision` (own), user (all) | list (`?state=`) and read decisions |
+| `POST /decisions/{id}/answer` | approver | `{key, comment}`, once |
 | `GET /livez` | anyone | liveness: always 200 `{"status":"ok"}` while the process runs, no dependencies |
 | `GET /readyz` | anyone | readiness: 200 `{"status":"ok"}` when startup finished and the database answers a ping, otherwise 503 `{"status":"not ready"}` |
 | `GET /healthz` | anyone | deprecated alias of `/livez` |
@@ -234,6 +237,26 @@ A review is the opinion of a **second client** about exactly the code and the pa
 - **Answering.** `POST /reviews/{id}` with `{"result": "ok" | "failed", "comment": "...", "code_hash": "...", "params_hash": "..."}`. A `failed` result needs a comment; a comment has at most 2000 characters (counted as characters, not bytes, after blanks at both ends are removed). The two hashes are the ones the reviewer looked at. `params_hash` is the hash of the parameters **as the reviewer sees them** (a secret one is `***`), not of the real values: a hash of the real values would let a reviewer guess a short secret offline, and the reviewer cannot check a secret anyway. They have to be those of the review and those of the run now, otherwise the answer is refused with `409`: a review always belongs to one exact version of code and parameters. The answer can be changed while the run waits; the last one counts and every answer is in the audit log (`review_submitted`). After the decision (approved, denied, expired, cancelled) answers are refused.
 - **What the approver sees.** The approval page and `GET /approvals/{id}` (`reviews`) list every review with its state, comment and `valid`. A review whose hashes are no longer those of the run is `invalid`: it stays visible and is not counted.
 - **Approving.** Pending, `ok` and invalid reviews change nothing. When a valid review is `failed`, approving needs one more confirmation after the approver has read the comment: the web UI shows a page with the comment first (its confirmation covers the failed reviews that were on the page: when another one arrives meanwhile, the page comes again); `POST /approvals/{id}/approve` answers `409` unless the body has `"confirm_failed_review": true`. The audit entry `approved` counts the reviews, and `approved_despite_failed_review` is written when the approver went on. Clients still cannot approve.
+
+## Decisions
+
+A decision is a **question of a client to a person** with 2 to 6 options: A or B, yes or no, "which variant". It is not an approval: there is no code, no hash, no run and nothing is executed. Use it when a bot needs a human answer; use an approval ([approk_submit_script](mcp.md), `POST /actions/{id}/runs`) when a bot wants to run something.
+
+- **Right.** A client needs the permission **`ask_decision`** (`approk client add --ask-decision`, `ask_decision: true` in `provision`). It is off by default. Without it the calls answer `403`.
+- **Asking.** `POST /decisions` (MCP: `approk_ask_decision`) with
+  - `question` (required): 1 to 300 characters, one line, no control characters. **The question is shown in the push notification** ("Decision needed"), so it is on the lock screen like the name of an action: put no secrets in it.
+  - `options` (required): 2 to 6 entries `{key, label, recommended}`. `key` matches `^[a-z0-9][a-z0-9_-]{0,31}$` and is unique, `label` has 1 to 80 characters, at most one option is `recommended`.
+  - `context` (Markdown) **or** `document_id`, not both: the context of a decision is always a [document](#documents). `context` is stored as a Markdown document of the client with the question as its title (cut at 200 characters); `document_id` names a document the client shared before (text, Markdown or image; a document of another client is refused like a missing one). The document follows `documents.retention`; the decision stays.
+  - `ticket_url` (optional): an absolute `https://` URL of at most 500 characters, without user info and without a fragment.
+  - `ttl` (optional, a duration such as `2h`): default `decisions.default_ttl` (24h), at least 1 minute, at most `decisions.max_ttl` (168h); a value outside is `400`.
+  - `allow_comment` (optional, default `true`): whether the answer may carry a comment.
+
+  The answer is `201 {decision_id, state: "open", expires_at, view_url}`. `view_url` is `<base_url>/decisions/<id>`; that page belongs to the web interface and answers `404` until it exists, the answer itself works with `POST /decisions/{id}/answer`. A client has at most `decisions.max_open_per_client` (default 10) open decisions; one more is `429` (`rate_limited`, audit `rate_limited`).
+- **Reading.** `GET /decisions/{id}` (MCP: `approk_get_decision`) returns `id`, `state` (`open`, `answered`, `expired`), `question`, `options`, `context_document_id`, `ticket_url`, `allow_comment`, `created_at`, `expires_at` and, once answered, `answer {key, label, comment, answered_by, answered_at}`. A client sees its own decisions only (another one is `404`) and not `answered_by`; a signed-in user sees all of them. `GET /decisions?state=open|answered|expired` lists them, the newest first, at most 200. An open decision whose time has passed reads as `expired` before the sweeper records it.
+- **Being told.** The client gets the callback event `decision_answered` or `decision_expired` (see [callbacks](callbacks.md#decisions)), or it reads the decision. The approvers get a push notification.
+- **Answering.** `POST /decisions/{id}/answer` with `{key, comment}`: only a user session of an approver or admin, with the CSRF token, like `POST /approvals/{id}/approve`. An API token, a viewer and a session without CSRF token are refused (`403`). `key` has to be one of the options (`400`). `comment` is cut at 2000 characters like the comment of an approval and refused (`400`) when the decision has `allow_comment: false`. A decision is answered **once**: a second answer, and an answer after `expires_at`, are `409`. No MCP tool answers.
+- **Audit.** `decision_asked` (`decision=<id> options=<n> document=<id|->`), `decision_answered` (`decision=<id> key=<key> comment_chars=<n>`, never the comment) and `decision_expired` (actor `system`).
+- **Not part of it:** cancelling or extending a decision, several choices, a free-text answer without an option, waiting for the answer in the call (read it or use the callback).
 
 ## Ad-hoc scripts as templates
 

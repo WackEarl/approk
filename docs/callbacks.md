@@ -70,6 +70,21 @@ masked parameters, so it does not reveal a secret), the run fields
 `log_tail` and no `run_url` or `approval_url`: the reviewer reads the run
 through the review.
 
+<a id="decisions"></a>The events `decision_answered` and `decision_expired` go to the client that asked the
+question (see [Decisions](api.md#decisions)), signed with its secret, and to no other
+client. They carry `decision_id`, `title` (the question), `state` (`answered` or
+`expired`), `decision_url` (`<base_url>/decisions/<id>`) and, for
+`decision_answered`, `answer` (the `key` of the option) and `comment` (the text of the
+person, if there is one); `action` is empty and there is no run field. The context of the
+decision, a document, is not part of the callback. `decision_requested` (the question was
+asked) is for the push notification only and is not sent as a callback.
+
+```json
+{"source": "approk", "event": "decision_answered", "delivery_id": "01J...", "decision_id": "01J...",
+ "action": "", "title": "Ship variant A or B?", "state": "answered", "answer": "a",
+ "comment": "A, the text is shorter", "decision_url": "https://approk.example.com/decisions/01J..."}
+```
+
 `comment` is the optional text of the person who decided (see
 [A comment with the decision](api.md#a-comment-with-the-decision)). It is in the
 events `approved` and `denied` and in the storage review events
@@ -153,8 +168,9 @@ callbacks:
 ```
 
 - Known events: `approval_requested`, `approved`, `denied`, `expired`,
-  `run_finished`, `review_requested`, `action_submission_approved`,
-  `action_submission_denied` and `action_submission_expired`. An unknown name or the same name twice is
+  `run_finished`, `review_requested`, `decision_answered`, `decision_expired`,
+  `action_submission_approved`, `action_submission_denied` and
+  `action_submission_expired`. An unknown name or the same name twice is
   a configuration error.
 - An empty list means every event. Events that are filtered out are not sent
   and leave no audit entry.
