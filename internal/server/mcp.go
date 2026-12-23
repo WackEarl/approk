@@ -542,6 +542,10 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 		s.addReviewTools(srv, p)
 	}
 
+	if perms.AskDecision {
+		s.addDecisionTools(srv, p)
+	}
+
 	if perms.ShareDocument {
 		s.add(srv, &mcp.Tool{Name: "approk_share_document",
 			Description: fmt.Sprintf("Share a read-only document (markdown, text or image) for people to view in the approk UI. "+
