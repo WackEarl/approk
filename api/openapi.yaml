@@ -47,6 +47,8 @@ tags:
     description: Open approvals. Deciding needs a user session.
   - name: Reviews
     description: A second opinion of an API client about a run that waits for approval. A hint, never a decision.
+  - name: Decisions
+    description: A question of an API client to a person with a few options. One answer, then it is closed.
   - name: Audit
     description: The audit log.
   - name: Admin
@@ -2225,6 +2227,177 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
 
+  /api/v1/decisions:
+    get:
+      tags: [Decisions]
+      operationId: listDecisions
+      summary: List decisions
+      description: |
+        A client with the permission `ask_decision` sees its own decisions, a
+        signed-in user sees all of them. The newest first, at most 200. An open
+        decision whose time has passed reads as `expired`.
+      x-approk-access: any
+      x-approk-client-permission: ask_decision
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: state
+          in: query
+          schema:
+            type: string
+            enum: [open, answered, expired]
+      responses:
+        "200":
+          description: The decisions.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [decisions]
+                properties:
+                  decisions:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/Decision"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      tags: [Decisions]
+      operationId: askDecision
+      summary: Ask a person to decide
+      description: |
+        Puts a question with 2 to 6 options to the approvers. They get a push
+        notification ("Decision needed") that carries the question, so it must
+        hold no secrets. The answer comes as the callback event
+        `decision_answered` (or `decision_expired`) and with `GET
+        /decisions/{id}`.
+
+        The context is a document: `context` (Markdown) is stored as a document
+        of the client with the question as its title, or `document_id` names a
+        document the client shared before. Not both. `view_url` is the page of
+        the decision; the page itself comes with the web interface and answers
+        `404` until then.
+
+        At most `decisions.max_open_per_client` decisions of a client are open
+        at once (`429`).
+      x-approk-access: client
+      x-approk-client-permission: ask_decision
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DecisionInput"
+      responses:
+        "201":
+          description: The decision is open.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [decision_id, state, expires_at, view_url]
+                properties:
+                  decision_id:
+                    type: string
+                  state:
+                    type: string
+                    enum: [open]
+                  expires_at:
+                    type: string
+                    format: date-time
+                  view_url:
+                    type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
+  /api/v1/decisions/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Decisions]
+      operationId: getDecision
+      summary: Read a decision
+      description: |
+        A client with the permission `ask_decision` reads its own decisions
+        (another one is `404`), a signed-in user reads all of them. `answer` is
+        there once the decision is answered; `answered_by` only for a user.
+      x-approk-access: any
+      x-approk-client-permission: ask_decision
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The decision.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Decision"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/decisions/{id}/answer:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Decisions]
+      operationId: answerDecision
+      summary: Answer a decision
+      description: |
+        Needs a user session of an approver or admin. API tokens can never
+        answer. A decision is answered once: a second answer, and an answer
+        after the time has passed, are `409`. `comment` is cut to 2000
+        characters and refused (`400`) when the decision has
+        `allow_comment: false`.
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                key:
+                  type: string
+                  description: The key of one of the options.
+                comment:
+                  type: string
+                  description: An optional text for the client, up to 2000 characters.
+      responses:
+        "200":
+          description: The decision is answered.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Decision"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/v1/documents:
     get:
       tags: [Documents]
@@ -3671,6 +3844,97 @@ components:
         at:
           type: string
           format: date-time
+    DecisionOption:
+      type: object
+      required: [key, label]
+      properties:
+        key:
+          type: string
+          pattern: "^[a-z0-9][a-z0-9_-]{0,31}$"
+        label:
+          type: string
+          minLength: 1
+          maxLength: 80
+        recommended:
+          type: boolean
+          description: At most one option of a decision.
+    DecisionInput:
+      type: object
+      required: [question, options]
+      properties:
+        question:
+          type: string
+          minLength: 1
+          maxLength: 300
+          description: One line without control characters. It is shown in the push notification, so it holds no secrets.
+        options:
+          type: array
+          minItems: 2
+          maxItems: 6
+          items:
+            $ref: "#/components/schemas/DecisionOption"
+        context:
+          type: string
+          description: Markdown, kept as a document of the client. Not together with `document_id`.
+        document_id:
+          type: string
+          description: A document the client shared before. Not together with `context`.
+        ticket_url:
+          type: string
+          maxLength: 500
+          description: An absolute `https://` URL without user info and without fragment.
+        ttl:
+          type: string
+          description: How long the decision stays open, a Go duration such as `2h`. At least 1m, at most `decisions.max_ttl`; default `decisions.default_ttl`.
+        allow_comment:
+          type: boolean
+          description: Whether the answer may carry a comment. Default true.
+    DecisionAnswer:
+      type: object
+      required: [key, label, comment, answered_at]
+      properties:
+        key:
+          type: string
+        label:
+          type: string
+        comment:
+          type: string
+        answered_by:
+          type: string
+          description: The user who answered. Only a user sees it.
+        answered_at:
+          type: string
+          format: date-time
+    Decision:
+      type: object
+      required: [id, state, question, options, context_document_id, ticket_url, allow_comment, created_at, expires_at]
+      properties:
+        id:
+          type: string
+        state:
+          type: string
+          enum: [open, answered, expired]
+        question:
+          type: string
+        options:
+          type: array
+          items:
+            $ref: "#/components/schemas/DecisionOption"
+        context_document_id:
+          type: string
+          description: The document with the context, empty if there is none.
+        ticket_url:
+          type: string
+        allow_comment:
+          type: boolean
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+        answer:
+          $ref: "#/components/schemas/DecisionAnswer"
     Review:
       type: object
       required: [id, run_id, reviewer_client_id, reviewer, state, code_hash, params_hash, requested_by, requested_at, decided_at]
