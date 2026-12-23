@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0-rc1] - 2026-12-23
+
+First release candidate of 1.2.0. A reviewer bot can now list, read and answer its reviews over MCP (`approk_list_reviews`, `approk_get_review`, `approk_answer_review`), and a request that asked for reviews is held back from the approvers until the reviews are answered or `review.hold_timeout` has passed (`review.hold_until_answered`). A run that stays `queued` longer than `limits.queued_max_age` (default 3h) ends as `queued_timeout`. It also contains the fixes found in the review of 1.1.0: the check of `approval: none` reads the syntax tree of a parameter pattern and is applied again to saved actions, a slow callback target no longer delays other clients, the ssh executor offers only host key types that `known_hosts` has and is part of the binding hash, a run of a disabled saved action cannot start, and the session cookie is `Secure` behind a trusted TLS proxy. There are two new database migrations (`0016`, `0017`) and no new required configuration key.
+
+> **Upgrading from 1.1.0:** take a backup first (`approk backup <file>`). Migrations `0016` and `0017` add columns to `approvals` (all with an empty default) and run at the start. **Downgrading:** they cannot be undone. A 1.1.0 binary refuses to start on a migrated database (`database schema version 17 is newer than this binary (15)`), so the way back is the backup taken before the update. Run `approk validate` of the new version before you start it: an `approval: none` action (YAML or saved) whose `string` pattern can match a shell metacharacter is refused now (see "Changed"). Four behaviour changes apply to existing instances. (1) With `review.required_for` and `review.reviewers`, a request reaches the approvers up to `review.hold_timeout` (10 minutes) later; set `review.hold_until_answered: false` to keep the 1.1.0 behaviour, which is the right choice as long as no reviewer is woken by a callback and answers within that time. (2) A `queued` run older than `limits.queued_max_age` (default 3h) ends as `queued_timeout` at the first start after the update instead of starting; request it again, or raise the value if runs hold the slots for longer than 3h. (3) Open approvals of runs on an `ssh` executor become `stale` once (the executor has an isolation description now); request them again. (4) A saved `approval: none` action that the stricter check refuses is not offered until a compliant version is stored and approved. Nothing is deleted. This is a release candidate: test it, do not promote it to production.
+
 ### Added
 
 - `limits.queued_max_age` (default 3h, 1m to 720h, no "off": `0` is the default) ends a run that has been `queued` for longer than this as `queued_timeout` with the message `queued for longer than limits.queued_max_age (<duration>)` ([#518](https://vikunja.wack-earl.com/tasks/518), A8 of [#398](https://vikunja.wack-earl.com/tasks/398)). It applies while the run waits for a slot and when approk starts again. Before, the wait for a slot had no limit, and after a restart every run left in `queued` started, whatever its age, so a run approved days ago that never started was run without a new decision. The age counts from the decision (the later of the request and the approval); the wait for locks (`locks.wait_timeout`), `restarting` runs and running runs are not touched. Whoever still wants an expired run requests it again. If runs hold the slots for longer than 3h (`limits.run_timeout_max` is 3h by default), raise the value. No migration.
@@ -635,7 +641,8 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
-[Unreleased]: https://github.com/WackEarl/approk/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.2.0-rc1...HEAD
+[1.2.0-rc1]: https://github.com/WackEarl/approk/compare/v1.1.0...v1.2.0-rc1
 [1.1.0]: https://github.com/WackEarl/approk/compare/v1.0.5...v1.1.0
 [1.1.0-rc2]: https://github.com/WackEarl/approk/compare/v1.1.0-rc1...v1.1.0-rc2
 [1.1.0-rc1]: https://github.com/WackEarl/approk/compare/v1.0.5...v1.1.0-rc1
