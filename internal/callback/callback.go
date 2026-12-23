@@ -151,6 +151,14 @@ func tp(t time.Time) *time.Time {
 	return &u
 }
 
+// Limits of the delivery. A slot is held for one attempt only, never while a
+// retry waits.
+const (
+	maxInFlight  = 8    // attempts at the same time
+	maxPerClient = 2    // ... to one client
+	maxPending   = 2000 // deliveries that run or wait for a slot or a retry
+)
+
 // Dispatcher queues engine events and delivers them to client callbacks.
 type Dispatcher struct {
 	st      *store.Store
@@ -165,11 +173,16 @@ type Dispatcher struct {
 	// It is set with SetResultObserver before Start.
 	onResult func(outcome string)
 
-	queue chan engine.Event
-	sem   chan struct{}
-	ctx   context.Context // lifetime of the delivery goroutines, owned by the dispatcher
-	stop  context.CancelFunc
-	wg    sync.WaitGroup
+	queue  chan engine.Event
+	global chan struct{}   // attempt slots of all clients
+	ctx    context.Context // lifetime of the delivery goroutines, owned by the dispatcher
+	stop   context.CancelFunc
+	wg     sync.WaitGroup
+
+	mu         sync.Mutex // guards pending and clients
+	pending    int        // deliveries that run or wait for a slot or a retry
+	maxPending int        // limit of pending; tests lower it
+	clients    map[string]*clientSlots
 
 	// Sleep waits between attempts; tests replace it.
 	Sleep func(ctx context.Context, d time.Duration) error
@@ -184,7 +197,7 @@ func New(st *store.Store, cfg *config.Config, box *secretbox.Box, log *slog.Logg
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Dispatcher{st: st, cfg: cfg, box: box, log: log, version: version, bearer: bearer,
-		queue: make(chan engine.Event, 1000), sem: make(chan struct{}, 8), ctx: ctx, stop: cancel,
+		queue: make(chan engine.Event, 1000), global: make(chan struct{}, maxInFlight), maxPending: maxPending, clients: map[string]*clientSlots{}, ctx: ctx, stop: cancel,
 		Sleep: func(ctx context.Context, d time.Duration) error {
 			t := time.NewTimer(d)
 			defer t.Stop()
@@ -339,15 +352,73 @@ func (d *Dispatcher) handle(ctx context.Context, ev engine.Event) {
 		d.result("failed")
 		return
 	}
-	select {
-	case d.sem <- struct{}{}:
-	case <-d.ctx.Done():
+	if d.ctx.Err() != nil {
 		return
 	}
+	d.mu.Lock()
+	if d.pending >= d.maxPending {
+		d.mu.Unlock()
+		d.log.Error("callback: too many deliveries waiting, event dropped", "client", c.Name, "event", ev.Name, "run", ev.RunID)
+		d.result("dropped")
+		return
+	}
+	d.pending++
+	d.mu.Unlock()
+	// The delivery runs on its own, so a slow target never holds up the loop.
 	d.wg.Go(func() {
-		defer func() { <-d.sem }()
+		defer func() {
+			d.mu.Lock()
+			d.pending--
+			d.mu.Unlock()
+		}()
 		d.deliver(ctx, c, string(secret), p)
 	})
+}
+
+// clientSlots limits the attempts to one client. refs counts the deliveries
+// that use it, so the map does not grow with the clients that are gone.
+type clientSlots struct {
+	slots chan struct{}
+	refs  int
+}
+
+// acquire waits for an attempt slot of the client (and a global one) and
+// returns the function that frees them. It fails when the dispatcher stops.
+// A slot is held for one attempt only, never while a retry waits.
+func (d *Dispatcher) acquire(clientID string) (func(), error) {
+	d.mu.Lock()
+	c := d.clients[clientID]
+	if c == nil {
+		c = &clientSlots{slots: make(chan struct{}, maxPerClient)}
+		d.clients[clientID] = c
+	}
+	c.refs++
+	d.mu.Unlock()
+	forget := func() {
+		d.mu.Lock()
+		if c.refs--; c.refs == 0 {
+			delete(d.clients, clientID)
+		}
+		d.mu.Unlock()
+	}
+	select {
+	case c.slots <- struct{}{}:
+	case <-d.ctx.Done():
+		forget()
+		return nil, d.ctx.Err()
+	}
+	select {
+	case d.global <- struct{}{}:
+	case <-d.ctx.Done():
+		<-c.slots
+		forget()
+		return nil, d.ctx.Err()
+	}
+	return func() {
+		<-d.global
+		<-c.slots
+		forget()
+	}, nil
 }
 
 // deliver posts the payload with retries and exponential backoff.
@@ -367,7 +438,15 @@ func (d *Dispatcher) deliver(ctx context.Context, c *store.Client, secret string
 	}
 	var last string
 	for attempt := 1; attempt <= d.cfg.Callbacks.Attempts; attempt++ {
+		release, err := d.acquire(c.ID)
+		if err != nil {
+			if last == "" {
+				last = err.Error()
+			}
+			break // the dispatcher stops
+		}
 		status, err := d.post(client, c.CallbackURL, secret, bearer, p, body)
+		release() // the slot is for the attempt, not for the backoff
 		if err == nil && status >= 200 && status < 300 {
 			d.audit(ctx, "callback_delivered", p.RunID, p.Action,
 				fmt.Sprintf("client=%s event=%s delivery=%s attempts=%d status=%d", c.Name, p.Event, p.DeliveryID, attempt, status))

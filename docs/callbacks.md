@@ -178,3 +178,10 @@ callbacks:
   connect time. `callbacks.allow_loopback: true` allows loopback targets.
 - The result of each event (delivered or failed) is written to the audit
   log. A failed callback never changes the run.
+- Deliveries run in parallel: at most 8 requests at the same time, and at
+  most 2 of them to one client. A request holds its place for one attempt
+  only; while a failed delivery waits for its next attempt (backoff) it holds
+  none. A slow or failing target therefore does not delay the callbacks of
+  other clients. There is no order between the events of a client. When more
+  than 2000 deliveries are running or waiting, further events are dropped and
+  logged (`approk_callback_deliveries_total{result="dropped"}`).
