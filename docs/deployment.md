@@ -717,5 +717,10 @@ warns at start when fewer can. It counts accounts: give each person their own.
 `limits.restart_wait` (default 5m) sets how long a run waits for approk to come
 back when a part restarts approk itself; see
 [A part that restarts approk](actions.md#a-part-that-restarts-approk).
+`limits.queued_max_age` (default 3h, 1m to 720h, no "off") is how long a run may
+stay `queued`, waiting for a slot or for the start after a restart of approk; a
+run that waited longer ends as `queued_timeout` and has to be requested again
+(the age counts from the decision, not from the request). Raise it when runs
+hold the slots for longer than 3h (`limits.run_timeout_max` is 3h by default).
 `actions.install_examples` (default true) lets approk put the
 [example actions](#example-actions) into an actions directory that has none.

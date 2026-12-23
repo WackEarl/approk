@@ -65,6 +65,10 @@ type Config struct {
 		// (restarts_approk) may take from the stop of approk until the test
 		// of the restarting part passed. After that the run is interrupted.
 		RestartWait Duration `yaml:"restart_wait"`
+		// QueuedMaxAge is how long a run may stay queued (waiting for a
+		// slot, or for the start after a restart of approk) before it ends
+		// as queued_timeout. The age counts from the decision.
+		QueuedMaxAge Duration `yaml:"queued_max_age"`
 	} `yaml:"limits"`
 	Approvals struct {
 		TTL Duration `yaml:"ttl"`
@@ -544,6 +548,7 @@ func (c *Config) defaults() {
 	dflt(&l.MaxPendingPerClient, 20)
 	dflt(&l.KillGrace, Duration(10*time.Second))
 	dflt(&l.RestartWait, Duration(5*time.Minute))
+	dflt(&l.QueuedMaxAge, Duration(3*time.Hour))
 	dflt(&c.Approvals.TTL, Duration(24*time.Hour))
 	dflt(&c.Approvals.MinApprovals, 1)
 	dflt(&c.Review.HoldTimeout, Duration(10*time.Minute))
@@ -618,6 +623,9 @@ func (c *Config) check() error {
 	}
 	if w := c.Limits.RestartWait.D(); w < time.Second || w > 24*time.Hour {
 		problems = append(problems, "limits.restart_wait must be between 1s and 24h")
+	}
+	if w := c.Limits.QueuedMaxAge.D(); w < time.Minute || w > 720*time.Hour {
+		problems = append(problems, "limits.queued_max_age must be between 1m and 720h")
 	}
 	if c.Limits.Parts.SoftLimitChars > c.Limits.Parts.HardLimitChars {
 		problems = append(problems, "limits.parts.soft_limit_chars must not exceed hard_limit_chars")
