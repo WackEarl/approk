@@ -347,7 +347,7 @@ For health checks, `GET /livez` answers 200 while the process runs, and `GET /re
 | `approk user disable <name>`, `approk user enable <name>` | Disables a user (its sessions end) or enables it again. |
 | `approk user delete <name>` | Deletes a user; its sessions end and its runs keep the name. The last admin cannot be deleted. |
 | `approk user disable-totp <name>` | Removes the second factor of a user who lost the device and the recovery codes. |
-| `approk client add <name> [flags]` | Adds an API client and prints its token once. Flags: `--actions`, `--submit-adhoc`, `--submit-action`, `--read-all-runs`, `--read-audit`, `--cancel`, `--request-revert`, `--share-document`, `--review`. |
+| `approk client add <name> [flags]` | Adds an API client and prints its token once. Flags: `--actions`, `--submit-adhoc`, `--submit-action`, `--read-all-runs`, `--read-audit`, `--cancel`, `--request-revert`, `--share-document`, `--review`, `--ask-decision`. |
 | `approk client list`, `approk client rotate <name\|id>`, `approk client revoke <name\|id>` | Lists clients, issues a new token (the old one stops working), revokes a client. |
 | `approk client callback <name\|id> <url\|->` | Sets the callback URL of a client (prints a new signing secret once) or removes it with `-`. |
 | `approk backup <file>` | Writes a consistent copy of the database. |
@@ -391,7 +391,7 @@ approk is an MCP server over Streamable HTTP at `/mcp` (configurable with `serve
 }
 ```
 
-The tool list follows the client's permissions: `approk_list_actions`, one typed `action_<id>` tool per fixed or saved action, `approk_run_action`, `approk_submit_script`, `approk_submit_action`, `approk_get_run`, `approk_get_logs`, `approk_list_runs`, `approk_get_approval`, `approk_get_action_submission`, `approk_list_reviews`, `approk_get_review`, `approk_answer_review`, `approk_cancel_run`, `approk_search_audit` and `approk_share_document`. No MCP tool can approve or deny. See [MCP server](docs/mcp.md).
+The tool list follows the client's permissions: `approk_list_actions`, one typed `action_<id>` tool per fixed or saved action, `approk_run_action`, `approk_submit_script`, `approk_submit_action`, `approk_get_run`, `approk_get_logs`, `approk_list_runs`, `approk_get_approval`, `approk_get_action_submission`, `approk_list_reviews`, `approk_get_review`, `approk_answer_review`, `approk_cancel_run`, `approk_search_audit`, `approk_share_document`, `approk_ask_decision` and `approk_get_decision`. No MCP tool can approve or deny. See [MCP server](docs/mcp.md).
 
 <a id="security-model"></a>
 

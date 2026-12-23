@@ -105,6 +105,16 @@ A client with the permission `share_document` submits a document for viewing: Ma
 - Markdown rendering sanitizes HTML: no scripts, no event handlers, no `javascript:` or `data:` links. Images only when they are delivered with the document; external image URLs are not loaded. The page runs under the strict Content Security Policy (section 16).
 - Audit: document submitted, with client, `document_id`, format and size.
 
+### 3.2a Decision (question with options)
+
+A client with the permission `ask_decision` asks a person a question with 2 to 6 options (`approk_ask_decision`, `POST /decisions`). A decision is not an approval: there is no code, no hash, no run and nothing is executed; the approval flow (9.1) does not change.
+
+- The question (at most 300 characters, one line) is shown in the push notification `Decision needed`, so it must hold no secrets. The context is a document (3.2): `context` (Markdown) is stored as a document of the client, or `document_id` names one of its own documents. An optional `ticket_url` must be an absolute `https://` URL without user info and fragment.
+- A decision is open until `ttl` (default `decisions.default_ttl` 24h, 1 minute to `decisions.max_ttl` 168h). A client has at most `decisions.max_open_per_client` (10) open decisions.
+- It is answered once, by an approver or admin in a user session with the CSRF token (`POST /decisions/{id}/answer`); never by a client token, a viewer or an MCP tool. A second answer or an answer after the time is `409`.
+- The client is told by the callback `decision_answered` or `decision_expired` (section 15) and can read the decision with `approk_get_decision` or `GET /decisions/{id}` (own decisions only).
+- Audit: `decision_asked`, `decision_answered` (the key and the length of the comment, not the comment), `decision_expired`. Table `decisions` (migration 0018); the rows are kept, the document follows `documents.retention`.
+
 ### 3.3 Ad-hoc scripts as templates
 
 An ad-hoc script that a person approves again and again is a candidate for a fixed action. approk helps in two ways. **Neither of them changes an approval:** no run is approved, skipped, shortened or started by it, and the approval binding (4.7) does not use any of it.
@@ -512,6 +522,7 @@ Permissions per client:
 | `submit_adhoc` | may submit ad-hoc scripts (only on allowed executor aliases) |
 | `submit_action` | may submit action definitions to be stored as fixed actions (3.1) |
 | `share_document` | may share documents for viewing (3.2) |
+| `ask_decision` | may ask a person a question with options and read the answer (3.2a); never answers one |
 | `dry_run_adhoc` | reserved; does not trigger a dry run before approval for ad-hoc scripts (9.2) |
 | `read_runs` | read own runs (default), `read_all_runs` all runs |
 | `read_audit` | search the audit log |
@@ -718,6 +729,7 @@ Tools (each only when the client's permissions allow it):
 | `approk_cancel_run` | cancel a run (permission `cancel`) |
 | `approk_search_audit` | search the audit log (permission `read_audit`) |
 | `approk_share_document` | share a document for viewing (permission `share_document`, 3.2). Answers with `document_id`, `view_url` |
+| `approk_ask_decision`, `approk_get_decision` | ask a question with 2 to 6 options and read the answer (permission `ask_decision`, 3.2a); the same rules as `POST /decisions` and `GET /decisions/{id}` |
 
 Note: with many fixed actions, one tool per action uses a lot of context. Per client the admin can control through `actions` which tools are visible.
 
@@ -756,6 +768,8 @@ JSON, bearer token or session cookie. Errors as JSON `{error, code, details}`.
 | `POST /approvals/{id}/deny` | deny `{reason}` (user session only) |
 | `GET /audit?q=&actor=&from=&to=` | audit log |
 | `POST /documents`, `GET /documents/{id}` | share a document for viewing (permission `share_document`) or read it (user session only) |
+| `POST /decisions`, `GET /decisions`, `GET /decisions/{id}` | ask a question with options (permission `ask_decision`), list and read decisions (a client its own, a user all) |
+| `POST /decisions/{id}/answer` | answer once `{key, comment}` (user session of an approver or admin, CSRF token) |
 | `GET/POST/DELETE /admin/users` | manage users |
 | `GET/POST/DELETE /admin/clients`, `POST /admin/clients/{id}/rotate` | clients, tokens, permissions, callback |
 | `POST /admin/reload`, `GET /admin/validation` | reload actions, validation errors |
@@ -910,7 +924,7 @@ auth: { password_hash: argon2id, session_ttl: <DURATION> }
 
 Every client has its own **callback URL** (webhook). approk sends a `POST` with JSON when a run reaches a state the client needs to know about.
 
-Events: `approval_requested` (when the approvers are told: at the request, or when its review hold ends, 9.5), `review_requested` (to the client that is asked for a review, 9.5; with `review_id`, `review_url`, `code_hash`, `params_hash`, without `parts` and `run_url`), `approved`, `denied`, `expired`, `action_submission_approved`, `action_submission_denied`, `action_submission_expired`, `run_finished` (`succeeded`, `reverted`, `halted`, `halted_reverted`, `denied`, `expired`, `stale`, `queued_timeout`, `interrupted`, `cancelled`).
+Events: `approval_requested` (when the approvers are told: at the request, or when its review hold ends, 9.5), `review_requested` (to the client that is asked for a review, 9.5; with `review_id`, `review_url`, `code_hash`, `params_hash`, without `parts` and `run_url`), `decision_answered` and `decision_expired` (to the client that asked a decision, 3.2a; with `decision_id`, `title`, `state`, `answer`, `comment`, `decision_url`, no run fields; `decision_requested` is for push only), `approved`, `denied`, `expired`, `action_submission_approved`, `action_submission_denied`, `action_submission_expired`, `run_finished` (`succeeded`, `reverted`, `halted`, `halted_reverted`, `denied`, `expired`, `stale`, `queued_timeout`, `interrupted`, `cancelled`).
 
 Content, **without script contents, without parameter values and without secrets**:
 

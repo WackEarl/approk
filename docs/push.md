@@ -10,19 +10,19 @@ A notification says that something needs attention and where to look. The payloa
 {"title": "Approval needed", "body": "deploy-app", "url": "/approvals/01JX…", "tag": "approval:01JX…", "kind": "approval", "ts": 1796767860}
 ```
 
-- **Title:** what happened (`Approval needed`, `Action review needed`, `Run halted`, `Run failed`, `Test notification`).
-- **Body:** the action name (cut at 100 characters).
-- **URL:** a path on this server, for the click. Never parameters, code, reasons, tickets, logs or secrets.
-- **Doc:** `"doc": "/documents/<id>"` on a new approval whose request named a document (see [A document with the request](api.md#a-document-with-the-request)): the path only, never its content.
+- **Title:** what happened (`Approval needed`, `Action review needed`, `Decision needed`, `Run halted`, `Run failed`, `Test notification`).
+- **Body:** the action name (cut at 100 characters); for `Decision needed` the question of the decision (cut at 100 characters).
+- **URL:** a path on this server, for the click. Never parameters, code, reasons, tickets, logs or secrets. The one text a client writes that does reach the notification is the question of a decision: it is on the lock screen like the action name, so a client must not put secrets in a question (see [Decisions](api.md#decisions)).
+- **Doc:** `"doc": "/documents/<id>"` on a new approval, or a decision, whose request named a document (see [A document with the request](api.md#a-document-with-the-request)): the path only, never its content.
 - **Close:** `"close": true` marks a message that withdraws the notification with the same tag instead of announcing something (see [Withdrawing a notification](#withdrawing-a-notification)).
 
 The action name appears on the lock screen like any notification. Hide previews in the system notification settings if that matters.
 
-**Approving never happens from a notification.** The only button is "Document", on an approval whose request attached a document: it opens that document, read only. A tap on the notification opens the approval page; the person has to be signed in (and answer TOTP, if on) and press Approve there. A window that already shows that page is focused; another open page of approk is left alone (someone may be typing), and the page opens next to it.
+**Approving, or answering a decision, never happens from a notification.** The only button is "Document", on an approval whose request attached a document: it opens that document, read only. A tap on the notification opens the approval page; the person has to be signed in (and answer TOTP, if on) and press Approve there. A window that already shows that page is focused; another open page of approk is left alone (someone may be typing), and the page opens next to it.
 
 ## Who gets what
 
-- **Always (approvers and admins with a registered device):** a new approval for a run, and a new storage review of an action definition. A notification is only sent while the approval or review is still open, and it is withdrawn when it is decided. A request that asked for reviews by policy is announced when they are answered or after `review.hold_timeout` (see [Reviews](api.md#reviews)), and the second line of the notification says what the reviews said: `Review ok`, `Review failed` or `Review not answered (timeout)`. With `review.hold_until_answered: false` the request is announced at once.
+- **Always (approvers and admins with a registered device):** a new approval for a run, and a new storage review of an action definition. A new decision of a client (`Decision needed`, kind `decision`, URL `/decisions/<id>`) goes to the same people. A notification is only sent while the approval, review or decision is still open, and it is withdrawn when it is decided. A request that asked for reviews by policy is announced when they are answered or after `review.hold_timeout` (see [Reviews](api.md#reviews)), and the second line of the notification says what the reviews said: `Review ok`, `Review failed` or `Review not answered (timeout)`. With `review.hold_until_answered: false` the request is announced at once.
 - **Optional per user** (Account → Notifications): a run that **halts** (`halted`, and `halted_reverted` after a remaining revert, with the title `Run halted, the rest was reverted`), and a run that **fails** (ends `reverted`, `interrupted`, or `queued_timeout`). Both are off by default. Cancelled, denied, expired and successful runs never notify.
 - Viewers and disabled users get nothing, whatever they registered.
 
@@ -63,7 +63,7 @@ Every device is switched on by its owner, once, from the page: **Account → Not
 - **Never blocks a request.** Events are queued, and each delivery waits for its own slot: at most 16 requests are in flight, at most 4 to one push service, and a slot is held for one request only (not while a retry waits). A push service that hangs therefore delays only its own devices, never the delivery loop or the events behind it. A full queue (or more than 2000 deliveries waiting) drops the notification and logs it; it never delays the engine or a page.
 - **Retries** on network errors, timeouts, `429` and `5xx` with backoff (2 s, 8 s, 32 s by default; `Retry-After` is honoured up to a minute). Other answers (for example `400` or `403`) are not retried.
 - **Dead devices:** `404` and `410` remove the subscription and write `push_device_removed` to the audit log.
-- **Still open:** an approval or a review is checked again before every attempt, so a retry or a late attempt never announces something that has been decided in the meantime.
+- **Still open:** an approval, a review or a decision is checked again before every attempt, so a retry or a late attempt never announces something that has been decided in the meantime.
 - **Freshness:** an approval notification is kept by the push service for the approval time to live (`approvals.ttl`), run notifications for 6 hours, a test for a minute. Notifications with the same `tag` replace each other on the device, and messages with the same `Topic` header (a value derived from the tag, RFC 8030) replace each other at the push service while they are undelivered.
 
 ### Several approvals
@@ -72,7 +72,7 @@ With `approvals.min_approvals` above 1, the first approval of a run (or storage 
 
 ### Withdrawing a notification
 
-When an approval is approved, denied, expires, is cancelled by its requester or becomes stale, and when a storage review is approved, denied or expires, approk sends every approver device a close message: the same `tag` and the same `Topic` as the announcement, with `"close": true`. At the push service it replaces an announcement that was not delivered yet (an offline device then only gets the close message). On the device the service worker closes the notification with that tag. The close message is sent in order with a delivery that is still on its way, so it is always the last one for that device.
+When an approval is approved, denied, expires, is cancelled by its requester or becomes stale, when a storage review is approved, denied or expires, and when a decision is answered or expires, approk sends every approver device a close message: the same `tag` and the same `Topic` as the announcement, with `"close": true`. At the push service it replaces an announcement that was not delivered yet (an offline device then only gets the close message). On the device the service worker closes the notification with that tag. The close message is sent in order with a delivery that is still on its way, so it is always the last one for that device.
 
 Browsers demand that every push shows a notification (the subscription is created with `userVisibleOnly`), so a push that only closes one is a silent push, which each browser limits in its own way: Chrome spends a small budget and then shows a generic "updated in the background" notification, Firefox has a quota, and Safari removes the subscription after three silent pushes for good. The service worker therefore counts the silent pushes in a row (in the small cache `approk-push-state`) and allows two; the third close message, and every one on Safari, replaces the notification with a quiet one ("Approval closed" or "Action review closed", same tag, no sound or vibration) instead of removing it. A push that shows a notification starts the count again.
 - **Outgoing requests** go to the endpoint of the subscription only: `https://` only, only to public addresses (the check runs on every connection, after DNS), no proxy, no redirects. A user cannot make approk call an address inside your network.

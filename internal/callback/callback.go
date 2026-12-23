@@ -141,6 +141,14 @@ type Payload struct {
 	ReviewURL  string `json:"review_url,omitempty"`
 	CodeHash   string `json:"code_hash,omitempty"`
 	ParamsHash string `json:"params_hash,omitempty"`
+	// DecisionID, Answer and DecisionURL are set for the events
+	// decision_answered and decision_expired, which go to the client that
+	// asked. Title is the question and State is answered or expired; Answer
+	// is the key of the option and Comment the text of the person. The
+	// context of the decision is not part of the payload.
+	DecisionID  string `json:"decision_id,omitempty"`
+	Answer      string `json:"answer,omitempty"`
+	DecisionURL string `json:"decision_url,omitempty"`
 }
 
 func tp(t time.Time) *time.Time {
@@ -274,6 +282,18 @@ func (d *Dispatcher) base() string { return strings.TrimRight(d.cfg.Server.BaseU
 // build turns an event into the target client and payload.
 func (d *Dispatcher) build(ctx context.Context, ev engine.Event) (string, *Payload, *store.Run, error) {
 	p := &Payload{Source: "approk", Event: ev.Name, DeliveryID: ulid.New()}
+	if ev.DecisionID != "" {
+		dc, err := d.st.DecisionByID(ctx, ev.DecisionID)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		p.DecisionID, p.Title, p.State = dc.ID, dc.Question, dc.State
+		p.DecisionURL = d.base() + "/decisions/" + dc.ID
+		if dc.State == store.DecisionAnswered {
+			p.Answer, p.Comment = dc.AnswerKey, dc.AnswerNote
+		}
+		return dc.ClientID, p, nil, nil
+	}
 	if ev.SubmissionID != "" {
 		v, err := d.st.SavedVersionByID(ctx, ev.SubmissionID)
 		if err != nil {
@@ -325,7 +345,7 @@ func (d *Dispatcher) build(ctx context.Context, ev engine.Event) (string, *Paylo
 }
 
 func (d *Dispatcher) handle(ctx context.Context, ev engine.Event) {
-	if ev.Name == engine.EventSubmissionRequested || ev.Name == engine.EventApprovalVoted || ev.Name == engine.EventSubmissionVoted || ev.Name == engine.EventApprovalHeld {
+	if ev.Name == engine.EventSubmissionRequested || ev.Name == engine.EventApprovalVoted || ev.Name == engine.EventSubmissionVoted || ev.Name == engine.EventApprovalHeld || ev.Name == engine.EventDecisionRequested {
 		return // for local listeners; the callback events are documented in docs/callbacks.md
 	}
 	clientID, p, r, err := d.build(ctx, ev)

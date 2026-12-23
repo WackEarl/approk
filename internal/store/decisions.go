@@ -1,0 +1,190 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+// Decision states.
+const (
+	DecisionOpen     = "open"
+	DecisionAnswered = "answered"
+	DecisionExpired  = "expired"
+)
+
+// DecisionOption is one answer a person can pick.
+type DecisionOption struct {
+	Key         string `json:"key"`
+	Label       string `json:"label"`
+	Recommended bool   `json:"recommended,omitempty"`
+}
+
+// Decision is a question of a client with options (see migration 0018).
+type Decision struct {
+	ID           string
+	ClientID     string
+	Question     string
+	Options      []DecisionOption
+	DocumentID   string
+	TicketURL    string
+	AllowComment bool
+	State        string
+	AnswerKey    string
+	AnswerNote   string // the comment of the answer
+	AnsweredBy   string
+	AnsweredAt   time.Time
+	CreatedAt    time.Time
+	ExpiresAt    time.Time
+}
+
+const decisionCols = `id, client_id, question, options, document_id, ticket_url, allow_comment, state, answer_key, answer_comment, answered_by, answered_at, created_at, expires_at`
+
+func scanDecision(r interface{ Scan(...any) error }) (*Decision, error) {
+	var d Decision
+	var opts, answered, created, expires string
+	var allow int
+	if err := r.Scan(&d.ID, &d.ClientID, &d.Question, &opts, &d.DocumentID, &d.TicketURL, &allow, &d.State,
+		&d.AnswerKey, &d.AnswerNote, &d.AnsweredBy, &answered, &created, &expires); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	if err := json.Unmarshal([]byte(opts), &d.Options); err != nil {
+		return nil, err
+	}
+	d.AllowComment = allow != 0
+	d.AnsweredAt, d.CreatedAt, d.ExpiresAt = pt(answered), pt(created), pt(expires)
+	return &d, nil
+}
+
+// CreateDecision records an open decision. The limit is checked in the same
+// transaction as the insert, so of many requests at once the ones after the
+// limit see the rows of the first and are refused (see CreateGuard): with
+// maxOpen open decisions of the client (not yet expired) it returns a
+// *LimitError and records nothing. maxOpen of 0 or less means no limit.
+func (s *Store) CreateDecision(ctx context.Context, d *Decision, maxOpen int) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	t := now()
+	if maxOpen > 0 {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM decisions WHERE client_id = ? AND state = ? AND expires_at > ?`,
+			d.ClientID, DecisionOpen, ts(t)).Scan(&n); err != nil {
+			return err
+		}
+		if n >= maxOpen {
+			return &LimitError{Count: n}
+		}
+	}
+	d.State, d.CreatedAt = DecisionOpen, t
+	if d.Options == nil {
+		d.Options = []DecisionOption{}
+	}
+	opts, err := json.Marshal(d.Options)
+	if err != nil {
+		return err
+	}
+	allow := 0
+	if d.AllowComment {
+		allow = 1
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO decisions (id, client_id, question, options, document_id, ticket_url, allow_comment, state, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ID, d.ClientID, d.Question, string(opts), d.DocumentID, d.TicketURL, allow, d.State, ts(d.CreatedAt), ts(d.ExpiresAt)); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// DecisionByID returns a decision.
+func (s *Store) DecisionByID(ctx context.Context, id string) (*Decision, error) {
+	return scanDecision(s.db.QueryRowContext(ctx, `SELECT `+decisionCols+` FROM decisions WHERE id = ?`, id))
+}
+
+// Decisions lists decisions, the newest first. An empty clientID lists all
+// clients, an empty state all states.
+func (s *Store) Decisions(ctx context.Context, clientID, state string, limit int) ([]*Decision, error) {
+	q, args := `SELECT `+decisionCols+` FROM decisions WHERE 1 = 1`, []any{}
+	if clientID != "" {
+		q += ` AND client_id = ?`
+		args = append(args, clientID)
+	}
+	if state != "" {
+		q += ` AND state = ?`
+		args = append(args, state)
+	}
+	rows, err := s.db.QueryContext(ctx, q+` ORDER BY created_at DESC, id DESC LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []*Decision{}
+	for rows.Next() {
+		d, err := scanDecision(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}
+
+// AnswerDecision records the answer of a person. It is one UPDATE that only
+// matches an open decision that has not expired, so of two answers at once
+// exactly one wins. It returns false when none matched (answered, expired or
+// no such decision).
+func (s *Store) AnswerDecision(ctx context.Context, id, key, comment, by string) (bool, error) {
+	t := now()
+	res, err := s.db.ExecContext(ctx, `UPDATE decisions SET state = ?, answer_key = ?, answer_comment = ?, answered_by = ?, answered_at = ? WHERE id = ? AND state = ? AND expires_at > ?`,
+		DecisionAnswered, key, comment, by, ts(t), id, DecisionOpen, ts(t))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// ExpireDecisionsBefore moves the open decisions that expire before t to
+// expired and returns them. A decision that an answer takes at the same time
+// is not among them.
+func (s *Store) ExpireDecisionsBefore(ctx context.Context, t time.Time) ([]*Decision, error) {
+	ds, err := s.queryOpenBefore(ctx, t)
+	if err != nil {
+		return nil, err
+	}
+	out := ds[:0]
+	for _, d := range ds {
+		res, err := s.db.ExecContext(ctx, `UPDATE decisions SET state = ? WHERE id = ? AND state = ?`, DecisionExpired, d.ID, DecisionOpen)
+		if err != nil {
+			return out, err
+		}
+		if n, _ := res.RowsAffected(); n == 1 {
+			d.State = DecisionExpired
+			out = append(out, d)
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) queryOpenBefore(ctx context.Context, t time.Time) ([]*Decision, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+decisionCols+` FROM decisions WHERE state = ? AND expires_at < ? ORDER BY expires_at`, DecisionOpen, ts(t))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Decision
+	for rows.Next() {
+		d, err := scanDecision(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, rows.Err()
+}

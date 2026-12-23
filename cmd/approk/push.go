@@ -55,7 +55,7 @@ func startPush(ctx context.Context, cfg *config.Config, st *store.Store, e *engi
 	}
 	svc, err := push.New(st, log, push.Options{
 		Keys: keys, Subject: subject, Timeout: cfg.Push.Timeout.D(), Attempts: cfg.Push.Attempts,
-		Backoff: cfg.Push.Backoff.D(), ApprovalTTL: cfg.Approvals.TTL.D(),
+		Backoff: cfg.Push.Backoff.D(), ApprovalTTL: cfg.Approvals.TTL.D(), DecisionTTL: cfg.Decisions.MaxTTL.D(),
 	})
 	if err != nil {
 		return nil, errors.Join(errors.New("push"), err)

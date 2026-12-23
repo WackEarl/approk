@@ -25,6 +25,7 @@ import (
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/auth"
 	"github.com/WackEarl/approk/internal/config"
+	"github.com/WackEarl/approk/internal/docs"
 	"github.com/WackEarl/approk/internal/executor"
 	"github.com/WackEarl/approk/internal/secretbox"
 	"github.com/WackEarl/approk/internal/store"
@@ -231,6 +232,7 @@ type Engine struct {
 	lmu     sync.RWMutex
 	catMu   sync.Mutex
 	probes  *probes
+	docs    *docs.Store // the context of decisions
 
 	// beforeSubmitInsert is a hook for tests: submitParsed calls it after its
 	// early checks and before it records the version, the moment at which a
@@ -263,6 +265,7 @@ func New(cfg *config.Config, st *store.Store, execs map[string]executor.Executor
 		cfg: cfg, store: st, execs: execs, opts: cfg.ValidateOptions(linter), box: box, log: log,
 		sem: make(chan struct{}, cfg.Limits.MaxParallelRuns), ctx: ctx, stop: stop,
 		active: map[string]context.CancelCauseFunc{}, probes: newProbes(),
+		docs:     docs.New(st, filepath.Join(cfg.Paths.Archive, "documents"), cfg.Documents.MaxBytes),
 		LockPoll: 500 * time.Millisecond, SweepInterval: 30 * time.Second, ReloadPoll: 5 * time.Second,
 		UnlockPauses: []time.Duration{100 * time.Millisecond, time.Second},
 	}
@@ -511,6 +514,7 @@ func (e *Engine) background(ctx context.Context) {
 			return
 		case <-sweep.C:
 			e.ExpireApprovals(ctx)
+			e.ExpireDecisions(ctx)
 			e.releaseHolds(ctx)
 			if time.Since(lastJanitor) > time.Hour {
 				e.Janitor(ctx)
@@ -547,6 +551,11 @@ const (
 	// EventReviewRequested asks a client for a review of a run. The callback
 	// goes to the reviewer client, not to the client that requested the run.
 	EventReviewRequested = "review_requested"
+	// EventDecisionRequested is for local listeners (push) only; it is not
+	// sent as a callback. The other two go to the client that asked.
+	EventDecisionRequested = "decision_requested"
+	EventDecisionAnswered  = "decision_answered"
+	EventDecisionExpired   = "decision_expired"
 	// EventSubmissionRequested is for local listeners (push) only; it is
 	// not sent as a callback.
 	EventSubmissionRequested = "action_submission_requested"
@@ -563,6 +572,7 @@ type Event struct {
 	RunID        string
 	SubmissionID string
 	ReviewID     string // review_requested
+	DecisionID   string // decision_requested, decision_answered, decision_expired
 	// Review is the result of the reviews for an approval_requested that was
 	// held until they were answered (review.hold_until_answered): HoldOK,
 	// HoldFailed or HoldTimeout. Empty when the approval was not held or

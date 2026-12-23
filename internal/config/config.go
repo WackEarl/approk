@@ -79,6 +79,16 @@ type Config struct {
 		// does not count when it is above 1.
 		MinApprovals int `yaml:"min_approvals"`
 	} `yaml:"approvals"`
+	// Decisions are the questions with a few options that a client with the
+	// ask_decision right puts to a person (docs/api.md, Decisions).
+	Decisions struct {
+		// DefaultTTL is how long a decision stays open when the client sends
+		// no ttl; MaxTTL is the longest ttl a client can ask for.
+		DefaultTTL Duration `yaml:"default_ttl"`
+		MaxTTL     Duration `yaml:"max_ttl"`
+		// MaxOpenPerClient is how many open decisions one client can have.
+		MaxOpenPerClient int `yaml:"max_open_per_client"`
+	} `yaml:"decisions"`
 	// Review asks API clients (bots) for a second opinion about a run before
 	// a person decides. The opinion is a hint; it never approves or blocks.
 	Review struct {
@@ -321,7 +331,7 @@ type CallbackClient struct {
 var CallbackEvents = []string{
 	"approval_requested", "approved", "denied", "expired", "run_finished",
 	"action_submission_approved", "action_submission_denied", "action_submission_expired",
-	"review_requested",
+	"review_requested", "decision_answered", "decision_expired",
 }
 
 // HTTPHeader is a header value of the http executor: either a plain Value
@@ -551,6 +561,9 @@ func (c *Config) defaults() {
 	dflt(&l.QueuedMaxAge, Duration(3*time.Hour))
 	dflt(&c.Approvals.TTL, Duration(24*time.Hour))
 	dflt(&c.Approvals.MinApprovals, 1)
+	dflt(&c.Decisions.DefaultTTL, Duration(24*time.Hour))
+	dflt(&c.Decisions.MaxTTL, Duration(168*time.Hour))
+	dflt(&c.Decisions.MaxOpenPerClient, 10)
 	dflt(&c.Review.HoldTimeout, Duration(10*time.Minute))
 	dflt(&c.Templates.MinSimilar, 3)
 	dflt(&c.Templates.MaxDistance, 8)
@@ -701,6 +714,7 @@ func (c *Config) check() error {
 	if c.Approvals.MinApprovals < 1 || c.Approvals.MinApprovals > MaxMinApprovals {
 		problems = append(problems, fmt.Sprintf("approvals.min_approvals must be between 1 and %d", MaxMinApprovals))
 	}
+	problems = append(problems, c.checkDecisions()...)
 	if c.Templates.MinSimilar < 1 || c.Templates.MinSimilar > 1000 {
 		problems = append(problems, "templates.min_similar must be between 1 and 1000")
 	}
@@ -890,6 +904,25 @@ func (c *Config) checkReview() []string {
 	}
 	if len(c.Review.Reviewers) > 0 && len(c.Review.RequiredFor) == 0 {
 		out = append(out, "review.reviewers: set review.required_for too (what is reviewed); reviews can also be requested by hand")
+	}
+	return out
+}
+
+// MinDecisionTTL is the shortest time to live of a decision.
+const MinDecisionTTL = time.Minute
+
+// checkDecisions checks the decisions block.
+func (c *Config) checkDecisions() []string {
+	d := c.Decisions
+	var out []string
+	if d.MaxTTL.D() < MinDecisionTTL {
+		out = append(out, fmt.Sprintf("decisions.max_ttl must be at least %s", MinDecisionTTL))
+	}
+	if d.DefaultTTL.D() < MinDecisionTTL || d.DefaultTTL.D() > d.MaxTTL.D() {
+		out = append(out, fmt.Sprintf("decisions.default_ttl must be between %s and decisions.max_ttl", MinDecisionTTL))
+	}
+	if d.MaxOpenPerClient < 1 || d.MaxOpenPerClient > 1000 {
+		out = append(out, "decisions.max_open_per_client must be between 1 and 1000")
 	}
 	return out
 }

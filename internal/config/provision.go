@@ -43,6 +43,7 @@ type ProvisionClient struct {
 	Cancel        bool     `yaml:"cancel"`
 	RequestRevert bool     `yaml:"request_revert"`
 	Review        bool     `yaml:"review"`
+	AskDecision   bool     `yaml:"ask_decision"`
 }
 
 func (c *Config) checkProvision() []string {
