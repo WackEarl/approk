@@ -176,6 +176,8 @@ button.primary:hover, .button.primary:hover { background: var(--accent-hover); b
 button.danger, .button.danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
 button.danger:hover, .button.danger:hover { filter: brightness(1.08); }
 button:disabled, .button[aria-disabled="true"] { cursor: not-allowed; opacity: .6; }
+/* A hidden button stays hidden: the rule above for button would override the UA [hidden]. */
+button[hidden] { display: none; }
 button.big { width: 100%; padding: .9rem; font-size: 1.1rem; margin: .5rem 0; }
 button.link { background: none; border: none; color: var(--accent); padding: 0; font-weight: 500; }
 button.link:hover { background: none; text-decoration: underline; }

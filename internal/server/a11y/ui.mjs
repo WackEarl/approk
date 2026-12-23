@@ -576,6 +576,12 @@ async function decisionSuite() {
     check(posts.length === 0, `${tag} Enter in the comment field sends nothing (${posts.join(", ")})`);
     check(after.n === 3 && !after.text.includes("Answered:") && after.comment === "only a comment", `${tag} Enter in the comment field does not answer: still three buttons, no "Answered:" (${after.n})`);
     check(/^<button type="submit" disabled="" hidden="" tabindex="-1" aria-hidden="true"><\/button>$/.test(after.first), `${tag} the first child of the form is the inert default button (${after.first})`);
+    // The dummy must not be visible (a button rule once overrode [hidden]).
+    const dummy = await page.evaluate(() => {
+      const el = document.querySelector("form.answer-form > button");
+      return el ? { display: getComputedStyle(el).display, width: el.getBoundingClientRect().width } : null;
+    });
+    check(dummy !== null && dummy.display === "none" && dummy.width === 0, `${tag} the inert default button is not displayed (${JSON.stringify(dummy)})`);
     await page.locator('input[name="comment"]').fill("");
     await shot(page, `decision-open-${scheme}-${width}`);
 
