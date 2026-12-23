@@ -6,3 +6,7 @@
 
 # Test coverage profile
 coverage.out
+
+# Core dumps (core or core.<pid>, also in a package directory after go test)
+/core
+core.[0-9]*
