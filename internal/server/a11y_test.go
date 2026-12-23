@@ -81,7 +81,17 @@ func TestAccessibilityAxe(t *testing.T) {
 	if st, _, _ := alice.form("/submissions/"+twoSub.ID+"/approve", url.Values{"comment": {"ok for me"}}); st != 303 {
 		t.Fatalf("first approval of the review: %d", st)
 	}
-	pages := []string{"/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + docApproval, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/runs/" + savedRun + "#template", "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
+	// Decisions: open (with a document and a ticket), answered and expired.
+	decBot := en.bearer(en.client("decider", store.Permissions{AskDecision: true}))
+	openDec := webDecision(t, decBot, func(m map[string]any) {
+		m["context"], m["ticket_url"] = "## Why\n\nBecause.", "https://vikunja.example/tasks/544"
+	})
+	answerDec := webDecision(t, decBot, nil)
+	if st, _, _ := alice.form("/decisions/"+answerDec+"/answer", url.Values{"key": {"a"}, "comment": {"Go on"}}); st != 303 {
+		t.Fatalf("answer a decision: %d", st)
+	}
+	expiredDec := storeDecision(t, en, "decider", func(d *store.Decision) { d.ExpiresAt = time.Now().Add(-time.Minute) })
+	pages := []string{"/decisions", "/decisions/" + openDec, "/decisions/" + answerDec, "/decisions/" + expiredDec, "/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + docApproval, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/runs/" + savedRun + "#template", "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
 
 	// run checks the pages as the user with the given environment
 	// (APPROK_UI_USER and APPROK_UI_PASSWORD), or signed out without one.

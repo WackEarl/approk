@@ -1,10 +1,10 @@
-// Browser checks of the web UI in a real browser: the sun/moon theme toggle,
+// Browser checks of the web UI in a real browser: the pages of a decision (big answer buttons at 390 px), the sun/moon theme toggle,
 // the users table on the admin page (desktop and 390 px) and the structured
 // arguments of an approval, the status link in the navigation with the status page,
 // and the closed "Save as template…" box of the run page.
 // Called by TestThemeToggleBrowser, TestUsersTableMobile,
 // TestArgumentsViewBrowser, TestStatusPageBrowser and TestSaveAsTemplateBrowser:
-//   node ui.mjs <base url> <theme|users|args|status|template> [path]
+//   node ui.mjs <base url> <theme|users|args|status|template|decision> [path]
 // Needs APPROK_UI_USER and APPROK_UI_PASSWORD: an admin to sign in as.
 // Exit code 1 when a check fails. Screenshots go to APPROK_UI_SHOTS when set.
 import { chromium } from "playwright";
@@ -13,8 +13,8 @@ import { join } from "node:path";
 import { newContext } from "./signin.mjs";
 
 const [base, suite, suitePath, nestedPath, decidedPath] = process.argv.slice(2);
-if (!base || !["theme", "users", "args", "status", "template"].includes(suite) || (suite === "args" && (!suitePath || !nestedPath || !decidedPath)) || (suite === "template" && (!suitePath || !nestedPath))) {
-  console.error("usage: node ui.mjs <base url> <theme|users|args [approval path]|status|template [approval path] [run path]>");
+if (!base || !["theme", "users", "args", "status", "template", "decision"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "template" && (!suitePath || !nestedPath))) {
+  console.error("usage: node ui.mjs <base url> <theme|users|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]>");
   process.exit(2);
 }
 if (!process.env.APPROK_UI_USER) {
@@ -517,9 +517,69 @@ async function templateSuite() {
   await plain.close();
 }
 
+// The pages of a decision: one big button per answer, the recommended one
+// first and marked with text, no sideways scrolling; an answered and an
+// expired decision have no buttons. Paths: open, answered, expired.
+async function decisionSuite() {
+  for (const [scheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]]) {
+    const tag = `[${scheme}, ${width}px]`;
+    const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width, height: width < 500 ? 844 : 800 } });
+    const page = await ctx.newPage();
+    await page.goto(new URL(suitePath, base).href, { waitUntil: "load" });
+    const m = await page.evaluate(() => {
+      const bs = [...document.querySelectorAll(".choices button")];
+      const rects = bs.map((b) => b.getBoundingClientRect());
+      return {
+        n: bs.length,
+        heights: rects.map((r) => r.height),
+        widths: rects.map((r) => r.width),
+        gaps: rects.slice(1).map((r, i) => r.top - rects[i].bottom),
+        first: bs[0] ? bs[0].textContent.trim() : "",
+        firstTag: bs[0] && bs[0].querySelector(".choice-tag") ? getComputedStyle(bs[0].querySelector(".choice-tag")).display !== "none" && bs[0].querySelector(".choice-tag").getBoundingClientRect().width > 0 : false,
+        main: document.getElementById("main").getBoundingClientRect().width,
+        scroll: document.documentElement.scrollWidth,
+        inner: window.innerWidth,
+        h1: document.querySelector("h1").textContent,
+      };
+    });
+    check(m.n === 3, `${tag} three answer buttons (${m.n})`);
+    check(m.heights.every((h) => h >= 56), `${tag} every button is at least 56 px high (${m.heights.map(Math.round)})`);
+    check(m.gaps.every((g) => g >= 12), `${tag} at least 12 px between the buttons (${m.gaps.map(Math.round)})`);
+    if (width < 500) check(m.widths.every((w) => w >= m.main - 40), `${tag} the buttons use the full width (${m.widths.map(Math.round)} of ${Math.round(m.main)})`);
+    check(m.first.includes("Recommended") && m.firstTag, `${tag} the recommended answer is first and says so in text (${m.first})`);
+    check(m.scroll <= m.inner, `${tag} no sideways scrolling (${m.scroll} > ${m.inner})`);
+    check(m.h1.length > 0, `${tag} the question is the heading`);
+    // Keyboard: Tab reaches the buttons, and the focus is visible.
+    await page.locator('input[name="comment"]').focus();
+    await page.keyboard.press("Tab");
+    const f = await page.evaluate(() => {
+      const el = document.activeElement;
+      const s = getComputedStyle(el);
+      return { isChoice: el.classList.contains("choice"), outline: s.outlineStyle !== "none" && parseFloat(s.outlineWidth) >= 2 };
+    });
+    check(f.isChoice && f.outline, `${tag} Tab reaches the first answer with a visible focus`);
+    await shot(page, `decision-open-${scheme}-${width}`);
+
+    for (const [path, what] of [[nestedPath, "answered"], [decidedPath, "expired"]]) {
+      await page.goto(new URL(path, base).href, { waitUntil: "load" });
+      const n = await page.locator(".choices button, form.answer-form").count();
+      const scroll = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+      check(n === 0, `${tag} ${what}: no buttons`);
+      check(scroll, `${tag} ${what}: no sideways scrolling`);
+      if (what === "answered") check((await page.locator('[role="status"][aria-live="polite"]').innerText()).startsWith("Answered:"), `${tag} answered: the confirmation is a live region`);
+      await shot(page, `decision-${what}-${scheme}-${width}`);
+    }
+    await page.goto(new URL("/decisions", base).href, { waitUntil: "load" });
+    check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${tag} the list has no sideways scrolling`);
+    await shot(page, `decision-list-${scheme}-${width}`);
+    await ctx.close();
+  }
+}
+
 if (suite === "theme") await themeSuite();
 else if (suite === "status") await statusSuite();
 else if (suite === "template") await templateSuite();
+else if (suite === "decision") await decisionSuite();
 else if (suite === "args") {
   await argsSuite();
   await nestedSuite();

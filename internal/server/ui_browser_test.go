@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -133,5 +134,26 @@ func TestSaveAsTemplateBrowser(t *testing.T) {
 			t.Fatalf("ad-hoc run for the hint: %d", st)
 		}
 		return []string{"/approvals/" + approvalID(t, rr.ApprovalURL), "/runs/" + runID}
+	})
+}
+
+// TestDecisionPageBrowser: the page of a decision has one big button per
+// answer (at least 56 px high and 12 px apart, the full width at 390 px), the
+// recommended answer first with the text "Recommended", reachable by the
+// keyboard, in the light and the dark theme; an answered and an expired
+// decision have no buttons.
+func TestDecisionPageBrowser(t *testing.T) {
+	uiBrowserWith(t, "decision", func(en *env) []string {
+		en.client("bot", store.Permissions{AskDecision: true})
+		bot := en.bearer(en.client("asker", store.Permissions{AskDecision: true}))
+		open := webDecision(t, bot, func(m map[string]any) {
+			m["options"] = []map[string]any{{"key": "a", "label": "Keep the old way"}, {"key": "b", "label": "Switch to the new one, with a long label that wraps on a phone", "recommended": true}, {"key": "c", "label": "Ask me again tomorrow"}}
+		})
+		answered := webDecision(t, bot, nil)
+		if st, _, _ := webLogin(t, en, "alice").form("/decisions/"+answered+"/answer", url.Values{"key": {"a"}, "comment": {"Fine"}}); st != 303 {
+			t.Fatalf("answer: %d", st)
+		}
+		expired := storeDecision(t, en, "bot", func(d *store.Decision) { d.ExpiresAt = time.Now().Add(-time.Minute) })
+		return []string{"/decisions/" + open, "/decisions/" + answered, "/decisions/" + expired}
 	})
 }
