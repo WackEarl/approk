@@ -71,8 +71,8 @@ func (e *Engine) decisionTTL(s string) (time.Duration, error) {
 	if d < MinApprovalTTL {
 		return 0, decisionInvalid("ttl must be at least %s", MinApprovalTTL)
 	}
-	if max := e.cfg.Decisions.MaxTTL.D(); d > max {
-		return 0, decisionInvalid("ttl must be at most %s (decisions.max_ttl)", max)
+	if limit := e.cfg.Decisions.MaxTTL.D(); d > limit {
+		return 0, decisionInvalid("ttl must be at most %s (decisions.max_ttl)", limit)
 	}
 	return d, nil
 }
@@ -184,8 +184,7 @@ func (e *Engine) AskDecision(ctx context.Context, c *store.Client, in DecisionRe
 			// The decision was not recorded: do not leave its document.
 			_ = e.docs.Remove(context.WithoutCancel(ctx), made)
 		}
-		var le *store.LimitError
-		if errors.As(err, &le) {
+		if le, ok := errors.AsType[*store.LimitError](err); ok {
 			e.audit(ctx, "client:"+c.Name, "rate_limited", "", "", "too many open decisions")
 			return nil, fmt.Errorf("%w: too many open decisions (%d)", ErrRateLimited, le.Count)
 		}

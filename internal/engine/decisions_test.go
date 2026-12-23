@@ -336,9 +336,7 @@ func TestDecisionConcurrentAnswers(t *testing.T) {
 			var mu sync.Mutex
 			won := map[string]bool{}
 			for _, key := range []string{"a", "b", "a", "b"} {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					_, err := en.e.AnswerDecision(context.Background(), d.ID, key, "", "u"+key)
 					mu.Lock()
 					defer mu.Unlock()
@@ -348,7 +346,7 @@ func TestDecisionConcurrentAnswers(t *testing.T) {
 					case !errors.Is(err, ErrConflict):
 						t.Errorf("answer: %v", err)
 					}
-				}()
+				})
 			}
 			wg.Wait()
 			got, _ := en.e.Decision(context.Background(), d.ID, "")

@@ -87,9 +87,7 @@ func TestDecisionLimitIsAtomicWithParallelCalls(t *testing.T) {
 	var mu sync.Mutex
 	created, limited := 0, 0
 	for i := range 30 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			d := newDecision("c1", time.Hour)
 			d.ID += "-" + strconv.Itoa(i)
 			err := s.CreateDecision(t.Context(), d, 10)
@@ -104,7 +102,7 @@ func TestDecisionLimitIsAtomicWithParallelCalls(t *testing.T) {
 			default:
 				t.Errorf("create: %v", err)
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if created != 10 || limited != 20 {
@@ -145,9 +143,7 @@ func TestAnswerDecisionRacesToOneWinner(t *testing.T) {
 	var mu sync.Mutex
 	wins := 0
 	for i := range 20 {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
+		wg.Go(func() {
 			ok, err := s.AnswerDecision(t.Context(), d.ID, "a", "", "u"+strconv.Itoa(i))
 			mu.Lock()
 			defer mu.Unlock()
@@ -157,7 +153,7 @@ func TestAnswerDecisionRacesToOneWinner(t *testing.T) {
 			if ok {
 				wins++
 			}
-		}()
+		})
 	}
 	wg.Wait()
 	if wins != 1 {
