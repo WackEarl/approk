@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- The diff in the hint about similar earlier approvals is bounded ([#547](https://vikunja.wack-earl.com/tasks/547)). Before, only the work was limited, not the output: two ad-hoc scripts that differ in quoted text or numbers in every line gave a diff of thousands of lines. A diff of more than 200 lines or 16384 bytes (strictly more; counted on the finished diff) is now left out altogether, not cut off, and the page and `GET /runs/{id}/similar` give a summary instead (`diff_summary`: lines added and removed, sizes, the code hashes of both runs; also when the scripts differ in too many lines to compute). The link to the closest approval stays and the full code is on the page as ever. New settings `limits.diff_max_lines` (default 200, 10 to 5000) and `limits.diff_max_bytes` (default 16384, 1024 to 1048576); `approk validate` refuses values outside. Display only: no gate, no extra click, no audit entry (one log line `similar: diff omitted`), and code hash, params hash and binding do not change. No migration; the new JSON fields are additive.
+
 ## [1.2.0-rc2] - 2026-12-24
 
 Second release candidate of 1.2.0: everything of 1.2.0-rc1 and a way for a bot to ask a person a question. A client with the new permission `ask_decision` (off by default) puts a question with 2 to 6 options to an approver, who answers it with one tap on a big button on the phone (`/decisions/<id>`, the link of the push notification), and the client gets the answer as a callback or reads it. A decision is its own object: it has no run, no code and no hash, so it replaces the dummy approval that bots used to send when they only needed an answer. There is one new database migration (`0018`, a new table) and no new required configuration key.

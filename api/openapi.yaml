@@ -1347,7 +1347,9 @@ paths:
         with the ad-hoc runs of the same client (same executors and languages)
         that a person approved before: the number of similar ones, the closest
         one and a line diff against it (the exact lines, not the normalised
-        ones). The comparison is a SimHash over the normalised lines of the
+        ones). A diff of more than `limits.diff_max_lines` lines or
+        `limits.diff_max_bytes` bytes is left out altogether (no cut-off diff):
+        `diff` is absent and `diff_summary` says how large the change is. The comparison is a SimHash over the normalised lines of the
         code; comments, white space, quoted text and numbers do not count.
         `similar` is `null` when hints are off (`templates.hints: false`), the
         run is not ad-hoc, or nothing is within `templates.max_distance`; then
@@ -3489,7 +3491,50 @@ components:
           description: The scripts are line for line the same.
         diff_note:
           type: string
-          description: Why there is no diff although `best` exists (archive gone, archive does not match its hash, too many differences).
+          description: Why there is no diff although `best` exists (archive gone, archive does not match its hash, the change is too large for a diff).
+        diff_summary:
+          type: object
+          description: |
+            Set instead of `diff` when the change is too large to show
+            (`limits.diff_max_lines`, `limits.diff_max_bytes`, or too many
+            differing lines to compute). Display only: it is no part of a hash
+            or a binding, and nothing is stored.
+          required: [reason, old_lines, new_lines, old_bytes, new_bytes, old_code_hash, new_code_hash]
+          properties:
+            reason:
+              type: string
+              enum: [lines, bytes, cells]
+              description: "`lines` or `bytes`: the diff is above the limit; `cells`: too many differing lines to compute a diff."
+            limit:
+              type: integer
+              description: The limit that was exceeded (lines or bytes, by `reason`). Absent for `cells`.
+            diff_lines:
+              type: integer
+              description: Lines of the diff as it would be shown (`~` lines included). Absent for `cells`.
+            diff_bytes:
+              type: integer
+              description: Bytes of that diff (UTF-8 bytes of every line plus 3). Absent for `cells`.
+            old_lines:
+              type: integer
+              description: Lines of the compared text of the earlier run (scripts and part settings).
+            new_lines:
+              type: integer
+            old_bytes:
+              type: integer
+            new_bytes:
+              type: integer
+            added:
+              type: integer
+              description: Lines added. Absent for `cells`.
+            removed:
+              type: integer
+              description: Lines removed. Absent for `cells`.
+            old_code_hash:
+              type: string
+              description: The `code_hash` of the earlier approved run.
+            new_code_hash:
+              type: string
+              description: The `code_hash` of this run.
     SubmissionResponse:
       type: object
       required: [submission_id, action_id, state, version_no, warnings, deduped, approval_url]
