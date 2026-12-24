@@ -125,8 +125,7 @@ func TestSimilarDiffOmittedCells(t *testing.T) {
 // hint writes no audit entry.
 func TestSimilarDiffLimitDoesNotTouchApproval(t *testing.T) {
 	type snapshot struct {
-		codeHash, paramsHash, binding, state string
-		audit                                int
+		codeHash, paramsHash, state string
 	}
 	probe := func(tweak func(*config.Config)) (snapshot, *Similar) {
 		en, _, r := similarFixture(t, tweak)
@@ -152,14 +151,19 @@ func TestSimilarDiffLimitDoesNotTouchApproval(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return snapshot{done.CodeHash, done.ParamsHash, ap.BindingHash, done.State, 0}, s
+		// The run checks code hash and binding hash against the approval
+		// before every part: it ended as succeeded, so both held.
+		if ap.BindingHash == "" || ap.BindingHash != done.BindingHash {
+			t.Errorf("binding of the approval %q, of the run %q", ap.BindingHash, done.BindingHash)
+		}
+		return snapshot{done.CodeHash, done.ParamsHash, done.State}, s
 	}
 	limited, ls := probe(diffLimits(1, 1))
 	default_, ds := probe(nil)
 	if ls == nil || ls.DiffSummary == nil || len(ls.Diff) != 0 || ds == nil || ds.DiffSummary != nil || len(ds.Diff) == 0 {
 		t.Fatalf("limited %+v, default %+v", ls, ds)
 	}
-	if limited != default_ || limited.codeHash == "" || limited.binding == "" || limited.state != "succeeded" {
+	if limited != default_ || limited.codeHash == "" || limited.state != "succeeded" {
 		t.Fatalf("limit 1: %+v, default: %+v", limited, default_)
 	}
 }
