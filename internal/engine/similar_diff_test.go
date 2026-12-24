@@ -159,11 +159,11 @@ func TestSimilarDiffLimitDoesNotTouchApproval(t *testing.T) {
 		return snapshot{done.CodeHash, done.ParamsHash, done.State}, s
 	}
 	limited, ls := probe(diffLimits(1, 1))
-	default_, ds := probe(nil)
+	standard, ds := probe(nil)
 	if ls == nil || ls.DiffSummary == nil || len(ls.Diff) != 0 || ds == nil || ds.DiffSummary != nil || len(ds.Diff) == 0 {
 		t.Fatalf("limited %+v, default %+v", ls, ds)
 	}
-	if limited != default_ || limited.codeHash == "" || limited.state != "succeeded" {
-		t.Fatalf("limit 1: %+v, default: %+v", limited, default_)
+	if limited != standard || limited.codeHash == "" || limited.state != "succeeded" {
+		t.Fatalf("limit 1: %+v, default: %+v", limited, standard)
 	}
 }
