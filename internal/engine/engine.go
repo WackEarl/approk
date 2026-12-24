@@ -657,6 +657,9 @@ type Created struct {
 
 // RequestFixed requests a run of a fixed action.
 func (e *Engine) RequestFixed(ctx context.Context, req Requester, actionID string, raw map[string]any, reason, ticket string, dryRun bool) (*Created, error) {
+	if err := e.checkRequestText(ctx, req, actionID, reason, ticket); err != nil {
+		return nil, err
+	}
 	return e.requestFixed(ctx, req, actionID, raw, reason, ticket, dryRun, false)
 }
 
@@ -688,8 +691,27 @@ func (e *Engine) requestFixed(ctx context.Context, req Requester, actionID strin
 	return e.create(ctx, req, a, params, reason, ticket, nil, dryRun, mustWait)
 }
 
+// checkRequestText refuses a reason or ticket with an invisible character
+// (see action.IsHiddenControl): the approver reads both as text and the
+// requester chooses them. It runs where a client or a person hands in a
+// request (RequestFixed, SubmitAdhoc, RequestRevert), not in create: the
+// reason of a run that is requested again or reverted comes from an older
+// run, and the pages show such a character made visible.
+func (e *Engine) checkRequestText(ctx context.Context, req Requester, actionID, reason, ticket string) error {
+	for _, f := range []struct{ label, text string }{{"reason", reason}, {"ticket", ticket}} {
+		if err := action.CheckVisible(f.label, f.text); err != nil {
+			e.audit(ctx, req.Actor, "validation_failed", "", actionID, err.Error())
+			return &action.ValidationError{Problems: []string{err.Error()}}
+		}
+	}
+	return nil
+}
+
 // SubmitAdhoc validates and records an ad-hoc submission.
 func (e *Engine) SubmitAdhoc(ctx context.Context, req Requester, sub *action.Submission) (*Created, error) {
+	if err := e.checkRequestText(ctx, req, "adhoc", sub.Reason, sub.Ticket); err != nil {
+		return nil, err
+	}
 	ttl, err := ParseApprovalTTL(sub.ApprovalTTL)
 	if err != nil {
 		return nil, err

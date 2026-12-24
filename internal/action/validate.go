@@ -168,6 +168,7 @@ func (v *validator) action(a *Action) {
 	if strings.TrimSpace(a.Title) == "" {
 		v.bad("title is required")
 	}
+	v.visible("title", a.Title)
 	switch a.Approval {
 	case ApprovalRequired, ApprovalDisabled:
 	case ApprovalNone:
@@ -325,9 +326,11 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 	if strings.TrimSpace(p.Title) == "" {
 		v.bad("%s: title is required", label)
 	}
+	v.visible(label+": title", p.Title)
 	if strings.TrimSpace(p.Purpose) == "" {
 		v.bad("%s: purpose is required", label)
 	}
+	v.visible(label+": purpose", p.Purpose)
 	if !p.Category.Valid() {
 		v.bad("%s: category must be reversible, irreversible or safe", label)
 	}
@@ -414,7 +417,10 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 		}
 	}
 
-	for _, t := range p.Targets {
+	for i, t := range p.Targets {
+		if !v.visible(fmt.Sprintf("%s: target %d", label, i+1), t) {
+			continue
+		}
 		if strings.TrimSpace(t) == "" || len(t) > 256 {
 			v.bad("%s: invalid target %q", label, t)
 			continue
@@ -493,6 +499,11 @@ func (v *validator) step(label, lang string, s *Step) {
 }
 
 func (v *validator) script(label, lang, code string) {
+	// Whoever approves reads this text: it must not hide or reorder anything
+	// (Trojan Source). Code, precheck, test, revert and backup all come here.
+	if !v.visible(label, code) {
+		return
+	}
 	n := utf8.RuneCountInString(code)
 	if v.o.HardLimitChars > 0 && n > v.o.HardLimitChars {
 		v.bad("%s: %d characters exceeds the hard limit of %d", label, n, v.o.HardLimitChars)
