@@ -142,8 +142,8 @@ func (m *approkMetrics) runFinished(runID string) {
 	if r.State != store.StateCancelled && r.State != store.StateStale {
 		return
 	}
-	// A cancelled approval is closed as "denied" and the run ends as
-	// cancelled; a stale one closes both as stale. A run that was cancelled
+	// A cancelled approval is closed as cancelled and the run ends as
+	// cancelled (nobody denied it); a stale one closes both as stale. A run that was cancelled
 	// after its approval has no approval that was closed by the cancel, but
 	// an approval of it was decided earlier, so only a pending run that is
 	// cancelled lands here with its approval closed at the same time.
@@ -151,7 +151,7 @@ func (m *approkMetrics) runFinished(runID string) {
 	if err != nil {
 		return
 	}
-	if (r.State == store.StateCancelled && ap.State == "denied") || (r.State == store.StateStale && ap.State == store.StateStale) {
+	if (r.State == store.StateCancelled && ap.State == store.ApprovalCancelled) || (r.State == store.StateStale && ap.State == store.StateStale) {
 		m.decided.Inc(r.State)
 	}
 }

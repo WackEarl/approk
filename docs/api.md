@@ -108,10 +108,21 @@ decides the request elsewhere. The client needs the permission `cancel`
   client's run without `read_all_runs`) gets `404`, like an unknown run.
 - The audit log records `cancel`, and a `run_finished` callback is sent when
   the run ends as `cancelled`.
+- A run that is cancelled while it waits for approval (`pending_approval` or
+  `dry_run`) ends as `cancelled`, and its approval gets the state `cancelled` (not
+  `denied`), with `decided_by` the one who cancelled it and the comment
+  `cancelled by <actor>`. Nobody denied it: no `denied` callback is sent, it leaves
+  the list of open approvals, and a late approval of it is refused with `409`
+  (`approval is cancelled`). Before this change the approval of such a run was
+  stored as `denied`; migration `0019` rewrites those rows.
 
 A run request answers `{run_id, state, approval_url, warnings}` (HTTP 201,
 or 200 with `deduped: true` when an identical request is already pending).
-Rate limits and cooldowns answer HTTP 429.
+Rate limits and cooldowns answer HTTP 429. A client has one open ad-hoc run per
+title: a second request with the same title and other code answers `409 conflict`
+with the run id of the open one (audit `duplicate_title_refused`), and the same
+request again answers `200` with `deduped: true`. Cancel the open run
+(`POST /runs/{id}/cancel`) or use another title.
 
 `warnings` is a list of texts. The approval page shows them as one line (for
 example "2 warnings: rm, protected path") with the details folded; the
@@ -137,7 +148,7 @@ open is returned unchanged (`deduped: true`), with the deadline it has.
 With `approvals.min_approvals` above 1 (default 1) a run or a storage review needs that many **different users**. The setting is part of the server configuration; no request, action or client can set it. Approving with `POST /approvals/{id}/approve` (or `POST /action-submissions/{id}/approve`) is then one vote:
 
 - While more votes are needed the answer is `200` and the approval is still `pending`: `approvals_given` is below `approvals_required`, `votes` lists who voted (`user`, `decision`, `at`, `counts`, and for runs the confirmed `categories` and `backup`). `counts` is `false` for a vote of a user who is no longer an active approver (disabled, deleted or demoted); such a vote is not counted in `approvals_given` while the request is open. The run starts with the last vote; its `decided_by` lists the approvers (`user:alice,user:bob`).
-- `409` when the same user votes twice, when an earlier vote confirmed other categories or another backup choice (every vote must confirm the same decision; the message says so), and for a late vote (expired, denied, stale). `403` for the user who requested the run, or who saved it as a template: their vote does not count.
+- `409` when the same user votes twice, when an earlier vote confirmed other categories or another backup choice (every vote must confirm the same decision; the message says so), and for a late vote (expired, denied, cancelled, stale). `403` for the user who requested the run, or who saved it as a template: their vote does not count.
 - A deny (`POST /approvals/{id}/deny`) ends the request at once. `expires_at` is the deadline of the whole request.
 - `GET /approvals` has `approvals_given` and `approvals_required` per entry; the MCP tool `approk_get_approval` and `GET /runs/{id}` show them too. A client sees the counts and the names of the voters of its own runs; it still can never approve.
 - Callbacks do not change: `approved` is sent once, when the run is approved. After a vote that is not the last, approvers get a push notification (not the voter, not the requester).

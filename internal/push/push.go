@@ -424,7 +424,7 @@ func (s *Service) closing(ctx context.Context, ev engine.Event) *outgoing {
 		// A finished run only withdraws a notification that nothing else
 		// has withdrawn: approvals that were approved, denied or expired
 		// did that with their own event.
-		if ev.Name == engine.EventRunFinished && ap.State != store.StateDenied && ap.State != store.StateStale {
+		if ev.Name == engine.EventRunFinished && ap.State != store.StateDenied && ap.State != store.ApprovalCancelled && ap.State != store.StateStale {
 			return nil
 		}
 		m = &Message{Title: "Approval closed", Body: clip(r.ActionID), URL: "/approvals/" + ap.ID,
