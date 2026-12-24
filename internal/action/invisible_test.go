@@ -130,3 +130,28 @@ func TestInvisibleCheckVisible(t *testing.T) {
 		}
 	}
 }
+
+// HiddenControlProblems (a stored version read back without Validate) names
+// the same fields in the same words as Validate, and nothing for a clean
+// action.
+func TestInvisibleHiddenControlProblemsMatchValidate(t *testing.T) {
+	if got := HiddenControlProblems(invisibleBase()); len(got) != 0 {
+		t.Fatalf("clean action: %v", got)
+	}
+	for _, f := range invisibleFields {
+		for _, ch := range invisibleChars {
+			t.Run(fmt.Sprintf("%s/U+%04X", f.name, ch), func(t *testing.T) {
+				a := invisibleBase()
+				f.set(a, "ok"+string(ch)+"ok")
+				want := fmt.Sprintf("%scontains the invisible character U+%04X (not allowed)", f.at, ch)
+				got := HiddenControlProblems(a)
+				if len(got) != 1 || got[0] != want {
+					t.Fatalf("got %q, want [%q]", got, want)
+				}
+				if _, err := Validate(a, opts()); err == nil || !strings.Contains(err.Error(), want) {
+					t.Fatalf("Validate does not say the same: %v", err)
+				}
+			})
+		}
+	}
+}

@@ -41,6 +41,47 @@ func CheckVisible(label, s string) error {
 	return nil
 }
 
+// HiddenControlProblems returns one message per text of a with a hidden
+// character, for the texts that Validate checks (title, and per part title,
+// purpose, targets and every script). It is for a definition that was stored
+// before the check existed and is read back without Validate; the messages
+// are the ones Validate gives.
+func HiddenControlProblems(a *Action) []string {
+	var out []string
+	check := func(label, s string) {
+		if err := CheckVisible(label, s); err != nil {
+			out = append(out, err.Error())
+		}
+	}
+	check("title", a.Title)
+	for i, p := range a.Parts {
+		label := fmt.Sprintf("part %d (%s)", i+1, p.ID)
+		check(label+": title", p.Title)
+		check(label+": purpose", p.Purpose)
+		check(label+": code", p.Code)
+		check(label+": precheck", p.Precheck)
+		if p.Test != nil {
+			check(label+": test", p.Test.Run)
+		}
+		for _, st := range []struct {
+			name string
+			step *Step
+		}{{"revert", p.Revert}, {"backup", p.Backup}} {
+			if st.step == nil {
+				continue
+			}
+			check(label+": "+st.name, st.step.Run)
+			if st.step.Test != nil {
+				check(label+": "+st.name+" test", st.step.Test.Run)
+			}
+		}
+		for j, t := range p.Targets {
+			check(fmt.Sprintf("%s: target %d", label, j+1), t)
+		}
+	}
+	return out
+}
+
 // visible records a problem when s has a hidden character; it reports
 // whether s is clean.
 func (v *validator) visible(label, s string) bool {

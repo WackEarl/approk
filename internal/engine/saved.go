@@ -114,11 +114,19 @@ func decodeVersion(v *store.SavedVersion) (*action.Action, error) {
 // read back: when the catalog is built, before a run starts, and when a
 // pending version is approved. The error is the one that a YAML file gets
 // from Validate.
+//
+// A hidden character in a text that the approver reads (see
+// action.IsHiddenControl) is refused in every approval mode: a version that
+// was stored before that check existed is not offered, and with approval:
+// none nobody would read it at all.
 func revalidateSaved(a *action.Action) error {
+	problems := action.HiddenControlProblems(a)
 	if a.Approval != action.ApprovalNone {
-		return nil
+		if len(problems) == 0 {
+			return nil
+		}
+		return &action.ValidationError{Problems: problems}
 	}
-	var problems []string
 	for _, p := range action.UnrestrictedParams(a.Params) {
 		problems = append(problems, "approval: none needs restricted parameters: "+p)
 	}
