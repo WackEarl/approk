@@ -301,9 +301,9 @@ func TestDuplicateWithUnreadableRunFails(t *testing.T) {
 	}
 }
 
-// fireAdhoc submits n ad-hoc requests in parallel; code(i) is the code of
-// request i.
-func (en *env) fireAdhoc(n int, code func(i int) string) ([]*Created, []error) {
+// fireAdhoc submits n ad-hoc requests in parallel; title(i) and code(i) are
+// the title and the code of request i.
+func (en *env) fireAdhoc(n int, title, code func(i int) string) ([]*Created, []error) {
 	en.t.Helper()
 	out := make([]*Created, n)
 	errs := make([]error, n)
@@ -311,7 +311,7 @@ func (en *env) fireAdhoc(n int, code func(i int) string) ([]*Created, []error) {
 	var wg sync.WaitGroup
 	for i := range n {
 		wg.Go(func() {
-			sub := &action.Submission{Title: "x", Reason: "r", Parts: []action.Part{part("a", action.Safe, code(i))}}
+			sub := &action.Submission{Title: title(i), Reason: "r", Parts: []action.Part{part("a", action.Safe, code(i))}}
 			<-start
 			out[i], errs[i] = en.e.SubmitAdhoc(en.t.Context(), bot, sub)
 		})
@@ -328,7 +328,7 @@ func TestConcurrentAdhocRequests(t *testing.T) {
 		for round := range 5 {
 			t.Run(strconv.Itoa(round), func(t *testing.T) {
 				en := newEnv(t, nil)
-				out, errs := en.fireAdhoc(burst, func(int) string { return "echo same" })
+				out, errs := en.fireAdhoc(burst, func(int) string { return "x" }, func(int) string { return "echo same" })
 				created, deduped := outcome(t, out, errs, nil)
 				if created != 1 || deduped != burst-1 {
 					t.Fatalf("%d runs created, %d deduplicated; want 1 and %d", created, deduped, burst-1)
@@ -348,7 +348,7 @@ func TestConcurrentAdhocRequests(t *testing.T) {
 		for round := range 5 {
 			t.Run(strconv.Itoa(round), func(t *testing.T) {
 				en := newEnv(t, func(c *config.Config) { c.Limits.MaxPendingPerClient = limit })
-				out, errs := en.fireAdhoc(burst, func(i int) string { return "echo " + strconv.Itoa(i) })
+				out, errs := en.fireAdhoc(burst, func(i int) string { return "title " + strconv.Itoa(i) }, func(i int) string { return "echo " + strconv.Itoa(i) })
 				if created, _ := outcome(t, out, errs, ErrRateLimited); created != limit {
 					t.Fatalf("%d requests created a run, want exactly %d", created, limit)
 				}

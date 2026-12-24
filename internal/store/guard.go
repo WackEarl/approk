@@ -23,7 +23,12 @@ type CreateGuard struct {
 	// Dedup, if set, makes the call return a *DuplicateError when an open
 	// run (pending approval or dry run) matches. It is checked first.
 	Dedup *DedupMatch
-	// Limits are checked in order after Dedup. The first one reached
+	// SameTitle, if set, makes the call return a *TitleConflictError when an
+	// open ad-hoc run (pending approval or dry run) of the same client has
+	// the same title. It is checked after Dedup (the same request again is a
+	// duplicate, not a conflict) and before Limits.
+	SameTitle *TitleMatch
+	// Limits are checked in order after SameTitle. The first one reached
 	// ends the call with a *LimitError.
 	Limits []Limit
 }
@@ -34,6 +39,11 @@ type CreateGuard struct {
 type DedupMatch struct {
 	ActionID, ClientID, UserID, ParamsHash, CodeHash, DocumentID string
 }
+
+// TitleMatch is what an open ad-hoc run has to match to hold the title of
+// another request: the same client and exactly the same title (compared byte
+// for byte, no folding of case or white space).
+type TitleMatch struct{ ClientID, Title string }
 
 // LimitKind says what a Limit counts.
 type LimitKind int
@@ -65,6 +75,15 @@ type DuplicateError struct{ RunID string }
 
 func (e *DuplicateError) Error() string { return "an open run " + e.RunID + " has the same request" }
 
+// TitleConflictError is returned when an open ad-hoc run of the client has the
+// title of CreateGuard.SameTitle. RunID, State and Title are those of that
+// run.
+type TitleConflictError struct{ RunID, State, Title string }
+
+func (e *TitleConflictError) Error() string {
+	return fmt.Sprintf("an open run %s (%s) of this client already has the title %q", e.RunID, e.State, e.Title)
+}
+
 // LimitError is returned when a Limit of CreateGuard is reached. Index is the
 // place of the limit in CreateGuard.Limits, Count what it counted.
 type LimitError struct {
@@ -74,7 +93,7 @@ type LimitError struct {
 func (e *LimitError) Error() string { return fmt.Sprintf("limit %d reached (%d)", e.Index, e.Count) }
 
 // CheckGuard checks g without recording anything. It returns a
-// *DuplicateError, a *LimitError, or another error if a query failed. The
+// *DuplicateError, a *TitleConflictError, a *LimitError, or another error if a query failed. The
 // answer can be out of date when the caller records a run afterwards: use
 // CreateRunGuarded for that.
 func (s *Store) CheckGuard(ctx context.Context, g *CreateGuard) error {
@@ -82,7 +101,7 @@ func (s *Store) CheckGuard(ctx context.Context, g *CreateGuard) error {
 }
 
 // CreateRunGuarded is CreateRun with g checked in the same transaction
-// before the run is inserted; see CreateGuard. With a *DuplicateError or a
+// before the run is inserted; see CreateGuard. With a *DuplicateError, a *TitleConflictError or a
 // *LimitError nothing is recorded. A nil g checks nothing.
 func (s *Store) CreateRunGuarded(ctx context.Context, r *Run, a *Approval, g *CreateGuard) error {
 	return s.createRun(ctx, r, a, g)
@@ -95,11 +114,39 @@ func checkGuard(ctx context.Context, q queryer, g *CreateGuard) error {
 	if g == nil {
 		return nil
 	}
-	if d := g.Dedup; d != nil {
+	// checkDedup returns a *DuplicateError for an open run that matches
+	// g.Dedup, nil for none.
+	checkDedup := func() error {
+		d := g.Dedup
+		if d == nil {
+			return nil
+		}
 		dup, err := findPendingDuplicate(ctx, q, d.ActionID, d.ClientID, d.UserID, d.ParamsHash, d.CodeHash, d.DocumentID)
 		switch {
 		case err == nil:
 			return &DuplicateError{RunID: dup.ID}
+		case !errors.Is(err, ErrNotFound):
+			return err
+		}
+		return nil
+	}
+	if err := checkDedup(); err != nil {
+		return err
+	}
+	if m := g.SameTitle; m != nil {
+		open, err := findOpenAdhocByTitle(ctx, q, m.ClientID, m.Title)
+		switch {
+		case err == nil:
+			// On the database (CheckGuard) the two queries are not one
+			// step: the run that holds the title can have been recorded
+			// after the dedup query, and it can be the same request. Ask
+			// again, so that the same request is a duplicate, not a
+			// conflict. (In the transaction of CreateRunGuarded nothing
+			// changes between the queries and the answer is the same.)
+			if err := checkDedup(); err != nil {
+				return err
+			}
+			return &TitleConflictError{RunID: open.ID, State: open.State, Title: open.Title}
 		case !errors.Is(err, ErrNotFound):
 			return err
 		}
