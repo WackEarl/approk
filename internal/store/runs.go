@@ -39,6 +39,10 @@ const (
 	StateCancelled     = "cancelled"
 )
 
+// ApprovalCancelled is the state of an approval whose run was withdrawn
+// (cancelled) before anyone decided. Nobody denied it, so it is not denied.
+const ApprovalCancelled = "cancelled"
+
 // PartAwaitingRestart is the state of a part with restarts_approk from the
 // moment its code starts: approk may stop at any time, and when it does the
 // run waits for the restart instead of ending.

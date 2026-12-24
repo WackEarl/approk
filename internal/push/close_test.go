@@ -35,8 +35,8 @@ func (en *env) decide(t *testing.T, how string) engine.Event {
 			t.Fatal(err)
 		}
 		return engine.Event{Name: engine.EventExpired, RunID: "r1"}
-	case "cancelled": // Cancel closes the approval as denied and the run as cancelled; the event is run_finished
-		if err := en.st.CloseApproval(ctx, "ap-r1", store.StateDenied, "client:bot", "cancelled", store.StateCancelled, "cancelled"); err != nil {
+	case "cancelled": // Cancel closes the approval as cancelled and the run as cancelled; the event is run_finished
+		if err := en.st.CloseApproval(ctx, "ap-r1", store.ApprovalCancelled, "client:bot", "cancelled", store.StateCancelled, "cancelled"); err != nil {
 			t.Fatal(err)
 		}
 		return engine.Event{Name: engine.EventRunFinished, RunID: "r1"}

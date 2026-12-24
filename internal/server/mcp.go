@@ -483,7 +483,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 		})
 
 	if perms.Cancel {
-		s.add(srv, &mcp.Tool{Name: "approk_cancel_run", Description: "Cancel an own run that has not finished.",
+		s.add(srv, &mcp.Tool{Name: "approk_cancel_run", Description: "Cancel an own run that has not finished. A run that still waits for approval ends as cancelled and leaves the approvers' inbox (nobody denied it); a running run is stopped and reverted. Needs the permission cancel; only your own runs.",
 			InputSchema: schema(obj{"run_id": str("run ID")}, "run_id"), Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}},
 			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 				var in struct {
