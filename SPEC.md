@@ -526,7 +526,7 @@ Permissions per client:
 | `submit_adhoc` | may submit ad-hoc scripts (only on allowed executor aliases) |
 | `submit_action` | may submit action definitions to be stored as fixed actions (3.1) |
 | `share_document` | may share documents for viewing (3.2) |
-| `ask_decision` | may ask a person a question with options and read the answer (3.2a); never answers one. On by default for new clients (migration 0019 turned it on for the existing ones); switched off per client |
+| `ask_decision` | may ask a person a question with options and read the answer (3.2a); never answers one. On by default for new clients (migration 0020 turned it on for the existing ones); switched off per client |
 | `dry_run_adhoc` | reserved; does not trigger a dry run before approval for ad-hoc scripts (9.2) |
 | `read_runs` | read own runs (default), `read_all_runs` all runs |
 | `read_audit` | search the audit log |

@@ -158,7 +158,7 @@ names of rights and patterns only). Open decisions of a client that lost
 longer read them); open reviews of a client that lost `review` can no longer be
 answered by it.
 
-**Upgrading to 1.2.0-rc3:** migration `0019` turns `ask_decision` on for every
+**Upgrading to 1.2.0-rc3:** migration `0020` turns `ask_decision` on for every
 client that is not revoked (it was off for all clients of 1.2.0-rc2, and a stored
 `false` cannot tell "never set" from "off on purpose"). Switch it off for a
 client with `approk client set NAME --ask-decision=false`. Runs still need an approval by a

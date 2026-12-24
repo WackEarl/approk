@@ -20,16 +20,16 @@ func rawPerms(t *testing.T, db *sql.DB, id string) string {
 	return p
 }
 
-// Migration 19 turns ask_decision on for every client that is not revoked and
+// Migration 20 turns ask_decision on for every client that is not revoked and
 // changes nothing else; a revoked client stays as it was; a second run changes
 // nothing.
-func TestMigration0019AskDecisionOnForActiveClients(t *testing.T) {
+func TestMigration0020AskDecisionOnForActiveClients(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "approk.db")
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := migrate(t.Context(), db, upTo(t, 18)); err != nil {
+	if err := migrate(t.Context(), db, upTo(t, 19)); err != nil {
 		t.Fatal(err)
 	}
 	const at = "2026-01-01T00:00:00.000000000Z"
@@ -89,8 +89,8 @@ func TestMigration0019AskDecisionOnForActiveClients(t *testing.T) {
 			}
 		}
 		var n int
-		if err := s.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = 19 AND name = '0019_ask_decision_default.sql'`).Scan(&n); err != nil || n != 1 {
-			t.Errorf("schema_migrations has %d rows for version 19, %v", n, err)
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE version = 20 AND name = '0020_ask_decision_default.sql'`).Scan(&n); err != nil || n != 1 {
+			t.Errorf("schema_migrations has %d rows for version 20, %v", n, err)
 		}
 		return got
 	}
