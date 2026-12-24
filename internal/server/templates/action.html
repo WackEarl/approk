@@ -1,7 +1,7 @@
 {{define "content"}}
 {{with .Data.A}}{{$s := $.Data.S}}{{$risk := str .Category}}
 <section class="summary cat-{{$risk}}">
-  <h1>{{.Title}}</h1>
+  <h1>{{vis .Title}}</h1>
   {{template "riskline" (dict "Risk" $risk "Parts" (len .Parts))}}
   {{with .Description}}<p>{{.}}</p>{{end}}
   <dl class="kv">

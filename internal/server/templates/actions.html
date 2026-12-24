@@ -6,7 +6,7 @@
 <div class="grid">
 {{range .Actions}}
 <a class="card action" href="/actions/{{.ID}}">
-  <strong>{{.Title}}</strong>
+  <strong>{{vis .Title}}</strong>
   <div class="muted">{{.Source}}{{with .VersionNo}} · v{{.}}{{end}}</div>
   <div>{{range .Categories}}{{template "chip" .}} {{end}}</div>
   {{with index $.Data.Probes .ID}}<div class="probes">{{range .}}{{template "probe" .}}{{end}}</div>{{end}}

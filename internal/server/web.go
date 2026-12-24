@@ -79,6 +79,9 @@ var funcs = template.FuncMap{
 	"str": func(v any) string { return fmt.Sprint(v) },
 	// paramview prepares the parameters of a run (argview.go).
 	"paramview": paramView,
+	// vis writes the invisible and direction-changing characters of a text as
+	// <U+XXXX> (visibleControls), for every text that a client chose.
+	"vis": visibleControls,
 	"deref": func(v any) string {
 		switch x := v.(type) {
 		case *int:

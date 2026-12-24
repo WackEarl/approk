@@ -1,6 +1,6 @@
 {{define "content"}}{{$pending := .Data.Pending}}{{$v := .Data.V}}{{$a := .Data.A}}{{$risk := str $a.Category}}{{$decide := and $pending .Approve (not .Data.Own) (not .Data.Voted)}}
 <section class="summary cat-{{$risk}}">
-  <h1>Storage review: {{$a.Title}}</h1>
+  <h1>Storage review: {{vis $a.Title}}</h1>
   {{template "riskline" (dict "Risk" $risk "Parts" (len $a.Parts))}}
   {{with $a.Description}}<p>{{.}}</p>{{end}}
   <dl class="kv">

@@ -1,17 +1,17 @@
 {{define "content"}}{{$r := .Data.R}}
 <section class="summary{{with .Data.Risk}} cat-{{.}}{{end}}">
-  <h1>{{$r.Title}}</h1>
+  <h1>{{vis $r.Title}}</h1>
   {{if .Data.Parts}}{{template "riskline" (dict "Risk" (str .Data.Risk) "Parts" (len .Data.Parts))}}{{end}}
   <dl class="kv">
     <dt>State</dt><dd><span class="state {{$r.State}}" id="run-state">{{$r.State}}</span>{{with $r.Message}} – {{.}}{{end}}</dd>
     <dt>Requested by</dt><dd>{{.Data.Requester}}</dd>
-    {{with $r.Reason}}<dt>Reason</dt><dd>{{.}}</dd>{{end}}
-    {{with $r.Ticket}}<dt>Ticket</dt><dd>{{.}}</dd>{{end}}
+    {{with $r.Reason}}<dt>Reason</dt><dd>{{vis .}}</dd>{{end}}
+    {{with $r.Ticket}}<dt>Ticket</dt><dd>{{vis .}}</dd>{{end}}
     {{with .Data.Approval}}<dt>Approval</dt><dd><a href="/approvals/{{.ID}}">{{.State}}</a>{{if .Held}} <span class="muted">(held until the reviews are answered, at the latest {{when .HoldUntil}})</span>{{end}}{{with .DecidedBy}} by {{people .}}{{end}}{{if ne .State "cancelled"}}{{with .Comment}}<br><span class="comment-text muted">{{.}}</span>{{end}}{{end}}</dd>{{end}}
     {{with $r.DocumentID}}<dt>Document</dt><dd><a href="/documents/{{.}}">{{.}}</a></dd>{{end}}
     {{with .Data.Locks}}<dt>Locks</dt><dd>{{join . ", "}}</dd>{{end}}
     {{with .Data.RevertRun}}
-    {{with .Of}}<dt>Reverts</dt><dd><a href="/runs/{{.ID}}">{{.Title}}</a> <span class="state {{.State}}">{{.State}}</span></dd>{{end}}
+    {{with .Of}}<dt>Reverts</dt><dd><a href="/runs/{{.ID}}">{{vis .Title}}</a> <span class="state {{.State}}">{{.State}}</span></dd>{{end}}
     {{range .Reverts}}<dt>Revert</dt><dd><a href="/runs/{{.ID}}">run {{.ID}}</a> <span class="state {{.State}}">{{.State}}</span> <span class="muted">{{when .CreatedAt}}</span></dd>{{end}}
     {{end}}
   </dl>
@@ -42,7 +42,7 @@
 <section class="revert" aria-labelledby="revert-h">
   <h2 id="revert-h">Remaining revert</h2>
   <p>The run stopped before everything was reverted. These parts are still changed and have a revert, listed in the order in which they would be reverted:</p>
-  <ol class="revert-parts">{{range .Parts}}<li><code>{{.ID}}</code>{{if ne .Title .ID}}{{with .Title}} – {{.}}{{end}}{{end}}</li>{{end}}</ol>
+  <ol class="revert-parts">{{range .Parts}}<li><code>{{.ID}}</code>{{if ne .Title .ID}}{{with .Title}} – {{vis .}}{{end}}{{end}}</li>{{end}}</ol>
   {{if .Stay}}<p class="muted">Irreversible parts that stay as they are: {{range $i, $p := .Stay}}{{if $i}}, {{end}}<code>{{$p.ID}}</code>{{end}}.</p>{{end}}
   {{if .Blocked}}<p class="warn">The revert cannot be started: {{.Blocked}}.</p>
   {{else if $.Approve}}<form method="post" action="/runs/{{$r.ID}}/revert" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger revert-start">Start remaining revert</button></form>
@@ -73,7 +73,7 @@
 <section class="revert" aria-labelledby="revert-run-h">
   <h2 id="revert-run-h">Revert this run</h2>
   <p>These parts changed something and have a stored revert with a test. A revert run would undo them in this order:</p>
-  <ol class="revert-parts">{{range .Parts}}<li><code>{{.ID}}</code>{{if ne .Title .ID}}{{with .Title}} – {{.}}{{end}}{{end}}</li>{{end}}</ol>
+  <ol class="revert-parts">{{range .Parts}}<li><code>{{.ID}}</code>{{if ne .Title .ID}}{{with .Title}} – {{vis .}}{{end}}{{end}}</li>{{end}}</ol>
   {{if .Plan.Irreversible}}<p class="muted">Irreversible parts stay as they are: {{range $i, $p := .Plan.Irreversible}}{{if $i}}, {{end}}<code>{{$p}}</code>{{end}}.</p>{{end}}
   {{template "warnings" .Plan.Warnings}}
   <p class="muted">This creates a request with its own approval. Nothing is reverted before it is approved.</p>
@@ -90,7 +90,7 @@
     <input type="hidden" name="csrf" value="{{.CSRF}}">
     <label>Action ID <input name="id" required maxlength="64" pattern="[a-z0-9\-]+" autocomplete="off" aria-describedby="template-id-help"{{with .Data.TemplateID}} value="{{.}}"{{end}}></label>
     <p class="muted" id="template-id-help">Lower-case letters, digits and hyphens. It must not be the ID of an existing action.</p>
-    <label>Title <input name="title" required maxlength="200" value="{{.Data.TemplateTitle}}"></label>
+    <label>Title <input name="title" required maxlength="200" value="{{vis .Data.TemplateTitle}}"></label>
     <label>Description (optional) <input name="description" maxlength="1000" aria-describedby="template-description-help"></label>
     <p class="muted" id="template-description-help">Empty: the reason that was given for the run.</p>
     <button>Continue to review</button>

@@ -202,6 +202,9 @@ func (e *Engine) RequestRevert(ctx context.Context, caller RevertCaller, runID, 
 		return nil, err
 	}
 	req := caller.requester()
+	if err := e.checkRequestText(ctx, req, r.ActionID, reason, ticket); err != nil {
+		return nil, err
+	}
 	plan, orig, params := e.planRevertRun(ctx, r)
 	if plan.OpenRevert != "" {
 		return e.openRevert(ctx, plan.OpenRevert)

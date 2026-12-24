@@ -7,7 +7,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/WackEarl/approk/internal/action"
@@ -117,7 +116,7 @@ func newArgView(params map[string]string) *argView {
 	if root.Kind != "object" {
 		return nil
 	}
-	v := &argView{Root: root, Raw: raw}
+	v := &argView{Root: root, Raw: visibleControls(raw)}
 	if s := params["server"]; s != "" {
 		v.Summary = append(v.Summary, argFact{"Server", visibleControls(s)})
 	}
@@ -444,9 +443,7 @@ func visibleControls(s string) string {
 	return b.String()
 }
 
-func isHiddenControl(r rune) bool {
-	if r == '\n' || r == '\t' {
-		return false
-	}
-	return unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Cc, r)
-}
+// isHiddenControl is the rule of the validation (action.IsHiddenControl), so
+// that what is refused on submission and what is made visible on the page
+// are the same characters.
+func isHiddenControl(r rune) bool { return action.IsHiddenControl(r) }

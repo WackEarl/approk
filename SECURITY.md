@@ -24,7 +24,7 @@ Security fixes go into the latest release. There are no backports to older relea
 
 The security model is described in [docs/security.md](docs/security.md). In scope are, for example:
 
-- running code that was not approved, or code that differs from what the approver saw,
+- running code that was not approved, or code that differs from what the approver saw (this includes a page that shows other code than the interpreter runs, for example through direction overrides or invisible characters that approk neither refuses nor shows as `<U+XXXX>`),
 - a client (bot) approving, or changing the category of, its own request,
 - reading or changing approk's data, keys or secrets from a script, the web UI or the API without permission,
 - bypassing authentication, CSRF protection or the permission checks,
