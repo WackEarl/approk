@@ -241,6 +241,53 @@ func TestMCPSubmitAndShare(t *testing.T) {
 	}
 }
 
+// A client has one open ad-hoc request per title: the second one is refused
+// with the run id of the first (MCP and REST), until the first is cancelled.
+func TestMCPSubmitScriptSameTitle(t *testing.T) {
+	en := newEnv(t)
+	tok := en.client("bot", store.Permissions{SubmitAdhoc: true, Cancel: true})
+	cs := en.mcp(tok)
+	submit := func(code string) map[string]any {
+		return map[string]any{"title": "Restart agent", "reason": "test", "parts": []any{map[string]any{
+			"id": "a", "title": "a", "purpose": "restart", "category": "safe", "executor": "local", "language": "bash",
+			"code": code, "test": map[string]any{"run": "true"}}}}
+	}
+	first, isErr, text := call(t, cs, "approk_submit_script", submit("echo one"))
+	if isErr || first["state"] != store.StatePendingApproval {
+		t.Fatalf("first request: %v %s", first, text)
+	}
+	id := first["run_id"].(string)
+
+	// The same request again is the same run, not an error.
+	if again, isErr, text := call(t, cs, "approk_submit_script", submit("echo one")); isErr || again["run_id"] != id || again["deduped"] != true {
+		t.Fatalf("same request: %v %s", again, text)
+	}
+
+	_, isErr, text = call(t, cs, "approk_submit_script", submit("echo two"))
+	if !isErr || !strings.Contains(text, "already has the title") || !strings.Contains(text, id) {
+		t.Fatalf("second request over MCP: isError=%v %q, want a refusal naming run %s", isErr, text, id)
+	}
+	var apiErr struct {
+		Code string `json:"code"`
+	}
+	bot := en.bearer(tok)
+	if st := bot.do("POST", "/api/v1/runs", submit("echo two"), &apiErr); st != http.StatusConflict || apiErr.Code != "conflict" {
+		t.Fatalf("second request over REST: %d %+v, want 409 conflict", st, apiErr)
+	}
+	runs, err := en.st.ListRuns(t.Context(), store.RunFilter{Limit: 100})
+	if err != nil || len(runs) != 1 {
+		t.Fatalf("%d runs (%v), want 1", len(runs), err)
+	}
+
+	if _, isErr, text := call(t, cs, "approk_cancel_run", map[string]any{"run_id": id}); isErr {
+		t.Fatal(text)
+	}
+	var rr runResponse
+	if st := bot.do("POST", "/api/v1/runs", submit("echo two"), &rr); st != http.StatusCreated || rr.State != store.StatePendingApproval {
+		t.Fatalf("after the cancel: %d %+v, want 201 pending_approval", st, rr)
+	}
+}
+
 // ---- live log (SSE) ----
 
 type sseEvent struct{ name, id, data string }

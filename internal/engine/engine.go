@@ -795,11 +795,14 @@ func (e *Engine) newCreateGuard(req Requester, a *action.Action, dedup *store.De
 	return g
 }
 
-// refused turns what the store reported for the guard (a duplicate, a limit
-// that is reached, or another error) into the answer of create. A limit
-// that is reached is audited.
+// refused turns what the store reported for the guard (a duplicate, an open
+// ad-hoc run of the client with the same title, a limit that is reached, or
+// another error) into the answer of create. A title conflict is a conflict
+// (ErrConflict) that names the open run; it and a limit that is reached are
+// audited.
 func (e *Engine) refused(ctx context.Context, req Requester, a *action.Action, g *createGuard, err error) (*Created, error) {
 	var dup *store.DuplicateError
+	var tc *store.TitleConflictError
 	var lim *store.LimitError
 	switch {
 	case errors.As(err, &dup):
@@ -808,12 +811,30 @@ func (e *Engine) refused(ctx context.Context, req Requester, a *action.Action, g
 			return nil, err
 		}
 		return &Created{Run: full, Warnings: full.Warnings, Deduped: true}, nil
+	case errors.As(err, &tc):
+		title := clipTitle(tc.Title)
+		e.audit(ctx, req.Actor, "duplicate_title_refused", "", a.ID, fmt.Sprintf("open run %s (%s), title %q", tc.RunID, tc.State, title))
+		return nil, fmt.Errorf("%w: an open run %s of this client already has the title %q (%s); cancel it first (approk_cancel_run) or use another title",
+			ErrConflict, tc.RunID, title, tc.State)
 	case errors.As(err, &lim) && lim.Index < len(g.refusals):
 		detail, refusal := g.refusals[lim.Index](lim.Count)
 		e.audit(ctx, req.Actor, "rate_limited", "", a.ID, detail)
 		return nil, refusal
 	}
 	return nil, err
+}
+
+// maxTitleInMessage is the length (in characters) at which a title is cut in
+// an error message and an audit entry.
+const maxTitleInMessage = 128
+
+// clipTitle cuts a title to maxTitleInMessage characters (not bytes, so no
+// character is split) and marks the cut with an ellipsis.
+func clipTitle(s string) string {
+	if r := []rune(s); len(r) > maxTitleInMessage {
+		return string(r[:maxTitleInMessage]) + "…"
+	}
+	return s
 }
 
 // createOption changes the run that create is about to record.
@@ -879,6 +900,12 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	// insert: only that one holds against requests at the same moment, which
 	// all pass this check before any of them has recorded its run.
 	guard := e.newCreateGuard(req, a, dedup, needsApproval)
+	// A client has one open ad-hoc request per title. Requests of users (the
+	// web interface: run again, templates) and every other kind are not held
+	// to it.
+	if a.Kind == action.KindAdhoc && req.ClientID != "" {
+		guard.SameTitle = &store.TitleMatch{ClientID: req.ClientID, Title: a.Title}
+	}
 	if err := e.store.CheckGuard(ctx, &guard.CreateGuard); err != nil {
 		return e.refused(ctx, req, a, guard, err)
 	}

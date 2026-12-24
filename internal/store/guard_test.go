@@ -231,3 +231,140 @@ func TestCreateRunGuardedAcrossStores(t *testing.T) {
 		}
 	})
 }
+
+// adhocRun is an ad-hoc run of client with title and code hash; the code hash
+// makes two runs different requests.
+func adhocRun(id, client, title, code, state string) *Run {
+	r := newRun(id, client, state)
+	r.ActionID, r.Kind, r.Title, r.CodeHash = "adhoc-"+id, "adhoc", title, code
+	return r
+}
+
+func titleGuard(r *Run) *CreateGuard {
+	return &CreateGuard{Dedup: dedupOf(r), SameTitle: &TitleMatch{ClientID: r.ClientID, Title: r.Title}}
+}
+
+func TestGuardSameTitle(t *testing.T) {
+	t.Run("refused", func(t *testing.T) {
+		s := open(t)
+		ctx := t.Context()
+		first := adhocRun("r1", "A", "T", "c1", StatePendingApproval)
+		if err := s.CreateRunGuarded(ctx, first, pendingApproval("r1"), titleGuard(first)); err != nil {
+			t.Fatalf("first run: %v", err)
+		}
+		second := adhocRun("r2", "A", "T", "c2", StatePendingApproval)
+		for name, call := range map[string]func() error{
+			"CreateRunGuarded": func() error { return s.CreateRunGuarded(ctx, second, pendingApproval("r2"), titleGuard(second)) },
+			"CheckGuard":       func() error { return s.CheckGuard(ctx, titleGuard(second)) },
+		} {
+			var te *TitleConflictError
+			if err := call(); !errors.As(err, &te) || te.RunID != "r1" || te.State != StatePendingApproval || te.Title != "T" {
+				t.Fatalf("%s: %v, want a title conflict with r1", name, err)
+			}
+		}
+		if _, err := s.GetRun(ctx, "r2"); !errors.Is(err, ErrNotFound) {
+			t.Fatalf("run r2 after the refusal: %v", err)
+		}
+		if n, _ := s.CountPending(ctx, "A"); n != 1 {
+			t.Fatalf("%d open runs, want 1", n)
+		}
+		// A dry run holds the title as well.
+		if ok, err := s.SetRunState(ctx, "r1", []string{StatePendingApproval}, StateDryRun, ""); err != nil || !ok {
+			t.Fatalf("dry run: %v %v", ok, err)
+		}
+		var te *TitleConflictError
+		if err := s.CheckGuard(ctx, titleGuard(second)); !errors.As(err, &te) || te.State != StateDryRun {
+			t.Fatalf("dry run: %v, want a title conflict in state dry_run", err)
+		}
+	})
+
+	t.Run("not refused", func(t *testing.T) {
+		s := open(t)
+		ctx := t.Context()
+		first := adhocRun("r1", "A", "T", "c1", StatePendingApproval)
+		if err := s.CreateRunGuarded(ctx, first, pendingApproval("r1"), titleGuard(first)); err != nil {
+			t.Fatalf("first run: %v", err)
+		}
+		for i, c := range []struct {
+			name, client, title string
+		}{
+			{"other client", "B", "T"},
+			{"other title", "A", "T2"},
+			{"trailing space", "A", "T "},
+			{"other case", "A", "t"},
+		} {
+			r := adhocRun("n"+strconv.Itoa(i), c.client, c.title, "cn"+strconv.Itoa(i), StatePendingApproval)
+			if err := s.CreateRunGuarded(ctx, r, pendingApproval(r.ID), titleGuard(r)); err != nil {
+				t.Errorf("%s: %v, want the run recorded", c.name, err)
+			}
+		}
+		// A user request has no client: the rule is not set.
+		user := adhocRun("u1", "", "T", "cu", StatePendingApproval)
+		if err := s.CreateRunGuarded(ctx, user, pendingApproval("u1"), &CreateGuard{Dedup: dedupOf(user)}); err != nil {
+			t.Errorf("user request: %v", err)
+		}
+	})
+
+	t.Run("settled runs", func(t *testing.T) {
+		for _, st := range []string{StateSucceeded, StateDenied, StateExpired, StateCancelled, StateQueued, StateRunning} {
+			t.Run(st, func(t *testing.T) {
+				s := open(t)
+				ctx := t.Context()
+				first := adhocRun("r1", "A", "T", "c1", st)
+				if err := s.CreateRunGuarded(ctx, first, nil, nil); err != nil {
+					t.Fatalf("first run: %v", err)
+				}
+				second := adhocRun("r2", "A", "T", "c2", StatePendingApproval)
+				if err := s.CreateRunGuarded(ctx, second, pendingApproval("r2"), titleGuard(second)); err != nil {
+					t.Fatalf("after a run in state %s: %v, want the run recorded", st, err)
+				}
+			})
+		}
+	})
+
+	t.Run("fixed action and revert are not matched", func(t *testing.T) {
+		s := open(t)
+		ctx := t.Context()
+		first := newRun("r1", "A", StatePendingApproval) // kind fixed, title "t"
+		if err := s.CreateRunGuarded(ctx, first, pendingApproval("r1"), nil); err != nil {
+			t.Fatal(err)
+		}
+		second := adhocRun("r2", "A", "t", "c2", StatePendingApproval)
+		if err := s.CreateRunGuarded(ctx, second, pendingApproval("r2"), titleGuard(second)); err != nil {
+			t.Fatalf("title of a fixed action: %v, want the run recorded", err)
+		}
+	})
+
+	t.Run("identical request is a duplicate", func(t *testing.T) {
+		s := open(t)
+		ctx := t.Context()
+		first := adhocRun("r1", "A", "T", "c1", StatePendingApproval)
+		first.ActionID = "" // dedup matches any ad-hoc run
+		if err := s.CreateRunGuarded(ctx, first, pendingApproval("r1"), titleGuard(first)); err != nil {
+			t.Fatal(err)
+		}
+		same := adhocRun("r2", "A", "T", "c1", StatePendingApproval)
+		g := titleGuard(same)
+		g.Dedup.ActionID = ""
+		var de *DuplicateError
+		if err := s.CreateRunGuarded(ctx, same, pendingApproval("r2"), g); !errors.As(err, &de) || de.RunID != "r1" {
+			t.Fatalf("same request: %v, want a duplicate of r1", err)
+		}
+	})
+
+	t.Run("before the limits", func(t *testing.T) {
+		s := open(t)
+		ctx := t.Context()
+		first := adhocRun("r1", "A", "T", "c1", StatePendingApproval)
+		if err := s.CreateRunGuarded(ctx, first, pendingApproval("r1"), titleGuard(first)); err != nil {
+			t.Fatal(err)
+		}
+		second := adhocRun("r2", "A", "T", "c2", StatePendingApproval)
+		g := titleGuard(second)
+		g.Limits = []Limit{{Kind: LimitOpen, ClientID: "A", Max: 1}}
+		var te *TitleConflictError
+		if err := s.CheckGuard(ctx, g); !errors.As(err, &te) {
+			t.Fatalf("%v, want the title conflict before the limit", err)
+		}
+	})
+}

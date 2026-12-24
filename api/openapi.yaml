@@ -937,7 +937,17 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
         "409":
-          $ref: "#/components/responses/Conflict"
+          description: >-
+            The state does not allow this (`conflict`), or a precondition such as
+            `APPROK_SECRET_KEY` is missing. A client has one open request per title:
+            while an ad-hoc request of the client with the same title waits for its
+            approval (or its dry run), another request with that title (and other code)
+            is refused, and the message names the run id of the open one (audit entry
+            `duplicate_title_refused`). The same request again is answered with `200`.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "429":
           $ref: "#/components/responses/TooManyRequests"
   /api/v1/runs/{id}:

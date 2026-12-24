@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (ticket #533)
+
+- **Behaviour change for clients:** a client can no longer have two open ad-hoc requests with the same title. While an ad-hoc request of the client waits for its approval (or its dry run), `approk_submit_script` and `POST /api/v1/runs` refuse another one with exactly the same title and other code: `409 conflict` (`isError` over MCP) with the run id of the open one, `an open run <id> of this client already has the title "<title>" (<state>); cancel it first (approk_cancel_run) or use another title`, and the audit entry `duplicate_title_refused`. Before, such a request opened a second approval card for the approver. The same request again (same code and parameters) still returns the open run (`deduped: true`). Not affected: other clients, requests from the web interface, fixed actions, revert runs and a request after the first one was approved, denied, expired or cancelled. The title is compared byte for byte. Whoever submits several similar requests at once (for example the same title for two hosts) must make the titles different (put the host in the title). The check runs in the transaction that records the run, like the other limits (SPEC 9.4); no setting and no migration.
+
 ## [1.2.0-rc2] - 2026-12-24
 
 Second release candidate of 1.2.0: everything of 1.2.0-rc1 and a way for a bot to ask a person a question. A client with the new permission `ask_decision` (off by default) puts a question with 2 to 6 options to an approver, who answers it with one tap on a big button on the phone (`/decisions/<id>`, the link of the push notification), and the client gets the answer as a callback or reads it. A decision is its own object: it has no run, no code and no hash, so it replaces the dummy approval that bots used to send when they only needed an answer. There is one new database migration (`0018`, a new table) and no new required configuration key.

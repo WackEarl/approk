@@ -310,7 +310,8 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 	if perms.SubmitAdhoc {
 		s.add(srv, &mcp.Tool{Name: "approk_submit_script",
 			Description: "Submit an ad-hoc action (title, reason, parts with code, category, test and revert) for one-time approval. " +
-				"Same JSON format as POST /api/v1/runs. Optional wait_seconds and approval_ttl.",
+				"Same JSON format as POST /api/v1/runs. Optional wait_seconds and approval_ttl. " +
+				"One open request per title and client: a second one with the same title is refused with the run id of the first.",
 			InputSchema: obj{"type": "object", "properties": obj{"wait_seconds": waitProp, "approval_ttl": ttlProp, "document_id": docProp}, "additionalProperties": true}},
 			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 				var raw map[string]json.RawMessage
