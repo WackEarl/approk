@@ -3,9 +3,12 @@
 // directory) without running a command in the container and without copying
 // a value out of it.
 //
-// Provisioning only ever creates. A user or client that exists is left as it
-// is, so it is safe at every start and never undoes what "approk user
-// reset-password" or "approk client rotate" or "revoke" did. Secret values
+// Provisioning only creates. A user or client that exists is left as it is,
+// so it is safe at every start and never undoes what "approk user
+// reset-password" or "approk client rotate" or "revoke" did. One exception,
+// off by default: with Options.ReconcilePermissions the rights of an existing
+// client that is not revoked and has the token of its file are set to those
+// of the file. Secret values
 // are never logged, printed or returned in an error, and neither is any part
 // of a token.
 package provision
@@ -15,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 
 	"github.com/WackEarl/approk/internal/admin"
 	"github.com/WackEarl/approk/internal/auth"
@@ -51,6 +55,9 @@ type Options struct {
 	Bootstrap Bootstrap
 	Users     []User
 	Clients   []Client
+	// ReconcilePermissions sets the rights of existing clients to those of
+	// the file (provision.reconcile_permissions).
+	ReconcilePermissions bool
 	// Script is the user that scripts run as, for the permission warnings.
 	Script ScriptUser
 }
@@ -197,7 +204,7 @@ func Run(ctx context.Context, log *slog.Logger, st *store.Store, opts Options) e
 		}
 	}
 	for _, c := range p.clients {
-		if err := provisionClient(ctx, log, st, c); err != nil {
+		if err := provisionClient(ctx, log, st, c, opts.ReconcilePermissions); err != nil {
 			return err
 		}
 	}
@@ -258,7 +265,7 @@ func provisionUser(ctx context.Context, log *slog.Logger, st *store.Store, u use
 	return nil
 }
 
-func provisionClient(ctx context.Context, log *slog.Logger, st *store.Store, c clientPlan) error {
+func provisionClient(ctx context.Context, log *slog.Logger, st *store.Store, c clientPlan, reconcile bool) error {
 	clients, err := st.Clients(ctx)
 	if err != nil {
 		return fmt.Errorf("provisioning client %s: %w", c.name, err)
@@ -271,7 +278,7 @@ func provisionClient(ctx context.Context, log *slog.Logger, st *store.Store, c c
 		case !existing.RevokedAt.IsZero():
 			log.Warn(`client is revoked; not enabled again (add a new one with "approk client add")`, "client", c.name, "file", c.file)
 		case auth.TokenMatches(c.token, existing.TokenHash):
-			log.Info("client already exists, skipping", "client", c.name, "file", c.file)
+			return reconcileClient(ctx, log, st, c, existing, reconcile)
 		default:
 			log.Warn(`client already exists with another token than its file; not changed (use "approk client rotate" or fix the file)`, "client", c.name, "file", c.file)
 		}
@@ -281,5 +288,35 @@ func provisionClient(ctx context.Context, log *slog.Logger, st *store.Store, c c
 		return fmt.Errorf("provisioning client %s: %w", c.name, err)
 	}
 	log.Info("client created with the token from its file", "client", c.name, "file", c.file)
+	return nil
+}
+
+// reconcileClient handles a client that exists with the token of its file.
+// With reconcile its rights are set to those of the file (one audit entry with
+// the actor "provision", none when they are the same); without it a
+// difference is only logged, by the names of the rights.
+func reconcileClient(ctx context.Context, log *slog.Logger, st *store.Store, c clientPlan, existing *store.Client, reconcile bool) error {
+	want := c.perms
+	if !reconcile {
+		if diff := admin.DiffPermissions(existing.Permissions, want); len(diff) > 0 {
+			log.Info("client already exists, skipping; its rights differ from its file (set provision.reconcile_permissions: true to apply the file)", "client", c.name, "file", c.file, "differences", diff)
+		} else {
+			log.Info("client already exists, skipping", "client", c.name, "file", c.file)
+		}
+		return nil
+	}
+	_, changes, err := admin.UpdateClientPermissions(ctx, st, Actor, existing.ID, func(p *store.Permissions) error {
+		*p = want
+		p.Actions = slices.Clone(want.Actions)
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("provisioning client %s: %w", c.name, err)
+	}
+	if len(changes) == 0 {
+		log.Info("client already exists with the rights of its file, skipping", "client", c.name, "file", c.file)
+		return nil
+	}
+	log.Info("client rights set to those of its file", "client", c.name, "changes", changes)
 	return nil
 }

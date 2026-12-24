@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -411,17 +413,63 @@ func (s *Store) UpdateClientToken(ctx context.Context, id, prefix, hash string) 
 	return nil
 }
 
-// UpdateClientPermissions replaces the permissions of a client.
-func (s *Store) UpdateClientPermissions(ctx context.Context, id string, p Permissions) error {
-	b, _ := json.Marshal(p)
-	res, err := s.db.ExecContext(ctx, `UPDATE clients SET permissions = ? WHERE id = ?`, string(b), id)
+// ErrClientRevoked is returned when the rights of a revoked client are to
+// be changed: a revocation is final.
+var ErrClientRevoked = errors.New("client is revoked")
+
+// ChangeClientPermissions changes the rights of a client that is not
+// revoked. It reads the rights, lets mutate change them and writes them back
+// in one transaction, so two changes of different rights at the same time
+// both stay (the database takes the write lock when the transaction starts).
+// It returns the rights before and after. Nothing is written when mutate
+// fails or changes nothing. ErrNotFound is an unknown client, ErrClientRevoked
+// a revoked one. Token, callback, name and dates are not touched.
+func (s *Store) ChangeClientPermissions(ctx context.Context, id string, mutate func(*Permissions) error) (before, after Permissions, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return before, after, err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
+	defer tx.Rollback()
+	var raw, revoked string
+	if err := tx.QueryRowContext(ctx, `SELECT permissions, revoked_at FROM clients WHERE id = ?`, id).Scan(&raw, &revoked); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return before, after, ErrNotFound
+		}
+		return before, after, err
 	}
-	return nil
+	if revoked != "" {
+		return before, after, ErrClientRevoked
+	}
+	if err := json.Unmarshal([]byte(raw), &before); err != nil {
+		return before, after, err
+	}
+	after = before
+	after.Actions = slices.Clone(before.Actions)
+	if err := mutate(&after); err != nil {
+		return before, before, err
+	}
+	if reflect.DeepEqual(normPerms(before), normPerms(after)) {
+		return before, after, nil
+	}
+	b, err := json.Marshal(after)
+	if err != nil {
+		return before, before, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE clients SET permissions = ? WHERE id = ?`, string(b), id); err != nil {
+		return before, before, err
+	}
+	if err := tx.Commit(); err != nil {
+		return before, before, err
+	}
+	return before, after, nil
+}
+
+// normPerms makes a nil and an empty list of actions equal.
+func normPerms(p Permissions) Permissions {
+	if len(p.Actions) == 0 {
+		p.Actions = nil
+	}
+	return p
 }
 
 // RevokeClient revokes a client's token.

@@ -16,7 +16,7 @@ func TestClientAddAskDecision(t *testing.T) {
 	if code, _, e := cli(t, "", "-config", cfg, "client", "add", "asker", "--ask-decision"); code != 0 {
 		t.Fatal(code, e)
 	}
-	if code, _, e := cli(t, "", "-config", cfg, "client", "add", "plain"); code != 0 {
+	if code, _, e := cli(t, "", "-config", cfg, "client", "add", "plain", "--ask-decision=false"); code != 0 {
 		t.Fatal(code, e)
 	}
 	code, out, e := cli(t, "", "-config", cfg, "client", "list")
@@ -45,7 +45,7 @@ func TestProvisionAskDecision(t *testing.T) {
 	for _, cl := range opts.Clients {
 		got[cl.Name] = cl.Permissions.AskDecision
 	}
-	if !got["bot"] || got["other"] || len(got) != 2 {
+	if !got["bot"] || !got["other"] || len(got) != 2 { // a missing key is on (#548)
 		t.Errorf("ask_decision by client = %v", got)
 	}
 }

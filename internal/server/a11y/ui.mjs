@@ -1,5 +1,5 @@
 // Browser checks of the web UI in a real browser: the pages of a decision (big answer buttons at 390 px), the sun/moon theme toggle,
-// the users table on the admin page (desktop and 390 px) and the structured
+// the users and clients tables on the admin page (desktop and 390 px) and the structured
 // arguments of an approval, the status link in the navigation with the status page,
 // and the closed "Save as template…" box of the run page.
 // Called by TestThemeToggleBrowser, TestUsersTableMobile,
@@ -13,8 +13,8 @@ import { join } from "node:path";
 import { newContext } from "./signin.mjs";
 
 const [base, suite, suitePath, nestedPath, decidedPath] = process.argv.slice(2);
-if (!base || !["theme", "users", "args", "status", "template", "decision"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "template" && (!suitePath || !nestedPath))) {
-  console.error("usage: node ui.mjs <base url> <theme|users|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]>");
+if (!base || !["theme", "users", "clients", "args", "status", "template", "decision"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
+  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]>");
   process.exit(2);
 }
 if (!process.env.APPROK_UI_USER) {
@@ -216,6 +216,52 @@ async function usersSuite() {
       await shot(page, `users-delete-confirm-${width}`);
     }
     await ctx.close();
+  }
+}
+
+// clientsSuite: the clients table of the admin page. A client with every right
+// (two actions and nine rights) must not make its row tall: the rights sit in
+// chips that wrap in the full width of the card, in both colour schemes at
+// 1280 px and in the phone layout at 390 px, without sideways scrolling.
+// APPROK_UI_CLIENT names the seeded client.
+async function clientsSuite() {
+  const maxRowRem = { 1280: 11.5, 390: 22 };
+  for (const scheme of ["light", "dark"]) {
+    for (const width of [1280, 390]) {
+      const tag = `[${scheme}, ${width}px]`;
+      const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width, height: width < 500 ? 844 : 800 } });
+      const page = await ctx.newPage();
+      await page.goto(base + "/admin", { waitUntil: "load" });
+      const info = await page.evaluate((name) => {
+        const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+        const row = [...document.querySelectorAll("table.clients tr")].slice(1).find((tr) => tr.cells[0].textContent.trim() === name);
+        if (!row) return null;
+        const cell = row.querySelector('td[data-label="Rights"]');
+        const chips = [...cell.querySelectorAll("li")];
+        const rows = new Set(chips.map((c) => Math.round(c.getBoundingClientRect().top)));
+        return {
+          rowRem: row.getBoundingClientRect().height / rem,
+          cellWidth: cell.getBoundingClientRect().width,
+          cellRem: cell.getBoundingClientRect().height / rem,
+          cells: [...row.cells].map((td) => `${td.className || td.dataset.label} ${(td.getBoundingClientRect().height / rem).toFixed(1)}`).join(", "),
+          chips: chips.length,
+          chipLines: rows.size,
+          chipRight: Math.max(...chips.map((c) => c.getBoundingClientRect().right)),
+          scrollWidth: document.documentElement.scrollWidth,
+          innerWidth,
+        };
+      }, suitePath);
+      check(!!info, `${tag} the clients table lists ${suitePath}`);
+      if (!info) { await ctx.close(); continue; }
+      console.log(`     ${tag} row ${info.rowRem.toFixed(1)} rem, rights cell ${Math.round(info.cellWidth)} px x ${info.cellRem.toFixed(1)} rem, ${info.chips} chips on ${info.chipLines} line(s); cells (rem): ${info.cells}`);
+      check(info.chips === 11, `${tag} the rights are 11 separate chips (${info.chips})`);
+      check(info.chipLines <= (width >= 1000 ? 2 : 5), `${tag} the chips fill ${info.chipLines} line(s) of the cell`);
+      check(info.rowRem <= maxRowRem[width], `${tag} the row of the client is ${info.rowRem.toFixed(1)} rem high (at most ${maxRowRem[width]})`);
+      check(info.chipRight <= info.innerWidth, `${tag} the chips stay inside the viewport (${Math.round(info.chipRight)} of ${info.innerWidth})`);
+      check(info.scrollWidth <= info.innerWidth, `${tag} no horizontal page scroll (${info.scrollWidth} > ${info.innerWidth})`);
+      await shot(page, `clients-${scheme}-${width}`);
+      await ctx.close();
+    }
   }
 }
 
@@ -605,6 +651,7 @@ if (suite === "theme") await themeSuite();
 else if (suite === "status") await statusSuite();
 else if (suite === "template") await templateSuite();
 else if (suite === "decision") await decisionSuite();
+else if (suite === "clients") await clientsSuite();
 else if (suite === "args") {
   await argsSuite();
   await nestedSuite();

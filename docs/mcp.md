@@ -24,7 +24,7 @@ The tool list depends on the client's permissions:
 | `approk_cancel_run` | `cancel` | Cancel an own run that has not finished. A run that still waits for approval ends as cancelled and leaves the approvers' inbox (nobody denied it); a running run is stopped and reverted. Needs the permission cancel; only your own runs. |
 | `approk_search_audit` | `read_audit` | search the audit log |
 | `approk_share_document` | `share_document` | share a read-only document: `{title, format, content, mime, attachments}` |
-| `approk_ask_decision` | `ask_decision` | ask a person a question with 2 to 6 options: `{question, options: [{key, label, recommended}], context, document_id, ticket_url, ttl, allow_comment}`; answers with `decision_id`, `state`, `expires_at`, `view_url`. The question is in the push notification: no secrets. Same as `POST /decisions` (see [Decisions](api.md#decisions)) |
+| `approk_ask_decision` | `ask_decision` (on by default) | ask a person a question with 2 to 6 options: `{question, options: [{key, label, recommended}], context, document_id, ticket_url, ttl, allow_comment}`; answers with `decision_id`, `state`, `expires_at`, `view_url`. The question is in the push notification: no secrets. Same as `POST /decisions` (see [Decisions](api.md#decisions)) |
 | `approk_get_decision` | `ask_decision` | one decision of this client: `{decision_id}`; the state and, once answered, the answer (`key`, `label`, `comment`, `answered_at`); same as `GET /decisions/{id}`. No tool answers a decision: only a person does |
 
 Requests return at once with `run_id`, `state`, `approval_url` and

@@ -85,6 +85,20 @@ func TestThemeToggleBrowser(t *testing.T) { uiBrowser(t, "theme") }
 // confirmation page.
 func TestUsersTableMobile(t *testing.T) { uiBrowser(t, "users") }
 
+// TestClientsTableBrowser: a client with every right keeps a short row on the
+// admin page. The rights are chips that wrap in the full width of the card (at
+// most two lines at 1280 px, light and dark), the page does not scroll
+// sideways, and the phone layout at 390 px stays inside the viewport.
+func TestClientsTableBrowser(t *testing.T) {
+	uiBrowserWith(t, "clients", func(en *env) []string {
+		en.client("all-rights-bot", store.Permissions{
+			Actions: []string{"restart-*", "group:maintenance"}, SubmitAdhoc: true, SubmitAction: true, ShareDocument: true,
+			ReadAllRuns: true, ReadAudit: true, Cancel: true, RequestRevert: true, Review: true, AskDecision: true,
+		})
+		return []string{"all-rights-bot"}
+	})
+}
+
 // TestStatusPageBrowser: every page has a Status link in the navigation (no
 // version footer); the status page shows the version, the build, the lights
 // and the update hint, on a phone and on a desktop, without sideways scrolling.

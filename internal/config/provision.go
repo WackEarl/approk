@@ -13,6 +13,13 @@ import (
 // that is copied out of it. It only ever creates: an existing user or client
 // is left as it is (see internal/provision).
 type Provision struct {
+	// ReconcilePermissions makes the file the truth for the rights of the
+	// clients that exist: at start the rights of a client that is not
+	// revoked and whose token is the one of its file are set to exactly
+	// those of the file (also a right that is taken away; the list of
+	// actions is replaced). Off by default: an existing client is left as
+	// it is and a difference is only logged.
+	ReconcilePermissions bool `yaml:"reconcile_permissions"`
 	// Users are local users, keyed by username.
 	Users map[string]ProvisionUser `yaml:"users"`
 	// Clients are API clients, keyed by client name.
@@ -43,7 +50,8 @@ type ProvisionClient struct {
 	Cancel        bool     `yaml:"cancel"`
 	RequestRevert bool     `yaml:"request_revert"`
 	Review        bool     `yaml:"review"`
-	AskDecision   bool     `yaml:"ask_decision"`
+	// AskDecision is on when the key is missing (nil); false turns it off.
+	AskDecision *bool `yaml:"ask_decision"`
 }
 
 func (c *Config) checkProvision() []string {

@@ -19,11 +19,12 @@
 <h2>Clients</h2>
 <table class="clients"><tr><th scope="col">Client</th><th scope="col">Token</th><th scope="col">Rights</th><th scope="col">Callback</th><th scope="col">Last used</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
 {{range .Data.Clients}}<tr><td class="user-name">{{.Name}}</td><td data-label="Token"><code>apk_{{.TokenPrefix}}_…</code></td>
-<td class="wide" data-label="Rights">{{join .Permissions.Actions ", "}}{{if .Permissions.SubmitAdhoc}} · submit_adhoc{{end}}{{if .Permissions.SubmitAction}} · submit_action{{end}}{{if .Permissions.ReadAllRuns}} · read_all_runs{{end}}{{if .Permissions.ReadAudit}} · read_audit{{end}}{{if .Permissions.Cancel}} · cancel{{end}}{{if .Permissions.RequestRevert}} · request_revert{{end}}{{if .Permissions.Review}} · review{{end}}{{if .Permissions.ShareDocument}} · share_document{{end}}{{if .Permissions.AskDecision}} · ask_decision{{end}}</td>
-<td class="wide" data-label="Callback">{{if .RevokedAt.IsZero}}<form method="post" action="/admin/clients/{{.ID}}/callback" class="inline callback"><input type="hidden" name="csrf" value="{{$.CSRF}}">
+<td class="rights" data-label="Rights"><ul class="rights-list">{{range .Permissions.Actions}}<li class="chip">{{.}}</li>{{end}}{{if .Permissions.SubmitAdhoc}}<li class="chip">submit_adhoc</li>{{end}}{{if .Permissions.SubmitAction}}<li class="chip">submit_action</li>{{end}}{{if .Permissions.ReadAllRuns}}<li class="chip">read_all_runs</li>{{end}}{{if .Permissions.ReadAudit}}<li class="chip">read_audit</li>{{end}}{{if .Permissions.Cancel}}<li class="chip">cancel</li>{{end}}{{if .Permissions.RequestRevert}}<li class="chip">request_revert</li>{{end}}{{if .Permissions.Review}}<li class="chip">review</li>{{end}}{{if .Permissions.ShareDocument}}<li class="chip">share_document</li>{{end}}{{if .Permissions.AskDecision}}<li class="chip">ask_decision</li>{{end}}</ul></td>
+<td class="callback-cell" data-label="Callback">{{if .RevokedAt.IsZero}}<form method="post" action="/admin/clients/{{.ID}}/callback" class="inline callback"><input type="hidden" name="csrf" value="{{$.CSRF}}">
 <input name="url" type="url" value="{{.CallbackURL}}" placeholder="https://…" aria-label="Callback URL"><button data-confirm="Save the callback URL? A new signing secret is issued.">Save</button></form>{{else}}{{.CallbackURL}}{{end}}</td>
 <td data-label="Last used">{{when .LastUsedAt}}</td>
-<td class="row-actions">{{if .RevokedAt.IsZero}}<form method="post" action="/admin/clients/{{.ID}}/rotate" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button data-confirm="Rotate the token? The old one stops working.">Rotate</button></form>
+<td class="row-actions">{{if .RevokedAt.IsZero}}<a class="button" href="/admin/clients/{{.ID}}/edit">Edit rights<span class="sr-only"> of {{.Name}}</span></a>
+<form method="post" action="/admin/clients/{{.ID}}/rotate" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button data-confirm="Rotate the token? The old one stops working.">Rotate</button></form>
 <form method="post" action="/admin/clients/{{.ID}}/revoke" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" data-confirm="Revoke this client?">Revoke</button></form>{{else}}revoked {{when .RevokedAt}}{{end}}</td></tr>{{end}}
 </table>
 <form method="post" action="/admin/clients" class="card">
@@ -39,7 +40,7 @@
   <label class="check"><input type="checkbox" name="request_revert"> request_revert</label>
   <label class="check"><input type="checkbox" name="review"> review</label>
   <label class="check"><input type="checkbox" name="share_document"> share_document</label>
-  <label class="check"><input type="checkbox" name="ask_decision"> ask_decision</label>
+  <label class="check"><input type="checkbox" name="ask_decision" checked> ask_decision</label>
   <button class="primary">Create client</button>
 </form>
 <h2 id="validation">Action validation</h2>
