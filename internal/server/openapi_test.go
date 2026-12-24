@@ -66,6 +66,8 @@ var webUIRoutes = []string{
 	"GET /admin/users/{id}/delete",
 	"POST /admin/users/{id}/delete",
 	"POST /admin/clients",
+	"GET /admin/clients/{id}/edit",
+	"POST /admin/clients/{id}/rights",
 	"POST /admin/clients/{id}/rotate",
 	"POST /admin/clients/{id}/revoke",
 	"POST /admin/clients/{id}/callback",

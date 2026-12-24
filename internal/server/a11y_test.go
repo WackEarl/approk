@@ -91,7 +91,8 @@ func TestAccessibilityAxe(t *testing.T) {
 		t.Fatalf("answer a decision: %d", st)
 	}
 	expiredDec := storeDecision(t, en, "decider", func(d *store.Decision) { d.ExpiresAt = time.Now().Add(-time.Minute) })
-	pages := []string{"/decisions", "/decisions/" + openDec, "/decisions/" + answerDec, "/decisions/" + expiredDec, "/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + docApproval, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/runs/" + savedRun + "#template", "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/status"}
+	rightsBot, _ := en.clientRow("rights-bot", store.Permissions{Actions: []string{"deploy-*"}, Cancel: true, AskDecision: true})
+	pages := []string{"/decisions", "/decisions/" + openDec, "/decisions/" + answerDec, "/decisions/" + expiredDec, "/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + docApproval, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/runs/" + savedRun + "#template", "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/admin/clients/" + rightsBot.ID + "/edit", "/status"}
 
 	// run checks the pages as the user with the given environment
 	// (APPROK_UI_USER and APPROK_UI_PASSWORD), or signed out without one.

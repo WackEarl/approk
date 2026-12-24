@@ -121,8 +121,7 @@ func TestUpdateClientPermissionsRefusals(t *testing.T) {
 		"unknown right":  {Flags: map[string]bool{"admin": true}},
 	} {
 		_, _, err := UpdateClientPermissions(ctx, st, "cli", c.ID, setRights(ch))
-		var ve *action.ValidationError
-		if !errors.As(err, &ve) {
+		if _, ok := errors.AsType[*action.ValidationError](err); !ok {
 			t.Errorf("%s: %v, want a validation error", name, err)
 		}
 	}

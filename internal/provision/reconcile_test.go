@@ -1,6 +1,8 @@
 package provision
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -32,8 +34,15 @@ var (
 	rightsB = store.Permissions{Actions: []string{"y", "z"}, Review: true}
 )
 
+// tokenFile (re)writes the token file of the test client.
+func (e *env) tokenFile(token string) string {
+	e.t.Helper()
+	_ = os.Remove(filepath.Join(e.dir, "bot.token"))
+	return e.file("bot.token", token+"\n")
+}
+
 func (e *env) clientOpts(token string, p store.Permissions, reconcile bool) Options {
-	return Options{Clients: []Client{{Name: "bot", TokenFile: e.file("bot.token", token+"\n"), Permissions: p}}, ReconcilePermissions: reconcile}
+	return Options{Clients: []Client{{Name: "bot", TokenFile: e.tokenFile(token), Permissions: p}}, ReconcilePermissions: reconcile}
 }
 
 // Without the option an existing client is left as it is; a difference is

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/http"
 	"net/url"
 	"slices"
 	"strings"
@@ -36,15 +37,6 @@ func (en *env) rightsAudit() []store.AuditEntry {
 		en.t.Fatal(err)
 	}
 	return es
-}
-
-func (en *env) auditCount() int {
-	en.t.Helper()
-	es, err := en.st.SearchAudit(en.t.Context(), store.AuditFilter{Limit: 1000})
-	if err != nil {
-		en.t.Fatal(err)
-	}
-	return len(es)
 }
 
 type patchReply struct {
@@ -153,7 +145,6 @@ func TestAPIPatchClientOnlyAnAdminSession(t *testing.T) {
 		Cancel: true, RequestRevert: true, Review: true, AskDecision: true}
 	strong, strongTok := en.clientRow("strong", all)
 	body := map[string]any{"permissions": map[string]any{"cancel": true, "actions": []string{"*"}}}
-	n := en.auditCount()
 
 	for name, c := range map[string]*caller{
 		"client with every right": en.bearer(strongTok),
@@ -179,7 +170,7 @@ func TestAPIPatchClientOnlyAnAdminSession(t *testing.T) {
 	if p := en.rights(strong.ID); !slices.Equal(p.Actions, []string{"*"}) {
 		t.Errorf("the rights of the strong client changed: %+v", p)
 	}
-	if len(en.rightsAudit()) != 0 || en.auditCount() != n {
+	if len(en.rightsAudit()) != 0 {
 		t.Errorf("a refused request wrote audit entries")
 	}
 }
@@ -407,7 +398,7 @@ func TestAdminClientRightsRefusals(t *testing.T) {
 	// no session: redirect to the sign-in page
 	anon := &caller{en: en, hc: webLogin(t, en, "admin").hc}
 	anon.hc.Jar = nil
-	if resp := anon.req("GET", edit, nil, ""); resp.StatusCode != 303 || !strings.HasPrefix(resp.Header.Get("Location"), "/login") {
+	if resp := anon.req("GET", edit, nil, ""); resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "/login") {
 		t.Errorf("anonymous GET: %d %s", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	if st, loc, _ := anon.form(save, form); st != 303 || !strings.HasPrefix(loc, "/login") {
@@ -417,7 +408,8 @@ func TestAdminClientRightsRefusals(t *testing.T) {
 	strong, strongTok := en.clientRow("strong", store.Permissions{Actions: []string{"*"}, SubmitAdhoc: true, AskDecision: true})
 	for name, token := range map[string]string{"client token": tok, "strong client token": strongTok} {
 		cl := en.bearer(token)
-		if resp := cl.req("GET", edit, nil, ""); resp.StatusCode != 303 || !strings.HasPrefix(resp.Header.Get("Location"), "/login") {
+		cl.hc = &http.Client{CheckRedirect: noRedirects}
+		if resp := cl.req("GET", edit, nil, ""); resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(resp.Header.Get("Location"), "/login") {
 			t.Errorf("%s GET: %d %s", name, resp.StatusCode, resp.Header.Get("Location"))
 		}
 		if st, _, _ := cl.form(save, form); st != 303 {

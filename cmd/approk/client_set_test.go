@@ -182,7 +182,7 @@ func TestProvisionReconcileOption(t *testing.T) {
 	f.WriteString("provision:\n  reconcile_permissions: maybe\n")
 	f.Close()
 	code, out, e := cli(t, "", "-config", bad, "validate")
-	if code == 0 || !strings.Contains(out+e, "reconcile_permissions") {
-		t.Errorf("validate with a bad value: %d %q %q, want a failure that names reconcile_permissions", code, out, e)
+	if code == 0 || !strings.Contains(out+e, "maybe") {
+		t.Errorf("validate with a bad value: %d %q %q, want a failure that names the bad value", code, out, e)
 	}
 }
