@@ -54,7 +54,7 @@ fails the tests.
 | `POST /action-submissions` | client with `submit_action` | submit an action definition (YAML or JSON, same format as action files) |
 | `GET /action-submissions/{id}` | submitter, user | state of a storage review |
 | `POST /action-submissions/{id}/approve`, `/deny` | approver | decide a storage review (`{reason}` for deny) |
-| `POST /runs` | client with `submit_adhoc`, approver | submit an ad-hoc script (see `examples/adhoc.json`) |
+| `POST /runs` | client with `submit_adhoc`, approver | submit an ad-hoc script (see `examples/adhoc.json`); text with an invisible character (Unicode Cf or Cc except line break and tab, so also a carriage return) in a title, purpose, target, script, `reason` or `ticket` is refused with `400` that names the field and `U+XXXX` |
 | `GET /runs`, `GET /runs/{id}` | any | runs (clients: own runs unless `read_all_runs`) |
 | `GET /runs/{id}/logs?part=&max_lines=&dry_run=` | any | run or part log |
 | `GET /runs/{id}/stream` | any | live run log as Server-Sent Events (see below) |
