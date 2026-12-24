@@ -380,7 +380,7 @@ func TestDecisionWebAdminCanGiveTheRight(t *testing.T) {
 	if st != 200 {
 		t.Fatalf("create client: %d", st)
 	}
-	contains(t, body, "Token for asker", "· ask_decision")
+	contains(t, body, "Token for asker", `<li class="chip">ask_decision</li>`)
 	cs, _ := en.st.Clients(t.Context())
 	found := false
 	for _, c := range cs {
