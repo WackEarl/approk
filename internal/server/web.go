@@ -491,13 +491,7 @@ func (s *Server) routesWeb() {
 		return nil
 	}))
 	m.HandleFunc("POST /admin/clients", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		perms := store.Permissions{
-			SubmitAdhoc: r.PostFormValue("submit_adhoc") != "", SubmitAction: r.PostFormValue("submit_action") != "",
-			ReadAllRuns: r.PostFormValue("read_all_runs") != "", ReadAudit: r.PostFormValue("read_audit") != "",
-			Cancel: r.PostFormValue("cancel") != "", ShareDocument: r.PostFormValue("share_document") != "",
-			RequestRevert: r.PostFormValue("request_revert") != "", Review: r.PostFormValue("review") != "", AskDecision: r.PostFormValue("ask_decision") != "",
-		}
-		perms.Actions = append(perms.Actions, strings.FieldsFunc(r.PostFormValue("actions"), func(c rune) bool { return c == ',' || c == ' ' || c == '\n' })...)
+		perms := permsFromForm(r)
 		c, tok, err := admin.CreateClient(r.Context(), s.st, p.actor(), r.PostFormValue("name"), perms)
 		if err != nil {
 			return err

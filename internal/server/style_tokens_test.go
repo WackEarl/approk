@@ -250,7 +250,7 @@ func TestNavSection(t *testing.T) {
 		"/actions": "actions", "/actions/backup": "actions",
 		"/runs": "runs", "/runs/r1": "runs",
 		"/documents": "documents", "/documents/api": "documents",
-		"/audit": "audit", "/account": "account", "/admin": "admin", "/admin/users": "admin", "/status": "status",
+		"/audit": "audit", "/account": "account", "/admin": "admin", "/admin/users": "admin", "/admin/clients/c1/edit": "admin", "/status": "status",
 		"/login": "", "/runsx": "", "/adminx": "", "/nope": "",
 	} {
 		if got := navSection(path); got != want {

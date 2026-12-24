@@ -76,6 +76,7 @@ fails the tests.
 | `GET /audit?q=&actor=&event=&action=&run=&from=&to=` | user, client with `read_audit` | search the audit log |
 | `GET/POST /admin/users`, `DELETE /admin/users/{id}` | admin | users (delete disables) |
 | `GET/POST /admin/clients`, `DELETE /admin/clients/{id}`, `POST /admin/clients/{id}/rotate` | admin | clients and tokens |
+| `PATCH /admin/clients/{id}` | admin | change the rights of a client that is not revoked, without a new token: `{"permissions": {"ask_decision": false, "actions": ["a"]}}`. Only the named rights change, `actions` replaces the list; an unknown key, `name`, `token` or an empty body is `400`, an unknown client `404`, a revoked one `409`. Answers `{"client", "changes": ["-ask_decision", "actions+=a"]}` (an empty list when nothing changed). Only a user session of an admin: a client token, even with every right, an approver and a viewer get `403`. Audit `client_rights_changed`. |
 | `PUT /admin/clients/{id}/callback`, `DELETE /admin/clients/{id}/callback` | admin | set the callback URL `{url}` (returns a new signing secret once) or remove it. A bearer token for the callback is not part of the API: the operator configures it in the configuration file ([callbacks](callbacks.md#bearer-token)) |
 | `POST /admin/reload`, `GET /admin/validation` | admin | reload actions, validation results |
 | `POST /documents` | client with `share_document` | share a read-only document (see below) |
@@ -253,7 +254,7 @@ A review is the opinion of a **second client** about exactly the code and the pa
 
 A decision is a **question of a client to a person** with 2 to 6 options: A or B, yes or no, "which variant". It is not an approval: there is no code, no hash, no run and nothing is executed. Use it when a bot needs a human answer; use an approval ([approk_submit_script](mcp.md), `POST /actions/{id}/runs`) when a bot wants to run something.
 
-- **Right.** A client needs the permission **`ask_decision`** (`approk client add --ask-decision`, `ask_decision: true` in `provision`). It is off by default. Without it the calls answer `403`.
+- **Right.** A client needs the permission **`ask_decision`** (`approk client add`, on by default, `--ask-decision=false` turns it off; `ask_decision: false` in `provision`; changeable later with `approk client set`, the admin page or `PATCH /admin/clients/{id}`). It is **on by default** for new clients and was turned on for all existing clients by migration `0020`. Without it the calls answer `403`. The questions are harmless (no run, no code; only a person answers) and bounded by `decisions.max_open_per_client`; they still must not hold secrets.
 - **Asking.** `POST /decisions` (MCP: `approk_ask_decision`) with
   - `question` (required): 1 to 300 characters, one line, no control characters. **The question is shown in the push notification** ("Decision needed"), so it is on the lock screen like the name of an action: put no secrets in it.
   - `options` (required): 2 to 6 entries `{key, label, recommended}`. `key` matches `^[a-z0-9][a-z0-9_-]{0,31}$` and is unique, `label` has 1 to 80 characters, at most one option is `recommended`.

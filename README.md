@@ -348,7 +348,8 @@ For health checks, `GET /livez` answers 200 while the process runs, and `GET /re
 | `approk user disable <name>`, `approk user enable <name>` | Disables a user (its sessions end) or enables it again. |
 | `approk user delete <name>` | Deletes a user; its sessions end and its runs keep the name. The last admin cannot be deleted. |
 | `approk user disable-totp <name>` | Removes the second factor of a user who lost the device and the recovery codes. |
-| `approk client add <name> [flags]` | Adds an API client and prints its token once. Flags: `--actions`, `--submit-adhoc`, `--submit-action`, `--read-all-runs`, `--read-audit`, `--cancel`, `--request-revert`, `--share-document`, `--review`, `--ask-decision`. |
+| `approk client add <name> [flags]` | Adds an API client and prints its token once. Flags: `--actions`, `--submit-adhoc`, `--submit-action`, `--read-all-runs`, `--read-audit`, `--cancel`, `--request-revert`, `--share-document`, `--review`, `--ask-decision` (on by default, `--ask-decision=false` turns it off). |
+| `approk client set <name\|id> [flags]` | Changes the rights of a client that is not revoked, without a new token: only the flags you give change (`--ask-decision=false`, `--cancel`, ...); `--actions a,b` replaces the list, `--add-actions` and `--remove-actions` change single patterns. Prints the new rights, or `unchanged`. Audit `client_rights_changed` (actor `cli`). |
 | `approk client list`, `approk client rotate <name\|id>`, `approk client revoke <name\|id>` | Lists clients, issues a new token (the old one stops working), revokes a client. |
 | `approk client callback <name\|id> <url\|->` | Sets the callback URL of a client (prints a new signing secret once) or removes it with `-`. |
 | `approk backup <file>` | Writes a consistent copy of the database. |

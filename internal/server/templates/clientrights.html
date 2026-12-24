@@ -1,0 +1,18 @@
+{{define "content"}}{{$c := .Data.Client}}
+<h1>Edit rights of {{$c.Name}}</h1>
+<form method="post" action="/admin/clients/{{$c.ID}}/rights" class="card rights-form">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <p class="muted">Token <code>apk_{{$c.TokenPrefix}}_…</code>. Saving changes the rights from the next request on; the token, the callback and the name stay as they are.</p>
+  <label for="actions">Allowed actions <small class="muted">IDs or patterns like <code>restart-*</code>, <code>group:maintenance</code>, comma separated; saving replaces the list</small></label>
+  <input id="actions" name="actions" value="{{.Data.Actions}}" autocomplete="off">
+  <fieldset>
+    <legend>Rights</legend>
+    {{range .Data.Rights}}<label class="check"><input type="checkbox" name="{{.Name}}"{{if .On}} checked{{end}}> {{.Name}}</label>
+    {{end}}
+  </fieldset>
+  <div class="buttons">
+    <button class="primary">Save rights</button>
+    <a class="button" href="/admin">Cancel</a>
+  </div>
+</form>
+{{end}}

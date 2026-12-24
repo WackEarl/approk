@@ -56,7 +56,9 @@ Usage:
   approk user delete <name>             delete a user (its sessions end; runs keep its name)
   approk user disable-totp <name>       remove the second factor (lost device and recovery codes)
   approk client add <name> [flags]      add an API client and print its token once
-      --actions a,b,group:x  --submit-adhoc  --submit-action  --read-all-runs  --read-audit  --cancel  --request-revert  --review  --share-document  --ask-decision
+      --actions a,b,group:x  --submit-adhoc  --submit-action  --read-all-runs  --read-audit  --cancel  --request-revert  --review  --share-document  --ask-decision (on by default; --ask-decision=false turns it off)
+  approk client set <name|id> [flags]   change the rights of a client (the token stays); only the flags you give change
+      --actions a,b (replaces the list)  --add-actions a,b  --remove-actions a,b  --submit-adhoc=false  --cancel  ... (the flags of client add, each =true or =false)
   approk client list
   approk client rotate <name|id>        print a new token, the old one stops working
   approk client revoke <name|id>
@@ -289,7 +291,8 @@ func provisionOptions(cfg *config.Config, so executor.SandboxOptions, getenv fun
 			User:       getenv("APPROK_BOOTSTRAP_USER"),
 			SecretFile: absPath(getenv("APPROK_BOOTSTRAP_PASSWORD_FILE")),
 		},
-		Script: provision.ScriptUser{UID: so.RunAs.UID, GID: so.RunAs.GID, Set: so.RunAs.Set},
+		Script:               provision.ScriptUser{UID: so.RunAs.UID, GID: so.RunAs.GID, Set: so.RunAs.Set},
+		ReconcilePermissions: cfg.Provision.ReconcilePermissions,
 	}
 	for _, name := range slices.Sorted(maps.Keys(cfg.Provision.Users)) {
 		u := cfg.Provision.Users[name]
@@ -299,7 +302,7 @@ func provisionOptions(cfg *config.Config, so executor.SandboxOptions, getenv fun
 		c := cfg.Provision.Clients[name]
 		opts.Clients = append(opts.Clients, provision.Client{Name: name, TokenFile: c.TokenFile, Permissions: store.Permissions{
 			Actions: c.Actions, SubmitAdhoc: c.SubmitAdhoc, SubmitAction: c.SubmitAction, ShareDocument: c.ShareDocument,
-			ReadAllRuns: c.ReadAllRuns, ReadAudit: c.ReadAudit, Cancel: c.Cancel, RequestRevert: c.RequestRevert, Review: c.Review, AskDecision: c.AskDecision,
+			ReadAllRuns: c.ReadAllRuns, ReadAudit: c.ReadAudit, Cancel: c.Cancel, RequestRevert: c.RequestRevert, Review: c.Review, AskDecision: c.AskDecision == nil || *c.AskDecision,
 		}})
 	}
 	return opts
@@ -823,7 +826,7 @@ func (a *app) client(ctx context.Context, args []string) error {
 			fs.BoolVar(&p.Cancel, "cancel", false, "")
 			fs.BoolVar(&p.RequestRevert, "request-revert", false, "")
 			fs.BoolVar(&p.Review, "review", false, "")
-			fs.BoolVar(&p.AskDecision, "ask-decision", false, "")
+			fs.BoolVar(&p.AskDecision, "ask-decision", true, "")
 			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
 				return errUsage
 			}
@@ -841,6 +844,8 @@ func (a *app) client(ctx context.Context, args []string) error {
 			}
 			fmt.Fprintln(a.out, tok)
 			fmt.Fprintln(a.errOut, "The token is shown only once.")
+		case "set":
+			return a.clientSet(ctx, st, args[1:])
 		case "list":
 			cs, err := st.Clients(ctx)
 			if err != nil {
@@ -919,6 +924,76 @@ func (a *app) client(ctx context.Context, args []string) error {
 		}
 		return nil
 	})
+}
+
+// clientSet is "approk client set <name|id> [flags]": it changes the rights of
+// a client that is not revoked, and only those that a flag names. Token,
+// callback and name stay. The change is audited as the actor "cli".
+func (a *app) clientSet(ctx context.Context, st *store.Store, args []string) error {
+	fs := flag.NewFlagSet("client set", flag.ContinueOnError)
+	fs.SetOutput(a.errOut)
+	actions := fs.String("actions", "", "allowed actions (replaces the list)")
+	addActions := fs.String("add-actions", "", "actions to add")
+	removeActions := fs.String("remove-actions", "", "actions to remove")
+	vals := map[string]*bool{}
+	for _, name := range admin.RightNames() {
+		vals[name] = fs.Bool(strings.ReplaceAll(name, "_", "-"), false, "")
+	}
+	if len(args) < 1 || strings.HasPrefix(args[0], "-") {
+		return errUsage
+	}
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 {
+		return errUsage
+	}
+	var ch admin.RightsChange
+	split := func(s string) []string {
+		var out []string
+		for part := range strings.SplitSeq(s, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				out = append(out, part)
+			}
+		}
+		return out
+	}
+	named := false
+	fs.Visit(func(f *flag.Flag) {
+		named = true
+		switch f.Name {
+		case "actions":
+			list := split(*actions)
+			if list == nil {
+				list = []string{}
+			}
+			ch.Actions = &list
+		case "add-actions":
+			ch.AddActions = split(*addActions)
+		case "remove-actions":
+			ch.RemoveActions = split(*removeActions)
+		default:
+			if ch.Flags == nil {
+				ch.Flags = map[string]bool{}
+			}
+			name := strings.ReplaceAll(f.Name, "-", "_")
+			ch.Flags[name] = *vals[name]
+		}
+	})
+	if !named {
+		return errUsage
+	}
+	c, err := admin.FindClient(ctx, st, args[0])
+	if err != nil {
+		return fmt.Errorf("client %s: %w", args[0], err)
+	}
+	c, changes, err := admin.UpdateClientPermissions(ctx, st, "cli", c.ID, ch.Apply)
+	if err != nil {
+		return fmt.Errorf("client %s: %w", args[0], err)
+	}
+	if len(changes) == 0 {
+		fmt.Fprintf(a.out, "unchanged: %s\t%s\n", c.Name, rights(c.Permissions))
+		return nil
+	}
+	fmt.Fprintf(a.out, "%s\t%s\n", c.Name, rights(c.Permissions))
+	return nil
 }
 
 // unknownClientsWarning is the log message for callbacks.clients entries that

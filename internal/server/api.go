@@ -811,10 +811,12 @@ func (s *Server) apiCreateUser(w http.ResponseWriter, r *http.Request, p *princi
 }
 
 func (s *Server) apiCreateClient(w http.ResponseWriter, r *http.Request, p *principal) error {
-	var in struct {
+	// ask_decision is on unless the request says false (#548): a key that is
+	// missing keeps the value that the struct has before it is decoded.
+	in := struct {
 		Name        string            `json:"name"`
 		Permissions store.Permissions `json:"permissions"`
-	}
+	}{Permissions: store.Permissions{AskDecision: true}}
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
