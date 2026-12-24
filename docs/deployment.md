@@ -723,5 +723,10 @@ stay `queued`, waiting for a slot or for the start after a restart of approk; a
 run that waited longer ends as `queued_timeout` and has to be requested again
 (the age counts from the decision, not from the request). Raise it when runs
 hold the slots for longer than 3h (`limits.run_timeout_max` is 3h by default).
+`limits.diff_max_lines` (default 200, 10 to 5000) and `limits.diff_max_bytes`
+(default 16384, 1024 to 1048576) bound the diff in the hint about similar earlier
+approvals. A diff above either limit is left out altogether and the hint gives a
+short summary instead (a diff cut off would look complete); the approval is bound
+to the full code either way.
 `actions.install_examples` (default true) lets approk put the
 [example actions](#example-actions) into an actions directory that has none.

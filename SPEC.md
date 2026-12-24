@@ -868,6 +868,8 @@ limits:
   run_timeout_max: <DURATION>
   restart_wait: <DURATION>   # default 5m
   queued_max_age: <DURATION> # default 3h, 1m to 720h
+  diff_max_lines: <NUMBER>   # default 200, 10 to 5000 (diff in the hint about similar approvals, 3.3)
+  diff_max_bytes: <NUMBER>   # default 16384, 1024 to 1048576 (same hint)
   max_parallel_runs: <NUMBER>
 approvals: { ttl: <DURATION>, min_approvals: <NUMBER> }   # min_approvals: default 1, up to 10 (9.1)
 review:                        # optional, 9.5
