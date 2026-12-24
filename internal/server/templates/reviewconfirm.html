@@ -1,7 +1,7 @@
 {{define "content"}}{{$d := .Data.D}}
 <h1>A review failed</h1>
 <div class="warn" role="alert">
-  <p>Another client looked at <strong>{{$d.Run.Title}}</strong> and found a problem. A review is only a hint, so you can still approve. Read what it says first:</p>
+  <p>Another client looked at <strong>{{vis $d.Run.Title}}</strong> and found a problem. A review is only a hint, so you can still approve. Read what it says first:</p>
   <ul class="reviews">{{range .Data.Failed}}<li><strong>{{.ReviewerName}}</strong> <span class="muted">{{when .DecidedAt}}</span><blockquote>{{.Comment}}</blockquote></li>{{end}}</ul>
 </div>
 <form method="post" action="/approvals/{{$d.Approval.ID}}/approve">

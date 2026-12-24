@@ -1,8 +1,8 @@
 {{define "content"}}{{$r := .Data.R}}
 <h1>Confirm the remaining revert</h1>
 <div class="warn">
-  <p><strong>{{$r.Title}}</strong> stopped before everything was reverted. These parts will be reverted now, one after the other, each with its own test:</p>
-  <ol class="revert-parts">{{range .Data.V.Parts}}<li><code>{{.ID}}</code>{{with .Title}} – {{.}}{{end}}</li>{{end}}</ol>
+  <p><strong>{{vis $r.Title}}</strong> stopped before everything was reverted. These parts will be reverted now, one after the other, each with its own test:</p>
+  <ol class="revert-parts">{{range .Data.V.Parts}}<li><code>{{.ID}}</code>{{with .Title}} – {{vis .}}{{end}}</li>{{end}}</ol>
   {{with .Data.V.Stay}}<p>Irreversible parts stay as they are: {{range $i, $p := .}}{{if $i}}, {{end}}<code>{{$p.ID}}</code>{{end}}. The run then ends as halted, rest reverted, because they cannot be undone.</p>{{end}}
   <p>If a revert does not pass, the run stops there and the parts after it stay as they are.</p>
 </div>

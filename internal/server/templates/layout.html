@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f2f7f3" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#0c1310" media="(prefers-color-scheme: dark)">
-<title>{{.Title}} · approk</title>
+<title>{{vis .Title}} · approk</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/static/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
@@ -67,7 +67,7 @@
   <form method="post" action="/runs/{{.ID}}/request-again" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="primary again-button">Request again</button></form>
   <p class="muted">Creates a new request for the same action and parameters under the current configuration. It needs a new approval.</p>
 </div>{{end}}
-{{define "code"}}{{if .}}<pre class="code">{{.}}</pre>{{end}}{{end}}
+{{define "code"}}{{if .}}<pre class="code">{{vis .}}</pre>{{end}}{{end}}
 {{define "icon"}}{{if eq . "safe"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{else if eq . "reversible"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 5.5V2.5M3 5.5h3M3.4 5.5A5.2 5.2 0 1 1 3 8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>{{else if eq . "irreversible"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M8 2l6.5 11.5h-13z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 6.5v3M8 11.6v.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>{{end}}{{end}}
 {{define "chip"}}<span class="chip {{.}}">{{template "icon" .}}{{.}}</span>{{end}}
 {{define "infoicon"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 7.2v4M8 4.6v.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>{{end}}
@@ -89,19 +89,19 @@
 <details class="warndetails"><summary>Warning details</summary><ul>{{range $d.Items}}<li>{{.Text}}{{with .Part}} <span class="muted">({{.}})</span>{{end}}</li>{{end}}</ul></details></div>{{end}}{{end}}
 
 {{/* One script of a part. The full code is always one click away and, on pages where a decision is made, open. Plan (optional) lists what declarative code (docker) does, resolved from the executor configuration; it is always visible. */}}
-{{define "script"}}{{with .Plan}}<div class="plan"><p class="muted">{{$.Label}} will:</p><ol>{{range .}}<li>{{.}}</li>{{end}}</ol></div>{{end}}<details class="code"{{if .Open}} open{{end}}><summary>{{.Label}}{{with .Note}} <small class="muted">{{.}}</small>{{end}}</summary>{{template "code" .Code}}</details>{{end}}
+{{define "script"}}{{with .Plan}}<div class="plan"><p class="muted">{{$.Label}} will:</p><ol>{{range .}}<li>{{vis .}}</li>{{end}}</ol></div>{{end}}<details class="code"{{if .Open}} open{{end}}><summary>{{.Label}}{{with .Note}} <small class="muted">{{.}}</small>{{end}}</summary>{{template "code" .Code}}</details>{{end}}
 
 {{/* A part as a card. Data: P (the part), N and Total (position), Open (scripts expanded), Select (category selector, inside Details: the category itself is only shown by the header chip), Run (result of the part, optional), RunID (for the log link, optional). */}}
 {{define "partcard"}}{{$p := .P}}{{$open := .Open}}{{$enforced := .Enforced}}
 <section class="card part cat-{{str $p.Category}}" id="part-{{$p.ID}}">
   <header class="part-head">
-    <div class="part-title"><span class="step muted">Part {{.N}} of {{.Total}}</span><h2>{{$p.Title}}</h2></div>
+    <div class="part-title"><span class="step muted">Part {{.N}} of {{.Total}}</span><h2>{{vis $p.Title}}</h2></div>
     {{template "chip" (str $p.Category)}}
   </header>
   <div class="part-body">
-    {{with $p.Purpose}}<p class="purpose">{{.}}</p>{{end}}
+    {{with $p.Purpose}}<p class="purpose">{{vis .}}</p>{{end}}
     {{if $p.RestartsApprok}}<p class="restarts-approk"><strong>Restarts approk itself.</strong> When approk stops during this part, the run waits for the restart and continues with the test of this part; the code is not run again, and only the test decides whether the restart worked.</p>{{end}}
-    {{with $p.Targets}}<p class="targets"><span class="muted">Targets</span> {{range .}}<code>{{.}}</code> {{end}}</p>{{end}}
+    {{with $p.Targets}}<p class="targets"><span class="muted">Targets</span> {{range .}}<code>{{vis .}}</code> {{end}}</p>{{end}}
     {{with .Run}}{{if ne .State "pending"}}<p class="runres"><span class="state {{.State}}">{{.State}}</span> <span class="muted">exit {{deref .ExitCode}} · test {{deref .TestPassed}} ({{count .TestAttempts "attempt" "attempts"}}){{if .Reverted}} · reverted{{end}}{{with .Message}} · {{.}}{{end}}</span>{{with $.RunID}} · <a href="/runs/{{.}}?part={{$p.ID}}#log">log</a>{{end}}</p>{{end}}{{end}}
     {{with .Run}}<p class="muted sandbox">Sandbox: {{if .Sandbox}}{{.Sandbox}}{{else if .Isolation}}configured {{.Isolation}}, not started yet{{with $enforced}}; enforced on this host: {{.}}{{end}}{{else}}none (this executor does not confine scripts){{end}}</p>{{end}}
     {{template "script" (dict "Label" "Code" "Note" (count (lines $p.Code) "line" "lines") "Code" $p.Code "Open" $open "Plan" (plan $p.Executor $p.Code))}}
