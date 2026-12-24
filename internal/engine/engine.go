@@ -1407,7 +1407,7 @@ func (e *Engine) Cancel(ctx context.Context, runID, actor string) error {
 	case store.StatePendingApproval, store.StateDryRun:
 		ap, err := e.store.ApprovalByRun(ctx, runID)
 		if err == nil {
-			err = e.store.CloseApproval(ctx, ap.ID, "denied", actor, "cancelled by "+actor, store.StateCancelled, "cancelled by "+actor)
+			err = e.store.CloseApproval(ctx, ap.ID, store.ApprovalCancelled, actor, "cancelled by "+actor, store.StateCancelled, "cancelled by "+actor)
 		} else {
 			_, err = e.store.SetRunState(ctx, runID, []string{r.State}, store.StateCancelled, "cancelled by "+actor)
 		}

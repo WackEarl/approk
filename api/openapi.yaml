@@ -3774,7 +3774,7 @@ components:
           type: string
         state:
           type: string
-          enum: [pending, approved, denied, expired, stale]
+          enum: [pending, approved, denied, expired, stale, cancelled]
         binding_hash:
           type: string
         confirmed_categories:
@@ -3796,7 +3796,7 @@ components:
           description: The comment of the person who decided, for an approval and for a denial. With several approvals needed (`approvals.min_approvals`) it joins the comments of all approving votes, one line per vote (the name of the voter, a colon and the text), in the order of the votes.
         deny_reason:
           type: string
-          description: The old name of `comment`. Set whenever the approval did not end as approved (denied, cancelled, stale).
+          description: The old name of `comment`. Set whenever the approval did not end as approved (denied, cancelled, stale). `cancelled` is a run that was withdrawn while it waited for approval; nobody denied it.
         expires_at:
           type: string
           format: date-time
