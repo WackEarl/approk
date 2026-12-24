@@ -107,6 +107,7 @@ func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
 	s.routesAPI()
 	s.routesWeb()
 	s.routesStage1b()
+	s.routesClientRights()
 	s.routesPush()
 	s.routesReviews()
 	s.routesDecisions()
@@ -595,7 +596,7 @@ func (s *Server) toAPIError(err error) *apiError {
 		return errf(http.StatusForbidden, "forbidden", err.Error())
 	case errors.Is(err, engine.ErrRateLimited):
 		return errf(http.StatusTooManyRequests, "rate_limited", err.Error())
-	case errors.Is(err, engine.ErrConflict):
+	case errors.Is(err, engine.ErrConflict), errors.Is(err, store.ErrClientRevoked):
 		return errf(http.StatusConflict, "conflict", err.Error())
 	case errors.Is(err, context.Canceled):
 		// The client went away and its request context stopped the work.

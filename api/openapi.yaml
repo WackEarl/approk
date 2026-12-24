@@ -2033,7 +2033,7 @@ paths:
       tags: [Admin]
       operationId: createClient
       summary: Create an API client
-      description: The token is in the answer and is never shown again.
+      description: The token is in the answer and is never shown again. A missing `ask_decision` in `permissions` counts as true.
       x-approk-access: admin
       security:
         - cookieAuth: []
@@ -2095,6 +2095,63 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+    patch:
+      tags: [Admin]
+      operationId: changeClientPermissions
+      summary: Change the rights of an API client
+      description: |
+        Changes the rights of a client that is not revoked, without a new token.
+        Only the rights named in the body change; `actions` replaces the list.
+        Token, callback URL and name never change. Only an admin session can do
+        this: a client token (even with every right), an approver and a viewer
+        get 403. The new rights apply from the next request. A change is
+        audited as `client_rights_changed`; when nothing changes there is no
+        audit entry and `changes` is empty.
+      x-approk-access: admin
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [permissions]
+              additionalProperties: false
+              properties:
+                permissions:
+                  $ref: "#/components/schemas/Permissions"
+      responses:
+        "200":
+          description: The rights were changed (or were already as asked).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [client, changes]
+                properties:
+                  client:
+                    $ref: "#/components/schemas/Client"
+                  changes:
+                    type: array
+                    description: What changed, e.g. `+ask_decision`, `-cancel`, `actions+=a`.
+                    items:
+                      type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The client is revoked.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/v1/admin/clients/{id}/rotate:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -3096,6 +3153,9 @@ components:
         review:
           type: boolean
           description: May answer review requests (`GET /api/v1/reviews`, `POST /api/v1/reviews/{id}`) and sees the code of the runs it is asked about. Never approves.
+        ask_decision:
+          type: boolean
+          description: May ask a person a question with options and read the answer. On by default for new clients (a missing key in the create request counts as true).
     Client:
       type: object
       required: [id, name, token_prefix, permissions, created_at, last_used_at, revoked_at]

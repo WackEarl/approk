@@ -153,15 +153,18 @@ func TestClientLifecycle(t *testing.T) {
 	if err != nil || len(list) != 2 || list[0].Name != "alpha" || list[1].Name != "zeta" {
 		t.Fatalf("Clients() = %v, %v; want alpha then zeta", list, err)
 	}
-	if err := s.UpdateClientPermissions(ctx, "c1", Permissions{Actions: []string{"x", "y"}, Cancel: true, RequestRevert: true}); err != nil {
-		t.Fatalf("UpdateClientPermissions() = %v", err)
+	if _, _, err := s.ChangeClientPermissions(ctx, "c1", func(p *Permissions) error {
+		*p = Permissions{Actions: []string{"x", "y"}, Cancel: true, RequestRevert: true}
+		return nil
+	}); err != nil {
+		t.Fatalf("ChangeClientPermissions() = %v", err)
 	}
 	c, err := s.ClientByID(ctx, "c1")
 	if err != nil || !c.Permissions.Cancel || !c.Permissions.RequestRevert || len(c.Permissions.Actions) != 2 {
 		t.Fatalf("ClientByID() after the update = %+v, %v", c, err)
 	}
-	if err := s.UpdateClientPermissions(ctx, "nobody", Permissions{}); !errors.Is(err, ErrNotFound) {
-		t.Errorf("UpdateClientPermissions(unknown) = %v, want ErrNotFound", err)
+	if _, _, err := s.ChangeClientPermissions(ctx, "nobody", func(*Permissions) error { return nil }); !errors.Is(err, ErrNotFound) {
+		t.Errorf("ChangeClientPermissions(unknown) = %v, want ErrNotFound", err)
 	}
 	if !c.LastUsedAt.IsZero() {
 		t.Fatalf("a new client has LastUsedAt %v", c.LastUsedAt)

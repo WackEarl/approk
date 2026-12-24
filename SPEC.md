@@ -512,6 +512,10 @@ A review lets another client look at a run before the human decides. It is **a h
 - **MCP tools.** A client with the permission `review` also gets three MCP tools: `approk_list_reviews` (its open reviews, or `all`, or a `state` filter), `approk_get_review` (one review with `valid`, the run with masked parameters, the archived action with its complete code, the deadline of the approval `approval.expires_at` and the dry-run log with masked secrets, but not the hint about similar approvals, 3.3, which is for approvers) and `approk_answer_review` (`{review_id, result, comment, code_hash, params_hash}`). They call the same functions as `GET /reviews`, `GET /reviews/{id}` and `POST /reviews/{id}`: same data, same masking (a secret parameter is `***`, the hash of the real values is never shown), same binding to the hashes with `409`, same audit entry `review_submitted`, and a client sees and answers only its own reviews (anything else is `not_found`). A client without the right does not get the tools listed. No tool approves, denies or cancels anything: an answer stays a hint.
 - **What is not done.** Approvers get no Web Push when an answer arrives; it can be added later.
 
+### 9.3a Changing the rights of a client
+
+The rights of a client that is not revoked change without a new token: `approk client set` (console), the admin page "Edit rights" (`GET /admin/clients/{id}/edit`, `POST /admin/clients/{id}/rights`), `PATCH /api/v1/admin/clients/{id}` and, at start, `provision.reconcile_permissions: true`. Only an admin session and the operator (console, config) can: never a client token, even with every right, never an approver or viewer, and there is no MCP tool. The read, change and write happen in one transaction, so two changes of different rights both stay. The new rights apply from the next request (the client is loaded for each request; nothing is cached). Token, callback URL, name and dates are never touched; a revoked client cannot be changed and cannot be enabled again; a client cannot be renamed. Every change writes one audit entry `client_rights_changed` (actor: the user, `cli` or `provision`; details `client=NAME +ask_decision -cancel actions+=a,b actions-=c`, only names of rights and patterns, at most 500 bytes); a change that changes nothing writes none. Open decisions of a client that lost `ask_decision` stay open and a person can answer them; the client can no longer read them.
+
 ### 9.4 Permissions, rate limit, cooldown
 
 Permissions per client:
@@ -522,7 +526,7 @@ Permissions per client:
 | `submit_adhoc` | may submit ad-hoc scripts (only on allowed executor aliases) |
 | `submit_action` | may submit action definitions to be stored as fixed actions (3.1) |
 | `share_document` | may share documents for viewing (3.2) |
-| `ask_decision` | may ask a person a question with options and read the answer (3.2a); never answers one |
+| `ask_decision` | may ask a person a question with options and read the answer (3.2a); never answers one. On by default for new clients (migration 0019 turned it on for the existing ones); switched off per client |
 | `dry_run_adhoc` | reserved; does not trigger a dry run before approval for ad-hoc scripts (9.2) |
 | `read_runs` | read own runs (default), `read_all_runs` all runs |
 | `read_audit` | search the audit log |
@@ -771,7 +775,7 @@ JSON, bearer token or session cookie. Errors as JSON `{error, code, details}`.
 | `POST /decisions`, `GET /decisions`, `GET /decisions/{id}` | ask a question with options (permission `ask_decision`), list and read decisions (a client its own, a user all) |
 | `POST /decisions/{id}/answer` | answer once `{key, comment}` (user session of an approver or admin, CSRF token) |
 | `GET/POST/DELETE /admin/users` | manage users |
-| `GET/POST/DELETE /admin/clients`, `POST /admin/clients/{id}/rotate` | clients, tokens, permissions, callback |
+| `GET/POST/DELETE /admin/clients`, `POST /admin/clients/{id}/rotate`, `PATCH /admin/clients/{id}` | clients, tokens, permissions (change them without a new token: 9.3a), callback |
 | `POST /admin/reload`, `GET /admin/validation` | reload actions, validation errors |
 | `GET /livez`, `GET /healthz`, `GET /version` | liveness and version (without sign-in, without details); `/healthz` is a deprecated alias of `/livez` |
 | `GET /readyz` | readiness: 200 when startup finished and the database answers, otherwise 503 `{"status":"not ready"}` (without sign-in, without details) |

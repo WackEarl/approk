@@ -375,7 +375,7 @@ func TestDecisionWebAdminCanGiveTheRight(t *testing.T) {
 	en := newEnv(t)
 	adm := webLogin(t, en, "admin")
 	_, page := adm.page("/admin")
-	contains(t, page, `<input type="checkbox" name="ask_decision"> ask_decision`)
+	contains(t, page, `<input type="checkbox" name="ask_decision" checked> ask_decision`)
 	st, _, body := adm.form("/admin/clients", url.Values{"name": {"asker"}, "ask_decision": {"on"}})
 	if st != 200 {
 		t.Fatalf("create client: %d", st)

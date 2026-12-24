@@ -113,7 +113,7 @@ A client token is printed once. Clients send it as
 ```
 approk client add <name> [--actions a,b,group:x] [--submit-adhoc] [--submit-action]
                          [--read-all-runs] [--read-audit] [--cancel] [--request-revert]
-                         [--share-document] [--review] [--ask-decision]
+                         [--share-document] [--review] [--ask-decision=false]
 ```
 
 | Flag | Lets the client |
@@ -127,10 +127,41 @@ approk client add <name> [--actions a,b,group:x] [--submit-adhoc] [--submit-acti
 | `--request-revert` | ask for the revert of a `succeeded` run it may see. The revert needs its own approval; a client can never approve it. |
 | `--share-document` | share documents. |
 | `--review` | answer reviews that are asked of it (a hint for the approver; see [Reviews](api.md#reviews)). It never approves. |
-| `--ask-decision` | ask a person a question with a few options and read the answer (see [Decisions](api.md#decisions)). It cannot answer one. |
+| `--ask-decision` | ask a person a question with a few options and read the answer (see [Decisions](api.md#decisions)). It cannot answer one. **On by default** since 1.2.0-rc3: `--ask-decision=false` turns it off. |
 
-Without flags the client can only read its own runs. The flags give
-permissions; they do not skip approvals. Runs still need an approval by a
+Without flags the client can only read its own runs and ask decisions. The
+flags give permissions; they do not skip approvals.
+
+### Changing the rights of a client: `approk client set`
+
+The rights of a client change without a new token. The token, the callback
+URL and the name stay as they are; the new rights apply from the next request
+of the client (nothing is cached).
+
+```
+approk client set <name|id> [--actions a,b] [--add-actions c] [--remove-actions d]
+                            [--submit-adhoc=false] [--cancel] [--ask-decision=false] ...
+```
+
+Only the flags you give change; `--actions` replaces the list (`--actions ''`
+clears it), `--add-actions` and `--remove-actions` change single patterns, and
+every on/off flag of `client add` takes `=true` or `=false`. The command prints
+the line of `client list` with the new rights, or `unchanged: ...` when nothing
+changed. Without a flag it is a usage error (exit 2); an unknown or revoked
+client is an error (exit 1): a revocation is final. The same is possible on the
+admin page ("Edit rights") and with `PATCH /api/v1/admin/clients/{id}`; only an
+admin session or the operator on the console can do it, never a client token,
+and there is no MCP tool for it. Every change is audited as
+`client_rights_changed` (details `client=NAME +ask_decision -cancel actions+=a,b actions-=c`:
+names of rights and patterns only). Open decisions of a client that lost
+`ask_decision` stay open and a person can still answer them (the client can no
+longer read them); open reviews of a client that lost `review` can no longer be
+answered by it.
+
+**Upgrading to 1.2.0-rc3:** migration `0019` turns `ask_decision` on for every
+client that is not revoked (it was off for all clients of 1.2.0-rc2, and a stored
+`false` cannot tell "never set" from "off on purpose"). Switch it off for a
+client with `approk client set NAME --ask-decision=false`. Runs still need an approval by a
 person, unless the action is configured with `approval: none`.
 
 **Where to run it.** In a container, run the command inside it, for example
@@ -192,6 +223,7 @@ provision:
       actions: [deploy, "group:maintenance"]   # same as --actions
       read_all_runs: true            # the other flags of "approk client add", in snake_case:
       # submit_adhoc, submit_action, share_document, read_audit, cancel, request_revert, review, ask_decision
+                                       # ask_decision is on when the key is missing; false turns it off
 ```
 
 Relative paths are made absolute against the working directory, like the other
@@ -219,7 +251,7 @@ What happens at every start:
   start stops with an error that names every problem and the setting, and
   **nothing is created**. The error never contains a file's content, a token or
   a token prefix.
-- **Create only.** A user or client whose name exists is skipped, also when it
+- **Create only (the default).** A user or client whose name exists is skipped, also when it
   is disabled, deleted or revoked: a revoked client is not enabled again and a
   deleted user is not brought back. When the stored password or token differs
   from the file, approk logs a warning (`... another password than its file` /
@@ -227,6 +259,17 @@ What happens at every start:
   use `approk user reset-password` or `approk client rotate`; to make the file
   the truth again, change the file to match, or remove the account first
   (names stay reserved, so use a new name for a deleted or revoked account).
+- **Rights of existing clients (`provision.reconcile_permissions`).** Off by
+  default: an existing client keeps its rights, and an info line lists the
+  rights (names only) in which it differs from its file. With
+  `reconcile_permissions: true` the file is the truth: at every start the rights
+  of a client that is not revoked and whose token is the one of its file are set
+  to exactly those of the file, also a right that is taken away, and the list of
+  `actions` is replaced; what was given only on the admin page or with
+  `approk client set` is lost. A client with another token, and a revoked
+  client, stay untouched. Each change is one audit entry
+  `client_rights_changed` with the actor `provision`; a start with nothing to
+  change writes nothing.
 - **Audit.** Created accounts appear in the audit log with the actor
   `provision`.
 - **Never logged.** Log lines and warnings name the user or client and the file

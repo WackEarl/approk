@@ -27,7 +27,7 @@ approvals:
   ttl: 24h
   # min_approvals: 1   # how many different users must approve (four-eyes principle, up to 10)
 # Questions of a client to a person with a few options (docs/api.md, "Decisions").
-# The client needs the right "ask_decision" (approk client add my-bot --ask-decision).
+# The client needs the right "ask_decision" (on by default for new clients; approk client set my-bot --ask-decision=false turns it off).
 # decisions:
 #   default_ttl: 24h          # how long a decision stays open when the client sends no ttl
 #   max_ttl: 168h             # the longest ttl a client can ask for

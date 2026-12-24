@@ -469,3 +469,9 @@ table.decisions td.decision-q { overflow-wrap: anywhere; }
   table.decisions td.decision-q { font-weight: 600; }
   table.decisions td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
 }
+
+/* Edit rights (#548): every checkbox row and every button is a 44 px touch target. */
+.rights-form label.check { align-items: center; min-height: 2.75rem; margin: 0; }
+.rights-form .buttons { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
+.rights-form .buttons button, .rights-form .buttons .button { min-height: 2.75rem; min-width: 2.75rem; display: inline-flex; align-items: center; justify-content: center; }
+.row-actions a.button { display: inline-flex; align-items: center; min-height: 2.75rem; }
