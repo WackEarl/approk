@@ -84,6 +84,10 @@
     <p class="muted">Removed lines start with a minus, added lines with a plus.</p>
     <pre class="diff" role="group" aria-labelledby="similar-diff-h">{{range .Diff}}{{if eq .Op "+"}}<span class="ln add">+ {{.Text}}</span>{{else if eq .Op "-"}}<span class="ln del">- {{.Text}}</span>{{else if eq .Op "~"}}<span class="ln skip">  ({{.Text}})</span>{{else}}<span class="ln">  {{.Text}}</span>{{end}}{{end}}</pre>
   </details>
+  {{else if .DiffSummary}}{{with .DiffSummary}}
+  {{/* Too large for a diff: no diff at all, not a cut-off one. A hint only: it blocks nothing and changes nothing about the approval. */}}
+  <p class="muted" id="similar-diff-omitted">{{if eq .Reason "cells"}}The change to the closest earlier approval is too large for a diff: the two scripts differ in too many lines ({{.OldLines}} lines before, {{.NewLines}} now).{{else}}The change to the closest earlier approval is too large for a diff ({{.DiffLines}} lines, {{.DiffBytes}} bytes; the limit is {{.Limit}} {{.Reason}}): {{.AddedCount}} lines added, {{.RemovedCount}} removed.{{end}} Code hash of that approval {{.OldShort}}, of this run {{.NewShort}}. Read the full code above: this approval applies to exactly that code.</p>
+  {{end}}
   {{else if .DiffNote}}<p class="muted">{{.DiffNote}}</p>{{end}}
   <details class="info">
     <summary>{{template "infoicon"}} Similar is not the same: how to read this hint</summary>

@@ -130,3 +130,59 @@ func fold(all []Line, context int) []Line {
 	flush()
 	return out
 }
+
+// Reasons why a diff is left out (DiffSummary.Reason).
+const (
+	OmitLines = "lines" // more lines than the limit
+	OmitBytes = "bytes" // more bytes than the limit
+	OmitCells = "cells" // too many differing lines to compute (maxDiffCells)
+)
+
+// Measure returns the size of a finished diff, as it is shown: the number of
+// lines (the OpSkip lines count) and their bytes. A line is len(Text) bytes
+// (UTF-8 bytes, not characters) plus 3 for the operation, the space after it
+// and the end of the line.
+func Measure(lines []Line) (n, bytes int) {
+	for _, l := range lines {
+		bytes += len(l.Text) + 3
+	}
+	return len(lines), bytes
+}
+
+// Exceeds reports whether a finished diff is too large to show: it returns
+// OmitLines or OmitBytes when the diff has more than maxLines lines or more
+// than maxBytes bytes (see Measure), else "". A diff of exactly the limit is
+// not too large. The lines limit is checked first.
+func Exceeds(lines []Line, maxLines, maxBytes int) string {
+	n, b := Measure(lines)
+	switch {
+	case n > maxLines:
+		return OmitLines
+	case b > maxBytes:
+		return OmitBytes
+	}
+	return ""
+}
+
+// Changes counts the added and the removed lines of a diff.
+func Changes(lines []Line) (added, removed int) {
+	for _, l := range lines {
+		switch l.Op {
+		case OpAdded:
+			added++
+		case OpRemove:
+			removed++
+		}
+	}
+	return added, removed
+}
+
+// TextBytes is the size of a text of lines in bytes, one byte per line end
+// included. It is what DiffSummary reports for the compared texts.
+func TextBytes(lines []string) int {
+	n := 0
+	for _, l := range lines {
+		n += len(l) + 1
+	}
+	return n
+}

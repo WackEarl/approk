@@ -61,3 +61,85 @@ func TestDiffTooLarge(t *testing.T) {
 		t.Fatal("small diff refused")
 	}
 }
+
+// textOf returns a text of at most n bytes made of unit.
+func textOf(n int, unit string) string {
+	return strings.Repeat(unit, n/len(unit))
+}
+
+// diffOf builds a diff of n added lines of the given text.
+func diffOf(n int, text string) []Line {
+	out := make([]Line, n)
+	for i := range out {
+		out[i] = Line{OpAdded, text}
+	}
+	return out
+}
+
+func TestExceedsLinesAndBytes(t *testing.T) {
+	const maxLines, maxBytes = 10, 100
+	// A line of Text of n bytes counts n+3 bytes.
+	for name, tc := range map[string]struct {
+		diff []Line
+		want string
+	}{
+		"empty":                   {nil, ""},
+		"lines at the limit":      {diffOf(10, ""), ""},
+		"lines limit plus one":    {diffOf(11, ""), OmitLines},
+		"skip lines count":        {append(diffOf(10, ""), Line{OpSkip, "3 unchanged lines"}), OmitLines},
+		"bytes at the limit":      {diffOf(1, textOf(97, "a")), ""},
+		"bytes limit plus one":    {diffOf(1, textOf(98, "a")), OmitBytes},
+		"ten lines at 10 bytes":   {diffOf(10, textOf(7, "a")), ""},
+		"ten lines at 11 bytes":   {diffOf(10, textOf(8, "a")), OmitBytes},
+		"a very long single line": {diffOf(1, textOf(1_000_000, "x")), OmitBytes},
+		"both: lines first":       {diffOf(11, textOf(50, "a")), OmitLines},
+		// Bytes, not characters: ä is 2, € is 3, an emoji is 4 bytes.
+		"2-byte at the limit":  {diffOf(1, textOf(96, "ä")+"a"), ""},
+		"2-byte limit plus 1":  {diffOf(1, textOf(96, "ä")+"a"+"a"), OmitBytes},
+		"3-byte at the limit":  {diffOf(1, textOf(96, "€")+"a"), ""},
+		"3-byte limit plus 1":  {diffOf(1, textOf(96, "€")+"aa"), OmitBytes},
+		"4-byte at the limit":  {diffOf(1, textOf(96, "😀")+"a"), ""},
+		"4-byte limit plus 1":  {diffOf(1, textOf(96, "😀")+"aa"), OmitBytes},
+		"binary data":          {diffOf(1, "a\x00b\xff\xfe"), ""},
+		"binary data too long": {diffOf(1, strings.Repeat("\x00\xff", 60)), OmitBytes},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := Exceeds(tc.diff, maxLines, maxBytes); got != tc.want {
+				n, b := Measure(tc.diff)
+				t.Fatalf("Exceeds = %q, want %q (%d lines, %d bytes)", got, tc.want, n, b)
+			}
+		})
+	}
+}
+
+// The multi-byte cases above are only exact if Measure counts bytes, not
+// characters or runes: pin the arithmetic.
+func TestMeasureCountsBytes(t *testing.T) {
+	for text, want := range map[string]int{"": 3, "a": 4, "ä": 5, "€": 6, "😀": 7, "\xff": 4} {
+		if n, b := Measure([]Line{{OpAdded, text}}); n != 1 || b != want {
+			t.Errorf("Measure(%q) = %d, %d; want 1, %d", text, n, b, want)
+		}
+	}
+	if n, b := Measure(nil); n != 0 || b != 0 {
+		t.Errorf("Measure(nil) = %d, %d", n, b)
+	}
+}
+
+func TestChangesAndTextBytes(t *testing.T) {
+	ls, _, _ := Diff([]string{"a", "b", "c"}, []string{"a", "X", "Y", "c", "d"}, 3)
+	if a, r := Changes(ls); a != 3 || r != 1 {
+		t.Errorf("Changes = +%d -%d, want +3 -1\n%s", a, r, render(ls))
+	}
+	if got := TextBytes([]string{"ab", "ä", ""}); got != 3+3+1 {
+		t.Errorf("TextBytes = %d", got)
+	}
+}
+
+// An empty comparison is the same text and has no diff to omit; the folded
+// diff of a real change has no hidden part (omitted means no lines at all).
+func TestDiffEmptyAndSame(t *testing.T) {
+	ls, same, ok := Diff(nil, nil, 3)
+	if !ok || !same || len(ls) != 0 || Exceeds(ls, 10, 1024) != "" {
+		t.Errorf("empty: %v %v %v", ls, same, ok)
+	}
+}

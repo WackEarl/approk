@@ -62,6 +62,64 @@ type Similar struct {
 	Same bool `json:"same,omitempty"`
 	// DiffNote says why there is no diff although Best exists.
 	DiffNote string `json:"diff_note,omitempty"`
+	// DiffSummary is set instead of Diff when the difference is too large
+	// to show (limits.diff_max_lines, limits.diff_max_bytes, or too many
+	// differing lines to compute). Never part of a hash or a binding.
+	DiffSummary *DiffSummary `json:"diff_summary,omitempty"`
+}
+
+// OldShort and NewShort are the first 12 characters of the code hashes, for
+// the page.
+func (d *DiffSummary) OldShort() string { return shortHash(d.OldCodeHash) }
+
+// NewShort is the short form of NewCodeHash.
+func (d *DiffSummary) NewShort() string { return shortHash(d.NewCodeHash) }
+
+// AddedCount and RemovedCount are Added and Removed for the page (0 when
+// they were not computed).
+func (d *DiffSummary) AddedCount() int { return derefInt(d.Added) }
+
+// RemovedCount is Removed, or 0.
+func (d *DiffSummary) RemovedCount() int { return derefInt(d.Removed) }
+
+func derefInt(p *int) int {
+	if p == nil {
+		return 0
+	}
+	return *p
+}
+
+func shortHash(h string) string {
+	if len(h) > 12 {
+		return h[:12]
+	}
+	return h
+}
+
+// DiffSummary says how large a difference is that is not shown.
+type DiffSummary struct {
+	// Reason is similar.OmitLines, OmitBytes or OmitCells.
+	Reason string `json:"reason"`
+	// Limit is the limit that the diff exceeded (lines or bytes, by Reason);
+	// 0 for OmitCells.
+	Limit int `json:"limit,omitempty"`
+	// DiffLines and DiffBytes are the size of the diff as it would be shown
+	// (similar.Measure); 0 for OmitCells, where it is not computed.
+	DiffLines int `json:"diff_lines,omitempty"`
+	DiffBytes int `json:"diff_bytes,omitempty"`
+	// OldLines to NewBytes are the size of the two compared texts
+	// (similar.Document).
+	OldLines int `json:"old_lines"`
+	NewLines int `json:"new_lines"`
+	OldBytes int `json:"old_bytes"`
+	NewBytes int `json:"new_bytes"`
+	// Added and Removed are the lines that differ; nil for OmitCells.
+	Added   *int `json:"added,omitempty"`
+	Removed *int `json:"removed,omitempty"`
+	// OldCodeHash is the code hash of the earlier run, NewCodeHash that of
+	// this run.
+	OldCodeHash string `json:"old_code_hash"`
+	NewCodeHash string `json:"new_code_hash"`
 }
 
 // requesterKey is the owner of a run for comparisons: the client, or the
@@ -184,13 +242,44 @@ func (e *Engine) SimilarApprovals(ctx context.Context, r *store.Run, a *action.A
 		e.log.Warn("similar approvals: archive of the earlier run", "run", old.ID, "error", err)
 		out.DiffNote = "The archive of that run cannot be read, so no diff is shown."
 	default:
-		if lines, same, fits := similar.Diff(similar.Document(oa), similar.Document(a), 3); fits {
-			out.Diff, out.Same = lines, same
-		} else {
-			out.DiffNote = "The two scripts differ in too many lines for a diff."
-		}
+		out.compare(e, r, old, oa, a)
 	}
 	return out, nil
+}
+
+// compare sets the diff of the earlier run (oa) against this one (a), or,
+// when it is too large to show, DiffSummary and DiffNote instead. A diff
+// above a limit is left out altogether, never cut off: a part would look
+// complete. Only the display is bounded; code hash, params hash and binding
+// of the run do not depend on it, and nothing is stored.
+func (out *Similar) compare(e *Engine, r, old *store.Run, oa, a *action.Action) {
+	oldDoc, newDoc := similar.Document(oa), similar.Document(a)
+	sum := &DiffSummary{OldLines: len(oldDoc), NewLines: len(newDoc), OldBytes: similar.TextBytes(oldDoc), NewBytes: similar.TextBytes(newDoc), OldCodeHash: old.CodeHash, NewCodeHash: r.CodeHash}
+	lines, same, fits := similar.Diff(oldDoc, newDoc, 3)
+	if !fits {
+		sum.Reason = similar.OmitCells
+		out.DiffNote = "The two scripts differ in too many lines for a diff."
+		out.DiffSummary = sum
+		e.log.Info("similar: diff omitted", "run", r.ID, "reason", sum.Reason, "lines", 0, "bytes", 0)
+		return
+	}
+	n, b := similar.Measure(lines)
+	maxLines, maxBytes := e.cfg.Limits.DiffMaxLines, e.cfg.Limits.DiffMaxBytes
+	sum.Reason = similar.Exceeds(lines, maxLines, maxBytes)
+	if sum.Reason == "" {
+		out.Diff, out.Same = lines, same
+		return
+	}
+	sum.Limit = maxLines
+	if sum.Reason == similar.OmitBytes {
+		sum.Limit = maxBytes
+	}
+	sum.DiffLines, sum.DiffBytes = n, b
+	added, removed := similar.Changes(lines)
+	sum.Added, sum.Removed = &added, &removed
+	out.DiffNote = fmt.Sprintf("The change is too large for a diff (%d lines, %d bytes; limit %d %s): +%d / -%d lines. Read the full code.", n, b, sum.Limit, sum.Reason, added, removed)
+	out.DiffSummary = sum
+	e.log.Info("similar: diff omitted", "run", r.ID, "reason", sum.Reason, "lines", n, "bytes", b)
 }
 
 // TemplateInput is what a person gives when saving a run as a template.

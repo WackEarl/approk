@@ -21,6 +21,10 @@ limits:
   restart_wait: 5m       # how long a run waits for approk to come back after a part that restarts approk
   max_parallel_runs: 4
   queued_max_age: 3h     # a run queued longer than this (waiting for a slot, or at the start) ends as queued_timeout
+  # The diff in the hint about similar earlier approvals (templates.hints) is left out, with a
+  # summary instead, when it has more lines or bytes than this. Never cut off. 0 or unset = default.
+  diff_max_lines: 200    # 10 to 5000
+  diff_max_bytes: 16384  # 1024 to 1048576
   max_pending_per_client: 20
   kill_grace: 10s
 approvals:
