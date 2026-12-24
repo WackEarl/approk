@@ -188,7 +188,7 @@ Per run and part (`RunPart`): `part_id`, `state` (`pending`, `skipped`, `backup`
 
 ### 4.4 Approval (`Approval`)
 
-`id`, `run_id`, `state` (`pending`, `approved`, `denied`, `expired`), `binding_hash` (computed at approval, 4.7), `confirmed_categories` (per part, confirmed or changed by the human), `backup_enabled`, `double_confirmed_at` (only for `irreversible`), `decided_by` (user), `decided_at`, `deny_reason`, `expires_at`.
+`id`, `run_id`, `state` (`pending`, `approved`, `denied`, `expired`, `stale`, `cancelled`: a run withdrawn before anyone decided, nobody denied it), `binding_hash` (computed at approval, 4.7), `confirmed_categories` (per part, confirmed or changed by the human), `backup_enabled`, `double_confirmed_at` (only for `irreversible`), `decided_by` (user), `decided_at`, `deny_reason`, `expires_at`.
 
 ### 4.4a Review (`Review`)
 
@@ -416,6 +416,7 @@ Final states: `succeeded`, `reverted` (run failed, everything reverted), `halted
   - **Safety:** the state changes atomically from `halted` to `reverting`, so it can never run twice at once, and a repeated request answers 409 (the web UI shows "already running"). It takes the locks of the run like any run and waits `locks.wait_timeout`; if they stay taken the run is `halted` as before and the button comes back. Before it starts, the binding of the run (code, parameters, targets, isolation, categories) is checked against the current configuration; if it changed, or the work directory was cleaned up, or an executor is gone, it is refused and the page says why (**stale handling**). Start, refusal and end are in the audit log (`revert_started`, `revert_refused`, `run_finished`).
   - **End state:** `reverted` when nothing is left and no irreversible part changed something; `halted_reverted` when no revert failed but irreversible parts stay changed; `halted` again when a revert did not pass. The message names what was reverted, what was not and which irreversible parts stay.
   - **Not covered:** `interrupted` runs (the process on the target may still be running) and clients; reverting those stays a new ad-hoc script with approval.
+- A run that is cancelled while it waits for approval (`pending_approval`, `dry_run`) ends as `cancelled`, and its approval as `cancelled` (not `denied`: nobody decided). It leaves the list of open approvals, a late approval is refused, and only `run_finished` is sent.
 - Cancellation by a user or an authorized client: the running process receives SIGTERM, after 10 s SIGKILL, and is then treated like a failure. With SSH the **whole process group on the target** is terminated, not only the local SSH client. A run waiting in `queued` for a lock can also be cancelled.
 - **A part that restarts approk (`restarts_approk: true`).** Only on the `ssh` and `docker` executors, and only with a `test`. The part stops approk itself (for example a self-update). When approk shuts down for it, the run goes to `restarting` instead of `interrupted`; the part is `awaiting_restart`, and the exit code of the restart command is not evaluated. At the next start approk resumes the run: it reconnects to the target, runs the `test` of that part with its usual retries, and then runs the remaining parts. Only the test decides whether the restart worked. The run resumes from the archived copy, and the binding hash is checked again before every part, so it runs exactly the approved parts; on a mismatch the run is `halted` without any revert (a person decides about the remaining revert). With ssh, approk waits until the restart code has ended on the target before it runs the test. If the test fails, the normal revert path applies. If approk is not back, or the test does not pass, within `limits.restart_wait` (default 5 minutes), the run is `interrupted` as below. A shutdown during any other part, or during a flagged part in `--dry-run`, is never treated as a restart. The audit log shows `restarting` and `run_resumed`. A run in `restarting` cannot be cancelled until it has resumed.
 - After a restart of the service, runs in `running` or `reverting` are marked `interrupted` and not continued automatically. The human sees the state per part. The wrapper on the target writes a PID file into the working directory. For `interrupted` runs approk uses it to check whether the process on the target is still running and shows this in the UI.
@@ -526,7 +527,7 @@ Permissions per client:
 | `dry_run_adhoc` | reserved; does not trigger a dry run before approval for ad-hoc scripts (9.2) |
 | `read_runs` | read own runs (default), `read_all_runs` all runs |
 | `read_audit` | search the audit log |
-| `cancel` | cancel own runs |
+| `cancel` | cancel own runs (also while they wait for approval) |
 | `request_revert` | request the revert of a finished run it may see (7.4); never approves it |
 | `review` | answer reviews that are asked of it (9.5); a review is a hint and never approves |
 

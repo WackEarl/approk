@@ -9,8 +9,8 @@
     {{with $d.Run.Ticket}}<dt>Ticket</dt><dd>{{.}}</dd>{{end}}
     {{with $d.Run.RevertOf}}<dt>Reverts</dt><dd><a href="/runs/{{.}}">run {{.}}</a></dd>{{end}}
     <dt>Deadline</dt><dd>{{when $d.Approval.ExpiresAt}}{{if $pending}} <span class="muted">({{left $d.Approval.ExpiresAt}})</span>{{end}}</dd>
-    {{with $d.Approval.Comment}}<dt>Comment</dt><dd class="comment-text">{{.}}</dd>{{end}}
-    <dt>Status</dt><dd><span class="state {{$d.Run.State}}">{{$d.Run.State}}</span>{{if eq $d.Run.State "stale"}}{{with $d.Run.Message}} – {{.}}{{end}}{{else if ne $d.Approval.State "pending"}} · {{$d.Approval.State}}{{end}}</dd>
+    {{if ne $d.Approval.State "cancelled"}}{{with $d.Approval.Comment}}<dt>Comment</dt><dd class="comment-text">{{.}}</dd>{{end}}{{end}}
+    <dt>Status</dt><dd><span class="state {{$d.Run.State}}">{{$d.Run.State}}</span>{{if eq $d.Run.State "stale"}}{{with $d.Run.Message}} – {{.}}{{end}}{{else if and (ne $d.Approval.State "pending") (ne $d.Approval.State "cancelled")}} · {{$d.Approval.State}}{{end}}</dd>
     {{if gt $d.Approval.Required 1}}<dt>Approvals</dt><dd>{{$d.Approval.Given}} of {{$d.Approval.Required}} approved{{range $d.Approval.Votes}}<br>{{.Username}}: {{.Decision}}, {{when .At}}{{with .Comment}}: &ldquo;{{.}}&rdquo;{{end}}{{if and $pending (not .Counts) (eq .Decision "approve")}} <span class="muted">(does not count: not an active approver any more)</span>{{end}}{{with .ConfirmedCategories}} (categories: {{range $k, $v := .}}{{$k}} {{$v}}; {{end}}){{end}}{{end}}</dd>{{end}}
   </dl>
   {{template "params" $d.Run.Params}}
@@ -28,6 +28,7 @@
   </details>
 </section>
 {{if and (eq $d.Run.State "stale") .Approve}}{{template "again" (dict "ID" $d.Run.ID "CSRF" $csrf)}}{{end}}
+{{if eq $d.Approval.State "cancelled"}}<p role="note"><strong>Withdrawn</strong> by {{people $d.Approval.DecidedBy}} before anyone decided. Nobody denied it.</p>{{end}}
 {{with $blocked}}<div class="warn" role="alert"><strong>This approval cannot be decided.</strong> {{.}}. approk could not record this in its database, so it refuses every decision on it. Check the logs and the database, then request the run again.</div>{{end}}
 {{if $d.Approval.Held}}<div class="warn" role="note" id="review-hold"><strong>Waiting for the reviews.</strong> This request is not in the inbox and no notification went out. approk announces it when every asked review is answered, at the latest {{when $d.Approval.HoldUntil}} ({{holdleft $d.Approval.HoldUntil}}). A review is only a hint: you can decide now, and the deadline above does not move.</div>{{end}}
 {{template "attached" (dict "ID" $d.Run.DocumentID "Doc" .Data.Document "Gone" .Data.DocumentGone)}}

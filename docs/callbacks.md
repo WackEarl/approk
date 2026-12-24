@@ -85,6 +85,10 @@ asked) is for the push notification only and is not sent as a callback.
  "comment": "A, the text is shorter", "decision_url": "https://approk.example.com/decisions/01J..."}
 ```
 
+A run that is cancelled while it waits for approval sends only `run_finished` (state
+`cancelled`): its approval is `cancelled`, nobody denied it, so there is no `denied`
+event.
+
 `comment` is the optional text of the person who decided (see
 [A comment with the decision](api.md#a-comment-with-the-decision)). It is in the
 events `approved` and `denied` and in the storage review events
