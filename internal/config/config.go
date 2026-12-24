@@ -69,6 +69,13 @@ type Config struct {
 		// slot, or for the start after a restart of approk) before it ends
 		// as queued_timeout. The age counts from the decision.
 		QueuedMaxAge Duration `yaml:"queued_max_age"`
+		// DiffMaxLines and DiffMaxBytes bound the diff in the hint about
+		// similar earlier approvals (templates.hints). A diff above either
+		// limit is left out altogether, in favour of a short summary: a
+		// diff cut off would look complete. 0 is the default (200 lines,
+		// 16384 bytes). The approval is bound to the full code either way.
+		DiffMaxLines int `yaml:"diff_max_lines"`
+		DiffMaxBytes int `yaml:"diff_max_bytes"`
 	} `yaml:"limits"`
 	Approvals struct {
 		TTL Duration `yaml:"ttl"`
@@ -559,6 +566,8 @@ func (c *Config) defaults() {
 	dflt(&l.KillGrace, Duration(10*time.Second))
 	dflt(&l.RestartWait, Duration(5*time.Minute))
 	dflt(&l.QueuedMaxAge, Duration(3*time.Hour))
+	dflt(&l.DiffMaxLines, 200)
+	dflt(&l.DiffMaxBytes, 16384)
 	dflt(&c.Approvals.TTL, Duration(24*time.Hour))
 	dflt(&c.Approvals.MinApprovals, 1)
 	dflt(&c.Decisions.DefaultTTL, Duration(24*time.Hour))
@@ -639,6 +648,12 @@ func (c *Config) check() error {
 	}
 	if w := c.Limits.QueuedMaxAge.D(); w < time.Minute || w > 720*time.Hour {
 		problems = append(problems, "limits.queued_max_age must be between 1m and 720h")
+	}
+	if n := c.Limits.DiffMaxLines; n < 10 || n > 5000 {
+		problems = append(problems, "limits.diff_max_lines must be between 10 and 5000")
+	}
+	if n := c.Limits.DiffMaxBytes; n < 1024 || n > 1048576 {
+		problems = append(problems, "limits.diff_max_bytes must be between 1024 and 1048576")
 	}
 	if c.Limits.Parts.SoftLimitChars > c.Limits.Parts.HardLimitChars {
 		problems = append(problems, "limits.parts.soft_limit_chars must not exceed hard_limit_chars")

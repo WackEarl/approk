@@ -768,3 +768,30 @@ func TestMinApprovalsSetting(t *testing.T) {
 		}
 	}
 }
+
+func TestDiffLimitsDefaultsAndValidation(t *testing.T) {
+	for _, in := range []string{"", "limits:\n  diff_max_lines: 0\n  diff_max_bytes: 0\n"} { // 0 is the default
+		c, err := Parse([]byte(in))
+		if err != nil || c.Limits.DiffMaxLines != 200 || c.Limits.DiffMaxBytes != 16384 {
+			t.Errorf("%q: diff limits = %d / %d, %v; want 200 / 16384", in, c.Limits.DiffMaxLines, c.Limits.DiffMaxBytes, err)
+		}
+	}
+	const lines, bytes = "limits.diff_max_lines must be between 10 and 5000", "limits.diff_max_bytes must be between 1024 and 1048576"
+	for _, tc := range []struct{ key, val, want string }{
+		{"diff_max_lines", "9", lines}, {"diff_max_lines", "5001", lines}, {"diff_max_lines", "-1", lines},
+		{"diff_max_bytes", "1023", bytes}, {"diff_max_bytes", "1048577", bytes}, {"diff_max_bytes", "-1", bytes},
+	} {
+		if _, err := Parse([]byte("limits:\n  " + tc.key + ": " + tc.val + "\n")); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: %s = %v, want %q", tc.key, tc.val, err, tc.want)
+		}
+	}
+	for _, tc := range []struct {
+		in         string
+		lines, byt int
+	}{{"limits:\n  diff_max_lines: 10\n  diff_max_bytes: 1024\n", 10, 1024}, {"limits:\n  diff_max_lines: 5000\n  diff_max_bytes: 1048576\n", 5000, 1048576}} {
+		c, err := Parse([]byte(tc.in))
+		if err != nil || c.Limits.DiffMaxLines != tc.lines || c.Limits.DiffMaxBytes != tc.byt {
+			t.Errorf("%q: %d / %d, %v", tc.in, c.Limits.DiffMaxLines, c.Limits.DiffMaxBytes, err)
+		}
+	}
+}
