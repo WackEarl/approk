@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -29,6 +30,30 @@ func (s *Server) routesDecisionsWeb() {
 		return s.renderDecision(w, r, p, http.StatusOK, r.PathValue("id"), "")
 	}))
 	m.HandleFunc("POST /decisions/{id}/answer", s.web(approverReq, s.webAnswerDecision))
+}
+
+// orderDecisions puts decisions in the order they were submitted: the oldest
+// first, with the smaller ID first at the same time. The deadline does not
+// decide the order (it only decides whether a decision is still open).
+func orderDecisions(ds []*store.Decision) {
+	sort.SliceStable(ds, func(i, j int) bool {
+		if !ds[i].CreatedAt.Equal(ds[j].CreatedAt) {
+			return ds[i].CreatedAt.Before(ds[j].CreatedAt)
+		}
+		return ds[i].ID < ds[j].ID
+	})
+}
+
+// openDecisionsInOrder lists the open decisions (not expired, as the count in
+// the menu) in the order of orderDecisions. The inbox and the next button
+// both use it, so they never disagree.
+func (s *Server) openDecisionsInOrder(ctx context.Context) ([]*store.Decision, error) {
+	ds, err := s.e.Decisions(ctx, "", store.DecisionOpen)
+	if err != nil {
+		return nil, err
+	}
+	orderDecisions(ds)
+	return ds, nil
 }
 
 // decisionRow is a line of the list.

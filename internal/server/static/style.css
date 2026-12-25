@@ -479,3 +479,5 @@ table.decisions td.decision-q { overflow-wrap: anywhere; }
 .rights-form .buttons { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
 .rights-form .buttons button, .rights-form .buttons .button { min-height: 2.75rem; min-width: 2.75rem; display: inline-flex; align-items: center; justify-content: center; }
 .row-actions a.button { display: inline-flex; align-items: center; min-height: 2.75rem; }
+/* Inbox (#585): the button under the new documents is a 44 px touch target. */
+form.row-actions button { min-height: 2.75rem; min-width: 2.75rem; padding: .5rem 1.2rem; }

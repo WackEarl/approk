@@ -479,6 +479,11 @@ func (s *Server) webDocument(w http.ResponseWriter, r *http.Request, p *principa
 	if err != nil {
 		return err
 	}
+	// Opening the page is what "read" means for the inbox (not /raw, not a
+	// file of the document). The page still works when this fails.
+	if err := s.st.MarkDocumentSeen(r.Context(), p.user.ID, d.ID); err != nil {
+		s.log.Warn("mark document seen", "document", d.ID, "error", err)
+	}
 	s.render(w, r, p, 200, "document", d.Title, data)
 	return nil
 }
