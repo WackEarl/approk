@@ -125,18 +125,19 @@ func TestDocumentImportRefusals(t *testing.T) {
 	evil := en.bearer(en.client("evil", store.Permissions{ShareDocument: true}))
 
 	for name, path := range map[string]string{
-		"parent":              "../other/secret.png",
-		"parent in the way":   "x/../../other/secret.png",
-		"absolute":            filepath.Join(dir, "other", "secret.png"),
-		"absolute /etc":       "/etc/passwd",
-		"symlink outside":     "link-out.png",
-		"symlink to client":   "link-other.png",
-		"symlink absolute":    "link-abs.png",
-		"symlink relative up": "link-up.png",
-		"directory":           "dir.png",
-		"missing":             "nope.png",
-		"empty":               "",
-		"dot":                 ".",
+		"parent":                      "../other/secret.png",
+		"parent in the way":           "x/../../other/secret.png",
+		"directory of another client": "other/secret.png",
+		"absolute":                    filepath.Join(dir, "other", "secret.png"),
+		"absolute /etc":               "/etc/passwd",
+		"symlink outside":             "link-out.png",
+		"symlink to client":           "link-other.png",
+		"symlink absolute":            "link-abs.png",
+		"symlink relative up":         "link-up.png",
+		"directory":                   "dir.png",
+		"missing":                     "nope.png",
+		"empty":                       "",
+		"dot":                         ".",
 	} {
 		body := docBody("ok.png")
 		body["attachments"] = []map[string]string{{"path": path, "name": "a.png"}}
