@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/WackEarl/approk/internal/config"
 	"github.com/WackEarl/approk/internal/store"
@@ -122,6 +124,10 @@ func TestDocumentImportRefusals(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	fifo := filepath.Join(dir, "bot", "fifo.png")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	bot := en.bearer(en.client("bot", store.Permissions{ShareDocument: true}))
 	evil := en.bearer(en.client("evil", store.Permissions{ShareDocument: true}))
 
@@ -165,8 +171,33 @@ func TestDocumentImportRefusals(t *testing.T) {
 			}
 		}
 	}
-	// A file over the limit.
+	// A FIFO in the client's directory is refused at once; it must not hold
+	// the request while it waits for a writer.
 	var e map[string]any
+	type answer struct {
+		st  int
+		msg string
+	}
+	done := make(chan answer, 1)
+	go func() {
+		var fe map[string]any
+		st := bot.do("POST", "/api/v1/documents", docBody("fifo.png"), &fe)
+		msg, _ := fe["error"].(string)
+		done <- answer{st, msg}
+	}()
+	select {
+	case a := <-done:
+		if a.st != 400 || !strings.Contains(a.msg, "not found or not allowed") {
+			t.Errorf("fifo: status %d, message %q; want 400 not found or not allowed", a.st, a.msg)
+		}
+	case <-time.After(5 * time.Second):
+		// Let the stuck open finish so the server can stop.
+		if w, err := os.OpenFile(fifo, os.O_RDWR, 0); err == nil {
+			defer w.Close()
+		}
+		t.Fatal("fifo: the request hangs")
+	}
+	// A file over the limit.
 	if st := bot.do("POST", "/api/v1/documents", docBody("big.png"), &e); st != 400 && st != 404 {
 		t.Errorf("over the limit: %d %v", st, e)
 	}

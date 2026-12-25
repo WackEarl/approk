@@ -5,6 +5,7 @@ import (
 	"os"
 	"regexp"
 	"strings"
+	"syscall"
 )
 
 // clientDirName is what a client name must look like to be a directory name.
@@ -34,7 +35,9 @@ func (s *Store) readImport(client, rel string, limit int) ([]byte, error) {
 		return nil, notFound
 	}
 	defer root.Close()
-	f, err := root.Open(rel)
+	// O_NONBLOCK: opening a FIFO without a writer would otherwise wait for
+	// ever and hold the request; the regular-file check below refuses it.
+	f, err := root.OpenFile(rel, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, notFound
 	}
