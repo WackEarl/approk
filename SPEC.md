@@ -101,6 +101,7 @@ A client with the permission `share_document` submits a document for viewing: Ma
 - Submission over MCP (`approk_share_document`) or REST (`POST /documents`) with title, format and content. The answer contains `document_id` and `view_url`. The size limit is configurable (`documents.max_bytes`, default 1 MiB per document); larger documents are refused.
 - A request names a document with `document_id`; a client can only name a document of its own (a document of another client is refused like a missing one, without telling which ids exist). The approval says who attached it and that approk has not checked it. A person requesting a run can name any document.
 - Every document has its own URL in the UI, visible only to signed-in users. The UI lists the documents with title, submitting client and time.
+- A document that a client shared freely (not as the context of a decision, not as the attachment of a run) is a card in the inbox until the signed-in user opens its page (table `document_views`, migration 0021; per user; the last 7 days, at most 20; *Mark all as read*). It does not count in the inbox counter and sends no push.
 - Storage: metadata in SQLite, content in the archive directory. Retention is configurable (`documents.retention`, default 180 days).
 - Markdown rendering sanitizes HTML: no scripts, no event handlers, no `javascript:` or `data:` links. Images only when they are delivered with the document; external image URLs are not loaded. The page runs under the strict Content Security Policy (section 16).
 - Audit: document submitted, with client, `document_id`, format and size.
@@ -113,6 +114,7 @@ A client with the permission `ask_decision` asks a person a question with 2 to 6
 - A decision is open until `ttl` (default `decisions.default_ttl` 24h, 1 minute to `decisions.max_ttl` 168h). A client has at most `decisions.max_open_per_client` (10) open decisions.
 - It is answered once, by an approver or admin in a user session with the CSRF token (`POST /decisions/{id}/answer`); never by a client token, a viewer or an MCP tool. A second answer or an answer after the time is `409`.
 - The client is told by the callback `decision_answered` or `decision_expired` (section 15) and can read the decision with `approk_get_decision` or `GET /decisions/{id}` (own decisions only).
+- The inbox lists the open decisions in the order they were submitted (oldest first, then by ID), and counts them. On the decision page a *Next decision* button leads to the next open decision in the same order (to the oldest open one from an answered or expired decision; wrapping around from an open one; none when no other is open: *No more open decisions.*). An optional checkbox in the answer form (off by default, remembered in the cookie `approk_next`) sends the answer on to the oldest open decision.
 - Audit: `decision_asked`, `decision_answered` (the key and the length of the comment, not the comment), `decision_expired`. Table `decisions` (migration 0018); the rows are kept, the document follows `documents.retention`.
 
 ### 3.3 Ad-hoc scripts as templates
@@ -672,7 +674,7 @@ Mobile-first, as a **PWA** (manifest, installable), large buttons, light and dar
 | View | Content |
 |---|---|
 | Sign in | user name, password, TOTP |
-| **Approval inbox** | open approvals with a counter, sorted by age, client, action, category chips. Also open storage reviews, marked as "storage review" |
+| **Inbox** | what waits for the user: open approvals (sorted by age, client, action, category chips; also open storage reviews, marked as "storage review"), open decisions (oldest first) and new documents; the counter counts approvals and open decisions; then the active runs |
 | **Storage review** | submitting client, action ID, version number, approval mode, parameter definitions, every part with category, executor and target, **complete code** (with `precheck`, `test`, `revert`, `backup`) and `files:`, lint notes, the active version number when a version is already active. Buttons **Save** and **Deny** (with reason) |
 | **Approval view** | client, reason, ticket, parameters, every part with title, purpose, category chip (proposed by the bot, changeable by the human), executor and target, **complete code** (wrapping, with syntax highlighting, test, revert, backup), dry-run plan, lint notes, backup switch (for `irreversible`), binding hash. Buttons **Approve** and **Deny** (with reason). For `irreversible` a second confirmation step; for an ad-hoc run the hint about similar earlier approvals with a diff (3.3) |
 | Actions | fixed actions as large buttons, by group, with source (`yaml` or `saved`) and version number. Parameter form, dry-run button. Marked "without approval" for `approval: none`, additionally "irreversible, runs without confirmation" for `irreversible` parts. For saved actions: disable, enable, delete (human only). Live status next to the action (10.5) |
