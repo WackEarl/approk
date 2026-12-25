@@ -49,7 +49,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	// counts the admins before it deletes one) takes the write lock at BEGIN,
 	// so two of them run one after the other instead of failing with
 	// SQLITE_BUSY_SNAPSHOT.
-	dsn := "file:" + path + "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)"
+	dsn := "file:" + path + "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)"
 	if path == ":memory:" {
 		dsn = "file::memory:?_txlock=immediate&_pragma=foreign_keys(1)"
 	}
