@@ -74,8 +74,8 @@ func webpSize(b []byte) (w, h int, ok bool) {
 	}
 	switch string(b[12:16]) {
 	case "VP8X":
-		w = 1 + int(b[24]) | int(b[25])<<8 | int(b[26])<<16
-		h = 1 + int(b[27]) | int(b[28])<<8 | int(b[29])<<16
+		w = 1 + (int(b[24]) | int(b[25])<<8 | int(b[26])<<16)
+		h = 1 + (int(b[27]) | int(b[28])<<8 | int(b[29])<<16)
 	case "VP8L":
 		if b[20] != 0x2f {
 			return 0, 0, false

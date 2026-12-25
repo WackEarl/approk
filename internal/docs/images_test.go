@@ -173,6 +173,67 @@ func TestImageValidation(t *testing.T) {
 	})
 }
 
+// TestWebPSize pins the size read from each chunk kind, above 255 and above
+// 65535 (a lost carry in the 24-bit VP8X fields made 512 read as 256).
+func TestWebPSize(t *testing.T) {
+	for _, c := range []struct {
+		kind string
+		w, h int
+	}{
+		{"VP8X", 10, 20}, {"VP8X", 256, 256}, {"VP8X", 512, 300}, {"VP8X", 300, 512},
+		{"VP8X", 65536, 1000}, {"VP8X", 1000, 65536}, {"VP8X", 1 << 24, 1}, {"VP8X", 1, 1 << 24},
+		{"VP8L", 512, 300}, {"VP8L", 16384, 16384},
+		{"VP8 ", 512, 300}, {"VP8 ", 16383, 16383},
+	} {
+		w, h, ok := webpSize(webpHeader(c.kind, c.w, c.h))
+		if !ok || w != c.w || h != c.h {
+			t.Errorf("%s %dx%d: read %dx%d ok=%v", c.kind, c.w, c.h, w, h, ok)
+		}
+	}
+	// The error names the real size.
+	_, err := checkImage("a.webp", "", webpHeader("VP8X", 65536, 1000))
+	if err == nil || !strings.Contains(err.Error(), "65536x1000") {
+		t.Errorf("65536x1000 must be refused with its real size, got %v", err)
+	}
+	if _, err := checkImage("a.webp", "", webpHeader("VP8X", 8000, 5000)); err != nil {
+		t.Errorf("exactly 40 megapixels must pass: %v", err)
+	}
+	if _, err := checkImage("a.webp", "", webpHeader("VP8X", 8001, 5000)); err == nil {
+		t.Error("over 40 megapixels must be refused")
+	}
+}
+
+// TestWebPRIFFLength pins the check of the RIFF length against the data.
+func TestWebPRIFFLength(t *testing.T) {
+	withLen := func(b []byte, n uint32) []byte {
+		c := append([]byte{}, b...)
+		binary.LittleEndian.PutUint32(c[4:], n)
+		return c
+	}
+	good := webpHeader("VP8X", 10, 20)
+	full := uint32(len(good) - 8)
+	for name, c := range map[string]struct {
+		b  []byte
+		ok bool
+	}{
+		"exact length":              {withLen(good, full), true},
+		"one byte too long":         {withLen(good, full+1), false},
+		"far too long":              {withLen(good, 1<<20), false},
+		"overflowing length":        {withLen(good, 0xffffffff), false},
+		"truncated data":            {good[:len(good)-1], false},
+		"truncated to the header":   {good[:30], false},
+		"shortest file, exact":      {withLen(webpHeader("VP8L", 4, 4)[:30], 22), true},
+		"one byte under the header": {withLen(webpHeader("VP8L", 4, 4)[:29], 21), false},
+	} {
+		if _, _, ok := webpSize(c.b); ok != c.ok {
+			t.Errorf("%s: accepted=%v, want %v", name, ok, c.ok)
+		}
+		if _, err := checkImage("a.webp", "", c.b); (err == nil) != c.ok {
+			t.Errorf("%s: checkImage err=%v, want ok=%v", name, err, c.ok)
+		}
+	}
+}
+
 func TestAltText(t *testing.T) {
 	p := pngBytes(t, 2, 2)
 	ds, st := newStore(t, 4096)
