@@ -31,8 +31,8 @@
 </a>
 {{end}}
 <form method="post" action="/inbox/documents/seen" class="row-actions">
-  <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <button type="submit">Mark all as read</button>
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
 </form>
 {{end}}
 {{if not (or .Data.Items .Data.Decisions .Data.Documents)}}

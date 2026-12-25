@@ -727,6 +727,8 @@ async function inboxSuite() {
         documents: document.querySelectorAll('a.card.item[href^="/documents/"]').length,
         metas: [...document.querySelectorAll(".item-meta")].map((e) => e.scrollHeight <= e.clientHeight + 1),
         button: r ? { w: r.width, h: r.height } : null,
+        indent: r ? r.left - document.querySelector('a.card.item[href^="/documents/"]').getBoundingClientRect().left : null,
+        margin: btn ? getComputedStyle(btn).marginLeft : null,
       };
     });
     check(m.scroll === m.inner, `${tag} no sideways scrolling (${m.scroll} vs ${m.inner})`);
@@ -735,6 +737,7 @@ async function inboxSuite() {
     check(m.decisions === 5 && m.approvals === 3 && m.documents === 3, `${tag} 5 decisions, 3 approvals, 3 documents (${m.decisions}, ${m.approvals}, ${m.documents})`);
     check(m.metas.length === 11 && m.metas.every(Boolean), `${tag} every meta line is one line (${m.metas.length} lines)`);
     check(m.button !== null && m.button.h >= 44 && m.button.w >= 44, `${tag} Mark all as read is at least 44 px (${JSON.stringify(m.button)})`);
+    check(m.indent !== null && Math.abs(m.indent) < 0.5, `${tag} Mark all as read is flush left with the cards (indent ${m.indent} px, margin-left ${m.margin})`);
     await shot(page, `inbox-${scheme}-${width}`);
     await ctx.close();
   }
