@@ -153,7 +153,8 @@ func TestSaveAsTemplateBrowser(t *testing.T) {
 
 // TestDecisionPageBrowser: the page of a decision has one big button per
 // answer (at least 56 px high and 12 px apart, the full width at 390 px), the
-// recommended answer first with the text "Recommended", reachable by the
+// recommended answer first, highlighted and announced as "(recommended)" to
+// screen readers but without the word in its visible text, reachable by the
 // keyboard, in the light and the dark theme; an answered and an expired
 // decision have no buttons.
 func TestDecisionPageBrowser(t *testing.T) {

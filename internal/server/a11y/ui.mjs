@@ -563,9 +563,64 @@ async function templateSuite() {
   await plain.close();
 }
 
+// The recommended answer is the first button, filled (class recommended) and
+// marked for screen readers only: its visible text is just the option name,
+// its accessible name ends in "(recommended)", the hidden part is at most
+// 1x1 px. The other answers carry no such mark.
+async function recommendedChecks(page, tag) {
+  const bs = await page.evaluate(() => [...document.querySelectorAll(".choices button")].map((b) => {
+    const clone = b.cloneNode(true);
+    clone.querySelectorAll(".sr-only").forEach((e) => e.remove());
+    return {
+      rec: b.classList.contains("recommended"),
+      visible: clone.textContent.trim(),
+      label: b.querySelector(".choice-label") ? b.querySelector(".choice-label").textContent : null,
+      marks: [...b.querySelectorAll(".sr-only")].map((e) => { const r = e.getBoundingClientRect(); return [r.width, r.height]; }),
+    };
+  }));
+  const [first, ...rest] = bs;
+  check(!!first && first.rec && rest.every((b) => !b.rec), `${tag} the recommended answer is the first button and the only one with the highlight`);
+  check(!!first && first.visible === first.label && !/recommended/i.test(first.visible), `${tag} visible text is only the option name (${first && first.visible})`);
+  check(!!first && first.marks.length === 1 && first.marks.every(([w, h]) => w <= 1 && h <= 1), `${tag} the screen reader mark is at most 1x1 px (${first && JSON.stringify(first.marks)})`);
+  check(rest.every((b) => b.marks.length === 0 && b.visible === b.label), `${tag} the other answers have no mark and show only their name`);
+  const named = page.getByRole("button", { name: /\(recommended\)$/ });
+  check((await named.count()) === 1 && (await named.evaluate((el) => el.classList.contains("recommended") && el === document.querySelector(".choices button"))), `${tag} only the first button has an accessible name ending in "(recommended)"`);
+}
+
+// The same page with a style sheet that lacks button[hidden] and .choices (an
+// outdated cache): nothing may show up that was not meant to, and the text of
+// the recommended answer does not run together.
+async function plainCssSuite() {
+  const mini = "button{display:inline-block;padding:.55rem 1rem}\n.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }\n";
+  const tag = "[mini css, 390px]";
+  const ctx = await newContext(browser, base, { colorScheme: "light", viewport: { width: 390, height: 844 }, serviceWorkers: "block" });
+  let served = 0;
+  await ctx.route("**/static/style.css", (route) => { served++; return route.fulfill({ status: 200, contentType: "text/css", body: mini }); });
+  const page = await ctx.newPage();
+  await page.goto(new URL(suitePath, base).href, { waitUntil: "load" });
+  check(served > 0, `${tag} the page loaded the replacement style sheet`);
+  const m = await page.evaluate(() => {
+    const dummy = document.querySelector("form.answer-form > button");
+    const r = dummy ? dummy.getBoundingClientRect() : null;
+    // Anything in the form that takes room (more than 1x1 px) must show something.
+    const empty = [...document.querySelectorAll("form.answer-form button, form.answer-form input:not([type=hidden])")].filter((el) => {
+      const b = el.getBoundingClientRect();
+      if (b.width <= 1 && b.height <= 1) return false;
+      const text = el.tagName === "INPUT" ? "x" : el.textContent.trim();
+      return text === "";
+    }).length;
+    return { dummy: r ? { w: r.width, h: r.height } : null, empty };
+  });
+  check(m.dummy !== null && m.dummy.w <= 1 && m.dummy.h <= 1, `${tag} the inert default button is at most 1x1 px (${JSON.stringify(m.dummy)})`);
+  check(m.empty === 0, `${tag} no visible empty element in the form (${m.empty})`);
+  await recommendedChecks(page, tag);
+  await ctx.close();
+}
+
 // The pages of a decision: one big button per answer, the recommended one
-// first and marked with text, no sideways scrolling; an answered and an
-// expired decision have no buttons. Paths: open, answered, expired.
+// first and marked by its highlight and screen reader text, no sideways
+// scrolling; an answered and an expired decision have no buttons. Paths: open,
+// answered, expired.
 async function decisionSuite() {
   for (const [scheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]]) {
     const tag = `[${scheme}, ${width}px]`;
@@ -580,8 +635,6 @@ async function decisionSuite() {
         heights: rects.map((r) => r.height),
         widths: rects.map((r) => r.width),
         gaps: rects.slice(1).map((r, i) => r.top - rects[i].bottom),
-        first: bs[0] ? bs[0].textContent.trim() : "",
-        firstTag: bs[0] && bs[0].querySelector(".choice-tag") ? getComputedStyle(bs[0].querySelector(".choice-tag")).display !== "none" && bs[0].querySelector(".choice-tag").getBoundingClientRect().width > 0 : false,
         main: document.getElementById("main").getBoundingClientRect().width,
         scroll: document.documentElement.scrollWidth,
         inner: window.innerWidth,
@@ -592,7 +645,7 @@ async function decisionSuite() {
     check(m.heights.every((h) => h >= 56), `${tag} every button is at least 56 px high (${m.heights.map(Math.round)})`);
     check(m.gaps.every((g) => g >= 12), `${tag} at least 12 px between the buttons (${m.gaps.map(Math.round)})`);
     if (width < 500) check(m.widths.every((w) => w >= m.main - 40), `${tag} the buttons use the full width (${m.widths.map(Math.round)} of ${Math.round(m.main)})`);
-    check(m.first.includes("Recommended") && m.firstTag, `${tag} the recommended answer is first and says so in text (${m.first})`);
+    await recommendedChecks(page, tag);
     check(m.scroll <= m.inner, `${tag} no sideways scrolling (${m.scroll} > ${m.inner})`);
     check(m.h1.length > 0, `${tag} the question is the heading`);
     // Keyboard: Tab reaches the buttons, and the focus is visible.
@@ -621,7 +674,7 @@ async function decisionSuite() {
     }));
     check(posts.length === 0, `${tag} Enter in the comment field sends nothing (${posts.join(", ")})`);
     check(after.n === 3 && !after.text.includes("Answered:") && after.comment === "only a comment", `${tag} Enter in the comment field does not answer: still three buttons, no "Answered:" (${after.n})`);
-    check(/^<button type="submit" disabled="" hidden="" tabindex="-1" aria-hidden="true"><\/button>$/.test(after.first), `${tag} the first child of the form is the inert default button (${after.first})`);
+    check(/^<button type="submit" class="sr-only" disabled="" hidden="" tabindex="-1" aria-hidden="true"><\/button>$/.test(after.first), `${tag} the first child of the form is the inert default button (${after.first})`);
     // The dummy must not be visible (a button rule once overrode [hidden]).
     const dummy = await page.evaluate(() => {
       const el = document.querySelector("form.answer-form > button");
@@ -650,7 +703,10 @@ async function decisionSuite() {
 if (suite === "theme") await themeSuite();
 else if (suite === "status") await statusSuite();
 else if (suite === "template") await templateSuite();
-else if (suite === "decision") await decisionSuite();
+else if (suite === "decision") {
+  await decisionSuite();
+  await plainCssSuite();
+}
 else if (suite === "clients") await clientsSuite();
 else if (suite === "args") {
   await argsSuite();
