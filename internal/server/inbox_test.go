@@ -266,6 +266,11 @@ func TestInboxNewDocuments(t *testing.T) {
 	_, page = victor.page("/")
 	lacks(t, page, "<h2>New documents")
 
+	var views int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM document_views WHERE document_id = ?`, old).Scan(&views); err != nil || views != 0 {
+		t.Errorf("mark all recorded %d views of the document older than 7 days, %v; want none", views, err)
+	}
+
 	// A document attached to a run is not a card either.
 	att := shareDoc(t, bot, "# Attachment")
 	var rr runResponse
@@ -276,6 +281,46 @@ func TestInboxNewDocuments(t *testing.T) {
 	}
 	_, page = alice.page("/")
 	lacks(t, page, `href="/documents/`+att+`"`)
+}
+
+// The section of the new documents has its counter like the other sections,
+// but documents do not count in the header. With only new documents the inbox
+// does not say that nothing is waiting.
+func TestInboxDocumentsCounterAndLimit(t *testing.T) {
+	en := newEnv(t)
+	bot := en.bearer(en.client("bot", store.Permissions{ShareDocument: true}))
+	alice := webLogin(t, en, "alice")
+	var ids []string
+	for range inboxDocumentLimit + 1 {
+		ids = append(ids, shareDoc(t, bot, "# Doc"))
+	}
+	_, page := alice.page("/")
+	section := inboxSection(page, "New documents")
+	got := cardIDs(inboxDocCardRe, section)
+	if len(got) != 20 || got[0] != ids[20] || got[19] != ids[1] {
+		t.Errorf("%d cards, want the newest 20 without the oldest of 21: %v", len(got), got)
+	}
+	contains(t, section, `<h2>New documents <span class="count">20<span class="sr-only"> unread</span></span></h2>`)
+	lacks(t, page, "Nothing waiting for you.")
+	if n := inboxBadge(t, page); n != "" {
+		t.Errorf("header counter = %q, want none: documents do not count", n)
+	}
+}
+
+// Invisible and direction-changing characters of a title are shown, not obeyed
+// (values written straight into the store).
+func TestInboxShowsHiddenControls(t *testing.T) {
+	en := newEnv(t)
+	en.client("bot", store.Permissions{})
+	alice := webLogin(t, en, "alice")
+	dec := storeDecision(t, en, "bot", func(d *store.Decision) { d.Question = "Ship\u202egnp?" })
+	if err := en.st.CreateDocument(t.Context(), &store.Document{ID: "hidden-doc", ClientID: "c", Title: "Re\u202eport", Format: "text"}); err != nil {
+		t.Fatal(err)
+	}
+	_, page := alice.page("/")
+	contains(t, cardOf(t, page, "/decisions/"+dec), "Ship&lt;U&#43;202E&gt;gnp?")
+	contains(t, cardOf(t, page, "/documents/hidden-doc"), "Re&lt;U&#43;202E&gt;port")
+	lacks(t, page, "\u202e")
 }
 
 // The API list of approvals stays a list of approvals.
