@@ -98,18 +98,21 @@ Flow:
 
 A client with the permission `share_document` submits a document for viewing: Markdown (rendered safely), plain text or an image. Nothing in it is executable; there is no approval and no run.
 
-- Submission over MCP (`approk_share_document`) or REST (`POST /documents`) with title, format and content. The answer contains `document_id` and `view_url`. The size limit is configurable (`documents.max_bytes`, default 1 MiB per document); larger documents are refused.
+- Submission over MCP (`approk_share_document`) or REST (`POST /documents`) with title, format and content. The answer contains `document_id` and `view_url`. The size limits are configurable: `documents.max_bytes` (default 1 MiB) for the text, `documents.max_image_bytes` (default 2 MiB) for each image and `documents.max_images` (default 6) for the images of one document; larger ones are refused.
 - A request names a document with `document_id`; a client can only name a document of its own (a document of another client is refused like a missing one, without telling which ids exist). The approval says who attached it and that approk has not checked it. A person requesting a run can name any document.
 - Every document has its own URL in the UI, visible only to signed-in users. The UI lists the documents with title, submitting client and time.
 - Storage: metadata in SQLite, content in the archive directory. Retention is configurable (`documents.retention`, default 180 days).
 - Markdown rendering sanitizes HTML: no scripts, no event handlers, no `javascript:` or `data:` links. Images only when they are delivered with the document; external image URLs are not loaded. The page runs under the strict Content Security Policy (section 16).
-- Audit: document submitted, with client, `document_id`, format and size.
+- Images (Markdown attachments and `format: image`) are checked on the bytes: PNG, JPEG, GIF or WebP by signature and header, at most 40 megapixels; SVG, HTML and anything else are refused. Every image the Markdown shows needs alt text (1 to 200 characters), in the Markdown or in the attachment. The bytes are stored unchanged with their SHA-256.
+- An attachment may name a file by `path` instead of sending `data`: relative to `<documents.import_dir>/<client name>/`, read with `os.OpenRoot` (no `..`, no absolute path, no link that leaves the directory, regular files only, size-limited). The directory is read only for approk and empty by default (path attachments off). No separate right: `share_document` applies.
+- Display: each image is a link to its file with the alt text as caption; with JavaScript a tap opens a full-screen viewer (counter, previous and next, actual size, close). A table whose body cells each hold one image (two to four columns) is a before/after comparison with equal columns.
+- Audit: document submitted, with client, `document_id`, format, size and, for images, the number of files and the SHA-256 and the import path of each (never content).
 
 ### 3.2a Decision (question with options)
 
 A client with the permission `ask_decision` asks a person a question with 2 to 6 options (`approk_ask_decision`, `POST /decisions`). A decision is not an approval: there is no code, no hash, no run and nothing is executed; the approval flow (9.1) does not change.
 
-- The question (at most 300 characters, one line) is shown in the push notification `Decision needed`, so it must hold no secrets. The context is a document (3.2): `context` (Markdown) is stored as a document of the client, or `document_id` names one of its own documents. An optional `ticket_url` must be an absolute `https://` URL without user info and fragment.
+- The question (at most 300 characters, one line) is shown in the push notification `Decision needed`, so it must hold no secrets. The context is a document (3.2): `context` (Markdown) is stored as a document of the client, or `document_id` names one of its own documents. `attachments` (images for `context`, as in 3.2) need `context` and, besides `ask_decision`, the permission `share_document` (`403` without it); a decision without them needs `ask_decision` only. An optional `ticket_url` must be an absolute `https://` URL without user info and fragment.
 - A decision is open until `ttl` (default `decisions.default_ttl` 24h, 1 minute to `decisions.max_ttl` 168h). A client has at most `decisions.max_open_per_client` (10) open decisions.
 - It is answered once, by an approver or admin in a user session with the CSRF token (`POST /decisions/{id}/answer`); never by a client token, a viewer or an MCP tool. A second answer or an answer after the time is `409`.
 - The client is told by the callback `decision_answered` or `decision_expired` (section 15) and can read the decision with `approk_get_decision` or `GET /decisions/{id}` (own decisions only).

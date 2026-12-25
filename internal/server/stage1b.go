@@ -424,7 +424,7 @@ func (s *Server) shareDocument(ctx context.Context, c *store.Client, in docs.Inp
 	if !c.Permissions.ShareDocument {
 		return nil, errf(http.StatusForbidden, "forbidden", "client lacks the share_document right")
 	}
-	d, err := s.docs.Create(ctx, c.ID, in)
+	d, err := s.docs.CreateAs(ctx, c.ID, c.Name, in)
 	if errors.Is(err, docs.ErrInvalid) {
 		code, status := "bad_request", http.StatusBadRequest
 		if errors.Is(err, docs.ErrTooLarge) {
@@ -435,8 +435,7 @@ func (s *Server) shareDocument(ctx context.Context, c *store.Client, in docs.Inp
 	if err != nil {
 		return nil, err
 	}
-	s.audit(ctx, "client:"+c.Name, "document_shared", "", "",
-		fmt.Sprintf("document=%s format=%s size=%d", d.ID, d.Format, d.Size))
+	s.audit(ctx, "client:"+c.Name, "document_shared", "", "", docs.AuditDetails(d, in))
 	return d, nil
 }
 

@@ -1,9 +1,12 @@
 package docs
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
+	"image"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -81,7 +84,23 @@ func newStore(t *testing.T, maxBytes int) (*Store, *store.Store) {
 	return New(st, filepath.Join(t.TempDir(), "docs"), maxBytes), st
 }
 
-var png1 = base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nfake"))
+// pngBytes is a real PNG of w x h pixels.
+func pngBytes(t *testing.T, w, h int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, w, h))); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+var rawPNG1 = func() []byte {
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, image.NewGray(image.Rect(0, 0, 1, 1)))
+	return buf.Bytes()
+}()
+
+var png1 = base64.StdEncoding.EncodeToString(rawPNG1)
 
 func TestCreateAndRead(t *testing.T) {
 	ds, st := newStore(t, 1024)
@@ -91,13 +110,13 @@ func TestCreateAndRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := st.DocumentByID(t.Context(), d.ID)
-	if err != nil || got.Title != "Report" || len(got.Files) != 1 || got.Size != len("# hi\n![a](a.png)")+12 {
+	if err != nil || got.Title != "Report" || len(got.Files) != 1 || got.Size != len("# hi\n![a](a.png)")+len(rawPNG1) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if b, _ := ds.Content(got); string(b) != "# hi\n![a](a.png)" {
 		t.Fatal(string(b))
 	}
-	if b, mime, err := ds.File(got, "a.png"); err != nil || mime != "image/png" || len(b) != 12 {
+	if b, mime, err := ds.File(got, "a.png"); err != nil || mime != "image/png" || len(b) != len(rawPNG1) {
 		t.Fatal(mime, err)
 	}
 	if _, _, err := ds.File(got, "../content"); !errors.Is(err, store.ErrNotFound) {
@@ -124,7 +143,7 @@ func TestCreateRejects(t *testing.T) {
 		"attach type":   {Title: "t", Format: FormatMarkdown, Content: "x", Attachments: []Attachment{{Name: "a.html", Mime: "text/html", Data: png1}}},
 		"text attach":   {Title: "t", Format: FormatText, Content: "x", Attachments: []Attachment{{Name: "a.png", Mime: "image/png", Data: png1}}},
 		"multi title":   {Title: "a\nb", Format: FormatText, Content: "x"},
-		"big with file": {Title: "t", Format: FormatMarkdown, Content: strings.Repeat("x", 60), Attachments: []Attachment{{Name: "a.png", Mime: "image/png", Data: png1}}},
+		"big with file": {Title: "t", Format: FormatMarkdown, Content: strings.Repeat("x", 65), Attachments: []Attachment{{Name: "a.png", Mime: "image/png", Data: png1}}},
 	}
 	for name, in := range cases {
 		_, err := ds.Create(t.Context(), "c1", in)

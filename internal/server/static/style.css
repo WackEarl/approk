@@ -305,7 +305,9 @@ h2.section { font-size: 1.05rem; margin: 1.4rem 0 .2rem; color: var(--muted); te
    instead of leaving a separator dot at the start of the next line. */
 .riskline { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; margin: .3rem 0; }
 .riskline > * { white-space: nowrap; }
-.docpreview .doc, .docpreview .doc-text { max-height: 28rem; overflow: auto; }
+/* A text preview is a scroll box; a document with pictures is shown in full
+   (the page scrolls), so no picture is cut off. */
+.docpreview .doc:not(:has(img)), .docpreview .doc-text { max-height: 28rem; overflow: auto; }
 .comment-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .riskhint { margin: .2rem 0 .4rem; }
 .warnbox { margin: .4rem 0; padding: .4rem .7rem; }
@@ -479,3 +481,36 @@ table.decisions td.decision-q { overflow-wrap: anywhere; }
 .rights-form .buttons { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
 .rights-form .buttons button, .rights-form .buttons .button { min-height: 2.75rem; min-width: 2.75rem; display: inline-flex; align-items: center; justify-content: center; }
 .row-actions a.button { display: inline-flex; align-items: center; min-height: 2.75rem; }
+
+/* Images in documents (#586). Every picture is a link to its file (a tap opens it without JavaScript); app.js opens it in a
+   full-screen dialog instead. The caption is the alt text. */
+.doc a.doc-img { display: block; width: fit-content; max-width: 100%; margin: .5rem 0; color: inherit; text-decoration: none; }
+.doc a.doc-img img { display: block; max-width: 100%; height: auto; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface-2); }
+.doc a.doc-img:hover img { border-color: var(--accent); }
+.doc .doc-cap { display: block; margin-top: .25rem; font-size: .875rem; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
+/* Before/after: a table whose cells are single pictures (two to four columns) keeps its columns equally wide, on a phone too. */
+.doc table.compare { display: table; width: 100%; table-layout: fixed; overflow: visible; }
+.doc table.compare th { text-align: left; vertical-align: bottom; }
+.doc table.compare td { vertical-align: top; padding: .4rem; }
+.doc table.compare th, .doc table.compare td { width: auto; overflow-wrap: anywhere; }
+.doc table.compare a.doc-img { width: auto; margin: 0; }
+.doc table.compare a.doc-img img { width: 100%; }
+.doc table.compare .doc-cap { font-size: .8125rem; }
+
+/* The viewer: one dialog, made by app.js. */
+html.lb-open { overflow: hidden; }
+dialog.lightbox { position: fixed; inset: 0; width: 100%; max-width: none; height: 100%; max-height: none; margin: 0; padding: 0; border: 0; background: var(--bg); color: var(--fg); }
+dialog.lightbox[open] { display: flex; flex-direction: column; }
+dialog.lightbox::backdrop { background: rgba(0, 0, 0, .85); }
+.lb-bar { display: flex; align-items: center; gap: .5rem; padding: .5rem .75rem; border-bottom: 1px solid var(--line); background: var(--card); }
+.lb-count { margin-right: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+.lb-bar button, .lb-nav button { min-height: 2.75rem; min-width: 2.75rem; padding: .5rem 1rem; }
+.lb-bar button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--accent-soft-fg); }
+.lb-stage { flex: 1 1 auto; min-height: 0; display: flex; overflow: auto; touch-action: pan-x pan-y pinch-zoom; background: var(--surface-2); }
+.lb-stage img { flex: none; display: block; margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; touch-action: pan-x pan-y pinch-zoom; }
+.lb-stage.actual img { max-width: none; max-height: none; }
+.lb-foot { display: flex; flex-direction: column; gap: .5rem; padding: .5rem .75rem calc(.5rem + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); background: var(--card); }
+.lb-cap { margin: 0; overflow-wrap: anywhere; }
+.lb-nav { display: flex; gap: .75rem; }
+.lb-nav button { flex: 1; }
+.lb-nav[hidden] { display: none; }

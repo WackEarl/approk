@@ -140,3 +140,108 @@ if (live && window.EventSource) {
     });
   }
 })();
+
+// Images of a document (#586): a tap on a picture opens it in a full-screen dialog with its alt text, a counter and Previous/Next over
+// all pictures of the document (it wraps, so two pictures toggle), "Actual size" (the dialog scrolls both ways, the page may be
+// pinched) and Close (Esc too; the focus goes back to the picture). The arrow keys step through the pictures, unless the picture
+// is at actual size, where they scroll. Without JavaScript the link opens the file itself. No inline script, no CSP change.
+(() => {
+  if (!window.HTMLDialogElement || !document.querySelector("a.doc-img")) return;
+  let dlg = null;
+  let links = [];
+  let at = 0;
+  const part = {};
+
+  function button(cls, text) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = cls;
+    b.textContent = text;
+    return b;
+  }
+
+  function build() {
+    dlg = document.createElement("dialog");
+    dlg.className = "lightbox";
+    dlg.setAttribute("aria-label", "Image viewer");
+    const bar = document.createElement("div");
+    bar.className = "lb-bar";
+    part.count = document.createElement("span");
+    part.count.className = "lb-count";
+    part.count.setAttribute("aria-live", "polite");
+    part.actual = button("lb-actual", "Actual size");
+    part.actual.setAttribute("aria-pressed", "false");
+    part.close = button("lb-close", "Close");
+    bar.append(part.count, part.actual, part.close);
+    part.stage = document.createElement("div");
+    part.stage.className = "lb-stage";
+    part.stage.tabIndex = 0;
+    part.stage.setAttribute("role", "region");
+    part.stage.setAttribute("aria-label", "Image");
+    part.img = document.createElement("img");
+    part.img.alt = "";
+    part.stage.append(part.img);
+    const foot = document.createElement("div");
+    foot.className = "lb-foot";
+    part.cap = document.createElement("p");
+    part.cap.className = "lb-cap";
+    part.cap.setAttribute("aria-hidden", "true"); // the picture's alt text says the same
+    part.nav = document.createElement("div");
+    part.nav.className = "lb-nav";
+    part.prev = button("lb-prev", "Previous");
+    part.next = button("lb-next", "Next");
+    part.nav.append(part.prev, part.next);
+    foot.append(part.cap, part.nav);
+    dlg.append(bar, part.stage, foot);
+    document.body.append(dlg);
+
+    part.close.addEventListener("click", () => dlg.close());
+    part.prev.addEventListener("click", () => show(at - 1));
+    part.next.addEventListener("click", () => show(at + 1));
+    part.actual.addEventListener("click", () => setActual(!part.stage.classList.contains("actual")));
+    dlg.addEventListener("keydown", (e) => {
+      if (links.length < 2 || part.stage.classList.contains("actual") || e.altKey || e.ctrlKey || e.metaKey) return;
+      if (e.key === "ArrowLeft") { e.preventDefault(); show(at - 1); }
+      if (e.key === "ArrowRight") { e.preventDefault(); show(at + 1); }
+    });
+    dlg.addEventListener("close", () => {
+      document.documentElement.classList.remove("lb-open");
+      setActual(false);
+      const back = links[at];
+      if (back && back.isConnected) back.focus();
+    });
+  }
+
+  function setActual(on) {
+    part.stage.classList.toggle("actual", on);
+    part.actual.setAttribute("aria-pressed", String(on));
+  }
+
+  function show(i) {
+    at = (i + links.length) % links.length;
+    const a = links[at];
+    const pic = a.querySelector("img");
+    const alt = pic ? pic.getAttribute("alt") || "" : "";
+    part.img.src = a.getAttribute("href");
+    part.img.alt = alt;
+    part.cap.textContent = alt;
+    part.count.textContent = links.length > 1 ? (at + 1) + " / " + links.length : "";
+    part.nav.hidden = links.length < 2;
+    part.stage.scrollTo(0, 0);
+  }
+
+  document.addEventListener("click", (e) => {
+    if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    const a = e.target.closest("a.doc-img");
+    if (!a) return;
+    e.preventDefault();
+    if (!dlg) build();
+    const scope = a.closest(".doc") || document;
+    links = [...scope.querySelectorAll("a.doc-img")];
+    setActual(false);
+    show(Math.max(0, links.indexOf(a)));
+    document.documentElement.classList.add("lb-open");
+    dlg.showModal();
+    part.close.focus();
+  });
+})();

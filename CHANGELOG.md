@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (ticket #586)
+
+- **Images in decisions and documents** ([#586](https://vikunja.wack-earl.com/tasks/586)). `approk_ask_decision` and `POST /decisions` take `attachments` for the Markdown `context` (needs the right `share_document` as well; without it `403`, `attachments need the right share_document`, while a decision with text only still needs `ask_decision` alone). An attachment may be a file name instead of base64: `{"path": "run1/before.png"}` is read from `<documents.import_dir>/<client name>/` (new setting, empty by default, so the feature is off), through `os.OpenRoot`, regular files only; `..`, absolute paths and links out of the directory are refused. A bot no longer has to write the image bytes as model output. New settings `documents.import_dir`, `documents.max_image_bytes` (default 2 MiB) and `documents.max_images` (default 6), checked by `approk validate`; no migration.
+- The page shows every image as a link to its file with the alt text as caption (a tap works without JavaScript); with JavaScript it opens a full-screen viewer with a counter, Previous/Next (also the arrow keys), Actual size and Close/Escape. A Markdown table whose cells each hold one image is shown as a before/after comparison with equal columns, also at 390 px.
+- The audit entry `document_shared` lists the number of files and the SHA-256 and import path of each image; `GET /documents/{id}` shows `sha256` (and `alt`) for the files of new documents.
+
+### Changed (ticket #586)
+
+- **Alt text is required** for every image a Markdown document shows (1 to 200 characters, `![alt](name)`, or `alt` on the attachment): `400`, `image <name>: alt text is required`. **Images are checked:** the bytes must be a PNG, JPEG, GIF or WebP image of at most 40 megapixels, and a given `mime` must match them; before, any bytes with an allowed `mime` were stored. **Limits:** `documents.max_bytes` (1 MiB) now limits the text only; each image may be `documents.max_image_bytes` (2 MiB) and a document may hold `documents.max_images` (6) images. A client that sent images without alt text or with a wrong `mime` must change that.
+- Alt text with punctuation (a colon, `&`, quotes) is no longer dropped by the sanitizer, so an image with such an alt text keeps it.
+
 ### Fixed (ticket #584)
 
 - The web app no longer keeps an old style sheet after an update: the service worker cache name is now derived from the UI files, so every change is fetched. Open the app once and tap Reload when the update banner shows.

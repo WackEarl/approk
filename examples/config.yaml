@@ -95,7 +95,10 @@ push:                  # Web Push to the PWA (docs/push.md)
   attempts: 4          # attempts per notification and device
   backoff: 2s          # first retry delay, quadrupled after each attempt
 documents:
-  max_bytes: 1048576   # per shared document, attachments included
+  max_bytes: 1048576   # the text of a shared document
+  max_image_bytes: 2097152   # per image, 64 KiB to 16 MiB
+  max_images: 6        # per document, 1 to 20
+  # import_dir: /imports   # approk only reads here: <import_dir>/<client name>/ (mount read-only); empty = no path attachments
   retention: 4320h     # 180 days
 sandbox:               # confinement of script executors (see docs/deployment.md)
   required: false      # true: refuse to run scripts when the kernel has no Landlock

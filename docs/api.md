@@ -81,7 +81,7 @@ fails the tests.
 | `POST /admin/reload`, `GET /admin/validation` | admin | reload actions, validation results |
 | `POST /documents` | client with `share_document` | share a read-only document (see below) |
 | `GET /documents`, `GET /documents/{id}` | user | list and read shared documents |
-| `POST /decisions` | client with `ask_decision` | ask a person a question with 2 to 6 options `{question, options, context, document_id, ticket_url, ttl, allow_comment}` ([Decisions](#decisions)) |
+| `POST /decisions` | client with `ask_decision` | ask a person a question with 2 to 6 options `{question, options, context, attachments, document_id, ticket_url, ttl, allow_comment}` ([Decisions](#decisions)) |
 | `GET /decisions`, `GET /decisions/{id}` | client with `ask_decision` (own), user (all) | list (`?state=`) and read decisions |
 | `POST /decisions/{id}/answer` | approver | `{key, comment}`, once |
 | `GET /livez` | anyone | liveness: always 200 `{"status":"ok"}` while the process runs, no dependencies |
@@ -259,6 +259,7 @@ A decision is a **question of a client to a person** with 2 to 6 options: A or B
   - `question` (required): 1 to 300 characters, one line, no control characters. **The question is shown in the push notification** ("Decision needed"), so it is on the lock screen like the name of an action: put no secrets in it.
   - `options` (required): 2 to 6 entries `{key, label, recommended}`. `key` matches `^[a-z0-9][a-z0-9_-]{0,31}$` and is unique, `label` has 1 to 80 characters, at most one option is `recommended`.
   - `context` (Markdown) **or** `document_id`, not both: the context of a decision is always a [document](#documents). `context` is stored as a Markdown document of the client with the question as its title (cut at 200 characters); `document_id` names a document the client shared before (text, Markdown or image; a document of another client is refused like a missing one). The document follows `documents.retention`; the decision stays.
+  - `attachments` (optional): the images of `context`, in the form of a shared document ([Images in documents](#images-in-documents): `data` or `path`, alt text required). Only with `context` (with `document_id` or without `context` it is `400`), and it needs the right **`share_document`** as well: without it the call is `403` with `attachments need the right share_document`. A decision without `attachments` needs `ask_decision` only. The document is audited as `document_shared`.
   - `ticket_url` (optional): an absolute `https://` URL of at most 500 characters, without user info and without a fragment.
   - `ttl` (optional, a duration such as `2h`): default `decisions.default_ttl` (24h), at least 1 minute, at most `decisions.max_ttl` (168h); a value outside is `400`.
   - `allow_comment` (optional, default `true`): whether the answer may carry a comment.
@@ -290,13 +291,70 @@ It answers `403` for a client or a viewer, `404` for an unknown run, `409` when 
 `POST /documents` with `{title, format, content}`:
 
 - `format: markdown` – `content` is Markdown. Images must be delivered as
-  `attachments: [{name, mime, data}]` (base64; PNG, JPEG, GIF or WebP) and
-  referenced as `![alt](name)`; external images are dropped. HTML is
+  `attachments` (see [Images](#images-in-documents)) and referenced as
+  `![alt](name)`; external images are dropped. HTML is
   sanitized: no scripts, event handlers, `javascript:` or `data:` links.
 - `format: text` – shown as plain text.
 - `format: image` – `content` is base64, `mime` the image type.
 
-The answer is `{document_id, view_url}` (HTTP 201). Documents larger than
-`documents.max_bytes` are refused with HTTP 413. Only signed-in users can
+The answer is `{document_id, view_url}` (HTTP 201). The text of a document
+larger than `documents.max_bytes` (default 1 MiB) and an image larger than
+`documents.max_image_bytes` are refused with HTTP 413. A request body over 4 MiB
+is refused with `400` (`bad_request`) before that check. Only signed-in users can
 view documents; nothing in a document is executed and no run or approval is
 created.
+
+### Images in documents
+
+A Markdown document (and the `context` of a [decision](#decisions)) shows images
+that come as `attachments`, each
+`{name, mime, data | path, alt}`:
+
+- **`data`** is the image, base64 encoded. Everything in `data` passes through
+  the tool call, so for a bot it costs tokens; the request body is at most 4 MiB.
+- **`path`** names a file instead, relative to `<documents.import_dir>/<your
+  client name>/` (for example `run1/before.png`). approk reads it from there, so
+  no image data goes through the model. It works only where an administrator set
+  `documents.import_dir` (a directory that approk only reads, see
+  [Deployment](deployment.md#document-images-from-a-directory)) and needs the
+  right `share_document` like any document. Only that client's own directory is
+  readable: `..`, absolute paths, links that leave the directory, directories
+  and other files that are not regular files are refused (`400`, `path
+  "...": not found or not allowed`, the same text for every case), and so is a
+  file larger than `documents.max_image_bytes`. approk never writes, moves or
+  removes anything there.
+- Exactly one of `data` and `path`. `name` is the file name the Markdown uses
+  (`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$`; with `path` it defaults to the file
+  name), `mime` is optional (the type is found in the bytes; if given it must
+  match).
+- **Checked, not trusted:** the bytes must be a PNG, JPEG, GIF or WebP image
+  (the signature must match the type; PNG, JPEG and GIF headers are decoded;
+  WebP is checked by its RIFF header, without a new dependency) of at most 40
+  megapixels. SVG, HTML, scripts and anything else are refused with `400`.
+  A document has at most `documents.max_images` images (default 6, 1 to 20), each
+  at most `documents.max_image_bytes` (default 2 MiB, 64 KiB to 16 MiB). A
+  larger image is `413` on `POST /documents`, but `400` as the attachment of a
+  decision (`POST /decisions` answers every problem of its `context` with
+  `400`); a request body over 4 MiB is `400` (`bad_request`) on both.
+  The bytes are stored and served unchanged (no resizing, no EXIF removal).
+- **Alt text is required** for every image the Markdown shows: `![alt](name)`
+  with 1 to 200 characters, else `400` with `image <name>: alt text is
+  required`. `alt` on the attachment stands in where the Markdown has none. An
+  attachment the Markdown does not use needs none (it is stored, not shown).
+- The audit entry `document_shared` lists the number of files and, for each,
+  `name:<sha256>` and the relative path it came from; never file content.
+
+The page shows each image as a link to its file with the alt text as caption: a
+tap opens the picture, also without JavaScript. With JavaScript a tap opens a
+full-screen viewer with the counter ("2 / 4"), Previous and Next over all the
+pictures of the document (it wraps, so two pictures toggle), "Actual size" (the
+viewer scrolls, the page can be pinched), and Close or Escape. A table whose body
+cells each hold one image and nothing else, two to four columns, is a
+**before/after comparison**: equal columns, side by side also at 390 px:
+
+```json
+{"question": "Ship the new login?",
+ "options": [{"key": "yes", "label": "Yes", "recommended": true}, {"key": "no", "label": "No"}],
+ "context": "| Before | After |\n|---|---|\n| ![Login before](before.png) | ![Login after](after.png) |\n",
+ "attachments": [{"path": "run1/before.png"}, {"path": "run1/after.png"}]}
+```
