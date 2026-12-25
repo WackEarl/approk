@@ -206,8 +206,18 @@ func (s *Store) DocumentsBefore(ctx context.Context, t time.Time) ([]*Document, 
 	return s.queryDocs(ctx, `SELECT `+docCols+` FROM documents WHERE created_at < ?`, ts(t))
 }
 
-// RemoveDocument removes the metadata of an expired document.
+// RemoveDocument removes the metadata of an expired document and the record
+// of who opened it.
 func (s *Store) RemoveDocument(ctx context.Context, id string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM documents WHERE id = ?`, id)
-	return err
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, q := range []string{`DELETE FROM document_views WHERE document_id = ?`, `DELETE FROM documents WHERE id = ?`} {
+		if _, err := tx.ExecContext(ctx, q, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
