@@ -253,18 +253,19 @@ func (s *Store) attachment(clientName string, a Attachment) (store.DocFile, []by
 // size and, for each image, the SHA-256 of its bytes and the relative path
 // it was imported from. It holds no file content.
 func AuditDetails(d *store.Document, in Input) string {
-	out := fmt.Sprintf("document=%s format=%s size=%d", d.ID, d.Format, d.Size)
+	var out strings.Builder
+	fmt.Fprintf(&out, "document=%s format=%s size=%d", d.ID, d.Format, d.Size)
 	if len(d.Files) == 0 {
-		return out
+		return out.String()
 	}
-	out += fmt.Sprintf(" files=%d", len(d.Files))
+	fmt.Fprintf(&out, " files=%d", len(d.Files))
 	for i, f := range d.Files {
-		out += fmt.Sprintf(" %s:%s", f.Name, f.Sha256)
+		fmt.Fprintf(&out, " %s:%s", f.Name, f.Sha256)
 		if i < len(in.Attachments) && in.Attachments[i].Path != "" {
-			out += "(path=" + in.Attachments[i].Path + ")"
+			out.WriteString("(path=" + in.Attachments[i].Path + ")")
 		}
 	}
-	return out
+	return out.String()
 }
 
 // Content returns the stored main content.

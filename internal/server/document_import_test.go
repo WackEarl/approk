@@ -3,6 +3,7 @@ package server
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,12 +42,12 @@ func hexSum(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(
 
 func docBody(paths ...string) map[string]any {
 	var atts []map[string]string
-	md := ""
+	var md strings.Builder
 	for _, p := range paths {
 		atts = append(atts, map[string]string{"path": p})
-		md += "![shot](" + filepath.Base(p) + ")\n"
+		md.WriteString("![shot](" + filepath.Base(p) + ")\n")
 	}
-	return map[string]any{"title": "shots", "format": "markdown", "content": md, "attachments": atts}
+	return map[string]any{"title": "shots", "format": "markdown", "content": md.String(), "attachments": atts}
 }
 
 func TestDocumentImportStoresFileOfOwnClient(t *testing.T) {
@@ -66,7 +67,7 @@ func TestDocumentImportStoresFileOfOwnClient(t *testing.T) {
 	viewer := en.session("victor")
 	resp := viewer.req("GET", "/documents/"+d.ID+"/files/before.png", nil, "")
 	resp.Body.Close()
-	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/png" {
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "image/png" {
 		t.Fatal(resp.StatusCode, resp.Header)
 	}
 	if b, err := os.ReadFile(filepath.Join(dir, "bot", "run1", "before.png")); err != nil || string(b) != string(shot) {

@@ -17,7 +17,7 @@ import (
 
 // screenshotPNG is a picture of w x h pixels that looks like a screen: a
 // header bar, a column and a button in the given colour.
-func screenshotPNG(t testing.TB, w, h int, accent color.RGBA) []byte {
+func screenshotPNG(t *testing.T, w, h int, accent color.RGBA) []byte {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	fill := func(r image.Rectangle, c color.RGBA) {

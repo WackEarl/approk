@@ -10,7 +10,7 @@ import (
 
 // testPNG is a real PNG of w x h pixels (the server checks the bytes of an
 // image, so a signature with filler no longer passes).
-func testPNG(t testing.TB, w, h int) []byte {
+func testPNG(t *testing.T, w, h int) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, w, h))); err != nil {

@@ -21,7 +21,7 @@ import (
 
 func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
 
-func jpegBytes(t testing.TB) []byte {
+func jpegBytes(t *testing.T) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	if err := jpeg.Encode(&buf, image.NewGray(image.Rect(0, 0, 2, 2)), nil); err != nil {
@@ -30,7 +30,7 @@ func jpegBytes(t testing.TB) []byte {
 	return buf.Bytes()
 }
 
-func gifBytes(t testing.TB) []byte {
+func gifBytes(t *testing.T) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	if err := gif.Encode(&buf, image.NewPaletted(image.Rect(0, 0, 2, 2), color.Palette{color.Black, color.White}), nil); err != nil {
@@ -64,7 +64,7 @@ func webpHeader(kind string, w, h int) []byte {
 
 // hugePNG is a PNG whose header claims w x h pixels (the data is not
 // there; the check reads the header only).
-func hugePNG(t testing.TB, w, h int) []byte {
+func hugePNG(t *testing.T, w, h int) []byte {
 	t.Helper()
 	b := pngBytes(t, 1, 1)
 	binary.BigEndian.PutUint32(b[16:], uint32(w))

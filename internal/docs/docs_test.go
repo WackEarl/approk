@@ -85,7 +85,7 @@ func newStore(t *testing.T, maxBytes int) (*Store, *store.Store) {
 }
 
 // pngBytes is a real PNG of w x h pixels.
-func pngBytes(t testing.TB, w, h int) []byte {
+func pngBytes(t *testing.T, w, h int) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, w, h))); err != nil {
