@@ -22,7 +22,7 @@
 {{end}}
 {{end}}
 {{with .Data.Documents}}
-<h2>New documents</h2>
+<h2>New documents <span class="count">{{len .}}<span class="sr-only"> unread</span></span></h2>
 {{range .}}
 <a class="card item" href="/documents/{{.ID}}">
   <strong class="item-title">{{vis .Title}}</strong>
