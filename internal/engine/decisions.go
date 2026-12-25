@@ -40,7 +40,10 @@ type DecisionRequest struct {
 	// DocumentID names a document the client shared before. Not both.
 	Context    string `json:"context"`
 	DocumentID string `json:"document_id"`
-	TicketURL  string `json:"ticket_url"`
+	// Attachments are images the Markdown of Context shows (same form as in
+	// a shared document). They need Context and the right share_document.
+	Attachments []docs.Attachment `json:"attachments,omitempty"`
+	TicketURL   string            `json:"ticket_url"`
 	// TTL is a Go duration such as 2h; empty means decisions.default_ttl.
 	TTL string `json:"ttl"`
 	// AllowComment says whether the answer may carry a comment (default
@@ -130,6 +133,9 @@ func validateDecision(in *DecisionRequest) ([]store.DecisionOption, error) {
 	if in.Context != "" && in.DocumentID != "" {
 		return nil, decisionInvalid("send context or document_id, not both")
 	}
+	if len(in.Attachments) > 0 && in.Context == "" {
+		return nil, decisionInvalid("attachments need a context (the Markdown that shows them), not document_id")
+	}
 	return out, checkTicketURL(in.TicketURL)
 }
 
@@ -139,6 +145,11 @@ func validateDecision(in *DecisionRequest) ([]store.DecisionOption, error) {
 func (e *Engine) AskDecision(ctx context.Context, c *store.Client, in DecisionRequest) (*store.Decision, error) {
 	if !c.Permissions.AskDecision {
 		return nil, fmt.Errorf("%w: client lacks the ask_decision right", ErrForbidden)
+	}
+	// Images are a document the client shares, so the same right is needed;
+	// a decision with text only stays possible with ask_decision alone.
+	if len(in.Attachments) > 0 && !c.Permissions.ShareDocument {
+		return nil, fmt.Errorf("%w: attachments need the right share_document", ErrForbidden)
 	}
 	opts, err := validateDecision(&in)
 	if err != nil {
@@ -165,7 +176,8 @@ func (e *Engine) AskDecision(ctx context.Context, c *store.Client, in DecisionRe
 		if r := []rune(title); len(r) > decisionTitleRunes {
 			title = string(r[:decisionTitleRunes])
 		}
-		made, err = e.docs.Create(ctx, c.ID, docs.Input{Title: title, Format: docs.FormatMarkdown, Content: in.Context})
+		din := docs.Input{Title: title, Format: docs.FormatMarkdown, Content: in.Context, Attachments: in.Attachments}
+		made, err = e.docs.CreateAs(ctx, c.ID, c.Name, din)
 		switch {
 		case errors.Is(err, docs.ErrInvalid), errors.Is(err, docs.ErrTooLarge):
 			return nil, &action.ValidationError{Problems: []string{"context: " + err.Error()}}
@@ -173,6 +185,9 @@ func (e *Engine) AskDecision(ctx context.Context, c *store.Client, in DecisionRe
 			return nil, err
 		}
 		docID = made.ID
+		if len(made.Files) > 0 {
+			e.audit(ctx, "client:"+c.Name, "document_shared", "", "", docs.AuditDetails(made, din))
+		}
 	}
 	allow := in.AllowComment == nil || *in.AllowComment
 	d := &store.Decision{

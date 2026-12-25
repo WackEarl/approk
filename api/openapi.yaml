@@ -2348,7 +2348,11 @@ paths:
 
         The context is a document: `context` (Markdown) is stored as a document
         of the client with the question as its title, or `document_id` names a
-        document the client shared before. Not both. `view_url` is the page of
+        document the client shared before. Not both. Images for `context` come
+        as `attachments` (same form as for a shared document, by `data` or by
+        `path`); they need the client right `share_document` as well (else
+        `403`, `attachments need the right share_document`) and `context`.
+        `view_url` is the page of
         the decision; the page itself comes with the web interface and answers
         `404` until then.
 
@@ -3991,6 +3995,8 @@ components:
         context:
           type: string
           description: Markdown, kept as a document of the client. Not together with `document_id`.
+        attachments:
+          $ref: "#/components/schemas/DocumentAttachments"
         document_id:
           type: string
           description: A document the client shared before. Not together with `context`.
@@ -4223,20 +4229,42 @@ components:
           type: string
           description: The image type. For `image` only.
         attachments:
-          type: array
-          description: Images that the Markdown refers to as `![alt](name)`.
-          items:
-            type: object
-            required: [name, mime, data]
-            properties:
-              name:
-                type: string
-              mime:
-                type: string
-                enum: [image/png, image/jpeg, image/gif, image/webp]
-              data:
-                type: string
-                description: Base64 encoded.
+          $ref: "#/components/schemas/DocumentAttachments"
+    DocumentAttachments:
+      type: array
+      maxItems: 20
+      description: |
+        Images that the Markdown refers to as `![alt](name)`, at most
+        `documents.max_images` (default 6), each at most
+        `documents.max_image_bytes` (default 2 MiB). Every image the Markdown
+        shows needs alt text (at most 200 characters), in the Markdown or in
+        `alt`. The bytes must be a PNG, JPEG, GIF or WebP image of at most 40
+        megapixels; the type is found in them.
+      items:
+        type: object
+        additionalProperties: false
+        properties:
+          name:
+            type: string
+            description: The file name the Markdown uses. Default with `path`, the file name of the path.
+          mime:
+            type: string
+            enum: [image/png, image/jpeg, image/gif, image/webp]
+            description: Optional; when given it must match the bytes.
+          data:
+            type: string
+            description: Base64 encoded. Exactly one of `data` and `path`.
+          path:
+            type: string
+            description: |
+              A file below `documents.import_dir/<client name>/`, relative to it
+              (for example `run1/before.png`). Only where `documents.import_dir`
+              is set; `..`, absolute paths and links out of the directory are
+              refused. Exactly one of `data` and `path`.
+          alt:
+            type: string
+            maxLength: 200
+            description: Alt text used where the Markdown has none.
     Document:
       type: object
       required: [id, client_id, title, format, size, files, created_at]
@@ -4266,6 +4294,12 @@ components:
                 type: string
               size:
                 type: integer
+              sha256:
+                type: string
+                description: Hex SHA-256 of the stored bytes. Missing for documents shared before it was kept.
+              alt:
+                type: string
+                description: The alt text sent with the attachment, if any.
         created_at:
           type: string
           format: date-time
