@@ -25,12 +25,12 @@
 {{else if .Data.CanAnswer}}
 <h2 class="section" id="options-h">Your answer</h2>
 <form method="post" action="/decisions/{{$d.ID}}/answer" class="answer-form" aria-labelledby="options-h">
-  <button type="submit" disabled hidden tabindex="-1" aria-hidden="true"></button>
+  <button type="submit" class="sr-only" disabled hidden tabindex="-1" aria-hidden="true"></button>
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   {{if $d.AllowComment}}<label>Comment (optional) <input name="comment" maxlength="2000" autocomplete="off"></label>
   <p class="muted">Write the comment first: the tap on an answer sends it.</p>{{end}}
   <div class="choices">
-  {{range .Data.Options}}<button type="submit" name="key" value="{{.Key}}" class="choice{{if .Recommended}} primary recommended{{end}}"><span class="choice-label">{{.Label}}</span>{{if .Recommended}}<span class="choice-tag">Recommended</span>{{end}}</button>
+  {{range .Data.Options}}<button type="submit" name="key" value="{{.Key}}" class="choice{{if .Recommended}} primary recommended{{end}}"><span class="choice-label">{{.Label}}</span>{{if .Recommended}}<span class="sr-only"> (recommended)</span>{{end}}</button>
   {{end}}
   </div>
 </form>

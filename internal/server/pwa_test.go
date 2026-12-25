@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"image/png"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -13,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 // node runs a script of testdata/ against a file of static/. The scripts run
@@ -340,11 +342,93 @@ func TestServiceWorkerShellIsServed(t *testing.T) {
 	}
 }
 
-// The cache version changes with the UI assets. It is the only place that
-// names it, so a change of the assets is one edit here and one in sw.js.
-func TestServiceWorkerCacheVersion(t *testing.T) {
-	if sw := readFile(t, "static/sw.js"); !strings.Contains(sw, `const CACHE = "approk-ui-v29";`) {
-		t.Error("sw.js: the cache version must be approk-ui-v29 after the document images (bump it with every change of the UI assets)")
+var swCacheLineRe = regexp.MustCompile(`(?m)^const CACHE = "approk-ui-([0-9a-f]{12})";$`)
+
+// The cache name of the service worker follows the UI files: nobody raises it
+// by hand, and a changed file always gives installed clients a new name.
+func TestServiceWorkerCacheVersionFollowsAssets(t *testing.T) {
+	en := newEnv(t)
+
+	// (a) the served worker has one cache line with a 12 hex digit version and no placeholder.
+	st, body := en.bearer("").page("/sw.js")
+	if st != http.StatusOK {
+		t.Fatalf("/sw.js: %d", st)
+	}
+	if strings.Contains(body, assetVersionPlaceholder) {
+		t.Errorf("/sw.js still has %s", assetVersionPlaceholder)
+	}
+	if n := strings.Count(body, "const CACHE ="); n != 1 {
+		t.Errorf("/sw.js has %d cache lines, want 1", n)
+	}
+	m := swCacheLineRe.FindStringSubmatch(body)
+	if m == nil {
+		t.Fatalf(`/sw.js has no line const CACHE = "approk-ui-<12 hex>";`)
+	}
+
+	// (b) the value does not change between requests.
+	if _, again := en.bearer("").page("/sw.js"); again != body {
+		t.Error("two requests of /sw.js differ")
+	}
+
+	// The source file keeps the placeholder, or the check above would pass by accident.
+	if sw := readFile(t, "static/sw.js"); !strings.Contains(sw, `const CACHE = "approk-ui-`+assetVersionPlaceholder+`";`) {
+		t.Error("static/sw.js: the cache name must end in the placeholder")
+	}
+
+	// The real files give the value that is served.
+	static, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v, err := assetVersion(static); err != nil || v != m[1] {
+		t.Errorf("assetVersion of the embedded files = %q, %v; served %q", v, err, m[1])
+	}
+
+	files := func() fstest.MapFS {
+		return fstest.MapFS{
+			"sw.js":            {Data: []byte(`const CACHE = "approk-ui-__ASSET_VERSION__";`)},
+			"style.css":        {Data: []byte("body{color:#000}")},
+			"fonts/a.woff2":    {Data: []byte{1, 2, 3}},
+			"app.js":           {Data: []byte("x()")},
+			"icons/icon-1.png": {Data: []byte{9}},
+		}
+	}
+	base, err := assetVersion(files())
+	if err != nil {
+		t.Fatal(err)
+	}
+	// (c) a changed byte in style.css gives another value, an identical copy the same one.
+	if same, _ := assetVersion(files()); same != base {
+		t.Errorf("an identical copy gives %s, want %s", same, base)
+	}
+	changed := files()
+	changed["style.css"] = &fstest.MapFile{Data: []byte("body{color:#001}")}
+	if v, _ := assetVersion(changed); v == base {
+		t.Error("a changed byte in style.css gives the same version")
+	}
+	// (d) an additional file changes the value.
+	extra := files()
+	extra["new.js"] = &fstest.MapFile{Data: []byte("y()")}
+	if v, _ := assetVersion(extra); v == base {
+		t.Error("an additional file gives the same version")
+	}
+	// A file that moves to another path changes it as well.
+	moved := files()
+	moved["fonts/b.woff2"] = moved["fonts/a.woff2"]
+	delete(moved, "fonts/a.woff2")
+	if v, _ := assetVersion(moved); v == base {
+		t.Error("a renamed file gives the same version")
+	}
+
+	// A worker without the placeholder is an error, not a silent fixed name.
+	fixed := files()
+	fixed["sw.js"] = &fstest.MapFile{Data: []byte(`const CACHE = "approk-ui-v1";`)}
+	if _, err := serviceWorkerSource(fixed); err == nil {
+		t.Error("a sw.js without the placeholder is accepted")
+	}
+	src, err := serviceWorkerSource(files())
+	if err != nil || !swCacheLineRe.Match(src) {
+		t.Errorf("serviceWorkerSource = %q, %v", src, err)
 	}
 }
 

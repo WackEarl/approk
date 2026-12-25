@@ -464,7 +464,6 @@ table.clients form.callback input { flex: 1; width: auto; max-width: 28em; min-w
 .choices { display: flex; flex-direction: column; gap: .75rem; margin: 1rem 0; max-width: 32rem; }
 .choices button.choice { display: flex; align-items: center; justify-content: space-between; gap: .75rem; width: 100%; min-height: 3.5rem; padding: .75rem 1rem; font-size: 1.05rem; text-align: left; }
 .choices .choice-label { overflow-wrap: anywhere; }
-.choices .choice-tag { flex: none; font-size: .8rem; font-weight: 600; text-transform: uppercase; letter-spacing: .03em; }
 .answer-form label { display: block; max-width: 32rem; }
 table.decisions td.decision-q { overflow-wrap: anywhere; }
 .answer-text { font-size: 1.1rem; }
