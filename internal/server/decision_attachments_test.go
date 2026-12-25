@@ -149,3 +149,34 @@ func anyStrings(v any) []string {
 	}
 	return out
 }
+
+// TestImageSizeStatuses pins the status of an image over the limit: 413 when
+// a document is shared, 400 when the same image is the attachment of a
+// decision (every problem of a decision is a 400). A request body over 4 MiB
+// is 400 bad_request on both. docs/api.md says so.
+func TestImageSizeStatuses(t *testing.T) {
+	en, _ := importEnv(t, 200)
+	c := en.bearer(en.client("asker", store.Permissions{AskDecision: true, ShareDocument: true}))
+	big := b64s(append(testPNG(t, 4, 4), make([]byte, 400)...))
+	atts := []map[string]string{{"name": "a.png", "data": big}}
+	var e map[string]any
+
+	doc := map[string]any{"title": "d", "format": "markdown", "content": "![x](a.png)", "attachments": atts}
+	if st := c.do("POST", "/api/v1/documents", doc, &e); st != 413 || e["code"] != "too_large" {
+		t.Errorf("document with an image over the limit: %d %v, want 413 too_large", st, e)
+	}
+	e = nil
+	if st := c.do("POST", "/api/v1/decisions", imgDecisionBody("![x](a.png)", atts), &e); st != 400 {
+		t.Errorf("decision with an image over the limit: %d %v, want 400", st, e)
+	}
+
+	huge := []map[string]string{{"name": "a.png", "data": strings.Repeat("A", 5<<20)}}
+	e = nil
+	if st := c.do("POST", "/api/v1/documents", map[string]any{"title": "d", "format": "markdown", "content": "![x](a.png)", "attachments": huge}, &e); st != 400 || e["code"] != "bad_request" {
+		t.Errorf("document body over 4 MiB: %d %v, want 400 bad_request", st, e)
+	}
+	e = nil
+	if st := c.do("POST", "/api/v1/decisions", imgDecisionBody("![x](a.png)", huge), &e); st != 400 || e["code"] != "bad_request" {
+		t.Errorf("decision body over 4 MiB: %d %v, want 400 bad_request", st, e)
+	}
+}

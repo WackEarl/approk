@@ -299,7 +299,8 @@ It answers `403` for a client or a viewer, `404` for an unknown run, `409` when 
 
 The answer is `{document_id, view_url}` (HTTP 201). The text of a document
 larger than `documents.max_bytes` (default 1 MiB) and an image larger than
-`documents.max_image_bytes` are refused with HTTP 413. Only signed-in users can
+`documents.max_image_bytes` are refused with HTTP 413. A request body over 4 MiB
+is refused with `400` (`bad_request`) before that check. Only signed-in users can
 view documents; nothing in a document is executed and no run or approval is
 created.
 
@@ -331,7 +332,10 @@ that come as `attachments`, each
   WebP is checked by its RIFF header, without a new dependency) of at most 40
   megapixels. SVG, HTML, scripts and anything else are refused with `400`.
   A document has at most `documents.max_images` images (default 6, 1 to 20), each
-  at most `documents.max_image_bytes` (default 2 MiB, 64 KiB to 16 MiB; `413`).
+  at most `documents.max_image_bytes` (default 2 MiB, 64 KiB to 16 MiB). A
+  larger image is `413` on `POST /documents`, but `400` as the attachment of a
+  decision (`POST /decisions` answers every problem of its `context` with
+  `400`); a request body over 4 MiB is `400` (`bad_request`) on both.
   The bytes are stored and served unchanged (no resizing, no EXIF removal).
 - **Alt text is required** for every image the Markdown shows: `![alt](name)`
   with 1 to 200 characters, else `400` with `image <name>: alt text is
