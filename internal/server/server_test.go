@@ -44,6 +44,10 @@ func needLandlock(t *testing.T) {
 // returns their executors.
 var extraExecutors func(t *testing.T, cfg *config.Config) map[string]executor.Executor
 
+// configure, when set, changes the configuration before the engine is made
+// (settings that are read once, such as documents.import_dir).
+var configure func(*config.Config)
+
 // beforeStart, when set, runs before the engine starts (to add listeners).
 var beforeStart func(*engine.Engine, *config.Config, *store.Store)
 
@@ -71,6 +75,9 @@ executors:
 		t.Fatal(err)
 	}
 	cfg.Paths.Data, cfg.Paths.Actions, cfg.Paths.Archive = dir+"/data", dir+"/actions", dir+"/archive"
+	if configure != nil {
+		configure(cfg)
+	}
 	for _, d := range []string{cfg.Paths.Data, cfg.Paths.Actions} {
 		os.MkdirAll(d, 0o700)
 	}

@@ -184,7 +184,16 @@ type Config struct {
 		Backoff      Duration `yaml:"backoff"`  // first retry delay, quadrupled each time
 	} `yaml:"push"`
 	Documents struct {
-		MaxBytes  int      `yaml:"max_bytes"`
+		// MaxBytes limits the text of a document (default 1 MiB).
+		MaxBytes int `yaml:"max_bytes"`
+		// MaxImageBytes limits each image (default 2 MiB, 64 KiB to 16 MiB)
+		// and MaxImages the images of one document (default 6, 1 to 20).
+		MaxImageBytes int `yaml:"max_image_bytes"`
+		MaxImages     int `yaml:"max_images"`
+		// ImportDir is a directory approk only reads from (mount it
+		// read-only). A client may name images below <import_dir>/<client>/
+		// by path. Empty: path attachments are off.
+		ImportDir string   `yaml:"import_dir"`
 		Retention Duration `yaml:"retention"`
 	} `yaml:"documents"`
 	Sandbox   Sandbox             `yaml:"sandbox"`
@@ -485,6 +494,7 @@ func (c *Config) absPaths() error {
 	abs(&c.Paths.Actions)
 	abs(&c.Paths.Archive)
 	abs(&c.Push.VAPIDKeyFile)
+	abs(&c.Documents.ImportDir)
 	for name, u := range c.Provision.Users {
 		u.SecretFile = strings.TrimSpace(u.SecretFile) // a blank value is "missing", not a path
 		abs(&u.SecretFile)
@@ -589,6 +599,8 @@ func (c *Config) defaults() {
 	dflt(&c.Push.Attempts, 4)
 	dflt(&c.Push.Backoff, Duration(2*time.Second))
 	dflt(&c.Documents.MaxBytes, 1<<20)
+	dflt(&c.Documents.MaxImageBytes, 2<<20)
+	dflt(&c.Documents.MaxImages, 6)
 	dflt(&c.Documents.Retention, Duration(180*24*time.Hour))
 	if c.UI.SafePatterns == nil {
 		c.UI.SafePatterns = DefaultSafePatterns
@@ -730,6 +742,7 @@ func (c *Config) check() error {
 		problems = append(problems, fmt.Sprintf("approvals.min_approvals must be between 1 and %d", MaxMinApprovals))
 	}
 	problems = append(problems, c.checkDecisions()...)
+	problems = append(problems, c.checkDocuments()...)
 	if c.Templates.MinSimilar < 1 || c.Templates.MinSimilar > 1000 {
 		problems = append(problems, "templates.min_similar must be between 1 and 1000")
 	}
@@ -919,6 +932,34 @@ func (c *Config) checkReview() []string {
 	}
 	if len(c.Review.Reviewers) > 0 && len(c.Review.RequiredFor) == 0 {
 		out = append(out, "review.reviewers: set review.required_for too (what is reviewed); reviews can also be requested by hand")
+	}
+	return out
+}
+
+// Limits of the image settings.
+const (
+	MinMaxImageBytes = 64 << 10
+	MaxMaxImageBytes = 16 << 20
+	MaxMaxImages     = 20
+)
+
+// checkDocuments checks the documents block.
+func (c *Config) checkDocuments() []string {
+	d := c.Documents
+	var out []string
+	if d.MaxBytes < 1 {
+		out = append(out, "documents.max_bytes must be positive")
+	}
+	if d.MaxImageBytes < MinMaxImageBytes || d.MaxImageBytes > MaxMaxImageBytes {
+		out = append(out, "documents.max_image_bytes must be between 65536 (64 KiB) and 16777216 (16 MiB)")
+	}
+	if d.MaxImages < 1 || d.MaxImages > MaxMaxImages {
+		out = append(out, fmt.Sprintf("documents.max_images must be between 1 and %d", MaxMaxImages))
+	}
+	if d.ImportDir != "" {
+		if fi, err := os.Stat(d.ImportDir); err != nil || !fi.IsDir() {
+			out = append(out, "documents.import_dir must be an existing directory")
+		}
 	}
 	return out
 }

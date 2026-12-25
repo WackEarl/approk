@@ -129,6 +129,11 @@ type DocFile struct {
 	Name string `json:"name"`
 	Mime string `json:"mime"`
 	Size int    `json:"size"`
+	// Sha256 is the hex hash of the stored bytes, Alt the alt text sent with
+	// the attachment. Both are new in the JSON (no migration); files of older
+	// documents have neither.
+	Sha256 string `json:"sha256,omitempty"`
+	Alt    string `json:"alt,omitempty"`
 }
 
 // Document is a read-only document shared by a client.

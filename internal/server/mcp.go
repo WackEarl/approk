@@ -109,6 +109,23 @@ func limit(n, d int) int {
 
 type tool func(ctx context.Context, req *mcp.CallToolRequest) (any, error)
 
+// attachmentsSchema describes the images of a markdown document, for
+// approk_share_document and approk_ask_decision. The path form is only
+// offered where documents.import_dir is set.
+func (s *Server) attachmentsSchema() obj {
+	props := obj{
+		"name": str("file name used in the markdown; default: the file name of path"),
+		"mime": obj{"type": "string", "enum": []string{"image/png", "image/jpeg", "image/gif", "image/webp"}, "description": "image type; default: found in the bytes, must match them if given"},
+		"data": str("base64 data (or path, not both)"),
+		"alt":  obj{"type": "string", "maxLength": docs.MaxAltRunes, "description": "alt text when the markdown has none"},
+	}
+	desc := fmt.Sprintf("images shown by the markdown as ![alt](name); every image that is shown needs alt text; at most %d, %d bytes each", s.cfg.Documents.MaxImages, s.cfg.Documents.MaxImageBytes)
+	if s.cfg.Documents.ImportDir != "" {
+		props["path"] = str("a file below your own import directory, relative (for example shot/before.png); no image data goes through the tool call (or data, not both)")
+	}
+	return obj{"type": "array", "maxItems": s.cfg.Documents.MaxImages, "description": desc, "items": schema(props)}
+}
+
 func (s *Server) add(srv *mcp.Server, t *mcp.Tool, f tool) {
 	srv.AddTool(t, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 		return s.toolResult(f(ctx, req))
@@ -550,14 +567,14 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 	if perms.ShareDocument {
 		s.add(srv, &mcp.Tool{Name: "approk_share_document",
 			Description: fmt.Sprintf("Share a read-only document (markdown, text or image) for people to view in the approk UI. "+
-				"Nothing is executed. Images and attachments are base64. Limit %d bytes.", s.cfg.Documents.MaxBytes),
+				"Nothing is executed. Images and attachments are base64 or, where the server allows it, a file path. "+
+				"Limit %d bytes of text and %d bytes per image.", s.cfg.Documents.MaxBytes, s.cfg.Documents.MaxImageBytes),
 			InputSchema: schema(obj{
-				"title":   str("one-line title"),
-				"format":  obj{"type": "string", "enum": []string{docs.FormatMarkdown, docs.FormatText, docs.FormatImage}},
-				"content": str("text, or base64 data for format image"),
-				"mime":    obj{"type": "string", "enum": []string{"image/png", "image/jpeg", "image/gif", "image/webp"}, "description": "image type (format image only)"},
-				"attachments": obj{"type": "array", "description": "images referenced from markdown as ![alt](name)",
-					"items": schema(obj{"name": str("file name"), "mime": str("image type"), "data": str("base64 data")}, "name", "mime", "data")},
+				"title":       str("one-line title"),
+				"format":      obj{"type": "string", "enum": []string{docs.FormatMarkdown, docs.FormatText, docs.FormatImage}},
+				"content":     str("text, or base64 data for format image"),
+				"mime":        obj{"type": "string", "enum": []string{"image/png", "image/jpeg", "image/gif", "image/webp"}, "description": "image type (format image only)"},
+				"attachments": s.attachmentsSchema(),
 			}, "title", "format", "content")},
 			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 				var in docs.Input

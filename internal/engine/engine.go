@@ -265,7 +265,7 @@ func New(cfg *config.Config, st *store.Store, execs map[string]executor.Executor
 		cfg: cfg, store: st, execs: execs, opts: cfg.ValidateOptions(linter), box: box, log: log,
 		sem: make(chan struct{}, cfg.Limits.MaxParallelRuns), ctx: ctx, stop: stop,
 		active: map[string]context.CancelCauseFunc{}, probes: newProbes(),
-		docs:     docs.New(st, filepath.Join(cfg.Paths.Archive, "documents"), cfg.Documents.MaxBytes),
+		docs:     docs.New(st, filepath.Join(cfg.Paths.Archive, "documents"), cfg.Documents.MaxBytes).WithImages(cfg.Documents.MaxImageBytes, cfg.Documents.MaxImages, cfg.Documents.ImportDir),
 		LockPoll: 500 * time.Millisecond, SweepInterval: 30 * time.Second, ReloadPoll: 5 * time.Second,
 		UnlockPauses: []time.Duration{100 * time.Millisecond, time.Second},
 	}
