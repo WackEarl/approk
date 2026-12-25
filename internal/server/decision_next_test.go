@@ -1,6 +1,8 @@
 package server
 
 import (
+	"maps"
+	"net/http"
 	"net/url"
 	"regexp"
 	"strings"
@@ -42,11 +44,9 @@ func nextOf(page string) (id string, primary, ok bool) {
 func answerAndFollow(t *testing.T, c *caller, id string, extra url.Values) string {
 	t.Helper()
 	v := url.Values{"key": {"a"}}
-	for k, vs := range extra {
-		v[k] = vs
-	}
+	maps.Copy(v, extra)
 	st, loc, _ := c.form("/decisions/"+id+"/answer", v)
-	if st != 303 {
+	if st != http.StatusSeeOther {
 		t.Fatalf("answer: %d", st)
 	}
 	st, page := c.page(loc)
@@ -69,7 +69,7 @@ func TestDecisionNextAfterAnswer(t *testing.T) {
 	contains(t, page, `class="button primary" href="/decisions/`+ids[1]+`"`, "Next decision")
 	lacks(t, page, "No more open decisions")
 	// Directly under the answer card, before "All decisions".
-	if a, n, all := strings.Index(page, `id="answer-h"`), strings.Index(page, "Next decision"), strings.Index(page, "All decisions"); !(a < n && n < all) {
+	if a, n, all := strings.Index(page, `id="answer-h"`), strings.Index(page, "Next decision"), strings.Index(page, "All decisions"); a >= n || n >= all {
 		t.Errorf("order answer card %d, next %d, all decisions %d", a, n, all)
 	}
 	// Answering the youngest first: the target is the oldest open one, not the one after.

@@ -53,6 +53,17 @@ func cardIDs(re *regexp.Regexp, section string) []string {
 	return out
 }
 
+// cardOf is the markup of the card (an a element) that links to href.
+func cardOf(t *testing.T, page, href string) string {
+	t.Helper()
+	_, rest, ok := strings.Cut(page, `href="`+href+`"`)
+	if !ok {
+		t.Fatalf("no card for %s", href)
+	}
+	card, _, _ := strings.Cut(rest, "</a>")
+	return card
+}
+
 // adhocApproval makes a client ask for an ad-hoc run: one approval waits.
 func adhocApproval(t *testing.T, en *env) {
 	t.Helper()
@@ -84,8 +95,7 @@ func TestInboxShowsOpenDecision(t *testing.T) {
 	if n := inboxBadge(t, page); n != "1" {
 		t.Errorf("header counter = %q, want 1", n)
 	}
-	card := page[strings.Index(page, `href="/decisions/`+id+`"`):]
-	card = card[:strings.Index(card, "</a>")]
+	card := cardOf(t, page, "/decisions/"+id)
 	contains(t, card, `<span>bot</span><span>in `)
 	lacks(t, card, id+`</`, "item-id") // no id line
 
@@ -93,8 +103,7 @@ func TestInboxShowsOpenDecision(t *testing.T) {
 	doc := shareDoc(t, bot, "# Context")
 	with := webDecision(t, bot, func(m map[string]any) { m["question"] = "With context?"; m["document_id"] = doc })
 	_, page = alice.page("/")
-	c2 := page[strings.Index(page, `href="/decisions/`+with+`"`):]
-	c2 = c2[:strings.Index(c2, "</a>")]
+	c2 := cardOf(t, page, "/decisions/"+with)
 	contains(t, c2, `<span class="chip">decision</span><span class="chip">document</span>`)
 }
 

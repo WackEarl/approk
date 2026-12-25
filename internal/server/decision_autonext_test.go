@@ -66,7 +66,7 @@ func TestDecisionAutoNextOffByDefault(t *testing.T) {
 	ids := askDecisions(t, bot)
 
 	resp := answerRaw(t, alice, ids[0], url.Values{}, nil)
-	if resp.StatusCode != 303 || resp.Header.Get("Location") != "/decisions/"+ids[0] {
+	if resp.StatusCode != http.StatusSeeOther || resp.Header.Get("Location") != "/decisions/"+ids[0] {
 		t.Fatalf("answer without auto_next: %d %q, want 303 to the answered page", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	if c := nextCookie(resp); c != nil && c.Value == "1" {
@@ -82,7 +82,7 @@ func TestDecisionAutoNextOffByDefault(t *testing.T) {
 	}
 	contains(t, page, "After answering, go to the next open decision")
 	// The checkbox is before the answer buttons, after the comment hint.
-	if h, b, c := strings.Index(page, "Write the comment first"), strings.Index(page, `name="auto_next"`), strings.Index(page, `class="choices"`); !(h < b && b < c) {
+	if h, b, c := strings.Index(page, "Write the comment first"), strings.Index(page, `name="auto_next"`), strings.Index(page, `class="choices"`); h >= b || b >= c {
 		t.Errorf("order hint %d, checkbox %d, answers %d", h, b, c)
 	}
 }
@@ -94,7 +94,7 @@ func TestDecisionAutoNextOn(t *testing.T) {
 	ids := askDecisions(t, bot) // A, B, C with the deadlines 24 h, 5 h, 1 h
 
 	resp := answerRaw(t, alice, ids[0], url.Values{"auto_next": {"1"}}, nil)
-	if resp.StatusCode != 303 {
+	if resp.StatusCode != http.StatusSeeOther {
 		t.Fatalf("status %d, want 303", resp.StatusCode)
 	}
 	loc := resp.Header.Get("Location")
@@ -200,11 +200,11 @@ func TestDecisionAutoNextConflictNoJump(t *testing.T) {
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
 	ids := askDecisions(t, bot)
-	if resp := answerRaw(t, alice, ids[0], url.Values{}, nil); resp.StatusCode != 303 {
+	if resp := answerRaw(t, alice, ids[0], url.Values{}, nil); resp.StatusCode != http.StatusSeeOther {
 		t.Fatal(resp.StatusCode)
 	}
 	resp := answerRaw(t, alice, ids[0], url.Values{"auto_next": {"1"}}, nil)
-	if resp.StatusCode != 409 || resp.Header.Get("Location") != "" {
+	if resp.StatusCode != http.StatusConflict || resp.Header.Get("Location") != "" {
 		t.Errorf("second answer: %d Location %q, want 409 and no redirect", resp.StatusCode, resp.Header.Get("Location"))
 	}
 	if c := nextCookie(resp); c != nil {
@@ -227,7 +227,7 @@ func TestDecisionAutoNextNoOpenRedirect(t *testing.T) {
 		r.AddCookie(&http.Cookie{Name: "approk_next", Value: "https://evil.example"})
 	})
 	loc := resp.Header.Get("Location")
-	if resp.StatusCode != 303 || !strings.HasPrefix(loc, "/decisions/") || strings.Contains(loc, "://") || strings.Contains(loc, "//") || strings.Contains(loc, "evil") {
+	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(loc, "/decisions/") || strings.Contains(loc, "://") || strings.Contains(loc, "//") || strings.Contains(loc, "evil") {
 		t.Fatalf("%d Location %q", resp.StatusCode, loc)
 	}
 	target := strings.TrimPrefix(loc, "/decisions/")
@@ -262,7 +262,7 @@ func TestDecisionAutoNextNoOpenRedirect(t *testing.T) {
 	// A viewer cannot answer: 403 and no cookie.
 	victor := webLogin(t, en, "victor")
 	vr := answerRaw(t, victor, ids[2], url.Values{"auto_next": {"1"}}, nil)
-	if vr.StatusCode != 403 || nextCookie(vr) != nil {
+	if vr.StatusCode != http.StatusForbidden || nextCookie(vr) != nil {
 		t.Errorf("viewer: %d cookie %+v, want 403 and none", vr.StatusCode, nextCookie(vr))
 	}
 	_, page := victor.page("/decisions/" + ids[2])
