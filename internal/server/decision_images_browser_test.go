@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -82,9 +83,18 @@ func TestDecisionImagesBrowser(t *testing.T) {
 	if st := bot.do("GET", "/api/v1/decisions/"+id, nil, &d); st != 200 {
 		t.Fatal(st)
 	}
+	// A decision whose context is long text without pictures keeps the scroll box.
+	var long map[string]any
+	if st := bot.do("POST", "/api/v1/decisions", map[string]any{
+		"question": "Read the notes?",
+		"options":  []map[string]any{{"key": "yes", "label": "Yes"}, {"key": "no", "label": "No"}},
+		"context":  strings.Repeat("A line of the notes that is read before the answer.\n\n", 80),
+	}, &long); st != 201 {
+		t.Fatalf("ask with text: %d %v", st, long)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, node, "images.mjs", en.srv.URL, "/decisions/"+id, "/documents/"+d["context_document_id"].(string))
+	cmd := exec.CommandContext(ctx, node, "images.mjs", en.srv.URL, "/decisions/"+id, "/documents/"+d["context_document_id"].(string), "/decisions/"+long["decision_id"].(string))
 	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), signInEnv("admin")...)
 	out, err := cmd.CombinedOutput()

@@ -2,7 +2,7 @@
 // the document page, the full-screen viewer (counter, Previous/Next, Escape and focus, Actual size), 44 px buttons, no
 // sideways scrolling, axe on the page and on the open viewer, the page without JavaScript, and no errors in the console
 // (a violation of the Content-Security-Policy shows up there). Called by TestDecisionImagesBrowser:
-//   node images.mjs <base url> <decision path> <document path>
+//   node images.mjs <base url> <decision path> <document path> <decision path with a long text only>
 // Needs APPROK_UI_USER and APPROK_UI_PASSWORD. Screenshots go to APPROK_UI_SHOTS when set.
 import { chromium } from "playwright";
 import AxeBuilder from "@axe-core/playwright";
@@ -10,9 +10,9 @@ import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { newContext } from "./signin.mjs";
 
-const [base, decisionPath, documentPath] = process.argv.slice(2);
-if (!base || !decisionPath || !documentPath || !process.env.APPROK_UI_USER) {
-  console.error("usage: node images.mjs <base url> <decision path> <document path> (with APPROK_UI_USER and APPROK_UI_PASSWORD)");
+const [base, decisionPath, documentPath, textPath] = process.argv.slice(2);
+if (!base || !decisionPath || !documentPath || !textPath || !process.env.APPROK_UI_USER) {
+  console.error("usage: node images.mjs <base url> <decision path> <document path> <text decision path> (with APPROK_UI_USER and APPROK_UI_PASSWORD)");
   process.exit(2);
 }
 const shots = process.env.APPROK_UI_SHOTS || "";
@@ -68,6 +68,28 @@ async function pageChecks(page, tag, path) {
   check(m.cellWidths.every((w) => w <= m.tableWidth / 2 + 1), `${tag} each column is at most half of the table (${m.cellWidths.map(Math.round)} of ${Math.round(m.tableWidth)})`);
   check(m.inCells && m.noTableScroll, `${tag} the pictures of the comparison are fully inside it`);
   check(m.scroll <= m.inner, `${tag} ${path}: no sideways scrolling (${m.scroll} > ${m.inner})`);
+  if (path === decisionPath) {
+    // The preview of a document with pictures is not a scroll box: no picture is cut off.
+    const box = await page.evaluate(() => {
+      const d = document.querySelector(".docpreview .doc");
+      const cs = getComputedStyle(d), dr = d.getBoundingClientRect();
+      const imgs = [...d.querySelectorAll("img")].map((i) => i.getBoundingClientRect());
+      return { maxHeight: cs.maxHeight, overflowY: cs.overflowY, scrolls: d.scrollHeight > d.clientHeight + 1, cut: imgs.some((r) => r.bottom > dr.bottom + 1), imgs: imgs.length };
+    });
+    check(box.maxHeight === "none" && box.overflowY === "visible" && !box.scrolls && !box.cut && box.imgs === 3, `${tag} the preview shows all pictures in full (max-height ${box.maxHeight}, overflow ${box.overflowY}, scrolls ${box.scrolls}, cut ${box.cut})`);
+  }
+}
+
+// A long text document keeps its scroll box.
+async function textChecks(page, tag) {
+  await page.goto(new URL(textPath, base).href, { waitUntil: "load" });
+  const box = await page.evaluate(() => {
+    const d = document.querySelector(".docpreview .doc");
+    const cs = getComputedStyle(d);
+    return { maxHeight: parseFloat(cs.maxHeight), overflowY: cs.overflowY, scrolls: d.scrollHeight > d.clientHeight + 1, height: d.getBoundingClientRect().height, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) };
+  });
+  check(box.maxHeight === 28 * box.rem && box.overflowY === "auto" && box.scrolls && box.height <= box.maxHeight + 1, `${tag} a text-only preview keeps its scroll box (max-height ${box.maxHeight}, overflow ${box.overflowY}, scrolls ${box.scrolls}, height ${Math.round(box.height)})`);
+  await shot(page, `images-textonly-${tag.replace(/[^a-z0-9]+/gi, "-")}`);
 }
 
 async function viewerChecks(page, tag) {
@@ -156,6 +178,7 @@ for (const [scheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], 
   await shot(page, `images-decision-${scheme}-${width}`);
   await pageChecks(page, tag, documentPath);
   await shot(page, `images-document-${scheme}-${width}`);
+  await textChecks(page, tag);
   await viewerChecks(page, tag);
   await ctx.close();
 }
