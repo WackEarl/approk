@@ -179,11 +179,11 @@ func (s *Server) renderDecision(w http.ResponseWriter, r *http.Request, p *princ
 		return err
 	}
 	s.render(w, r, p, status, "decision", "Decision", map[string]any{
-		"NextID": nextDecisionID(open, d),
-		"D":      d, "Requester": requesterOf(s.clientNames(r.Context()), d.ClientID), "Ticket": ticketOf(d.TicketURL),
+		"D": d, "Requester": requesterOf(s.clientNames(r.Context()), d.ClientID), "Ticket": ticketOf(d.TicketURL),
 		"Options": sortedOptions(d.Options), "Open": d.State == store.DecisionOpen, "CanAnswer": d.State == store.DecisionOpen && p.canApprove(),
 		"Answered": d.State == store.DecisionAnswered, "Label": optionLabel(d, d.AnswerKey),
 		"Document": docView, "DocumentGone": docGone, "Notice": notice,
+		"NextID": nextDecisionID(open, d), "AutoNext": autoNextOf(r),
 	})
 	return nil
 }
@@ -207,6 +207,40 @@ func (s *Server) webAnswerDecision(w http.ResponseWriter, r *http.Request, p *pr
 	if err != nil {
 		return err
 	}
+	// The checkbox of this request decides, not the cookie; the cookie only
+	// fills the checkbox the next time.
+	auto := r.PostFormValue("auto_next") == "1"
+	s.setAutoNextCookie(w, r, auto)
+	if auto {
+		open, err := s.openDecisionsInOrder(r.Context())
+		if err != nil {
+			s.log.Warn("next decision after the answer", "error", err) // the answer is recorded: show it
+		} else if len(open) > 0 {
+			// The oldest open decision; the target is an ID from the store,
+			// never a value of the request.
+			redirect(w, r, "/decisions/"+open[0].ID, "Answered.")
+			return nil
+		}
+	}
 	redirect(w, r, "/decisions/"+id, "")
 	return nil
+}
+
+// autoNextCookie remembers the choice "After answering, go to the next open
+// decision" in this browser. Only the value 1 means on.
+const autoNextCookie = "approk_next"
+
+func autoNextOf(r *http.Request) bool {
+	c, err := r.Cookie(autoNextCookie)
+	return err == nil && c.Value == "1"
+}
+
+func (s *Server) setAutoNextCookie(w http.ResponseWriter, r *http.Request, on bool) {
+	c := &http.Cookie{Name: autoNextCookie, Path: "/", HttpOnly: true, Secure: s.secureCookie(r), SameSite: http.SameSiteLaxMode} //nolint:gosec // G124: Secure follows the connection (secureCookie) like the session cookie
+	if on {
+		c.Value, c.MaxAge = "1", 365*24*60*60
+	} else {
+		c.MaxAge = -1
+	}
+	http.SetCookie(w, c)
 }

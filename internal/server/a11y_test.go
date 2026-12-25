@@ -114,6 +114,9 @@ func TestAccessibilityAxe(t *testing.T) {
 		}
 	}
 	run(en.srv.URL, signInEnv("admin"), pages...)
+	// The open decision with the option "go to the next open decision" on
+	// (the cookie fills the checkbox).
+	run(en.srv.URL, append(signInEnv("admin"), "APPROK_UI_COOKIE=approk_next=1"), "/decisions/"+openDec)
 
 	// The decision page without another open decision ("No more open
 	// decisions.") and the empty inbox.

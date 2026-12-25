@@ -29,6 +29,7 @@
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   {{if $d.AllowComment}}<label>Comment (optional) <input name="comment" maxlength="2000" autocomplete="off"></label>
   <p class="muted">Write the comment first: the tap on an answer sends it.</p>{{end}}
+  <label class="check"><input type="checkbox" name="auto_next" value="1"{{if .Data.AutoNext}} checked{{end}}> After answering, go to the next open decision</label>
   <div class="choices">
   {{range .Data.Options}}<button type="submit" name="key" value="{{.Key}}" class="choice{{if .Recommended}} primary recommended{{end}}"><span class="choice-label">{{.Label}}</span>{{if .Recommended}}<span class="sr-only"> (recommended)</span>{{end}}</button>
   {{end}}

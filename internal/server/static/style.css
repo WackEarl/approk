@@ -483,3 +483,5 @@ table.decisions td.decision-q { overflow-wrap: anywhere; }
 form.row-actions button { min-height: 2.75rem; min-width: 2.75rem; padding: .5rem 1.2rem; }
 /* Next decision (#585): the button is a 44 px touch target. */
 .summary.decision ~ p > a.button { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; min-width: 2.75rem; }
+/* Auto jump (#585): the checkbox row of the answer form is a 44 px touch target. */
+form.answer-form label.check { display: flex; gap: .5rem; align-items: center; min-height: 2.75rem; }

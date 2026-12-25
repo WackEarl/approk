@@ -648,8 +648,12 @@ async function decisionSuite() {
     await recommendedChecks(page, tag);
     check(m.scroll <= m.inner, `${tag} no sideways scrolling (${m.scroll} > ${m.inner})`);
     check(m.h1.length > 0, `${tag} the question is the heading`);
-    // Keyboard: Tab reaches the buttons, and the focus is visible.
+    // Keyboard: Tab from the comment field reaches the checkbox of the
+    // option "go to the next open decision", and the next Tab the buttons,
+    // with a visible focus.
     await page.locator('input[name="comment"]').focus();
+    await page.keyboard.press("Tab");
+    check(await page.evaluate(() => document.activeElement.name === "auto_next"), `${tag} Tab from the comment reaches the checkbox`);
     await page.keyboard.press("Tab");
     const f = await page.evaluate(() => {
       const el = document.activeElement;
@@ -773,6 +777,42 @@ async function nextSuite() {
     check(g.next !== null && g.next.h >= 44 && g.next.w >= 44, `${tag} answered: the button is at least 44 px (${g.next && Math.round(g.next.w)}x${g.next && Math.round(g.next.h)})`);
     check(g.next !== null && g.cardBottom !== null && g.next.top - g.cardBottom >= 0 && g.next.top - g.cardBottom <= 24, `${tag} answered: the button is at most 24 px under the answer card (${g.next && g.cardBottom !== null ? Math.round(g.next.top - g.cardBottom) : "?"} px)`);
     await shot(page, `next-answered-${scheme}-${width}`);
+    await ctx.close();
+  }
+  // The option "After answering, go to the next open decision" at 390 px:
+  // off by default, a labelled 44 px target above the answer buttons; on, the
+  // answer jumps to the oldest open decision with the confirmation and the
+  // box stays checked; off again, the answer stays on its own page.
+  {
+    const tag = "[auto jump, 390px]";
+    const ctx = await newContext(browser, base, { colorScheme: "light", viewport: { width: 390, height: 844 } });
+    const page = await ctx.newPage();
+    await page.goto(new URL(suitePath, base).href, { waitUntil: "load" });
+    const box = page.getByLabel("After answering, go to the next open decision");
+    check((await box.count()) === 1 && !(await box.isChecked()), `${tag} one checkbox with its label, not checked by default`);
+    const g = await page.evaluate(() => {
+      const label = document.querySelector("form.answer-form label.check");
+      const choice = document.querySelector(".choices button");
+      const r = label.getBoundingClientRect();
+      return { h: r.height, w: r.width, bottom: r.bottom, choiceTop: choice.getBoundingClientRect().top, vh: window.innerHeight, scroll: document.documentElement.scrollWidth, inner: window.innerWidth };
+    });
+    check(g.h >= 44 && g.w >= 44, `${tag} the label is at least 44 px (${Math.round(g.w)}x${Math.round(g.h)})`);
+    check(g.bottom <= g.choiceTop && g.bottom < g.vh, `${tag} the box is above the answer buttons and on the first screen (bottom ${Math.round(g.bottom)}, buttons ${Math.round(g.choiceTop)}, screen ${g.vh})`);
+    check(g.scroll === g.inner, `${tag} no sideways scrolling (${g.scroll} vs ${g.inner})`);
+    await shot(page, "autonext-off-light-390");
+    await box.check();
+    await shot(page, "autonext-on-light-390");
+    await page.locator(".choices button").first().click();
+    await page.waitForLoadState("load");
+    check(new URL(page.url()).pathname.startsWith("/decisions/") && new URL(page.url()).pathname !== suitePath, `${tag} the answer jumps to another decision (${new URL(page.url()).pathname})`);
+    check((await page.locator(".flash").innerText()) === "Answered.", `${tag} the confirmation is shown on the target page`);
+    check((await page.locator(".choices button").count()) > 0 && (await box.isChecked()), `${tag} the target is open and the box is still checked`);
+    const target = new URL(page.url()).pathname;
+    await box.uncheck();
+    await page.locator(".choices button").first().click();
+    await page.waitForLoadState("load");
+    check(new URL(page.url()).pathname === target, `${tag} with the box off the answer stays on its own page (${new URL(page.url()).pathname})`);
+    check((await page.locator(".answer-text").innerText()).startsWith("Answered:"), `${tag} the answered page confirms the answer`);
     await ctx.close();
   }
   // Answer every open decision through the pages; the last answered page has
