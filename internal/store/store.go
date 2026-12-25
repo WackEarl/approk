@@ -650,6 +650,7 @@ func (s *Store) DeleteUser(ctx context.Context, id, actorID string) (*User, erro
 		`DELETE FROM recovery_codes WHERE user_id = ?`,
 		`DELETE FROM push_subscriptions WHERE user_id = ?`,
 		`DELETE FROM push_prefs WHERE user_id = ?`,
+		`DELETE FROM document_views WHERE user_id = ?`,
 	} {
 		if _, err := tx.ExecContext(ctx, q, id); err != nil {
 			return nil, err

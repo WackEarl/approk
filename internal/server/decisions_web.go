@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -29,6 +30,30 @@ func (s *Server) routesDecisionsWeb() {
 		return s.renderDecision(w, r, p, http.StatusOK, r.PathValue("id"), "")
 	}))
 	m.HandleFunc("POST /decisions/{id}/answer", s.web(approverReq, s.webAnswerDecision))
+}
+
+// orderDecisions puts decisions in the order they were submitted: the oldest
+// first, with the smaller ID first at the same time. The deadline does not
+// decide the order (it only decides whether a decision is still open).
+func orderDecisions(ds []*store.Decision) {
+	sort.SliceStable(ds, func(i, j int) bool {
+		if !ds[i].CreatedAt.Equal(ds[j].CreatedAt) {
+			return ds[i].CreatedAt.Before(ds[j].CreatedAt)
+		}
+		return ds[i].ID < ds[j].ID
+	})
+}
+
+// openDecisionsInOrder lists the open decisions (not expired, as the count in
+// the menu) in the order of orderDecisions. The inbox and the next button
+// both use it, so they never disagree.
+func (s *Server) openDecisionsInOrder(ctx context.Context) ([]*store.Decision, error) {
+	ds, err := s.e.Decisions(ctx, "", store.DecisionOpen)
+	if err != nil {
+		return nil, err
+	}
+	orderDecisions(ds)
+	return ds, nil
 }
 
 // decisionRow is a line of the list.
@@ -102,6 +127,30 @@ func optionLabel(d *store.Decision, key string) string {
 	return key
 }
 
+// nextDecisionID is the target of the "Next decision" button, or "" when
+// there is none. open is the list of open decisions in order. For a decision
+// that is not open (answered, expired) it is the first open one, the oldest.
+// For an open one it is the one after it, and after the last one again the
+// first; never the decision itself.
+func nextDecisionID(open []*store.Decision, d *store.Decision) string {
+	if d.State == store.DecisionOpen {
+		for i, o := range open {
+			if o.ID == d.ID {
+				if len(open) == 1 {
+					return ""
+				}
+				return open[(i+1)%len(open)].ID
+			}
+		}
+	}
+	for _, o := range open { // not open (or just closed): the oldest open one
+		if o.ID != d.ID {
+			return o.ID
+		}
+	}
+	return ""
+}
+
 // renderDecision shows one decision. notice is a message for the top of the
 // page (the refusal of a second answer).
 func (s *Server) renderDecision(w http.ResponseWriter, r *http.Request, p *principal, status int, id, notice string) error {
@@ -125,11 +174,16 @@ func (s *Server) renderDecision(w http.ResponseWriter, r *http.Request, p *princ
 			}
 		}
 	}
+	open, err := s.openDecisionsInOrder(r.Context())
+	if err != nil {
+		return err
+	}
 	s.render(w, r, p, status, "decision", "Decision", map[string]any{
 		"D": d, "Requester": requesterOf(s.clientNames(r.Context()), d.ClientID), "Ticket": ticketOf(d.TicketURL),
 		"Options": sortedOptions(d.Options), "Open": d.State == store.DecisionOpen, "CanAnswer": d.State == store.DecisionOpen && p.canApprove(),
 		"Answered": d.State == store.DecisionAnswered, "Label": optionLabel(d, d.AnswerKey),
 		"Document": docView, "DocumentGone": docGone, "Notice": notice,
+		"NextID": nextDecisionID(open, d), "AutoNext": autoNextOf(r),
 	})
 	return nil
 }
@@ -153,6 +207,40 @@ func (s *Server) webAnswerDecision(w http.ResponseWriter, r *http.Request, p *pr
 	if err != nil {
 		return err
 	}
+	// The checkbox of this request decides, not the cookie; the cookie only
+	// fills the checkbox the next time.
+	auto := r.PostFormValue("auto_next") == "1"
+	s.setAutoNextCookie(w, r, auto)
+	if auto {
+		open, err := s.openDecisionsInOrder(r.Context())
+		if err != nil {
+			s.log.Warn("next decision after the answer", "error", err) // the answer is recorded: show it
+		} else if len(open) > 0 {
+			// The oldest open decision; the target is an ID from the store,
+			// never a value of the request.
+			redirect(w, r, "/decisions/"+open[0].ID, "Answered.")
+			return nil
+		}
+	}
 	redirect(w, r, "/decisions/"+id, "")
 	return nil
+}
+
+// autoNextCookie remembers the choice "After answering, go to the next open
+// decision" in this browser. Only the value 1 means on.
+const autoNextCookie = "approk_next"
+
+func autoNextOf(r *http.Request) bool {
+	c, err := r.Cookie(autoNextCookie)
+	return err == nil && c.Value == "1"
+}
+
+func (s *Server) setAutoNextCookie(w http.ResponseWriter, r *http.Request, on bool) {
+	c := &http.Cookie{Name: autoNextCookie, Path: "/", HttpOnly: true, Secure: s.secureCookie(r), SameSite: http.SameSiteLaxMode} //nolint:gosec // G124: Secure follows the connection (secureCookie) like the session cookie
+	if on {
+		c.Value, c.MaxAge = "1", 365*24*60*60
+	} else {
+		c.MaxAge = -1
+	}
+	http.SetCookie(w, c)
 }

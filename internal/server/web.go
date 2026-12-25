@@ -225,11 +225,14 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, p *principal, st
 	v := view{Title: title, Data: data, Flash: r.URL.Query().Get("msg"), Section: navSection(r.URL.Path)}
 	if p != nil && p.user != nil {
 		v.User, v.CSRF, v.Admin, v.Approve = p.user, p.session.CSRF, p.isAdmin(), p.canApprove()
+		// The inbox counter is everything that waits for an answer: approvals
+		// and open decisions. Unread documents need no answer and do not count.
 		if items, err := s.inbox(r.Context()); err == nil {
 			v.Inbox = len(items)
 		}
 		if ds, err := s.e.Decisions(r.Context(), "", store.DecisionOpen); err == nil {
 			v.Decisions = len(ds)
+			v.Inbox += len(ds)
 		}
 	}
 	if e, ok := data.(error); ok {
@@ -336,6 +339,7 @@ func (s *Server) routesWeb() {
 	}))
 
 	m.HandleFunc("GET /{$}", s.web(userOnly, s.webInbox))
+	m.HandleFunc("POST /inbox/documents/seen", s.web(userOnly, s.webInboxDocumentsSeen))
 	m.HandleFunc("GET /approvals/{id}", s.web(userOnly, s.webApproval))
 	m.HandleFunc("POST /approvals/{id}/approve", s.web(approverReq, s.webApprove))
 	m.HandleFunc("POST /approvals/{id}/deny", s.web(approverReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
@@ -584,7 +588,47 @@ func (s *Server) webInbox(w http.ResponseWriter, r *http.Request, p *principal) 
 	if err != nil {
 		return err
 	}
-	s.render(w, r, p, 200, "inbox", "Inbox", map[string]any{"Items": items, "Active": active})
+	open, err := s.openDecisionsInOrder(r.Context())
+	if err != nil {
+		return err
+	}
+	names := s.clientNames(r.Context())
+	var decisions []decisionRow
+	for _, d := range open {
+		decisions = append(decisions, decisionRow{Decision: d, Requester: requesterOf(names, d.ClientID)})
+	}
+	fresh, err := s.st.UnseenDocuments(r.Context(), p.user.ID, time.Now().Add(-inboxDocumentWindow), inboxDocumentLimit)
+	if err != nil {
+		return err
+	}
+	var documents []documentRow
+	for _, d := range fresh {
+		documents = append(documents, documentRow{Document: d, Client: requesterOf(names, d.ClientID)})
+	}
+	s.render(w, r, p, 200, "inbox", "Inbox", map[string]any{"Items": items, "Decisions": decisions, "Documents": documents, "Active": active})
+	return nil
+}
+
+const (
+	// inboxDocumentWindow and inboxDocumentLimit bound the list of new
+	// documents in the inbox: the last 7 days, at most 20.
+	inboxDocumentWindow = 7 * 24 * time.Hour
+	inboxDocumentLimit  = 20
+)
+
+// documentRow is a card of a new document in the inbox.
+type documentRow struct {
+	*store.Document
+	Client string
+}
+
+// webInboxDocumentsSeen marks every new document of the inbox as read for the
+// signed-in user (each user has their own state, a viewer too).
+func (s *Server) webInboxDocumentsSeen(w http.ResponseWriter, r *http.Request, p *principal) error {
+	if err := s.st.MarkDocumentsSeen(r.Context(), p.user.ID, time.Now().Add(-inboxDocumentWindow)); err != nil {
+		return err
+	}
+	redirect(w, r, "/", "")
 	return nil
 }
 

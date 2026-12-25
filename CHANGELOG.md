@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added (ticket #585)
+
+- **The inbox shows open decisions and new documents.** The inbox page has the sections *Approvals*, *Decisions* (open questions of clients, in the order they were submitted, oldest first; the deadline is shown as "in 23 h" but does not decide the order), *New documents* (documents a client shared freely that you have not opened yet, the last 7 days, at most 20, newest first) and the active runs. A document that is the context of a decision or the attachment of a run is no card of its own. Opening `/documents/{id}` marks a document as read for that user; *Mark all as read* does it for all of them. Each user has their own state, a viewer too. Nothing to do: *Nothing waiting for you.*
+- **Next decision.** The decision page has a *Next decision* button. On an answered or expired decision it is the primary button under the answer card and leads to the oldest open decision; with none left the page says *No more open decisions.* and links to the inbox. On an open decision it is a second button after the answer form and leads to the next open decision (after the last one, the first; never the decision itself). It is plain navigation for every signed-in user, also on the page of a refused second answer.
+- **Option: after answering, go to the next open decision.** A checkbox in the answer form, off by default. When it is on, the answer jumps to the oldest open decision and shows *Answered.*; with none left it stays on the answered page. The choice is kept in the cookie `approk_next` of this browser (no setting on the server); the checkbox of the request decides, never the cookie, and the target is always a decision of the database. A refused second answer does not jump.
+
+### Changed (ticket #585)
+
+- The counter of the inbox (header and menu) counts approvals plus open decisions (what waits for an answer); unread documents do not count. The screen reader text says "waiting for you". The page title is *Inbox*, an empty inbox says *Nothing waiting for you.*
+- `GET /api/v1/approvals`, the MCP tools, the callbacks and the push messages are unchanged: the new sections are web only.
+- **Database: migration 0021 (`document_views`)** records which documents a user has opened. It is additive and **cannot be undone**: an older binary does not start on the migrated database, so take a backup before the update if you may want to go back. The documents that exist at the update count as read for every user that exists then.
+
 ### Added (ticket #586)
 
 - **Images in decisions and documents** ([#586](https://vikunja.wack-earl.com/tasks/586)). `approk_ask_decision` and `POST /decisions` take `attachments` for the Markdown `context` (needs the right `share_document` as well; without it `403`, `attachments need the right share_document`, while a decision with text only still needs `ask_decision` alone). An attachment may be a file name instead of base64: `{"path": "run1/before.png"}` is read from `<documents.import_dir>/<client name>/` (new setting, empty by default, so the feature is off), through `os.OpenRoot`, regular files only; `..`, absolute paths and links out of the directory are refused. A bot no longer has to write the image bytes as model output. New settings `documents.import_dir`, `documents.max_image_bytes` (default 2 MiB) and `documents.max_images` (default 6), checked by `approk validate`; no migration.

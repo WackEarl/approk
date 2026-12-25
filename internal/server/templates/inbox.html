@@ -1,14 +1,42 @@
 {{define "content"}}
-<h1>Approvals {{with .Data.Items}}<span class="count">{{len .}}<span class="sr-only"> waiting for approval</span></span>{{end}}</h1>
-{{range .Data.Items}}
+<h1>Inbox</h1>
+{{with .Data.Items}}
+<h2>Approvals <span class="count">{{len .}}<span class="sr-only"> waiting for approval</span></span></h2>
+{{range .}}
 <a class="card item" href="{{if eq .Type "run"}}/approvals/{{.ID}}{{else}}/submissions/{{.ID}}{{end}}">
   <strong class="item-title">{{vis .Title}}</strong>
   <div class="chips">{{if eq .Type "action_submission"}}<span class="chip">storage review v{{.VersionNo}}</span>{{else if eq .Kind "adhoc"}}<span class="chip">ad-hoc</span>{{else if eq .Kind "revert"}}<span class="chip">revert</span>{{end}}{{range .Categories}}{{template "chip" .}}{{end}}{{if .DryRun}}<span class="chip">dry run: {{.DryRun}}</span>{{end}}{{if gt .Required 1}}<span class="chip">{{.Given}} of {{.Required}} approved</span>{{end}}</div>
   <div class="item-id muted" title="{{.ActionID}}">{{.ActionID}}</div>
   <div class="item-meta muted"><span>{{.Requester}}</span><span>{{when .CreatedAt}}</span></div>
 </a>
-{{else}}
-<p class="muted">Nothing to approve.</p>
+{{end}}
+{{end}}
+{{with .Data.Decisions}}
+<h2>Decisions <span class="count">{{len .}}<span class="sr-only"> waiting for an answer</span></span></h2>
+{{range .}}
+<a class="card item" href="/decisions/{{.ID}}">
+  <strong class="item-title">{{vis .Question}}</strong>
+  <div class="chips"><span class="chip">decision</span>{{if .DocumentID}}<span class="chip">document</span>{{end}}</div>
+  <div class="item-meta muted"><span>{{.Requester}}</span><span>{{left .ExpiresAt}}</span></div>
+</a>
+{{end}}
+{{end}}
+{{with .Data.Documents}}
+<h2>New documents <span class="count">{{len .}}<span class="sr-only"> unread</span></span></h2>
+{{range .}}
+<a class="card item" href="/documents/{{.ID}}">
+  <strong class="item-title">{{vis .Title}}</strong>
+  <div class="chips"><span class="chip">{{.Format}}</span></div>
+  <div class="item-meta muted"><span>{{.Client}}</span><span>{{when .CreatedAt}}</span></div>
+</a>
+{{end}}
+<form method="post" action="/inbox/documents/seen" class="row-actions">
+  <button type="submit">Mark all as read</button>
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+</form>
+{{end}}
+{{if not (or .Data.Items .Data.Decisions .Data.Documents)}}
+<p class="muted">Nothing waiting for you.</p>
 {{end}}
 {{with .Data.Active}}
 <h2>Active runs</h2>

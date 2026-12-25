@@ -35,6 +35,7 @@ var webUIRoutes = []string{
 	"POST /login",
 	"POST /logout",
 	"GET /{$}",
+	"POST /inbox/documents/seen",
 	"GET /approvals/{id}",
 	"POST /approvals/{id}/approve",
 	"POST /approvals/{id}/deny",

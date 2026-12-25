@@ -8,6 +8,12 @@
 // APPROK_UI_USER is set, a session cookie of that user.
 export async function newContext(browser, base, options) {
   const context = await browser.newContext(options);
+  // APPROK_UI_COOKIE=name=value adds one more cookie (a stored setting).
+  const extra = process.env.APPROK_UI_COOKIE;
+  if (extra && extra.includes("=")) {
+    const [name, ...value] = extra.split("=");
+    await context.addCookies([{ name, value: value.join("="), url: base }]);
+  }
   const username = process.env.APPROK_UI_USER;
   if (!username) return context;
   // context.request shares the cookies of the context.
