@@ -86,8 +86,47 @@ func noFollow() *http.Client {
 	return &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
+var (
+	decisionButtonRe = regexp.MustCompile(`(?s)<button type="submit" name="key" value="([^"]*)" class="([^"]*)">(.*?)</button>`)
+	srOnlySpanRe     = regexp.MustCompile(`<span class="sr-only">[^<]*</span>`)
+)
+
+// decisionButtonsAreQuiet checks the answer buttons of an open decision: the
+// recommended one is marked by its class (the highlight) and by screen reader
+// text only, never by a visible word; the others carry no mark at all; the
+// inert default button is out of sight even without a style sheet.
+func decisionButtonsAreQuiet(t *testing.T, body string) {
+	t.Helper()
+	// (a) the old visible tag is gone.
+	lacks(t, body, "choice-tag", "Recommended")
+	buttons := decisionButtonRe.FindAllStringSubmatch(body, -1)
+	if len(buttons) == 0 {
+		t.Fatal("no answer button on the page")
+	}
+	for _, b := range buttons {
+		key, class, inner := b[1], b[2], b[3]
+		if strings.Contains(class, "recommended") {
+			// (b) the screen reader text is there, and nothing else says "recommended" outside sr-only.
+			if n := strings.Count(inner, `<span class="sr-only"> (recommended)</span>`); n != 1 {
+				t.Errorf("button %s: %d screen reader marks, want 1: %s", key, n, inner)
+			}
+			if visible := srOnlySpanRe.ReplaceAllString(inner, ""); strings.Contains(strings.ToLower(visible), "recommended") {
+				t.Errorf("button %s shows the word recommended: %s", key, visible)
+			}
+		} else if strings.Contains(strings.ToLower(inner), "recommended") {
+			// (c) a button without a recommendation says nothing about it.
+			t.Errorf("button %s is not recommended but says so: %s", key, inner)
+		}
+	}
+	// (d) the inert default button is not shown even when the style sheet lacks button[hidden].
+	if !strings.Contains(body, `<button type="submit" class="sr-only" disabled hidden tabindex="-1" aria-hidden="true"></button>`) {
+		t.Error("the inert default button has no sr-only class")
+	}
+}
+
 // The page shows the question, the requester, every option as a button, the
-// recommended one first and marked with text, and the comment field.
+// recommended one first and marked by its highlight and screen reader text
+// (not by a visible word), and the comment field.
 func TestDecisionWebPageShowsQuestionAndOptions(t *testing.T) {
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
@@ -101,7 +140,8 @@ func TestDecisionWebPageShowsQuestionAndOptions(t *testing.T) {
 		t.Fatalf("page: %d", st)
 	}
 	contains(t, body, "<h1>Which variant?</h1>", "Requested by", "bot", `name="comment"`, `action="/decisions/`+id+`/answer"`,
-		`name="csrf" value="`+alice.csrf+`"`, `<span class="choice-tag">Recommended</span>`)
+		`name="csrf" value="`+alice.csrf+`"`)
+	decisionButtonsAreQuiet(t, body)
 	if !regexp.MustCompile(`in 2 h \d+ min`).MatchString(body) {
 		t.Errorf("no deadline in hours: %s", body)
 	}
@@ -426,7 +466,7 @@ func TestDecisionWebFormStartsWithAnInertDefaultButton(t *testing.T) {
 	}
 	rest = rest[:end]
 	btn := regexp.MustCompile(`<button\b[^>]*>`).FindString(rest)
-	if want := `<button type="submit" disabled hidden tabindex="-1" aria-hidden="true">`; btn != want {
+	if want := `<button type="submit" class="sr-only" disabled hidden tabindex="-1" aria-hidden="true">`; btn != want {
 		t.Errorf("the first button of the form is %q, want %q", btn, want)
 	}
 	if strings.Contains(btn, "name=") {

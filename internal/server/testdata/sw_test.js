@@ -4,7 +4,12 @@ const fs = require("node:fs");
 const vm = require("node:vm");
 const assert = require("node:assert/strict");
 
-const src = fs.readFileSync(process.argv[2], "utf8");
+// The server fills the placeholder with a hash of the UI files; the test uses a fixed one.
+const VERSION = "0123456789ab";
+const CACHE_NAME = `approk-ui-${VERSION}`;
+const raw = fs.readFileSync(process.argv[2], "utf8");
+assert.ok(raw.includes("__ASSET_VERSION__"), "sw.js must carry the cache version placeholder");
+const src = raw.replaceAll("__ASSET_VERSION__", VERSION);
 
 const CHROME = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36";
 const FIREFOX = "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0";
@@ -381,9 +386,9 @@ async function subscriptionChangeTests() {
 (async () => {
   // The cache name and the shell: install stores them and never skips waiting.
   let s = scope(offline);
-  assert.match(src, /const CACHE = "approk-ui-v28"/);
+  assert.match(src, new RegExp(`const CACHE = "${CACHE_NAME}"`));
   await dispatch(s.handlers, "install", {});
-  assert.deepEqual(s.log.opened, ["approk-ui-v28"]);
+  assert.deepEqual(s.log.opened, [CACHE_NAME]);
   for (const p of ["/static/offline.html", "/static/pwa.js", "/static/push.js", "/static/app.js", "/static/style.css", "/static/icon-maskable-512.png", "/manifest.webmanifest"]) {
     assert.ok(s.log.added.includes(p), "precached: " + p);
   }
@@ -400,7 +405,7 @@ async function subscriptionChangeTests() {
   s = scope(offline);
   await s.ctx.caches.open("approk-ui-v13");
   await s.ctx.caches.open("approk-ui-v14");
-  await s.ctx.caches.open("approk-ui-v28");
+  await s.ctx.caches.open(CACHE_NAME);
   await s.ctx.caches.open("approk-push-state");
   await dispatch(s.handlers, "activate", {});
   assert.deepEqual(s.log.deleted, ["approk-ui-v13", "approk-ui-v14"], "the push state is kept");
@@ -438,7 +443,7 @@ async function subscriptionChangeTests() {
   await dispatch(s.handlers, "install", {});
   r = await fetchEvent(s.handlers, req("/static/style.css"));
   assert.equal(r.result, "cached:/static/style.css");
-  s.stores.get("approk-ui-v28").delete("/static/style.css");
+  s.stores.get(CACHE_NAME).delete("/static/style.css");
   r = await fetchEvent(s.handlers, req("/static/style.css"));
   assert.equal(r.result.from, "network");
 

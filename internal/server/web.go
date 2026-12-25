@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"embed"
@@ -15,6 +16,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -309,11 +311,18 @@ func (s *Server) routesWeb() {
 		w.Header().Set("Cache-Control", "no-cache")
 		http.ServeFileFS(w, r, static, "manifest.webmanifest")
 	})
+	// The cache name of the worker is derived from the UI files, once.
+	swSource := sync.OnceValues(func() ([]byte, error) { return serviceWorkerSource(static) })
 	m.HandleFunc("GET /sw.js", func(w http.ResponseWriter, r *http.Request) {
+		body, err := swSource()
+		if err != nil {
+			http.Error(w, "service worker unavailable", http.StatusInternalServerError)
+			return
+		}
 		w.Header().Set("Service-Worker-Allowed", "/")
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-cache")
-		http.ServeFileFS(w, r, static, "sw.js")
+		http.ServeContent(w, r, "sw.js", time.Time{}, bytes.NewReader(body))
 	})
 
 	m.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) {
