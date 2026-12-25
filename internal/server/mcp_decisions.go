@@ -19,7 +19,7 @@ func (s *Server) addDecisionTools(srv *mcp.Server, p *principal) {
 	s.add(srv, &mcp.Tool{Name: "approk_ask_decision",
 		Description: "Ask a person (an approver) a question with 2 to 6 options, for example A or B, yes or no, or which variant. " +
 			"Answers with decision_id, state, expires_at and view_url. The question is shown in a push notification on the lock screen: " +
-			"put no secrets in it. Give the background as context (Markdown, kept as a document) or as document_id of a document you shared before, " +
+			"put no secrets in it. Give the background as context (Markdown, kept as a document; images go in attachments and need the right share_document) or as document_id of a document you shared before, " +
 			"and a ticket_url if there is one. Read the answer with approk_get_decision, or wait for the callback decision_answered. " +
 			"A decision is answered once; it expires after ttl.",
 		InputSchema: schema(obj{
@@ -32,6 +32,7 @@ func (s *Server) addDecisionTools(srv *mcp.Server, p *principal) {
 				}, "key", "label")},
 			"context":       str(fmt.Sprintf("Markdown with the background, at most %d bytes; not together with document_id", s.cfg.Documents.MaxBytes)),
 			"document_id":   str("a document you shared before (approk_share_document); not together with context"),
+			"attachments":   s.attachmentsSchema(),
 			"ticket_url":    obj{"type": "string", "maxLength": engine.MaxTicketURL, "description": "absolute https:// URL without user info and fragment"},
 			"ttl":           str(fmt.Sprintf("how long the decision stays open, a duration such as 2h; at least 1m, at most %s, default %s", s.cfg.Decisions.MaxTTL.D(), s.cfg.Decisions.DefaultTTL.D())),
 			"allow_comment": obj{"type": "boolean", "description": "whether the answer may carry a comment (default true)"},

@@ -573,7 +573,7 @@ func TestDocuments(t *testing.T) {
 		t.Fatal("document without right", st)
 	}
 	bot := en.bearer(en.client("bot", store.Permissions{ShareDocument: true}))
-	png := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nfake"))
+	png := base64.StdEncoding.EncodeToString(testPNG(t, 2, 2))
 	evil := "# Report\n\n<script>alert(1)</script>\n[x](javascript:alert(1))\n<img src=x onerror=alert(1)>\n![chart](chart.png)\n![ext](https://tracker.example/p.gif)"
 	var created map[string]string
 	if st := bot.do("POST", "/api/v1/documents", map[string]any{"title": "Weekly <b>report</b>", "format": "markdown", "content": evil,

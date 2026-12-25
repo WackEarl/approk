@@ -743,10 +743,26 @@ A cleanup job removes old data. The periods are in the `retention` and `document
 | `retention.archive` | 4320 h (180 days) | the archived code and logs of finished runs (the run record stays in the database) |
 | `retention.audit` | 8760 h (365 days) | audit log entries |
 | `retention.workdir` | 168 h (7 days) | work directories that were kept for inspection after a reverted, halted or interrupted run |
-| `documents.retention` | 4320 h (180 days) | shared documents |
+| `documents.retention` | 4320 h (180 days) | shared documents, with their images |
 | `auth.session_ttl` | 12 h | sign-in sessions, once they have expired (a user also keeps at most 20 sessions: the 21st sign-in ends the oldest, audit entry `sessions_ended`) |
 
 Archived code and logs may contain sensitive content; shorten the periods if that matters to you.
+
+### Document images from a directory
+
+A bot can hand an image to a document or a decision by file name instead of
+sending its bytes through the model (`attachments: [{"path": "run1/before.png"}]`,
+see [Images in documents](api.md#images-in-documents)). That needs
+`documents.import_dir`: a directory that **approk only reads**. Mount it into the
+container read-only (`:ro`), for example a subtree of a file share that the bots
+write to, with one sub-directory per API client, named like the client
+(`<import_dir>/<client name>/...`). A client can only name files below its own
+sub-directory, and only if it has the right `share_document`; approk reads
+through `os.OpenRoot`, so `..`, absolute paths and links out of the directory
+are refused. Leave `import_dir` empty (the default) and `path` is refused.
+The limits are `documents.max_image_bytes` (2 MiB, 64 KiB to 16 MiB) and
+`documents.max_images` (6, 1 to 20). `approk validate` fails when `import_dir` is
+set but is no directory.
 
 ## Configuration
 

@@ -94,7 +94,7 @@ func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
 		mux:       &routeMux{ServeMux: http.NewServeMux()},
 		closing:   make(chan struct{}),
 		box:       e.Box(),
-		docs:      docs.New(e.Store(), filepath.Join(e.Config().Paths.Archive, "documents"), e.Config().Documents.MaxBytes),
+		docs:      docs.New(e.Store(), filepath.Join(e.Config().Paths.Archive, "documents"), e.Config().Documents.MaxBytes).WithImages(e.Config().Documents.MaxImageBytes, e.Config().Documents.MaxImages, e.Config().Documents.ImportDir),
 
 		StreamPoll:  250 * time.Millisecond,
 		MCPWaitPoll: 500 * time.Millisecond,

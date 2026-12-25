@@ -13,7 +13,7 @@ import (
 func TestDocumentRejectStatusFollowsErrorClass(t *testing.T) {
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{ShareDocument: true}))
-	png := base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\nfake"))
+	png := base64.StdEncoding.EncodeToString(testPNG(t, 2, 2))
 	var e map[string]any
 	st := bot.do("POST", "/api/v1/documents", map[string]any{"title": "x", "format": "markdown", "content": "![a](a.png)",
 		"attachments": []map[string]string{{"name": "the limit is 1", "mime": "image/png", "data": png}}}, &e)
