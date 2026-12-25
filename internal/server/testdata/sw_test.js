@@ -381,9 +381,9 @@ async function subscriptionChangeTests() {
 (async () => {
   // The cache name and the shell: install stores them and never skips waiting.
   let s = scope(offline);
-  assert.match(src, /const CACHE = "approk-ui-v28"/);
+  assert.match(src, /const CACHE = "approk-ui-v29"/);
   await dispatch(s.handlers, "install", {});
-  assert.deepEqual(s.log.opened, ["approk-ui-v28"]);
+  assert.deepEqual(s.log.opened, ["approk-ui-v29"]);
   for (const p of ["/static/offline.html", "/static/pwa.js", "/static/push.js", "/static/app.js", "/static/style.css", "/static/icon-maskable-512.png", "/manifest.webmanifest"]) {
     assert.ok(s.log.added.includes(p), "precached: " + p);
   }
@@ -400,7 +400,7 @@ async function subscriptionChangeTests() {
   s = scope(offline);
   await s.ctx.caches.open("approk-ui-v13");
   await s.ctx.caches.open("approk-ui-v14");
-  await s.ctx.caches.open("approk-ui-v28");
+  await s.ctx.caches.open("approk-ui-v29");
   await s.ctx.caches.open("approk-push-state");
   await dispatch(s.handlers, "activate", {});
   assert.deepEqual(s.log.deleted, ["approk-ui-v13", "approk-ui-v14"], "the push state is kept");
@@ -438,7 +438,7 @@ async function subscriptionChangeTests() {
   await dispatch(s.handlers, "install", {});
   r = await fetchEvent(s.handlers, req("/static/style.css"));
   assert.equal(r.result, "cached:/static/style.css");
-  s.stores.get("approk-ui-v28").delete("/static/style.css");
+  s.stores.get("approk-ui-v29").delete("/static/style.css");
   r = await fetchEvent(s.handlers, req("/static/style.css"));
   assert.equal(r.result.from, "network");
 

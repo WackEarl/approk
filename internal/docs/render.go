@@ -27,6 +27,11 @@ func policy() *bluemonday.Policy {
 	p := bluemonday.UGCPolicy()
 	p.AllowURLSchemes("http", "https", "mailto")
 	p.RequireNoReferrerOnLinks(true)
+	// UGCPolicy lets only letters, digits and a few marks through in an alt
+	// text, so "Login: before & after" lost its alt text altogether. The value
+	// is unescaped for the check and escaped again on output, so any text is
+	// safe here; its length is limited where documents are made.
+	p.AllowAttrs("alt").Matching(regexp.MustCompile(`(?s)^.*$`)).OnElements("img")
 	p.AddTargetBlankToFullyQualifiedLinks(true)
 	return p
 }

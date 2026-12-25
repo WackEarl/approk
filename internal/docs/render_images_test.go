@@ -21,6 +21,16 @@ func TestRenderImageLinkAndCaption(t *testing.T) {
 	if strings.Contains(out, "<b>") || strings.Contains(out, `alt="a "q"`) {
 		t.Errorf("alt text not escaped: %s", out)
 	}
+	// Punctuation does not make the alt text vanish, and it stays text.
+	out = render(t, `![Login: before & after (v2) "x" <i>](a.png)`, "a.png")
+	for _, want := range []string{`alt="Login: before &amp; after (v2) &#34;x&#34; "`, `>Login: before &amp; after (v2) &#34;x&#34; </span>`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %s in %s", want, out)
+		}
+	}
+	if strings.Contains(out, "<i>") {
+		t.Errorf("markup in the alt text: %s", out)
+	}
 	// An image the author already put in a link is not wrapped a second time.
 	out = render(t, "[![x](a.png)](https://example.com)", "a.png")
 	if strings.Contains(out, "doc-img") || strings.Count(out, "<a ") != 1 {
