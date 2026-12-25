@@ -127,6 +127,30 @@ func optionLabel(d *store.Decision, key string) string {
 	return key
 }
 
+// nextDecisionID is the target of the "Next decision" button, or "" when
+// there is none. open is the list of open decisions in order. For a decision
+// that is not open (answered, expired) it is the first open one, the oldest.
+// For an open one it is the one after it, and after the last one again the
+// first; never the decision itself.
+func nextDecisionID(open []*store.Decision, d *store.Decision) string {
+	if d.State == store.DecisionOpen {
+		for i, o := range open {
+			if o.ID == d.ID {
+				if len(open) == 1 {
+					return ""
+				}
+				return open[(i+1)%len(open)].ID
+			}
+		}
+	}
+	for _, o := range open { // not open (or just closed): the oldest open one
+		if o.ID != d.ID {
+			return o.ID
+		}
+	}
+	return ""
+}
+
 // renderDecision shows one decision. notice is a message for the top of the
 // page (the refusal of a second answer).
 func (s *Server) renderDecision(w http.ResponseWriter, r *http.Request, p *principal, status int, id, notice string) error {
@@ -150,8 +174,13 @@ func (s *Server) renderDecision(w http.ResponseWriter, r *http.Request, p *princ
 			}
 		}
 	}
+	open, err := s.openDecisionsInOrder(r.Context())
+	if err != nil {
+		return err
+	}
 	s.render(w, r, p, status, "decision", "Decision", map[string]any{
-		"D": d, "Requester": requesterOf(s.clientNames(r.Context()), d.ClientID), "Ticket": ticketOf(d.TicketURL),
+		"NextID": nextDecisionID(open, d),
+		"D":      d, "Requester": requesterOf(s.clientNames(r.Context()), d.ClientID), "Ticket": ticketOf(d.TicketURL),
 		"Options": sortedOptions(d.Options), "Open": d.State == store.DecisionOpen, "CanAnswer": d.State == store.DecisionOpen && p.canApprove(),
 		"Answered": d.State == store.DecisionAnswered, "Label": optionLabel(d, d.AnswerKey),
 		"Document": docView, "DocumentGone": docGone, "Notice": notice,

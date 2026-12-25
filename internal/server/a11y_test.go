@@ -91,6 +91,10 @@ func TestAccessibilityAxe(t *testing.T) {
 		t.Fatalf("answer a decision: %d", st)
 	}
 	expiredDec := storeDecision(t, en, "decider", func(d *store.Decision) { d.ExpiresAt = time.Now().Add(-time.Minute) })
+	// A second open decision: the first one and the answered one have a Next
+	// decision button. A freely shared document is a card of the inbox.
+	webDecision(t, decBot, nil)
+	shareDoc(t, en.bearer(en.client("sharer", store.Permissions{ShareDocument: true})), "# New report")
 	rightsBot, _ := en.clientRow("rights-bot", store.Permissions{Actions: []string{"deploy-*"}, Cancel: true, AskDecision: true})
 	pages := []string{"/decisions", "/decisions/" + openDec, "/decisions/" + answerDec, "/decisions/" + expiredDec, "/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + docApproval, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/runs/" + savedRun + "#template", "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/admin/clients/" + rightsBot.ID + "/edit", "/status"}
 
@@ -110,6 +114,15 @@ func TestAccessibilityAxe(t *testing.T) {
 		}
 	}
 	run(en.srv.URL, signInEnv("admin"), pages...)
+
+	// The decision page without another open decision ("No more open
+	// decisions.") and the empty inbox.
+	empty := newEnv(t, hello())
+	last := webDecision(t, empty.bearer(empty.client("decider", store.Permissions{AskDecision: true})), nil)
+	if st, _, _ := webLogin(t, empty, "alice").form("/decisions/"+last+"/answer", url.Values{"key": {"a"}}); st != 303 {
+		t.Fatalf("answer the last decision: %d", st)
+	}
+	run(empty.srv.URL, signInEnv("admin"), "/decisions/"+last, "/")
 
 	// The sign-in page is for visitors without a session.
 	plain := newEnv(t, hello())

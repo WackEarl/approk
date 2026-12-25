@@ -13,8 +13,8 @@ import { join } from "node:path";
 import { newContext } from "./signin.mjs";
 
 const [base, suite, suitePath, nestedPath, decidedPath] = process.argv.slice(2);
-if (!base || !["theme", "users", "clients", "args", "status", "template", "decision"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
-  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]>");
+if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || (suite === "inbox" && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
+  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]>");
   process.exit(2);
 }
 if (!process.env.APPROK_UI_USER) {
@@ -700,7 +700,108 @@ async function decisionSuite() {
   }
 }
 
+// The inbox at 390 px and 1280 px, light and dark: no sideways scrolling,
+// every meta line on one line, "Mark all as read" a 44 px target, the
+// sections in order. Path: the inbox, filled with approvals, decisions and
+// new documents.
+async function inboxSuite() {
+  for (const [scheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]]) {
+    const tag = `[inbox ${scheme}, ${width}px]`;
+    const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width, height: width < 500 ? 844 : 800 } });
+    const page = await ctx.newPage();
+    await page.goto(new URL(suitePath, base).href, { waitUntil: "load" });
+    const m = await page.evaluate(() => {
+      const btn = [...document.querySelectorAll("main button")].find((b) => b.textContent.trim() === "Mark all as read");
+      const r = btn ? btn.getBoundingClientRect() : null;
+      return {
+        scroll: document.documentElement.scrollWidth,
+        inner: window.innerWidth,
+        h1: document.querySelector("h1").textContent.trim(),
+        h2: [...document.querySelectorAll("main h2")].map((h) => h.firstChild.textContent.trim()),
+        decisions: document.querySelectorAll('a.card.item[href^="/decisions/"]').length,
+        approvals: document.querySelectorAll('a.card.item[href^="/approvals/"]').length,
+        documents: document.querySelectorAll('a.card.item[href^="/documents/"]').length,
+        metas: [...document.querySelectorAll(".item-meta")].map((e) => e.scrollHeight <= e.clientHeight + 1),
+        button: r ? { w: r.width, h: r.height } : null,
+      };
+    });
+    check(m.scroll === m.inner, `${tag} no sideways scrolling (${m.scroll} vs ${m.inner})`);
+    check(m.h1 === "Inbox", `${tag} the heading is Inbox (${m.h1})`);
+    check(JSON.stringify(m.h2) === JSON.stringify(["Approvals", "Decisions", "New documents"]), `${tag} the sections in order (${m.h2})`);
+    check(m.decisions === 5 && m.approvals === 3 && m.documents === 3, `${tag} 5 decisions, 3 approvals, 3 documents (${m.decisions}, ${m.approvals}, ${m.documents})`);
+    check(m.metas.length === 11 && m.metas.every(Boolean), `${tag} every meta line is one line (${m.metas.length} lines)`);
+    check(m.button !== null && m.button.h >= 44 && m.button.w >= 44, `${tag} Mark all as read is at least 44 px (${JSON.stringify(m.button)})`);
+    await shot(page, `inbox-${scheme}-${width}`);
+    await ctx.close();
+  }
+}
+
+// The Next decision button of the decision page: on an open decision (second
+// button, after the form), on an answered one (primary, directly under the
+// answer card), and at the end the empty state. Paths: an open decision, an
+// answered one; the other open decisions are answered through the page.
+async function nextSuite() {
+  for (const [scheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]]) {
+    const tag = `[next ${scheme}, ${width}px]`;
+    const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width, height: width < 500 ? 844 : 800 } });
+    const page = await ctx.newPage();
+    const geometry = () => page.evaluate(() => {
+      const a = [...document.querySelectorAll("main a.button")].find((e) => e.textContent.trim() === "Next decision");
+      const r = a ? a.getBoundingClientRect() : null;
+      const card = document.querySelector("section.card.answer");
+      const c = card ? card.getBoundingClientRect() : null;
+      const form = document.querySelector("form.answer-form");
+      const f = form ? form.getBoundingClientRect() : null;
+      return {
+        scroll: document.documentElement.scrollWidth,
+        inner: window.innerWidth,
+        next: r ? { w: r.width, h: r.height, top: r.top + window.scrollY, primary: a.classList.contains("primary"), name: a.textContent.trim() } : null,
+        cardBottom: c ? c.bottom + window.scrollY : null,
+        formBottom: f ? f.bottom + window.scrollY : null,
+      };
+    });
+    await page.goto(new URL(suitePath, base).href, { waitUntil: "load" });
+    let g = await geometry();
+    check(g.scroll === g.inner, `${tag} open: no sideways scrolling (${g.scroll} vs ${g.inner})`);
+    check(g.next !== null && !g.next.primary && g.next.top > g.formBottom, `${tag} open: a secondary Next decision button after the form (${JSON.stringify(g.next)}, form ends ${g.formBottom})`);
+    check(g.next !== null && g.next.h >= 44 && g.next.w >= 44, `${tag} open: the button is at least 44 px (${g.next && Math.round(g.next.w)}x${g.next && Math.round(g.next.h)})`);
+    await shot(page, `next-open-${scheme}-${width}`);
+    await page.goto(new URL(nestedPath, base).href, { waitUntil: "load" });
+    g = await geometry();
+    check(g.scroll === g.inner, `${tag} answered: no sideways scrolling (${g.scroll} vs ${g.inner})`);
+    check(g.next !== null && g.next.primary, `${tag} answered: a primary Next decision button (${JSON.stringify(g.next)})`);
+    check(g.next !== null && g.next.h >= 44 && g.next.w >= 44, `${tag} answered: the button is at least 44 px (${g.next && Math.round(g.next.w)}x${g.next && Math.round(g.next.h)})`);
+    check(g.next !== null && g.cardBottom !== null && g.next.top - g.cardBottom >= 0 && g.next.top - g.cardBottom <= 24, `${tag} answered: the button is at most 24 px under the answer card (${g.next && g.cardBottom !== null ? Math.round(g.next.top - g.cardBottom) : "?"} px)`);
+    await shot(page, `next-answered-${scheme}-${width}`);
+    await ctx.close();
+  }
+  // Answer every open decision through the pages; the last answered page has
+  // the empty state and no button.
+  const tag = "[next empty, 390px]";
+  const ctx = await newContext(browser, base, { colorScheme: "light", viewport: { width: 390, height: 844 } });
+  const page = await ctx.newPage();
+  for (let i = 0; i < 10; i++) {
+    await page.goto(new URL("/", base).href, { waitUntil: "load" });
+    const card = page.locator('a.card.item[href^="/decisions/"]').first();
+    if ((await card.count()) === 0) break;
+    await card.click();
+    await page.waitForLoadState("load");
+    await page.locator(".choices button").first().click();
+    await page.waitForLoadState("load");
+  }
+  check((await page.locator('a.card.item[href^="/decisions/"]').count()) === 0, `${tag} no open decision is left`);
+  await page.goto(new URL(nestedPath, base).href, { waitUntil: "load" });
+  const status = page.locator('p[role="status"]', { hasText: "No more open decisions." });
+  check((await status.count()) === 1 && (await status.locator('a[href="/"]').innerText()) === "Inbox", `${tag} the empty state with a link to the inbox`);
+  check((await page.locator("main a.button", { hasText: "Next decision" }).count()) === 0, `${tag} no Next decision button`);
+  check(await page.evaluate(() => document.documentElement.scrollWidth === window.innerWidth), `${tag} no sideways scrolling`);
+  await shot(page, "next-empty-light-390");
+  await ctx.close();
+}
+
 if (suite === "theme") await themeSuite();
+else if (suite === "inbox") await inboxSuite();
+else if (suite === "next") await nextSuite();
 else if (suite === "status") await statusSuite();
 else if (suite === "template") await templateSuite();
 else if (suite === "decision") {

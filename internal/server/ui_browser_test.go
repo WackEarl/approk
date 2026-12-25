@@ -172,3 +172,48 @@ func TestDecisionPageBrowser(t *testing.T) {
 		return []string{"/decisions/" + open, "/decisions/" + answered, "/decisions/" + expired}
 	})
 }
+
+// TestInboxBrowser: the inbox with approvals, decisions and new documents has
+// no sideways scrolling at 1280 px and 390 px (light and dark), every meta line
+// is one line and "Mark all as read" is a 44 px target.
+func TestInboxBrowser(t *testing.T) {
+	uiBrowserWith(t, "inbox", func(en *env) []string {
+		bot := en.bearer(en.client("asker", store.Permissions{AskDecision: true, ShareDocument: true, SubmitAdhoc: true}))
+		for i := range 5 {
+			webDecision(t, bot, func(m map[string]any) {
+				m["question"] = strings.Repeat("Which variant of the very long question should we take? ", 1+i%2)
+			})
+		}
+		for _, title := range []string{"alpha", "beta", "gamma"} {
+			var rr runResponse
+			run := deploy(len(title), title)
+			run["title"] = "Deploy " + title
+			if st := bot.do("POST", "/api/v1/runs", run, &rr); st != 201 {
+				t.Fatalf("ad-hoc run %s: %d", title, st)
+			}
+		}
+		for _, title := range []string{"Weekly report", "Screenshot sheet", "Spec"} {
+			if st := bot.do("POST", "/api/v1/documents", map[string]any{"title": title, "format": "text", "content": title}, nil); st != 201 {
+				t.Fatalf("document %s: %d", title, st)
+			}
+		}
+		return []string{"/"}
+	})
+}
+
+// TestDecisionNextBrowser: the Next decision button on an open decision (after
+// the form) and on an answered one (primary, under the answer card) is a 44 px
+// target at 390 px without sideways scrolling; when no decision is open the
+// page says so and links to the inbox.
+func TestDecisionNextBrowser(t *testing.T) {
+	uiBrowserWith(t, "next", func(en *env) []string {
+		bot := en.bearer(en.client("asker", store.Permissions{AskDecision: true}))
+		answered := webDecision(t, bot, nil)
+		open := webDecision(t, bot, nil)
+		webDecision(t, bot, nil)
+		if st, _, _ := webLogin(t, en, "alice").form("/decisions/"+answered+"/answer", url.Values{"key": {"a"}, "comment": {"Fine"}}); st != 303 {
+			t.Fatalf("answer: %d", st)
+		}
+		return []string{"/decisions/" + open, "/decisions/" + answered}
+	})
+}

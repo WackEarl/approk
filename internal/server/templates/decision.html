@@ -39,5 +39,8 @@
 <p class="muted">Only an approver can answer.</p>
 <ul class="options">{{range .Data.Options}}<li>{{.Label}}{{if .Recommended}} <span class="chip">Recommended</span>{{end}}</li>{{end}}</ul>
 {{end}}
+{{if .Data.Open}}{{with .Data.NextID}}<p><a class="button" href="/decisions/{{.}}">Next decision</a></p>{{end}}
+{{else}}{{with .Data.NextID}}<p><a class="button primary" href="/decisions/{{.}}">Next decision</a></p>
+{{else}}<p class="muted" role="status">No more open decisions. <a href="/">Inbox</a></p>{{end}}{{end}}
 <p><a href="/decisions">All decisions</a></p>
 {{end}}
