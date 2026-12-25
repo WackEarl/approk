@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0-rc4] - 2026-12-25
+
+Fourth release candidate of 1.2.0: everything of 1.2.0-rc3, images in decisions, and an inbox that shows everything that waits for you. A bot can attach screenshots to a decision by file name (`documents.import_dir`), and the page shows them with a full-screen viewer and a before/after comparison (#586). The inbox lists open decisions and new documents next to the approvals, and the decision page has a *Next decision* button and an option to go on by itself (#585). Invisible and direction-changing characters are refused in the text an approver reads (#551), SQLite syncs every commit to disk (#552), and the web app no longer keeps an old style sheet after an update (#584). There is one new database migration (`0021`) and no new required configuration key.
+
+> **Upgrading from 1.2.0-rc3:** take a backup first (`approk backup <file>`). Migration `0021` (which documents a user has opened) runs at the start. **Downgrading:** it cannot be undone. A 1.2.0-rc3 or older binary refuses to start on a migrated database (`database schema version 21 is newer than this binary (20)`), so the way back is the backup taken before the update. **Images by file name are off until you set them up:** mount a directory read-only into the container, with one sub-directory per API client named like the client, readable for the user approk runs as (65532 in the image), then set `documents.import_dir` to it; `approk validate` and the start fail when the directory does not exist. The client needs the right `share_document` as well. A client that already sends images must give every image an alt text and a matching `mime` now, and a client that sends code or text with invisible characters gets `400`. Everything said for the upgrade under 1.2.0-rc1, 1.2.0-rc2 and 1.2.0-rc3 below still applies. This is a release candidate: test it before you rely on it.
+
 ### Added (ticket #585)
 
 - **The inbox shows open decisions and new documents.** The inbox page has the sections *Approvals*, *Decisions* (open questions of clients, in the order they were submitted, oldest first; the deadline is shown as "in 23 h" but does not decide the order), *New documents* (documents a client shared freely that you have not opened yet, the last 7 days, at most 20, newest first) and the active runs. A document that is the context of a decision or the attachment of a run is no card of its own. Opening `/documents/{id}` marks a document as read for that user; *Mark all as read* does it for all of them. Each user has their own state, a viewer too. Nothing to do: *Nothing waiting for you.*
@@ -715,7 +721,10 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
-[Unreleased]: https://github.com/WackEarl/approk/compare/v1.2.0-rc1...HEAD
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.2.0-rc4...HEAD
+[1.2.0-rc4]: https://github.com/WackEarl/approk/compare/v1.2.0-rc3...v1.2.0-rc4
+[1.2.0-rc3]: https://github.com/WackEarl/approk/compare/v1.2.0-rc2...v1.2.0-rc3
+[1.2.0-rc2]: https://github.com/WackEarl/approk/compare/v1.2.0-rc1...v1.2.0-rc2
 [1.2.0-rc1]: https://github.com/WackEarl/approk/compare/v1.1.0...v1.2.0-rc1
 [1.1.0]: https://github.com/WackEarl/approk/compare/v1.0.5...v1.1.0
 [1.1.0-rc2]: https://github.com/WackEarl/approk/compare/v1.1.0-rc1...v1.1.0-rc2
