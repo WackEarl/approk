@@ -217,3 +217,14 @@ func TestDecisionNextBrowser(t *testing.T) {
 		return []string{"/decisions/" + open, "/decisions/" + answered}
 	})
 }
+
+// TestReviewFormBrowser: the form "Request review" of the approval page is a
+// block as wide as the column at 390 px and 1280 px (light and dark), with the
+// select and the button inside the card.
+func TestReviewFormBrowser(t *testing.T) {
+	uiBrowserWith(t, "review-form", func(en *env) []string {
+		en.client("second", store.Permissions{Review: true})
+		_, apID := requestMixed(t, en)
+		return []string{"/approvals/" + apID}
+	})
+}
