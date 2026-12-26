@@ -968,11 +968,7 @@ func (s *Server) webRunAction(w http.ResponseWriter, r *http.Request, p *princip
 			if v == "" {
 				continue
 			}
-			if f, err := strconv.ParseFloat(v, 64); err == nil {
-				raw[d.Name] = f
-			} else {
-				raw[d.Name] = v
-			}
+			raw[d.Name] = v
 		default:
 			if v == "" && !d.Required {
 				continue

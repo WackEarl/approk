@@ -627,6 +627,7 @@ func writeError(w http.ResponseWriter, e *apiError) {
 func decodeJSON(r *http.Request, v any) error {
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
+	dec.UseNumber() // a float64 would round large integers in parameter values
 	if err := dec.Decode(v); err != nil {
 		return &apiError{status: http.StatusBadRequest, code: "bad_request", msg: "invalid JSON body", details: err.Error()}
 	}
