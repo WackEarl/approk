@@ -705,8 +705,8 @@ async function decisionSuite() {
 }
 
 // The inbox at 390 px and 1280 px, light and dark: no sideways scrolling,
-// every meta line on one line, "Mark all as read" a 44 px target, the
-// sections in order. Path: the inbox, filled with approvals, decisions and
+// every meta line on one line, the time left on every approval, no ID on an
+// ad-hoc one, "Mark all as read" a 44 px target, the sections in order. Path: the inbox, filled with approvals, decisions and
 // new documents.
 async function inboxSuite() {
   for (const [scheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]]) {
@@ -726,16 +726,20 @@ async function inboxSuite() {
         approvals: document.querySelectorAll('a.card.item[href^="/approvals/"]').length,
         documents: document.querySelectorAll('a.card.item[href^="/documents/"]').length,
         metas: [...document.querySelectorAll(".item-meta")].map((e) => e.scrollHeight <= e.clientHeight + 1),
+        ids: [...document.querySelectorAll(".item-id")].map((e) => e.textContent.trim()),
+        left: [...document.querySelectorAll('a.card.item[href^="/approvals/"] .item-meta > span:last-child')].map((e) => ({ text: e.textContent.trim(), whole: e.scrollWidth <= e.clientWidth })),
         button: r ? { w: r.width, h: r.height } : null,
         indent: r ? r.left - document.querySelector('a.card.item[href^="/documents/"]').getBoundingClientRect().left : null,
         margin: btn ? getComputedStyle(btn).marginLeft : null,
       };
     });
-    check(m.scroll === m.inner, `${tag} no sideways scrolling (${m.scroll} vs ${m.inner})`);
+    check(m.scroll === m.inner && m.inner === width, `${tag} no sideways scrolling (${m.scroll} vs ${m.inner})`);
     check(m.h1 === "Inbox", `${tag} the heading is Inbox (${m.h1})`);
     check(JSON.stringify(m.h2) === JSON.stringify(["Approvals", "Decisions", "New documents"]), `${tag} the sections in order (${m.h2})`);
-    check(m.decisions === 5 && m.approvals === 3 && m.documents === 3, `${tag} 5 decisions, 3 approvals, 3 documents (${m.decisions}, ${m.approvals}, ${m.documents})`);
-    check(m.metas.length === 11 && m.metas.every(Boolean), `${tag} every meta line is one line (${m.metas.length} lines)`);
+    check(m.decisions === 5 && m.approvals === 4 && m.documents === 3, `${tag} 5 decisions, 4 approvals, 3 documents (${m.decisions}, ${m.approvals}, ${m.documents})`);
+    check(m.metas.length === 12 && m.metas.every(Boolean), `${tag} every meta line is one line (${m.metas.length} lines)`);
+    check(JSON.stringify(m.ids) === JSON.stringify(["hello"]), `${tag} only the fixed action shows its ID (${m.ids})`);
+    check(m.left.length === 4 && m.left.every((l) => /^in \d+ (h \d+ )?min$/.test(l.text) && l.whole), `${tag} every approval shows the whole time left (${JSON.stringify(m.left)})`);
     check(m.button !== null && m.button.h >= 44 && m.button.w >= 44, `${tag} Mark all as read is at least 44 px (${JSON.stringify(m.button)})`);
     check(m.indent !== null && Math.abs(m.indent) < 0.5, `${tag} Mark all as read is flush left with the cards (indent ${m.indent} px, margin-left ${m.margin})`);
     await shot(page, `inbox-${scheme}-${width}`);

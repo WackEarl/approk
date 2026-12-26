@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (ticket #557)
+
+- Inbox: a card under *Approvals* shows how long the request is still open ("in 23 h 59 min", "expired") instead of the time of the request, which is now the tooltip of that line. An ad-hoc run no longer shows its generated ID; fixed actions and storage reviews keep theirs ([#557](https://vikunja.wack-earl.com/tasks/557)).
+
 ### Fixed (ticket #550)
 
 - Approval page: the form *Request review* is a normal card again. It was drawn as an empty shell above the label and a strip behind the button ([#550](https://vikunja.wack-earl.com/tasks/550)).

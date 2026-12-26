@@ -1,10 +1,13 @@
 package server
 
 import (
+	"database/sql"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/WackEarl/approk/internal/store"
 )
@@ -12,10 +15,15 @@ import (
 var (
 	inboxCardRe = regexp.MustCompile(`(?s)<a class="card item" href="/approvals/[^"]+">(.*?)</a>`)
 	chipTagRe   = regexp.MustCompile(`<span class="chip(?: ([^"]*))?"`)
+	// The meta line of an approval card: requester, then the time left; the
+	// time of the request is the tooltip.
+	deadlineMetaRe = regexp.MustCompile(`<div class="item-meta muted" title="Requested \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [^"]+"><span>client:bot</span><span>([^<]*)</span></div>`)
+	timeLeftRe     = regexp.MustCompile(`^(in \d+ (h \d+ )?min|in \d+ days)$`)
 )
 
 // The approval list shows one chip row below the title (kind, risk, dry run),
-// then a truncated action ID and a quiet meta line without a leading separator.
+// then a quiet meta line without a leading separator. An ad-hoc run has no ID
+// line: its generated ID tells the approver nothing.
 func TestApprovalListCardIsCalm(t *testing.T) {
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
@@ -35,12 +43,12 @@ func TestApprovalListCardIsCalm(t *testing.T) {
 	card := m[1]
 	title := strings.Index(card, `<strong class="item-title">`)
 	chips := strings.Index(card, `<div class="chips">`)
-	id := strings.Index(card, `<div class="item-id muted" title="adhoc-`)
-	meta := strings.Index(card, `<div class="item-meta muted">`)
-	if title < 0 || chips < 0 || id < 0 || meta < 0 || title >= chips || chips >= id || id >= meta {
-		t.Fatalf("card order title=%d chips=%d id=%d meta=%d, want title, chips, id, meta:\n%s", title, chips, id, meta, card)
+	meta := strings.Index(card, `<div class="item-meta muted"`)
+	if title < 0 || chips < 0 || meta < 0 || title >= chips || chips >= meta {
+		t.Fatalf("card order title=%d chips=%d meta=%d, want title, chips, meta:\n%s", title, chips, meta, card)
 	}
-	chipRow := card[chips:id]
+	lacks(t, card, "item-id", "adhoc-0")
+	chipRow := card[chips:meta]
 	if !strings.Contains(chipRow, `<span class="chip">ad-hoc</span>`) || !chipRe.MatchString(chipRow) {
 		t.Errorf("the chip row lacks the neutral ad-hoc chip or the risk chip:\n%s", chipRow)
 	}
@@ -51,8 +59,71 @@ func TestApprovalListCardIsCalm(t *testing.T) {
 	if strings.Contains(metaHTML, `">·`) || strings.Contains(metaHTML, `muted"> ·`) {
 		t.Errorf("meta line starts with a separator:\n%s", metaHTML)
 	}
-	if !strings.Contains(metaHTML, `<span>client:bot</span><span>`) {
-		t.Errorf("meta line lacks requester and time as separate spans:\n%s", metaHTML)
+	if !strings.Contains(metaHTML, `<span>client:bot</span><span>in `) {
+		t.Errorf("meta line lacks requester and time left as separate spans:\n%s", metaHTML)
+	}
+}
+
+// Every card under Approvals says how long it is still open. The ID line stays
+// where the ID means something: fixed actions and storage reviews.
+func TestInboxCardShowsDeadline(t *testing.T) {
+	en := newEnv(t, hello())
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}, SubmitAdhoc: true, SubmitAction: true}))
+	alice := webLogin(t, en, "alice")
+	request := func(path string, body map[string]any) string {
+		t.Helper()
+		var rr runResponse
+		if st := bot.do("POST", path, body, &rr); st != 201 {
+			t.Fatalf("POST %s: %d", path, st)
+		}
+		return approvalID(t, rr.ApprovalURL)
+	}
+	adhocRun := deploy(1, "alpha")
+	adhocRun["approval_ttl"] = "30m"
+	adhoc := request("/api/v1/runs", adhocRun)
+	fixed := request("/api/v1/actions/hello/runs", map[string]any{"reason": "x"})
+	expired := request("/api/v1/actions/hello/runs", map[string]any{"reason": "x", "params": map[string]any{"who": "moon"}})
+	var sub map[string]any
+	def := map[string]any{"id": "saved-hello", "title": "Saved hello", "parts": adhocRun["parts"]}
+	if st := bot.do("POST", "/api/v1/action-submissions", def, &sub); st != 201 {
+		t.Fatal(st, sub)
+	}
+
+	// The deadline of one request is over and the sweeper has not looked yet.
+	db, err := sql.Open("sqlite", filepath.Join(en.cfg.Paths.Data, "approk.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(t.Context(), `UPDATE approvals SET expires_at = ? WHERE id = ?`, time.Now().Add(-time.Minute).UTC().Format("2006-01-02T15:04:05.000000000Z"), expired); err != nil {
+		t.Fatal(err)
+	}
+
+	_, page := alice.page("/")
+	for _, tc := range []struct {
+		name, href, id string // id is the text of the ID line, empty for none
+		left           *regexp.Regexp
+	}{
+		{"ad-hoc", "/approvals/" + adhoc, "", regexp.MustCompile(`^in (29|30) min$`)},
+		{"fixed action", "/approvals/" + fixed, "hello", regexp.MustCompile(`^in 2[34] h \d+ min$`)},
+		{"storage review", "/submissions/" + sub["submission_id"].(string), "saved-hello", timeLeftRe},
+		{"expired", "/approvals/" + expired, "hello", regexp.MustCompile(`^expired$`)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			card := cardOf(t, page, tc.href)
+			if tc.id == "" {
+				lacks(t, card, "item-id", "adhoc-0")
+			} else {
+				contains(t, card, `<div class="item-id muted" title="`+tc.id+`">`+tc.id+`</div>`)
+			}
+			m := deadlineMetaRe.FindStringSubmatch(card)
+			if m == nil {
+				t.Fatalf("no meta line with requester, time left and the request time as title:\n%s", card)
+			}
+			if !tc.left.MatchString(m[1]) {
+				t.Errorf("time left = %q, want %s", m[1], tc.left)
+			}
+		})
 	}
 }
 

@@ -192,6 +192,11 @@ func TestInboxBrowser(t *testing.T) {
 				t.Fatalf("ad-hoc run %s: %d", title, st)
 			}
 		}
+		// A fixed action of a client with the longest name there is.
+		long := en.bearer(en.client(strings.Repeat("longname", 8), store.Permissions{Actions: []string{"*"}}))
+		if st := long.do("POST", "/api/v1/actions/hello/runs", map[string]any{"reason": "x"}, nil); st != 201 {
+			t.Fatalf("run of hello: %d", st)
+		}
 		for _, title := range []string{"Weekly report", "Screenshot sheet", "Spec"} {
 			if st := bot.do("POST", "/api/v1/documents", map[string]any{"title": title, "format": "text", "content": title}, nil); st != 201 {
 				t.Fatalf("document %s: %d", title, st)
