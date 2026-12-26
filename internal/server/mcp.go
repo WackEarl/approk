@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"time"
 
@@ -126,7 +127,15 @@ func (s *Server) attachmentsSchema() obj {
 }
 
 func (s *Server) add(srv *mcp.Server, t *mcp.Tool, f tool) {
-	srv.AddTool(t, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	srv.AddTool(t, func(ctx context.Context, req *mcp.CallToolRequest) (res *mcp.CallToolResult, err error) {
+		// The SDK runs tools in goroutines of its own, out of reach of the
+		// recover of net/http: without this one a panic would end approk.
+		defer func() {
+			if r := recover(); r != nil {
+				s.log.Error("MCP tool panicked", "tool", t.Name, "panic", fmt.Sprint(r), "stack", string(debug.Stack()))
+				res, err = s.toolResult(nil, errf(http.StatusInternalServerError, "internal", "internal error"))
+			}
+		}()
 		return s.toolResult(f(ctx, req))
 	})
 }
