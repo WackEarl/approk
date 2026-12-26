@@ -2,9 +2,11 @@ package action
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"sort"
@@ -184,6 +186,11 @@ func (v *validator) action(a *Action) {
 	if !a.ApprovalUntil.IsZero() && a.Approval != ApprovalNone {
 		v.bad("approval_until only goes with approval: none")
 	}
+	// YAML takes offsets that JSON refuses, and the version is a hash over
+	// JSON. Converting to UTC instead would change hashes that are stored.
+	if _, err := a.ApprovalUntil.MarshalJSON(); err != nil {
+		v.bad("approval_until: time zone offset must be less than 24 hours")
+	}
 	if a.RateLimit != nil && (a.RateLimit.Max < 1 || a.RateLimit.Per <= 0) {
 		v.bad("rate_limit needs max >= 1 and per > 0")
 	}
@@ -265,12 +272,50 @@ func (v *validator) params(a *Action) {
 				v.bad("parameter %q: invalid pattern", p.Name)
 			}
 		}
+		// JSON has no NaN and no infinity, so the version of a definition
+		// with one could not be computed. This holds for every type, also
+		// where the bounds have no effect.
+		finite := true
+		if p.Min != nil && !isFinite(*p.Min) {
+			v.bad("parameter %q: min must be a finite number", p.Name)
+			finite = false
+		}
+		if p.Max != nil && !isFinite(*p.Max) {
+			v.bad("parameter %q: max must be a finite number", p.Name)
+			finite = false
+		}
 		if p.Default != nil {
-			if _, err := checkParam(p, p.Default); err != nil {
+			err := checkDefault(p.Default)
+			if err == nil && finite {
+				_, err = checkParam(p, p.Default)
+			}
+			if err != nil {
 				v.bad("parameter %q: default %v", p.Name, err)
 			}
 		}
 	}
+}
+
+func isFinite(f float64) bool { return !math.IsNaN(f) && !math.IsInf(f, 0) }
+
+// checkDefault refuses a default that is not a text, a number or a boolean,
+// and a number that is not finite: JSON cannot hold all of these.
+func checkDefault(d any) error {
+	switch n := d.(type) {
+	case string, bool, int, int64, uint64:
+		return nil
+	case float64:
+		if isFinite(n) {
+			return nil
+		}
+		return errors.New("must be a finite number")
+	case json.Number:
+		if f, err := n.Float64(); err == nil && isFinite(f) {
+			return nil
+		}
+		return errors.New("must be a finite number")
+	}
+	return errors.New("must be a single value")
 }
 
 // ValidPartID reports whether s is a legal part ID. Code that turns an ID

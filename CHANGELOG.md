@@ -21,6 +21,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A `choice` parameter takes a JSON integer as its digits: `1000000` matches the value `"1000000"` (it was refused, because it was read as `1e+06`).
 - Known limit: numbers in the input schema of an MCP tool (`enum`, `const`, `minimum`, `maximum`) are read as float64. With a value above 2^53 there, the exact argument can be refused before it is sent.
 
+### Fixed (ticket #612)
+
+- **An action definition can no longer end approk** ([#612](https://vikunja.wack-earl.com/tasks/612)). A definition with a value that JSON cannot hold passed the validation, and computing its version panicked. Sent with `approk_submit_action` over MCP, that ended the whole process; the right `submit_action` was enough, no approval was needed. Such a definition is a validation error now, over MCP, over REST and in an action file: `min` and `max` must be finite numbers for every parameter type (no `.nan`, `.inf`), a `default` must be a single text, number or boolean and finite, and the time zone offset of `approval_until` must be less than 24 hours. The versions of valid definitions do not change.
+- A `default` that is a list, a map or a YAML timestamp is refused for a `choice` too, where it was accepted when its printed form was one of the `values`. Write it as text, in quotes.
+- A panic in the handler of an MCP tool no longer ends approk. The client gets `internal: internal error`, and the log has the name of the tool, the panic and the stack, without the arguments of the call.
+
 ### Fixed (ticket #550)
 
 - Approval page: the form *Request review* is a normal card again. It was drawn as an empty shell above the label and a strip behind the button ([#550](https://vikunja.wack-earl.com/tasks/550)).
