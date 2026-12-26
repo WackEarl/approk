@@ -2,10 +2,14 @@ package engine
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/config"
+	"github.com/WackEarl/approk/internal/executor"
+	"github.com/WackEarl/approk/internal/mcpfake"
 	"github.com/WackEarl/approk/internal/store"
 	"github.com/WackEarl/approk/internal/ulid"
 	"gopkg.in/yaml.v3"
@@ -84,5 +88,46 @@ func (en *env) runByID(want string) {
 	}
 	if got := en.fake.Env("a.run")["APPROK_PARAM_ID"]; got != want {
 		en.t.Errorf("the script got %q, want %s", got, want)
+	}
+}
+
+// The number of a request is the one in the stored run, which the approver
+// reads, and the one that the MCP server receives.
+func TestLargeIntApprovedIsSent(t *testing.T) {
+	const want = "123456789012345678"
+	s := mcpfake.New("", mcpfake.Options{})
+	t.Cleanup(s.Close)
+	c := config.Executor{Type: "mcp", URL: s.URL + "/mcp", Calls: map[string]config.MCPCall{
+		"record": {Tool: "record", Arguments: map[string]any{"id": "${id}", "amount": "${id}"}},
+		"status": {Tool: "backup_status", ReadOnly: true},
+	}}
+	en := newEnv(t, func(cfg *config.Config) { cfg.Executors["ops"] = c })
+	en.close()
+	ex, err := executor.New("ops", c, executor.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	en.execs = map[string]executor.Executor{"fake": en.fake, "noadhoc": en.fake, "ops": ex}
+	en.open()
+	p := part("a", action.Safe, "")
+	p.Executor, p.Language, p.Code, p.Test = "ops", "mcp", "call record\n", script("call status")
+	en.addAction(action.Action{ID: "record", Title: "Record", Params: []action.Param{{Name: "id", Type: "int", Required: true}}, Parts: []action.Part{p}})
+
+	r := en.request("record", map[string]any{"id": json.Number(want)})
+	if r.State != store.StatePendingApproval || r.Params["id"] != want {
+		t.Fatalf("state %s, stored parameter %q, want %s", r.State, r.Params["id"], want)
+	}
+	if n := len(s.Calls()); n != 0 {
+		t.Fatalf("%d calls before the approval", n)
+	}
+	if err := en.approve(r.ID, ApprovalInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if r = en.wait(r.ID); r.State != store.StateSucceeded {
+		t.Fatalf("state %s: %s", r.State, r.Message)
+	}
+	bodies := s.CallBodies()
+	if len(bodies) != 2 || !strings.Contains(bodies[0], `"arguments":{"amount":`+want+`,"id":`+want+"}") {
+		t.Errorf("the server got %q, want id and amount %s", bodies, want)
 	}
 }
