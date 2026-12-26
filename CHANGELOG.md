@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (ticket #550)
+
+- Approval page: the form *Request review* is a normal card again. It was drawn as an empty shell above the label and a strip behind the button ([#550](https://vikunja.wack-earl.com/tasks/550)).
+
 ## [1.2.0-rc4] - 2026-12-25
 
 Fourth release candidate of 1.2.0: everything of 1.2.0-rc3, images in decisions, and an inbox that shows everything that waits for you. A bot can attach screenshots to a decision by file name (`documents.import_dir`), and the page shows them with a full-screen viewer and a before/after comparison (#586). The inbox lists open decisions and new documents next to the approvals, and the decision page has a *Next decision* button and an option to go on by itself (#585). Invisible and direction-changing characters are refused in the text an approver reads (#551), SQLite syncs every commit to disk (#552), and the web app no longer keeps an old style sheet after an update (#584). There is one new database migration (`0021`) and no new required configuration key.

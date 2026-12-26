@@ -63,7 +63,7 @@
 </ul>
 {{end}}
 {{if .Data.Reviewers}}
-<form method="post" action="/approvals/{{$d.Approval.ID}}/reviews" class="card inline">
+<form method="post" action="/approvals/{{$d.Approval.ID}}/reviews" class="card">
   <input type="hidden" name="csrf" value="{{$csrf}}">
   <label>Ask for a review <select name="reviewer">{{range .Data.Reviewers}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select></label>
   <button>Request review</button>
