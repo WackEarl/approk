@@ -2,6 +2,7 @@ package executor
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -938,9 +939,8 @@ func (s *httpSession) call(ctx context.Context, name string, env map[string]stri
 		fmt.Fprintf(log, "response body is larger than %d bytes (max_response_bytes); cannot check it\n", h.maxResp)
 		return 1, nil
 	}
-	var doc any
-	dec := json.NewDecoder(bytes.NewReader(body))
-	if err := dec.Decode(&doc); err != nil || dec.More() {
+	doc, err := decodeJSON(body)
+	if err != nil {
 		fmt.Fprintln(log, "response body is not a JSON document")
 		return 1, nil
 	}
@@ -968,16 +968,73 @@ func shorten(s string) string {
 	return s[:httpShowLimit] + "…"
 }
 
-// normalizeJSON turns a value from YAML into what encoding/json decodes
-// (float64 numbers, map[string]any), so it compares with DeepEqual.
+// normalizeJSON turns a value from YAML into what decodeJSON makes of it, so
+// both sides of a comparison hold their numbers in the same way.
 func normalizeJSON(v any) any {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return v
 	}
-	var out any
-	_ = json.Unmarshal(b, &out)
+	out, _ := decodeJSON(b)
 	return out
+}
+
+// decodeJSON reads b as one JSON document. Numbers are float64, except
+// integers from 2^53 on: a float64 cannot hold each of them, so they stay a
+// json.Number.
+func decodeJSON(b []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	var doc any
+	if err := dec.Decode(&doc); err != nil {
+		return nil, err
+	}
+	// Not dec.More, which is false before a closing bracket.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("text after the JSON document")
+	}
+	return exactNumbers(doc)
+}
+
+// exactNumbers replaces every json.Number in v by a float64, unless it is an
+// integer from 2^53 on. A number that is too large for a float64 becomes nil
+// and is reported, as encoding/json does.
+func exactNumbers(v any) (any, error) {
+	var firstErr error
+	switch t := v.(type) {
+	case json.Number:
+		if isLargeInteger(t.String()) {
+			return t, nil
+		}
+		f, err := t.Float64()
+		if err != nil {
+			return nil, err
+		}
+		return f, nil
+	case map[string]any:
+		for k, x := range t {
+			nx, err := exactNumbers(x)
+			firstErr = cmp.Or(firstErr, err)
+			t[k] = nx
+		}
+	case []any:
+		for i, x := range t {
+			nx, err := exactNumbers(x)
+			firstErr = cmp.Or(firstErr, err)
+			t[i] = nx
+		}
+	}
+	return v, firstErr
+}
+
+// isLargeInteger reports whether the JSON number s is written as plain digits
+// and is at least 2^53 in size.
+func isLargeInteger(s string) bool {
+	if strings.ContainsAny(s, ".eE") {
+		return false
+	}
+	i, err := strconv.ParseInt(s, 10, 64)
+	return err != nil || i >= 1<<53 || i <= -1<<53
 }
 
 // parseJSONPath splits a simple JSON path: "$" alone is the document,

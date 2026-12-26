@@ -2,7 +2,12 @@
 // submissions), validation, parameter handling and the approval hashes.
 package action
 
-import "time"
+import (
+	"encoding/json"
+	"math"
+	"strconv"
+	"time"
+)
 
 // Category classifies what a part changes.
 type Category string
@@ -139,6 +144,29 @@ type Param struct {
 	Min         *float64 `yaml:"min,omitempty" json:"min,omitempty"`
 	Max         *float64 `yaml:"max,omitempty" json:"max,omitempty"`
 	Values      []string `yaml:"values,omitempty" json:"values,omitempty"`
+}
+
+// UnmarshalJSON reads a default of plain digits from 2^53 on as an int64, so a
+// stored definition keeps the exact number, and with it its Version. Every
+// other default is what encoding/json makes of it.
+func (p *Param) UnmarshalJSON(b []byte) error {
+	type plain Param // without this method
+	if err := json.Unmarshal(b, (*plain)(p)); err != nil {
+		return err
+	}
+	if f, ok := p.Default.(float64); !ok || math.Abs(f) < maxExactFloat {
+		return nil
+	}
+	var raw struct {
+		Default json.RawMessage `json:"default"`
+	}
+	if err := json.Unmarshal(b, &raw); err != nil {
+		return err
+	}
+	if i, err := strconv.ParseInt(string(raw.Default), 10, 64); err == nil {
+		p.Default = i
+	}
+	return nil
 }
 
 // RateLimit allows at most Max runs per Per.

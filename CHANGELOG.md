@@ -11,6 +11,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Inbox: a card under *Approvals* shows how long the request is still open ("in 23 h 59 min", "expired") instead of the time of the request, which is now the tooltip of that line. An ad-hoc run no longer shows its generated ID; fixed actions and storage reviews keep theirs ([#557](https://vikunja.wack-earl.com/tasks/557)).
 
+### Fixed (ticket #595)
+
+- **Large integers are no longer rounded** ([#595](https://vikunja.wack-earl.com/tasks/595)). An integer from 2^53 (9007199254740992, about 16 digits, for example a Snowflake ID) went through a float64 and was changed without a word: `123456789012345678` became `123456789012345680`, and the largest int64 became negative. Two requests whose IDs differ only in the last digit could be taken for the same request. An `int` parameter is now read, shown, approved and sent exactly, over REST, MCP and the web form, or it is refused before the approval.
+- **MCP calls send the number that was approved.** The `mcp` executor rounded large integers after the approval, in parameters and in fixed `arguments` of the configuration. A string parameter for a `number` field is only converted when the number that is sent equals the one that was shown; `9007199254740993.0` or `0.1234567890123456789` is refused by the schema check, before anything is sent. The structured content of approk's own MCP tools is exact as well.
+- **Checks of responses compare exactly** (`expect.json` of the `http` and `mcp` executors). A check that only passed because both numbers were rounded to the same value fails now. The response must end after the JSON document: `{"a":1}}` was accepted before.
+- **Saved actions with a large integer as `default`** are read back with the default and the version that were approved. Such an action was not loaded before (`version differs from the reviewed version`) and appears in the catalog again after the update. The approval page of a run of an action file with such a default failed with an error; it works now. All hashes that were valid stay valid, open approvals do not become stale, and there is no migration. Values that were stored rounded stay as they were shown and approved.
+- **What to do:** send IDs above 2^53 as plain digits or, better, as a string, because some JSON libraries round them in the client already. For an `int`, `1e18` and other notations from 2^53 on and every value outside of int64 are refused now, also as a `default` (the action is reported as invalid when it is loaded). Use `int` or `string` for IDs: a `number` is still a floating-point value.
+- A `choice` parameter takes a JSON integer as its digits: `1000000` matches the value `"1000000"` (it was refused, because it was read as `1e+06`).
+- Known limit: numbers in the input schema of an MCP tool (`enum`, `const`, `minimum`, `maximum`) are read as float64. With a value above 2^53 there, the exact argument can be refused before it is sent.
+
 ### Fixed (ticket #550)
 
 - Approval page: the form *Request review* is a normal card again. It was drawn as an empty shell above the label and a strip behind the button ([#550](https://vikunja.wack-earl.com/tasks/550)).

@@ -81,9 +81,7 @@ func (s *Server) toolResult(v any, err error) (*mcp.CallToolResult, error) {
 	if err != nil {
 		return nil, err
 	}
-	var structured any
-	_ = json.Unmarshal(b, &structured) // b was produced by json.Marshal above
-	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}, StructuredContent: structured}, nil
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}, StructuredContent: json.RawMessage(b)}, nil
 }
 
 func args(req *mcp.CallToolRequest, v any) error {
@@ -93,6 +91,7 @@ func args(req *mcp.CallToolRequest, v any) error {
 	}
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
+	dec.UseNumber() // a float64 would round large integers in parameter values
 	if err := dec.Decode(v); err != nil {
 		return errf(http.StatusBadRequest, "bad_request", "invalid arguments: "+err.Error())
 	}

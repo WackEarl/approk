@@ -1,9 +1,11 @@
 package action
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"regexp"
 	"slices"
 	"sort"
@@ -52,7 +54,7 @@ func ResolveParams(defs []Param, raw map[string]any) (map[string]string, error) 
 				continue
 			}
 		}
-		s, err := checkParam(d, v)
+		s, err := checkParam(d, plainNumber(v))
 		if err != nil {
 			problems = append(problems, fmt.Sprintf("parameter %q: %v", d.Name, err))
 			continue
@@ -98,22 +100,25 @@ func checkParam(d Param, v any) (string, error) {
 			}
 		}
 		return s, nil
-	case "int", "number":
-		f, err := toFloat(v)
+	case "int":
+		i, err := toInt(v)
 		if err != nil {
 			return "", err
 		}
-		if d.Type == "int" && f != math.Trunc(f) {
-			return "", errors.New("must be an integer")
+		if err := checkIntRange(i, d.Min, d.Max); err != nil {
+			return "", err
+		}
+		return strconv.FormatInt(i, 10), nil
+	case "number":
+		f, err := toFloat(v)
+		if err != nil {
+			return "", err
 		}
 		if d.Min != nil && f < *d.Min {
 			return "", fmt.Errorf("less than %v", *d.Min)
 		}
 		if d.Max != nil && f > *d.Max {
 			return "", fmt.Errorf("greater than %v", *d.Max)
-		}
-		if d.Type == "int" {
-			return strconv.FormatInt(int64(f), 10), nil
 		}
 		return strconv.FormatFloat(f, 'f', -1, 64), nil
 	case "bool":
@@ -136,6 +141,98 @@ func checkParam(d Param, v any) (string, error) {
 	return "", fmt.Errorf("unknown type %q", d.Type)
 }
 
+// maxExactFloat is 2^53. From here on a float64 cannot hold every integer, so
+// an integer that came through a float64 may not be the one that was sent.
+const maxExactFloat = 1 << 53
+
+var (
+	digitsRE = regexp.MustCompile(`^[+-]?[0-9]+$`)
+
+	errIntRange    = fmt.Errorf("must be between %d and %d", math.MinInt64, math.MaxInt64)
+	errIntNotation = errors.New("too large for this notation; write it as plain digits")
+)
+
+// plainNumber turns a json.Number into the Go value that the checks work on:
+// digits become an int64, digits outside of int64 stay as they are, and any
+// other notation becomes a float64. Other values are returned unchanged.
+func plainNumber(v any) any {
+	n, ok := v.(json.Number)
+	if !ok {
+		return v
+	}
+	s := n.String()
+	// -0 is a float64, because an integer has no negative zero.
+	if digitsRE.MatchString(s) && s != "-0" {
+		if i, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return i
+		}
+		return n
+	}
+	if f, err := strconv.ParseFloat(s, 64); err == nil {
+		return f
+	}
+	return n
+}
+
+// toInt reads an integer without rounding it. Digits are read as int64. Any
+// other notation goes through a float64 and is refused from 2^53 on, where
+// the float64 may be another integer than the one that was written.
+func toInt(v any) (int64, error) {
+	switch n := v.(type) {
+	case int:
+		return int64(n), nil
+	case int64:
+		return n, nil
+	case uint64: // YAML has these only for values above int64
+		if n > math.MaxInt64 {
+			return 0, errIntRange
+		}
+		return int64(n), nil
+	case json.Number:
+		return toInt(n.String())
+	case string:
+		if digitsRE.MatchString(n) {
+			i, err := strconv.ParseInt(n, 10, 64)
+			if err != nil {
+				return 0, errIntRange
+			}
+			return i, nil
+		}
+	}
+	f, err := toFloat(v)
+	switch {
+	case err != nil:
+		return 0, err
+	case f != math.Trunc(f):
+		return 0, errors.New("must be an integer")
+	case math.Abs(f) >= maxExactFloat:
+		return 0, errIntNotation
+	}
+	return int64(f), nil
+}
+
+// checkIntRange compares i with the bounds exactly, not as a float64.
+func checkIntRange(i int64, lo, hi *float64) error {
+	n := new(big.Float).SetInt64(i)
+	if lo != nil {
+		if math.IsNaN(*lo) { // big.NewFloat panics on it
+			return errors.New("min is not a number")
+		}
+		if n.Cmp(big.NewFloat(*lo)) < 0 {
+			return fmt.Errorf("less than %v", *lo)
+		}
+	}
+	if hi != nil {
+		if math.IsNaN(*hi) {
+			return errors.New("max is not a number")
+		}
+		if n.Cmp(big.NewFloat(*hi)) > 0 {
+			return fmt.Errorf("greater than %v", *hi)
+		}
+	}
+	return nil
+}
+
 func toFloat(v any) (float64, error) {
 	switch n := v.(type) {
 	case float64:
@@ -144,6 +241,8 @@ func toFloat(v any) (float64, error) {
 		return float64(n), nil
 	case int64:
 		return float64(n), nil
+	case json.Number:
+		return toFloat(n.String())
 	case string:
 		f, err := strconv.ParseFloat(n, 64)
 		if err == nil && !math.IsNaN(f) && !math.IsInf(f, 0) {

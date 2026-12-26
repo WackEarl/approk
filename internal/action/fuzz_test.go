@@ -92,6 +92,9 @@ func FuzzParseDefinition(f *testing.F) {
 func FuzzResolveParams(f *testing.F) {
 	f.Add("string", "^[a-z]+$", "abc", 0.0, 0.0)
 	f.Add("int", "", "42", 1.0, 100.0)
+	f.Add("int", "", "9223372036854775807", -1.0, 9223372036854775807.0)
+	f.Add("int", "", "9007199254740993", 0.0, 1e18)
+	f.Add("int", "", "9007199254740991.4", 0.0, 1e18)
 	f.Add("number", "", "1e308", -1.0, 1.0)
 	f.Add("bool", "", "true", 0.0, 0.0)
 	f.Add("choice", "", "b", 0.0, 0.0)
@@ -119,6 +122,11 @@ func FuzzResolveParams(f *testing.F) {
 		case "bool":
 			if got != "true" && got != "false" {
 				t.Fatalf("bool accepted %q", got)
+			}
+		case "int":
+			again, err := ResolveParams([]Param{d}, map[string]any{"p": got})
+			if err != nil || again["p"] != got {
+				t.Fatalf("int %q was accepted as %q, which resolves to %q, %v", value, got, again["p"], err)
 			}
 		case "string":
 			if d.Pattern != "" {

@@ -71,7 +71,10 @@ executors:
 
 A result that the tool marks as an error (`isError`) always fails the call.
 JSON paths work as for the [http executor](http-executor.md#requests): `$`,
-or keys separated by dots, with numbers indexing arrays.
+or keys separated by dots, with numbers indexing arrays. Numbers are
+compared by value: `5` equals `5.0`, and integers are compared exactly, also
+above 2^53. A text result must be one JSON document with nothing but white
+space after it.
 
 approk sets `Content-Type`, `Accept`, `Mcp-Session-Id`,
 `Mcp-Protocol-Version` and `User-Agent: approk`; these and the headers that
@@ -89,6 +92,11 @@ it to scripts in `APPROK_PARAM_<NAME>`). approk inserts values as data:
   `number` or `boolean` there (and not also a `string`), a value that is
   exactly such a literal (`2`, `2.5`, `true`) is inserted with that type.
   Anything else stays a string and fails the schema check.
+- The number that is sent is the number that was shown. Integers are sent
+  with all their digits, also above 2^53 and in the fixed `arguments` of the
+  configuration. For a `number`, a value that a 64-bit float would change
+  (`9007199254740993.0`, `0.1234567890123456789`) stays a string and fails
+  the schema check.
 - Argument names, the tool and the URL cannot contain placeholders.
 
 A call that uses a parameter the action does not set fails before anything
@@ -115,6 +123,10 @@ approk checks every call against the server's tool list:
   of the script before it makes the first one. A tool that is gone or a
   schema that changed fails the part with `nothing called`, and so does a
   `read_only` call on a tool that is not marked read-only.
+
+Numbers in the schema itself (`enum`, `const`, `minimum`, `maximum`) are
+read as 64-bit floats. If one of them is an integer above 2^53, the check can
+refuse the exact value. Nothing is sent then.
 
 A tool without an input schema, or with references to other documents
 (remote `$ref`) in it, cannot be checked and fails the call. Error messages can quote parameter values;
