@@ -5,6 +5,7 @@
 package mcpfake
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -27,6 +28,9 @@ type Call struct {
 type Request struct {
 	Method, Path string
 	Header       http.Header
+	// Body is the raw body: Call.Args holds numbers as float64, so only the
+	// body shows whether a large number arrived exactly.
+	Body string
 }
 
 // Server is the fake MCP server.
@@ -72,6 +76,10 @@ type Options struct {
 //   - slow: waits until the call is canceled or Release is called.
 //   - big: returns a text of SetBigText bytes.
 //   - whoami: returns the Authorization header it got (a careless server).
+//   - record: id (integer), amount (number), each up to 10^18, and data (any
+//     object).
+//   - structured: json (string, required); returns it as the structured
+//     content, byte for byte.
 func New(token string, o Options) *Server {
 	s := &Server{Token: token, bigText: 10, release: make(chan struct{})}
 	srv := mcp.NewServer(&mcp.Implementation{Name: "mcpfake", Version: "1"}, nil)
@@ -156,6 +164,17 @@ func New(token string, o Options) *Server {
 	add("whoami", obj(map[string]any{}), true, func(_ map[string]any, hd http.Header) *mcp.CallToolResult {
 		return &mcp.CallToolResult{Content: text("you are " + hd.Get("Authorization"))}
 	})
+	add("record", obj(map[string]any{
+		"id":     map[string]any{"type": "integer", "maximum": 1e18},
+		"amount": map[string]any{"type": "number", "maximum": 1e18},
+		"data":   map[string]any{"type": "object"},
+	}), false, func(map[string]any, http.Header) *mcp.CallToolResult {
+		return &mcp.CallToolResult{Content: text("recorded")}
+	})
+	add("structured", obj(map[string]any{"json": map[string]any{"type": "string"}}, "json"), true, func(args map[string]any, _ http.Header) *mcp.CallToolResult {
+		doc, _ := args["json"].(string)
+		return &mcp.CallToolResult{Content: text("structured"), StructuredContent: json.RawMessage(doc)}
+	})
 	path := o.Path
 	if path == "" {
 		path = "/mcp"
@@ -163,8 +182,10 @@ func New(token string, o Options) *Server {
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return srv }, &mcp.StreamableHTTPOptions{JSONResponse: o.JSONResponse})
 	mux := http.NewServeMux()
 	mux.Handle(path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		s.mu.Lock()
-		s.requests = append(s.requests, Request{Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone()})
+		s.requests = append(s.requests, Request{Method: r.Method, Path: r.URL.Path, Header: r.Header.Clone(), Body: string(body)})
 		s.mu.Unlock()
 		if tok := s.token(); tok != "" && r.Header.Get("Authorization") != "Bearer "+tok {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -236,6 +257,17 @@ func (s *Server) Requests() []Request {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return slices.Clone(s.requests)
+}
+
+// CallBodies returns the raw bodies of the tools/call requests so far.
+func (s *Server) CallBodies() []string {
+	var out []string
+	for _, r := range s.Requests() {
+		if strings.Contains(r.Body, `"method":"tools/call"`) {
+			out = append(out, r.Body)
+		}
+	}
+	return out
 }
 
 // State returns whether backups are paused and the reason.

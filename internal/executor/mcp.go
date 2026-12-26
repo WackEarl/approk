@@ -10,11 +10,9 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"math"
 	"net"
 	"net/http"
 	"net/url"
-	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -651,8 +649,8 @@ func coerceScalar(s string, types []string) any {
 				return i
 			}
 		case "number":
-			if f, err := strconv.ParseFloat(s, 64); err == nil && !math.IsInf(f, 0) && !math.IsNaN(f) && json.Valid([]byte(s)) {
-				return f
+			if n, ok := exactNumber(s); ok {
+				return n
 			}
 		case "boolean":
 			if s == "true" || s == "false" {
@@ -661,6 +659,47 @@ func coerceScalar(s string, types []string) any {
 		}
 	}
 	return s
+}
+
+// exactNumber returns the JSON number that s spells: a json.Number for an
+// integer from 2^53 on, else a float64. It refuses a literal that a float64
+// would change, because the approver read s and the server would get another
+// number.
+func exactNumber(s string) (any, bool) {
+	if !json.Valid([]byte(s)) {
+		return nil, false
+	}
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil {
+		return nil, false
+	}
+	if isLargeInteger(s) {
+		return json.Number(s), true
+	}
+	return f, splitDecimal(s) == splitDecimal(strconv.FormatFloat(f, 'e', -1, 64))
+}
+
+// decimal is the number 0.digits * 10^exp without zeros at either end of the
+// digits, so equal numbers are equal values however they were written.
+type decimal struct {
+	negative bool
+	digits   string
+	exp      int
+}
+
+// splitDecimal takes the JSON number s apart. It works on the text, because
+// computing a number with a very large exponent could take all memory.
+func splitDecimal(s string) decimal {
+	mantissa, e, _ := strings.Cut(strings.ToLower(s), "e")
+	exp, _ := strconv.Atoi(e) // out of range: the largest int, equal to no float64
+	mantissa, negative := strings.CutPrefix(mantissa, "-")
+	whole, frac, _ := strings.Cut(mantissa, ".")
+	digits := strings.TrimLeft(whole+frac, "0")
+	if digits == "" {
+		return decimal{}
+	}
+	exp += len(whole) - (len(whole+frac) - len(digits))
+	return decimal{negative, strings.TrimRight(digits, "0"), exp}
 }
 
 // CheckCalls implements CallChecker: when a run is requested it checks
@@ -917,12 +956,8 @@ func resultJSON(r *mcpsdk.CallToolResult, text string) (any, bool) {
 	if r.StructuredContent != nil {
 		return normalizeJSON(r.StructuredContent), true
 	}
-	var doc any
-	dec := json.NewDecoder(strings.NewReader(text))
-	if err := dec.Decode(&doc); err != nil || dec.More() {
-		return nil, false
-	}
-	return doc, true
+	doc, err := decodeJSON([]byte(text))
+	return doc, err == nil
 }
 
 // checkJSON runs the JSON checks on doc and logs each result. It reports
@@ -945,7 +980,7 @@ func checkJSON(doc any, checks []config.HTTPJSONCheck, env map[string]string, lo
 			}
 			want = normalizeJSON(want)
 			wj, _ := json.Marshal(want)
-			if found && reflect.DeepEqual(got, want) {
+			if found && jsonschema.Equal(got, want) {
 				fmt.Fprintf(log, "ok: %s == %s\n", ck.Path, wj)
 				continue
 			}
