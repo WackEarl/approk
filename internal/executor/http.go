@@ -989,8 +989,9 @@ func decodeJSON(b []byte) (any, error) {
 	if err := dec.Decode(&doc); err != nil {
 		return nil, err
 	}
-	if dec.More() {
-		return nil, errors.New("more than one JSON document")
+	// Not dec.More, which is false before a closing bracket.
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return nil, errors.New("text after the JSON document")
 	}
 	return exactNumbers(doc)
 }

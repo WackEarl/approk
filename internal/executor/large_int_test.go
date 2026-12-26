@@ -179,3 +179,22 @@ func TestLargeIntCheckHTTPBody(t *testing.T) {
 		t.Errorf("the server got %+v", rs)
 	}
 }
+
+// After the document there is only white space. mcp is checked with the text
+// of a result; structured content is part of the protocol message.
+func TestTrailingJSON(t *testing.T) {
+	checks := largeIntChecks(t)
+	for _, name := range []string{"http", "mcp text"} {
+		t.Run(name, func(t *testing.T) {
+			for body, exit := range map[string]int{
+				"{\"id\":1}}": 1, "{\"id\":1}]": 1, "{\"id\":1} {}": 1, "{\"id\":1} x": 1,
+				"{\"id\":1}": 0, "{\"id\":1}\n": 0, " {\"id\":1}\r\n\t ": 0,
+			} {
+				res, log := checks[name](t, 1, body)
+				if res.ExitCode != exit || (exit == 1) != strings.Contains(log, "is not a JSON document") {
+					t.Errorf("%q: exit %d, want %d\n%s", body, res.ExitCode, exit, log)
+				}
+			}
+		})
+	}
+}
