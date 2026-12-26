@@ -4,7 +4,7 @@
 // and the closed "Save as template…" box of the run page.
 // Called by TestThemeToggleBrowser, TestUsersTableMobile,
 // TestArgumentsViewBrowser, TestStatusPageBrowser and TestSaveAsTemplateBrowser:
-//   node ui.mjs <base url> <theme|users|args|status|template|decision> [path]
+//   node ui.mjs <base url> <theme|users|args|status|template|decision|review-form> [path]
 // Needs APPROK_UI_USER and APPROK_UI_PASSWORD: an admin to sign in as.
 // Exit code 1 when a check fails. Screenshots go to APPROK_UI_SHOTS when set.
 import { chromium } from "playwright";
@@ -13,8 +13,8 @@ import { join } from "node:path";
 import { newContext } from "./signin.mjs";
 
 const [base, suite, suitePath, nestedPath, decidedPath] = process.argv.slice(2);
-if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || (suite === "inbox" && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
-  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]>");
+if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
+  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]>");
   process.exit(2);
 }
 if (!process.env.APPROK_UI_USER) {
@@ -743,6 +743,49 @@ async function inboxSuite() {
   }
 }
 
+// The form "Request review" of the approval page is a normal card at 390 px and
+// 1280 px, light and dark: a block as wide as the column, with the select and
+// the button inside it, one below the other. Path: an open approval with a
+// client that may review.
+async function reviewFormSuite() {
+  for (const [scheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]]) {
+    const tag = `[review-form ${scheme}, ${width}px]`;
+    const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width, height: width < 500 ? 844 : 800 } });
+    const page = await ctx.newPage();
+    await page.goto(new URL(suitePath, base).href, { waitUntil: "load" });
+    const m = await page.evaluate(() => {
+      const form = document.querySelector('form[action$="/reviews"]');
+      if (!form) return null;
+      const box = (el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+      };
+      const parent = getComputedStyle(form.parentElement);
+      return {
+        display: getComputedStyle(form).display,
+        width: form.getBoundingClientRect().width,
+        column: form.parentElement.clientWidth - parseFloat(parent.paddingLeft) - parseFloat(parent.paddingRight),
+        form: box(form),
+        select: box(form.querySelector("select")),
+        button: box(form.querySelector("button")),
+        scroll: document.documentElement.scrollWidth,
+        inner: window.innerWidth,
+      };
+    });
+    check(m !== null, `${tag} the approval page has the review form`);
+    if (m) {
+      const inside = (b) => b.left >= m.form.left && b.right <= m.form.right && b.top >= m.form.top && b.bottom <= m.form.bottom;
+      check(m.display === "block", `${tag} display: ${m.display}`);
+      check(Math.abs(m.width - m.column) <= 1, `${tag} the card is as wide as the column (${m.width} vs ${m.column})`);
+      check(inside(m.select) && inside(m.button), `${tag} select and button are inside the card`);
+      check(m.button.top >= m.select.bottom, `${tag} the button is below the select (${Math.round(m.button.top - m.select.bottom)} px)`);
+      check(m.scroll === m.inner, `${tag} no sideways scrolling (${m.scroll} vs ${m.inner})`);
+    }
+    await shot(page, `review-form-${scheme}-${width}`);
+    await ctx.close();
+  }
+}
+
 // The Next decision button of the decision page: on an open decision (second
 // button, after the form), on an answered one (primary, directly under the
 // answer card), and at the end the empty state. Paths: an open decision, an
@@ -845,6 +888,7 @@ async function nextSuite() {
 if (suite === "theme") await themeSuite();
 else if (suite === "inbox") await inboxSuite();
 else if (suite === "next") await nextSuite();
+else if (suite === "review-form") await reviewFormSuite();
 else if (suite === "status") await statusSuite();
 else if (suite === "template") await templateSuite();
 else if (suite === "decision") {
