@@ -158,19 +158,10 @@ func (e *Engine) resumeRun(runID string) {
 	}
 	e.audit(bk, "system", "run_resumed", runID, r.ActionID, "part "+rc.act.Parts[at].ID)
 	rc.note("approk is back; the run continues with the test of part %s", rc.act.Parts[at].ID)
-	finish := func(state, msg string) {
-		if ok, _ := e.store.SetRunState(bk, runID, []string{store.StateRunning, store.StateReverting}, state, msg); ok {
-			e.audit(bk, "system", "run_finished", runID, r.ActionID, state+": "+msg)
-			e.writeRunJSON(bk, runID)
-			e.emit(Event{Name: EventRunFinished, RunID: runID})
-			return
-		}
-		e.writeRunJSON(bk, runID)
-	}
 	runCtxT, cancelT := context.WithTimeout(ctx, e.cfg.Limits.RunTimeoutMax.D())
 	defer cancelT()
 	state, msg := rc.runParts(runCtxT)
-	e.conclude(bk, rc, r, state, msg, finish)
+	e.conclude(bk, rc, runEnd{work: w, run: r, from: []string{store.StateRunning, store.StateReverting}}, state, msg)
 }
 
 // resumePart continues the restarting part: it reopens the session, reads

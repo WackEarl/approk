@@ -650,7 +650,8 @@ func (e *Engine) logStoreErr(op, runID string, err error) {
 	}
 }
 
-// releaseRunLocks frees the locks of a run that ended. A failure (e.g. a
+// releaseRunLocks frees the locks of a run that ends without a new state of
+// its own (finishRun releases them together with the state). A failure (e.g. a
 // busy database) is retried; locks that stay held are logged and audited,
 // so an operator can release them by hand instead of later runs on the same
 // targets timing out without a visible cause.
@@ -664,13 +665,102 @@ func (e *Engine) releaseRunLocks(ctx context.Context, runID, actionID string) {
 			break
 		}
 		e.log.Warn("release locks failed, retrying", "run", runID, "error", err)
-		timer := time.NewTimer(e.UnlockPauses[i])
-		select {
-		case <-timer.C:
-		case <-e.ctx.Done(): // shutting down: do not hold the shutdown for the pause
-			timer.Stop()
+		e.pause(e.UnlockPauses[i])
+	}
+	e.locksStillHeld(ctx, runID, actionID, err)
+}
+
+// runEnd describes the work whose end finishRun records.
+type runEnd struct {
+	work *activeWork
+	run  *store.Run
+	from []string // the states the run can be in
+	// remaining is set for a remaining revert, earlier is then the message
+	// of the run from when it halted.
+	remaining bool
+	earlier   string
+}
+
+// finishRun ends a run: it stores the final state and releases the locks
+// (not those of an interrupted run), and only when that is done it writes the
+// audit entries and run.json and tells the listeners. It is the one place
+// where a run that was worked on ends, except for abandonRestart.
+func (e *Engine) finishRun(bk context.Context, end runEnd, state, msg string) {
+	e.setPhase(end.work, phaseFinishing)
+	r, detail := end.run, ""
+	if end.remaining {
+		detail = "remaining revert: "
+		if end.earlier != "" {
+			msg += " (halted before: " + end.earlier + ")"
+		}
+		e.logStoreErr("store work directory cleanup time", r.ID, e.store.SetWorkdirCleanup(bk, r.ID, time.Now().Add(e.cfg.Retention.Workdir.D())))
+	}
+	ok, err := e.storeEnd(bk, r, end.from, state, msg)
+	if err != nil {
+		return // logged; the next start marks the run interrupted
+	}
+	if ok {
+		e.audit(bk, "system", "run_finished", r.ID, r.ActionID, detail+state+": "+msg)
+		if r.RevertOf != "" && !end.remaining { // the original run's history shows how its revert ended
+			e.audit(bk, "system", "revert_finished", r.RevertOf, r.ActionID, "revert run "+r.ID+": "+state)
 		}
 	}
+	e.writeRunJSON(bk, r.ID)
+	if ok {
+		e.emit(Event{Name: EventRunFinished, RunID: r.ID})
+	}
+}
+
+// storeEnd stores the final state of a run together with the release of its
+// locks; an interrupted run keeps them, because it is unclear whether its
+// processes on the target are gone. A failure is retried. It reports whether
+// it changed the state (false without an error: someone else ended the run),
+// and returns an error, which it has logged, when the state is not stored.
+func (e *Engine) storeEnd(ctx context.Context, r *store.Run, from []string, state, msg string) (bool, error) {
+	write := e.store.FinishRun
+	if state == store.StateInterrupted {
+		write = e.store.SetRunState
+	}
+	var ok bool
+	var err error
+	for i := 0; ; i++ {
+		if ok, err = write(ctx, r.ID, from, state, msg); err == nil {
+			if !ok && state != store.StateInterrupted {
+				e.releaseRunLocks(ctx, r.ID, r.ActionID)
+			}
+			return ok, nil
+		}
+		if i == len(e.UnlockPauses) {
+			break
+		}
+		e.log.Warn("store final state and release locks failed, retrying", "run", r.ID, "error", err)
+		e.pause(e.UnlockPauses[i])
+	}
+	// Perhaps only the locks cannot be released: the state alone is worth
+	// more than none.
+	ok, serr := e.store.SetRunState(ctx, r.ID, from, state, msg)
+	if serr != nil {
+		e.log.Error("store final state failed, the run keeps its state and its locks until the next start", "run", r.ID, "state", state, "error", serr)
+		return false, serr
+	}
+	if state != store.StateInterrupted {
+		e.locksStillHeld(ctx, r.ID, r.ActionID, err)
+	}
+	return ok, nil
+}
+
+// pause waits for d, but not when approk is shutting down.
+func (e *Engine) pause(d time.Duration) {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-e.ctx.Done():
+	}
+}
+
+// locksStillHeld reports locks that could not be released.
+func (e *Engine) locksStillHeld(ctx context.Context, runID, actionID string, err error) {
 	e.log.Error("release locks failed, locks still held until released by hand", "run", runID, "error", err)
 	e.audit(ctx, "system", "locks_release_failed", runID, actionID, err.Error())
 }

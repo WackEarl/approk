@@ -197,25 +197,14 @@ func (e *Engine) walkBackRemaining(ctx context.Context, w *activeWork, earlier s
 	if err != nil || r.State != store.StateReverting {
 		return
 	}
-	finish := func(state, msg string) {
-		if earlier != "" {
-			msg += " (halted before: " + earlier + ")"
-		}
-		e.setPhase(w, phaseFinishing)
-		e.logStoreErr("store work directory cleanup time", runID, e.store.SetWorkdirCleanup(bk, runID, time.Now().Add(e.cfg.Retention.Workdir.D())))
-		if ok, _ := e.store.SetRunState(bk, runID, []string{store.StateReverting}, state, msg); ok {
-			e.audit(bk, "system", "run_finished", runID, r.ActionID, "remaining revert: "+state+": "+msg)
-			e.emit(Event{Name: EventRunFinished, RunID: runID})
-		}
-		e.writeRunJSON(bk, runID)
-	}
+	end := runEnd{work: w, run: r, from: []string{store.StateReverting}, remaining: true, earlier: earlier}
 
 	select {
 	case e.sem <- struct{}{}:
 		defer func() { <-e.sem }()
 	case <-ctx.Done():
 		if !shuttingDown(ctx) {
-			finish(store.StateHalted, "remaining revert cancelled before it started")
+			e.finishRun(bk, end, store.StateHalted, "remaining revert cancelled before it started")
 		}
 		return
 	case <-e.ctx.Done():
@@ -223,27 +212,26 @@ func (e *Engine) walkBackRemaining(ctx context.Context, w *activeWork, earlier s
 	}
 	rc, err := e.prepareRun(bk, r, false)
 	if err != nil {
-		finish(store.StateHalted, "remaining revert could not start: "+err.Error())
+		e.finishRun(bk, end, store.StateHalted, "remaining revert could not start: "+err.Error())
 		return
 	}
 	defer rc.runFile.Close()
 	if err := rc.verify(); err != nil {
 		e.audit(bk, "system", "revert_refused", runID, r.ActionID, err.Error())
-		finish(store.StateHalted, "remaining revert refused, the configuration changed since the run: "+err.Error())
+		e.finishRun(bk, end, store.StateHalted, "remaining revert refused, the configuration changed since the run: "+err.Error())
 		return
 	}
 	if state, msg, quit := e.lockAll(ctx, runID, rc.locks); quit {
 		return
 	} else if state != "" {
-		finish(store.StateHalted, "remaining revert not started: "+msg)
+		e.finishRun(bk, end, store.StateHalted, "remaining revert not started: "+msg)
 		return
 	}
 
 	e.setPhase(w, phaseReverting)
 	state, msg := rc.revertRemaining(ctx)
 	rc.closeSessions(false)
-	e.releaseRunLocks(bk, runID, r.ActionID)
-	finish(state, msg)
+	e.finishRun(bk, end, state, msg)
 }
 
 // revertRemaining reverts the parts left over by a halted run, last part
