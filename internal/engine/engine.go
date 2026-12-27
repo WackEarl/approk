@@ -363,6 +363,10 @@ func dirSignature(dir string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// dryRunInterruptedMsg is the result of a dry run that was running when
+// approk stopped.
+const dryRunInterruptedMsg = "dry run interrupted by a restart"
+
 // Start recovers state after a restart and starts background jobs. ctx
 // bounds the recovery and is the parent of the engine's lifetime: when it is
 // cancelled, background jobs, dry runs and runs waiting for a slot or locks
@@ -396,8 +400,13 @@ func (e *Engine) Start(ctx context.Context) error {
 			e.goExecute(r.ID)
 			continue
 		}
-		e.logStoreErr("store dry run result", r.ID, e.store.SetDryRun(ctx, r.ID, "failed", "dry run interrupted by a restart"))
+		e.logStoreErr("store dry run result", r.ID, e.store.SetDryRun(ctx, r.ID, "failed", dryRunInterruptedMsg))
 		e.afterDryRun(ctx, r.ID)
+	}
+	// A dry run that a person started leaves its run in pending_approval. It
+	// does not start again by itself, but the request can be decided again.
+	if err := e.store.FailPendingDryRuns(ctx, dryRunInterruptedMsg); err != nil {
+		return err
 	}
 	if err := e.resumeRestarting(ctx); err != nil {
 		return err

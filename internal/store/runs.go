@@ -509,6 +509,15 @@ func (s *Store) StartDryRun(ctx context.Context, id string) (bool, error) {
 	return n == 1, nil
 }
 
+// FailPendingDryRuns ends the dry runs of all runs that wait for their
+// approval as failed, with result. It is for the start of the service, when no
+// dry run can be running; the runs keep their state.
+func (s *Store) FailPendingDryRuns(ctx context.Context, result string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE runs SET dry_run_state = 'failed', dry_run_result = ? WHERE state = ? AND dry_run_state = 'running'`,
+		result, StatePendingApproval)
+	return err
+}
+
 // SetWorkdirCleanup records when a kept work directory may be removed.
 func (s *Store) SetWorkdirCleanup(ctx context.Context, id string, at time.Time) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE runs SET workdir_cleanup_at = ? WHERE id = ?`, ts(at), id)
