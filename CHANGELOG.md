@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A remaining revert, or a run that started right after its dry run, could not be cancelled and was not reached by a shutdown when the work before it returned late (#597).
 - Cancelling a waiting run updates `run.json` in the archive, and `run_finished` is sent only once (#597).
 - A revert run that continued after a restart of approk records `revert_finished` at the run it reverted (#597).
+- **`ssh` executor, timeout:** the timeout of a script and a cancel now also end a step whose target stops answering while the step starts. Before, the run hung until the connection broke (#596).
+- **`ssh` executor, revert after a stop:** when a part with `outputs` was cancelled or the run exceeded `limits.run_timeout_max`, the automatic revert failed on a closed connection and the run ended as `halted`. The outputs are now read within 10 seconds, and the revert opens a new connection if it needs one (#596).
+- When the target does not confirm that a stopped script ended, the run log and the message of the part say `the remote process did not stop` (#596).
+- After a failed upload of the `files` of an action, the next script no longer runs without them (#596).
 
 ## [1.2.0] - 2026-12-27
 

@@ -75,6 +75,9 @@ type ExecResult struct {
 	// ExecRequest.Restarts ran, and the code was left running on the target.
 	// Canceled is set too; ExitCode is -1: the outcome is not known.
 	Detached bool
+	// EndUnconfirmed is set when the script was to be stopped (timeout or
+	// cancel) but the target did not confirm that it ended: it may still run.
+	EndUnconfirmed bool
 	// Err is set when the executor could not run the script or the result
 	// cannot be trusted, for example when the sandbox supervisor ended
 	// unexpectedly. ExitCode is -1 then.
@@ -107,6 +110,19 @@ type Session interface {
 	Get(ctx context.Context, name string, limit int) ([]byte, error)
 	// Close releases the session; remove deletes the work directory.
 	Close(ctx context.Context, remove bool) error
+}
+
+// Disconnecter is implemented by sessions over a connection that can end
+// before the session is closed (ssh). Such a session fails every request; its
+// work directory is still on the target, and Executor.Prepare reopens it.
+type Disconnecter interface {
+	Disconnected() bool
+}
+
+// Disconnected reports whether the connection of s is known to be closed.
+func Disconnected(s Session) bool {
+	d, ok := s.(Disconnecter)
+	return ok && d.Disconnected()
 }
 
 // Isolator is implemented by executors that confine scripts. Isolation

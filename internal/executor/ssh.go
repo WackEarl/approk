@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/WackEarl/approk/internal/config"
@@ -212,7 +213,29 @@ func explainHostKey(cb ssh.HostKeyCallback) ssh.HostKeyCallback {
 	}
 }
 
-func (s *SSH) dial(ctx context.Context) (*ssh.Client, error) {
+// sshClient is a client that knows whether its connection is closed.
+type sshClient struct {
+	*ssh.Client
+	closed atomic.Bool
+}
+
+func newSSHClient(c *ssh.Client) *sshClient {
+	sc := &sshClient{Client: c}
+	go func() { // ends with the connection
+		_ = c.Wait()
+		sc.closed.Store(true)
+	}()
+	return sc
+}
+
+// Close closes the connection. closed is set first, so that whoever saw a
+// request fail because of this Close also sees the client as closed.
+func (c *sshClient) Close() error {
+	c.closed.Store(true)
+	return c.Client.Close()
+}
+
+func (s *SSH) dial(ctx context.Context) (*sshClient, error) {
 	d := net.Dialer{Timeout: s.cfg.Timeout}
 	conn, err := d.DialContext(ctx, "tcp", s.addr)
 	if err != nil {
@@ -248,7 +271,7 @@ func (s *SSH) dial(ctx context.Context) (*ssh.Client, error) {
 		_ = c.Close()
 		return nil, fmt.Errorf("executor %s: %w", s.alias, err)
 	}
-	return ssh.NewClient(c, chans, reqs), nil
+	return newSSHClient(ssh.NewClient(c, chans, reqs)), nil
 }
 
 // header is one wrapper request.
@@ -289,17 +312,19 @@ func (h header) encode() []byte {
 // to stop a request to a target that no longer answers (there is no
 // deadline on the connection after the handshake). The client is unusable
 // afterwards and the error wraps the context's error.
-func call(ctx context.Context, client *ssh.Client, command string, h header, stdout *limitWriter) (int, string, error) {
+func call(ctx context.Context, client *sshClient, command string, h header, stdout *limitWriter) (int, string, error) {
 	stop := context.AfterFunc(ctx, func() { _ = client.Close() })
 	defer stop()
 	canceled := func(err error) error {
 		if !stop() && ctx.Err() != nil {
+			_ = client.Close() // the AfterFunc may not have come to it yet
 			return fmt.Errorf("wrapper %s: %w", h.mode, context.Cause(ctx))
 		}
 		return err
 	}
 	sess, err := client.NewSession()
 	if err != nil {
+		_ = client.Close() // lost, or of no use
 		return 0, "", canceled(err)
 	}
 	defer sess.Close()
@@ -315,6 +340,9 @@ func call(ctx context.Context, client *ssh.Client, command string, h header, std
 	if ee, ok := errors.AsType[*ssh.ExitError](err); ok {
 		return ee.ExitStatus(), strings.TrimSpace(stderr.String()), nil
 	}
+	if err != nil && !stdout.over {
+		_ = client.Close() // no exit status: the connection was lost
+	}
 	return 0, strings.TrimSpace(stderr.String()), err
 }
 
@@ -325,7 +353,7 @@ const answerLimit = 64 << 10
 // callOK runs a wrapper request that must succeed and returns its stdout.
 // stdout is capped while it is read: at limit+1 bytes the request is ended
 // and errLimit returned.
-func callOK(ctx context.Context, client *ssh.Client, command string, h header, limit int) ([]byte, error) {
+func callOK(ctx context.Context, client *sshClient, command string, h header, limit int) ([]byte, error) {
 	var out bytes.Buffer
 	lw := &limitWriter{w: &out, max: max(limit, 0)}
 	code, stderr, err := call(ctx, client, command, h, lw)
@@ -414,7 +442,7 @@ func (s *SSH) Status(ctx context.Context, runID string) (bool, string, error) {
 
 type sshSession struct {
 	s      *SSH
-	client *ssh.Client
+	client *sshClient
 	run    string
 	wd     string
 	mu     sync.Mutex
@@ -426,6 +454,9 @@ func (*SSH) CanRestartApprok() bool { return true }
 
 func (ss *sshSession) Workdir() string { return ss.wd }
 
+// Disconnected implements Disconnecter.
+func (ss *sshSession) Disconnected() bool { return ss.client.closed.Load() }
+
 func (ss *sshSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) (ExecResult, error) {
 	if err := checkRequest(req); err != nil {
 		return ExecResult{}, err
@@ -433,43 +464,43 @@ func (ss *sshSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) 
 	if _, _, err := Interpreter(req.Language); err != nil {
 		return ExecResult{}, err
 	}
-	sess, err := ss.client.NewSession()
-	if err != nil {
-		return ExecResult{}, err
-	}
-	defer sess.Close()
-	h := header{mode: string(req.Mode), run: ss.run, part: req.Key(), lang: req.Language, env: req.Env, body: []byte(req.Code)}
-	sess.Stdin = bytes.NewReader(h.encode())
-	sess.Stdout, sess.Stderr = log, log
-	if err := sess.Start(ss.s.command); err != nil {
-		return ExecResult{}, err
-	}
-	done := make(chan error, 1)
-	go func() { done <- sess.Wait() }()
+	// One deadline for the whole step, also for opening the session.
 	var timeout <-chan time.Time
 	if req.Timeout > 0 {
 		t := time.NewTimer(req.Timeout)
 		defer t.Stop()
 		timeout = t.C
 	}
-	var res ExecResult
-	select {
-	case err = <-done:
-	case <-timeout:
-		res.TimedOut = true
-		err = ss.kill(req.Key(), done)
-	case <-ctx.Done():
-		res.Canceled = true
-		if req.Restarts && errors.Is(context.Cause(ctx), ErrShutdown) {
-			// The code restarts approk, which is what stops it now: it runs
-			// on in its own session on the target (the wrapper keeps its
-			// output in a file) and must not be killed. The deferred
-			// sess.Close ends only the connection.
-			res.Detached = true
-			res.ExitCode = -1
-			return res, nil
+	h := header{mode: string(req.Mode), run: ss.run, part: req.Key(), lang: req.Language, env: req.Env, body: []byte(req.Code)}
+	sess, res, err := ss.start(ctx, h, log, timeout)
+	if sess == nil {
+		return res, err
+	}
+	defer sess.Close()
+	done := make(chan error, 1)
+	go func() { done <- sess.Wait() }()
+	if !res.TimedOut && !res.Canceled {
+		select {
+		case err = <-done:
+		case <-timeout:
+			res.TimedOut = true
+		case <-ctx.Done():
+			res.Canceled = true
 		}
-		err = ss.kill(req.Key(), done)
+	}
+	if res.Canceled && req.Restarts && errors.Is(context.Cause(ctx), ErrShutdown) {
+		// The code restarts approk, which is what stops it now: it runs
+		// on in its own session on the target (the wrapper keeps its
+		// output in a file) and must not be killed. The deferred
+		// sess.Close ends only the connection.
+		res.Detached = true
+		res.ExitCode = -1
+		return res, nil
+	}
+	if res.TimedOut || res.Canceled {
+		var ended bool
+		ended, err = ss.kill(req.Key(), done)
+		res.EndUnconfirmed = !ended
 	}
 	var ee *ssh.ExitError
 	var missing *ssh.ExitMissingError
@@ -478,6 +509,7 @@ func (ss *sshSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) 
 	case errors.As(err, &ee):
 		res.ExitCode = ee.ExitStatus()
 	case errors.As(err, &missing):
+		_ = ss.client.Close() // the connection was lost
 		res.ExitCode = -1
 	default:
 		if !res.TimedOut && !res.Canceled {
@@ -490,21 +522,82 @@ func (ss *sshSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) 
 	return res, nil
 }
 
+// start opens a session and starts the wrapper in it, which then reads h.
+// x/crypto takes no context for either step, so they run in a goroutine. When
+// the timeout or ctx ends first, res says so, and the connection is closed to
+// end the goroutine; the session is nil then. It is only not nil together with
+// TimedOut or Canceled when the start won the race: the script has to be
+// killed then.
+func (ss *sshSession) start(ctx context.Context, h header, log io.Writer, timeout <-chan time.Time) (sess *ssh.Session, res ExecResult, err error) {
+	type started struct {
+		sess *ssh.Session
+		err  error
+	}
+	ch := make(chan started, 1)
+	go func() {
+		sess, err := ss.client.NewSession()
+		if err != nil {
+			ch <- started{nil, err}
+			return
+		}
+		sess.Stdin = bytes.NewReader(h.encode())
+		sess.Stdout, sess.Stderr = log, log
+		if err := sess.Start(ss.s.command); err != nil {
+			_ = sess.Close()
+			ch <- started{nil, err}
+			return
+		}
+		ch <- started{sess, nil}
+	}()
+	select {
+	case st := <-ch:
+		if st.err != nil {
+			_ = ss.client.Close() // lost, or of no use
+		}
+		return st.sess, res, st.err
+	case <-timeout:
+		res.TimedOut = true
+	case <-ctx.Done():
+		res.Canceled = true
+	}
+	res.ExitCode = -1
+	select {
+	case st := <-ch:
+		if st.sess != nil {
+			res.ExitCode = 0 // not known yet
+			return st.sess, res, nil
+		}
+	default:
+		_ = ss.client.Close()
+		if st := <-ch; st.sess != nil {
+			// Started while the connection was closed: the target may have
+			// the script, and there is no way left to kill it.
+			_ = st.sess.Close()
+			res.EndUnconfirmed = true
+		}
+	}
+	return nil, res, nil
+}
+
 // kill asks the wrapper to terminate the remote process group (SIGTERM,
 // then SIGKILL after the wrapper's grace period), then waits for the exec
 // session to end. Both steps together take at most the grace period plus
 // 5 s; when the target does not answer in time, the connection is closed,
-// which also ends the exec session.
-func (ss *sshSession) kill(key string, done <-chan error) error {
+// which also ends the exec session. ended reports whether the target
+// confirmed the end: by the exit status of the exec session, or by its answer
+// to the kill. Without that the script may still run, for example when the
+// connection was lost.
+func (ss *sshSession) kill(key string, done <-chan error) (ended bool, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), ss.s.grace+5*time.Second)
 	defer cancel()
-	_, _ = callOK(ctx, ss.client, ss.s.command, header{mode: "kill", run: ss.run, name: key}, answerLimit)
+	_, killErr := callOK(ctx, ss.client, ss.s.command, header{mode: "kill", run: ss.run, name: key}, answerLimit)
 	select {
-	case err := <-done:
-		return err
+	case err = <-done:
+		_, exited := errors.AsType[*ssh.ExitError](err)
+		return err == nil || exited || killErr == nil, err
 	case <-ctx.Done():
 		_ = ss.client.Close()
-		return errors.New("remote process did not stop")
+		return false, errors.New("remote process did not stop")
 	}
 }
 
