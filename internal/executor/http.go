@@ -719,7 +719,8 @@ func (s *httpSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) 
 		case tctx.Err() != nil:
 			res.TimedOut, res.ExitCode = true, -1
 		case err != nil:
-			return res, err
+			// The error can quote the request or what the server sent.
+			return res, errors.New(h.secrets.Replace(err.Error()))
 		default:
 			res.ExitCode = code
 		}

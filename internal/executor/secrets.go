@@ -1,6 +1,8 @@
 package executor
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -114,8 +116,8 @@ func (s *secretSet) remember(e *secretEntry) {
 	s.remember1(strings.TrimPrefix(e.value, e.hd.Prefix))
 }
 
-// remember1 masks one value (values shorter than 4 bytes would mask
-// ordinary text).
+// remember1 masks one value and the forms that JSON gives it (values shorter
+// than 4 bytes would mask ordinary text).
 func (s *secretSet) remember1(v string) {
 	if len(v) < 4 {
 		return
@@ -124,7 +126,27 @@ func (s *secretSet) remember1(v string) {
 		return
 	}
 	s.values = append(s.values, v)
+	s.values = append(s.values, JSONForms(v)...)
 	s.rebuild()
+}
+
+// JSONForms returns how v is written inside a JSON string where that differs
+// from v: as json.Marshal does it, and without its escapes for HTML, as other
+// encoders and quoted error texts do. A mask has to know these forms too.
+func JSONForms(v string) []string {
+	var forms []string
+	for _, html := range []bool{true, false} {
+		var b bytes.Buffer
+		enc := json.NewEncoder(&b)
+		enc.SetEscapeHTML(html)
+		_ = enc.Encode(v) // a string always encodes
+		f := strings.TrimSuffix(b.String(), "\n")
+		f = f[1 : len(f)-1] // without the quotes
+		if f != v && !slices.Contains(forms, f) {
+			forms = append(forms, f)
+		}
+	}
+	return forms
 }
 
 // rebuild replaces the mask. A Replacer takes the first matching value in

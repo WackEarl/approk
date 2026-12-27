@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/WackEarl/approk/internal/executor"
 )
 
 // logWriter writes script output line by line to a part log and, with a
@@ -34,7 +36,8 @@ const minMaskFragment = 4
 
 // newMasker returns a replacer that hides the secret values and, for a
 // multi-line value, each of its lines as well, because output is masked line
-// by line and a script may print a secret in pieces. Longer strings go first
+// by line and a script may print a secret in pieces. Each of them is also
+// hidden in the form it has inside a JSON string. Longer strings go first
 // so a line never hides only part of a longer match. It returns nil when
 // there is nothing to mask.
 func newMasker(secrets []string) *strings.Replacer {
@@ -46,14 +49,20 @@ func newMasker(secrets []string) *strings.Replacer {
 			list = append(list, s)
 		}
 	}
+	addAll := func(s string) {
+		add(s)
+		for _, f := range executor.JSONForms(s) {
+			add(f)
+		}
+	}
 	for _, v := range secrets {
-		add(v)
+		addAll(v)
 		if !strings.ContainsAny(v, "\r\n") {
 			continue
 		}
 		for _, l := range strings.FieldsFunc(v, func(r rune) bool { return r == '\n' || r == '\r' }) {
 			if len(strings.TrimSpace(l)) >= minMaskFragment {
-				add(l)
+				addAll(l)
 			}
 		}
 	}
