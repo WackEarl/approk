@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/url"
 	"os"
@@ -51,11 +52,35 @@ func protectedPaths(cfg *config.Config) []string {
 		paths = append(paths, c.TokenFile)
 	}
 	for _, alias := range sortedAliases(cfg) {
-		if e := cfg.Executors[alias]; e.KeyFile != "" {
+		e := cfg.Executors[alias]
+		if e.KeyFile != "" {
 			paths = append(paths, e.KeyFile)
+		}
+		if e.TLS.KeyFile != "" {
+			paths = append(paths, e.TLS.KeyFile)
+		}
+		paths = append(paths, headerFiles(e.Headers)...)
+		for _, name := range slices.Sorted(maps.Keys(e.Requests)) {
+			paths = append(paths, headerFiles(e.Requests[name].Headers)...)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(cfg.Callbacks.Clients)) {
+		if f := cfg.Callbacks.Clients[name].BearerTokenFile; f != "" {
+			paths = append(paths, f)
 		}
 	}
 	return paths
+}
+
+// headerFiles lists the files that hold the values of secret headers.
+func headerFiles(headers map[string]config.HTTPHeader) []string {
+	var files []string
+	for _, name := range slices.Sorted(maps.Keys(headers)) {
+		if f := headers[name].File; f != "" {
+			files = append(files, f)
+		}
+	}
+	return files
 }
 
 // provisionReport prints what provisioning would warn about and refuse,
