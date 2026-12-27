@@ -57,3 +57,31 @@ func TestStartDryRun(t *testing.T) {
 		})
 	}
 }
+
+// FailPendingDryRuns ends only dry runs that are running, of runs that wait for
+// their approval.
+func TestFailPendingDryRuns(t *testing.T) {
+	s := open(t)
+	cases := []struct{ id, state, dryRun, wantDryRun, wantResult string }{
+		{"r1", StatePendingApproval, "running", "failed", "interrupted"},
+		{"r2", StatePendingApproval, "running", "failed", "interrupted"},
+		{"r3", StatePendingApproval, "done", "done", "old"},
+		{"r4", StatePendingApproval, "", "", "old"},
+		{"r5", StateDryRun, "running", "running", "old"},
+	}
+	for _, tc := range cases {
+		createDryRun(t, s, tc.id, tc.state, tc.dryRun)
+	}
+	if err := s.FailPendingDryRuns(t.Context(), "interrupted"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range cases {
+		r, err := s.GetRun(t.Context(), tc.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.State != tc.state || r.DryRunState != tc.wantDryRun || r.DryRunResult != tc.wantResult {
+			t.Errorf("%s: run %s, dry run %q %q; want %s, %q %q", tc.id, r.State, r.DryRunState, r.DryRunResult, tc.state, tc.wantDryRun, tc.wantResult)
+		}
+	}
+}
