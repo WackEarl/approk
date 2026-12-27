@@ -322,6 +322,20 @@ func MaskParams(params map[string]string, secret map[string]bool) map[string]str
 	return out
 }
 
+// WithoutSecretDefaults returns a copy of a for an answer of the API, in which
+// the default of a secret parameter is "***". a itself is not changed. The copy
+// is only for output: it must not be run or hashed.
+func WithoutSecretDefaults(a *Action) *Action {
+	out := *a
+	out.Params = slices.Clone(a.Params)
+	for i, p := range out.Params {
+		if p.Secret && p.Default != nil {
+			out.Params[i].Default = "***"
+		}
+	}
+	return &out
+}
+
 var targetRefRE = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
 
 // ResolveTargets substitutes ${name} in targets with parameter or env values.
