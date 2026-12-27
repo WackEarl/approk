@@ -102,7 +102,7 @@ type runCtx struct {
 	outputs  map[string][]byte
 	runLog   *syncWriter
 	runFile  *os.File
-	masker   *strings.Replacer
+	masker   *masker
 	approval *store.Approval
 	dryRun   bool
 	// sandbox is the enforced confinement reported per part ID.
