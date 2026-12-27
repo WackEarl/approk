@@ -81,6 +81,10 @@ var funcs = template.FuncMap{
 	"str": func(v any) string { return fmt.Sprint(v) },
 	// paramview prepares the parameters of a run (argview.go).
 	"paramview": paramView,
+	// fileview and paramdefault prepare the definition of an action
+	// (definition.go).
+	"fileview":     newFileView,
+	"paramdefault": newDefaultView,
 	// vis writes the invisible and direction-changing characters of a text as
 	// <U+XXXX> (visibleControls), for every text that a client chose.
 	"vis": visibleControls,
@@ -920,6 +924,7 @@ func (s *Server) webAction(w http.ResponseWriter, r *http.Request, p *principal)
 	if ok {
 		data["A"], data["S"], data["CodeHash"] = a, summarize(a, c), action.CodeHash(a)
 		data["DryRunnable"] = anyDryRun(a)
+		data["Warnings"] = action.DefinitionWarnings(a)
 		data["Probes"] = s.probeViews(a)
 		data["IsSaved"] = c.Saved[id] != nil
 		if n := s.e.RequiredApprovals(); n > 1 {
@@ -961,6 +966,9 @@ func (s *Server) webRunAction(w http.ResponseWriter, r *http.Request, p *princip
 	raw := map[string]any{}
 	for _, d := range a.Params {
 		v := r.PostFormValue("p_" + d.Name)
+		if v == "" && d.Secret && d.Default != nil {
+			continue // the page does not show this default, so empty means: use it
+		}
 		switch d.Type {
 		case "bool":
 			raw[d.Name] = v == "on" || v == "true"

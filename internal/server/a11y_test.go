@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/store"
 )
 
@@ -96,7 +97,17 @@ func TestAccessibilityAxe(t *testing.T) {
 	webDecision(t, decBot, nil)
 	shareDoc(t, en.bearer(en.client("sharer", store.Permissions{ShareDocument: true})), "# New report")
 	rightsBot, _ := en.clientRow("rights-bot", store.Permissions{Actions: []string{"deploy-*"}, Cancel: true, AskDecision: true})
-	pages := []string{"/decisions", "/decisions/" + openDec, "/decisions/" + answerDec, "/decisions/" + expiredDec, "/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + docApproval, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/runs/" + savedRun + "#template", "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/admin/clients/" + rightsBot.ID + "/edit", "/status"}
+	// A definition with files (one binary, both long enough to scroll), env and
+	// parameters: a storage review and an action page.
+	full := func(a *action.Action) {
+		a.Files = []action.File{{Name: "helpers.sh", Content: longScript(60)}, {Name: "data.bin", ContentBase64: b64s(randomBytes(1 << 14))}}
+		a.Env = map[string]string{"MODE": "fast", "NOTHING": ""}
+		a.Params = []action.Param{{Name: "who", Type: "choice", Values: []string{"a", "b"}, Default: "a", Description: "Who"},
+			{Name: "token", Type: "string", Secret: true, Default: "x"}, {Name: "flag", Type: "bool", Secret: true, Default: true}}
+	}
+	fullSub := storeVersion(t, en, "full-review", false, full)
+	storeVersion(t, en, "full-action", true, full)
+	pages := []string{"/submissions/" + fullSub.ID, "/actions/full-action", "/decisions", "/decisions/" + openDec, "/decisions/" + answerDec, "/decisions/" + expiredDec, "/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + docApproval, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/runs/" + savedRun + "#template", "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/admin/clients/" + rightsBot.ID + "/edit", "/status"}
 
 	// run checks the pages as the user with the given environment
 	// (APPROK_UI_USER and APPROK_UI_PASSWORD), or signed out without one.

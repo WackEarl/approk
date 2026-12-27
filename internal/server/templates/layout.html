@@ -73,7 +73,22 @@
 {{define "infoicon"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><circle cx="8" cy="8" r="6.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M8 7.2v4M8 4.6v.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>{{end}}
 {{/* Live status of one probe. The server renders the last result; static/app.js fills in the current one. Always text, never colour alone. */}}
 {{define "probe"}}<span class="probe" data-probe="{{.Key}}" data-state="{{.State}}"><span class="probe-label">{{.Label}}</span> <span class="probe-state {{.State}}"><span class="probe-mark" aria-hidden="true"></span><span class="probe-text">{{.Text}}</span></span></span>{{end}}
-{{define "files"}}{{with .}}<h2 class="section">Files</h2><ul>{{range .}}<li><code>{{.Name}}</code></li>{{end}}</ul>{{end}}{{end}}
+{{/* The files of an action with their full content. Data: Files, Open (expanded; always while a decision is open). A byte that is not text is written as <0x..> (fileview), every other hidden character by the block "code". */}}
+{{define "files"}}{{$open := .Open}}{{with .Files}}<h2 class="section">Files</h2>
+{{range .}}{{$f := fileview .}}<section class="card file">
+  <p><code>{{vis $f.Name}}</code> <span class="muted">{{count $f.Size "byte" "bytes"}}</span>{{if $f.Binary}} <span class="chip">binary</span>{{end}}</p>
+  <p class="muted">SHA-256 <code>{{$f.SHA256}}</code></p>
+  {{if $f.Binary}}<p role="note">This file is not plain text. All of it is shown; the bytes that are not text are written as <code>&lt;0x…&gt;</code>.</p>{{end}}
+  {{with $f.Error}}<p class="error-text">The content cannot be read: {{.}}</p>{{end}}
+  {{if $f.Text}}<details class="code"{{if $open}} open{{end}}><summary>Content <small class="muted">{{count (lines $f.Text) "line" "lines"}}</small></summary>{{template "code" $f.Text}}</details>{{else if not $f.Error}}<p class="muted">The file is empty.</p>{{end}}
+</section>{{end}}{{end}}{{end}}
+{{/* The fixed environment values that every script of the action gets. */}}
+{{define "environment"}}{{with .}}<h2 class="section">Environment</h2>
+<dl class="kv params">{{range $name, $value := .}}<dt>{{vis $name}}</dt><dd>{{if $value}}<code class="param-value">{{vis $value}}</code>{{else}}<span class="muted">empty</span>{{end}}</dd>{{end}}</dl>{{end}}{{end}}
+{{define "paramdefs"}}<table class="paramdefs"><tr><th scope="col">Name</th><th scope="col">Type</th><th scope="col">Rules and default</th></tr>
+{{range .}}<tr><td><code>{{vis .Name}}</code>{{if .Required}} *{{end}}{{if .Secret}} <span class="chip">secret</span>{{end}}{{with .Description}}<br><small class="muted">{{vis .}}</small>{{end}}</td><td>{{.Type}}</td>
+<td>{{range .Values}}<code>{{vis .}}</code> {{end}}{{with .Pattern}}<code>{{vis .}}</code>{{end}}{{with deref .Min}} min {{.}}{{end}}{{with deref .Max}} max {{.}}{{end}}{{with deref .MinLen}} min length {{.}}{{end}}{{with deref .MaxLen}} max length {{.}}{{end}}{{with paramdefault .}}<div>default: {{if .Hidden}}<span class="muted">set, not shown (secret)</span>{{else if .Text}}<code>{{vis .Text}}</code>{{else}}<span class="muted">empty text</span>{{end}}</div>{{end}}</td></tr>{{end}}
+</table>{{end}}
 {{define "params"}}{{with paramview .}}<h2 class="section">Parameters</h2>{{with .Rows}}<dl class="kv params">{{range .}}<dt>{{.Key}}</dt><dd><code class="param-value">{{.Value}}</code></dd>{{end}}</dl>{{end}}{{with .Args}}{{template "argview" .}}{{end}}{{end}}{{end}}
 {{/* The "arguments" parameter as a structure: summary, values, "Show raw". See argview.go. */}}
 {{define "argview"}}<section class="args" aria-labelledby="args-title">
