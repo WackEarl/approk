@@ -1751,8 +1751,10 @@ func (e *Engine) StartDryRun(ctx context.Context, runID string, u *store.User) e
 	if err := e.staleIfActionUnavailable(ctx, r, a); err != nil {
 		return err
 	}
-	if err := e.store.SetDryRun(ctx, runID, "running", ""); err != nil {
+	if ok, err := e.store.StartDryRun(ctx, runID); err != nil {
 		return err
+	} else if !ok {
+		return fmt.Errorf("%w: a dry run is running already, or the run no longer waits for its approval", ErrConflict)
 	}
 	e.audit(ctx, "user:"+u.Username, "dry_run_started", runID, r.ActionID, "")
 	e.goDryRun(runID, false)

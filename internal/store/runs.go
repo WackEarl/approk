@@ -495,6 +495,20 @@ func (s *Store) SetDryRun(ctx context.Context, id, state, result string) error {
 	return err
 }
 
+// StartDryRun sets the dry run of a run to running, if the run waits for its
+// approval and no dry run is running. The conditions are part of the update:
+// of several starts only one succeeds, and none does after the approval (see
+// ApproveVote). It returns false when the conditions were not met.
+func (s *Store) StartDryRun(ctx context.Context, id string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE runs SET dry_run_state = 'running', dry_run_result = ''
+		WHERE id = ? AND state = ? AND dry_run_state != 'running'`, id, StatePendingApproval)
+	if err != nil {
+		return false, err
+	}
+	n, _ := res.RowsAffected()
+	return n == 1, nil
+}
+
 // SetWorkdirCleanup records when a kept work directory may be removed.
 func (s *Store) SetWorkdirCleanup(ctx context.Context, id string, at time.Time) error {
 	_, err := s.db.ExecContext(ctx, `UPDATE runs SET workdir_cleanup_at = ? WHERE id = ?`, ts(at), id)
@@ -657,6 +671,10 @@ func (s *Store) Approve(ctx context.Context, a *Approval) error {
 	return err
 }
 
+// ErrDryRunRunning is returned by ApproveVote while a dry run of the run is
+// running.
+var ErrDryRunRunning = errors.New("a dry run is running, approve after it has ended")
+
 // ApproveVote records the approving vote of voter and, when required
 // different users have approved with the same binding hash (a.BindingHash),
 // approves the approval and queues the run in the same transaction. It
@@ -667,7 +685,8 @@ func (s *Store) Approve(ctx context.Context, a *Approval) error {
 // It fails with ErrAlreadyVoted when the user voted before, with
 // ErrVoteMismatch when an earlier approval was given for a different decision
 // (the binding hash differs), and when the approval is no longer pending or
-// has expired.
+// has expired. ErrDryRunRunning refuses every vote while a dry run of the run
+// is running: the run could otherwise start next to it.
 func (s *Store) ApproveVote(ctx context.Context, a *Approval, voter *Vote, required int) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -682,6 +701,13 @@ func (s *Store) ApproveVote(ctx context.Context, a *Approval, voter *Vote, requi
 	}
 	if open != 1 {
 		return false, errors.New("approval is no longer pending")
+	}
+	var dryRuns int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM runs WHERE id = ? AND dry_run_state = 'running'`, a.RunID).Scan(&dryRuns); err != nil {
+		return false, err
+	}
+	if dryRuns != 0 {
+		return false, ErrDryRunRunning
 	}
 	decidedBy, given := a.DecidedBy, 1
 	mergedComment := a.Comment
