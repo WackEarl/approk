@@ -14,7 +14,7 @@ Unknown keys are rejected on purpose, so a typo cannot silently turn a safety se
 | `group` | no | Group name. A client's permission can name a group (`group:maintenance`) instead of single actions. |
 | `approval` | no | `required` (default): a person approves every run. `none`: runs without approval, only with restricted parameters (see below). `disabled`: the action cannot be run; an open approval of it ends as `stale` and an approved run that has not started yet halts. |
 | `params` | no | Typed parameters, see [Parameters](#parameters). |
-| `env` | no | Fixed environment values for all parts (not secret). Names are uppercase (`CONFIG_FILE`); names that change how interpreters or the loader behave are refused. |
+| `env` | no | Fixed environment values for all parts (not secret: the approver sees names and values). Names are uppercase (`CONFIG_FILE`); names that change how interpreters or the loader behave are refused, and so is a value with an invisible or control character other than a line break and a tab. |
 | `files` | no | Files shipped with the action, see [Files](#files). |
 | `parts` | yes | The steps, 1 to `limits.parts.max_count` (default 5), see [Parts](#parts). |
 | `rate_limit` | no | `{max: N, per: 1h}`: at most N runs of this action per period, counted per client and in total. Beyond it a request is refused (HTTP 429) and recorded in the audit log. |
@@ -122,8 +122,8 @@ Parameters reach the code only as environment variables, never spliced into the 
 | `name` | Lowercase letters, digits and `_`, starting with a letter. |
 | `type` | `string`, `int`, `number`, `bool` or `choice`. |
 | `description` | Shown to the approver and to bots. |
-| `required`, `default` | A required parameter has no default. |
-| `secret` | The value is encrypted at rest and masked in logs (needs `APPROK_SECRET_KEY`). |
+| `required`, `default` | A required parameter has no default. The default is shown to the approver. |
+| `secret` | The value is encrypted at rest and masked in logs (needs `APPROK_SECRET_KEY`). A secret parameter should have no `default`: the pages only say that one is set. In an action file it gives a warning, in a submitted action it is refused. |
 | `pattern` | Regular expression a `string` must match. |
 | `min_len`, `max_len` | Length of a `string`. |
 | `min`, `max` | Range of an `int` or `number`. |
@@ -148,7 +148,7 @@ An approver or admin can end a standing approval earlier with **Revoke** on the 
 
 ## Files
 
-`files:` ships auxiliary files (templates, configuration) with the action. They do not count as code, but they are shown in full in the approval, are part of the code hash and are placed in `$APPROK_WORKDIR/files/`. Each file has a `name` and either `content` (text), `content_base64` (binary) or, in YAML files, `path` (relative to the action file). The size limit is 1 MiB per file.
+`files:` ships auxiliary files (templates, configuration) with the action. They do not count as code, but they are shown in full in the approval, the storage review and on the action page (with size and SHA-256), are part of the code hash and are placed in `$APPROK_WORKDIR/files/`. Each file has a `name` and either `content` (text), `content_base64` (binary) or, in YAML files, `path` (relative to the action file). The size limit is 1 MiB per file. A file that is not valid UTF-8 or has a NUL byte is labelled `binary` and gives a warning; its content is shown too, with the bytes that are not text written as `<0x…>`.
 
 ## Validation and lint
 
