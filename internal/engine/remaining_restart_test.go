@@ -134,18 +134,18 @@ func TestRemainingRevertShutdown(t *testing.T) {
 			free := fillSlots(en.e)
 			return func() { en.waitActive(id) }, free
 		}},
-		{"waits for a lock", func(en *env, id string) (func(), func()) {
+		{"waits for a lock", func(en *env, _ string) (func(), func()) {
 			en.holdTarget()
 			return func() {
 				eventually(en.t, "the revert has a slot", func() bool { return len(en.e.sem) == 1 })
 				time.Sleep(5 * time.Millisecond)
 			}, func() { _ = en.st.Unlock(context.Background(), "other") }
 		}},
-		{"reads the outputs", func(en *env, id string) (func(), func()) {
+		{"reads the outputs", func(en *env, _ string) (func(), func()) {
 			reading := en.fake.holdGet(false)
 			return func() { waitFor(en.t, "an output is read", reading) }, func() { en.fake.setGetHook(nil) }
 		}},
-		{"has read the outputs", func(en *env, id string) (func(), func()) {
+		{"has read the outputs", func(en *env, _ string) (func(), func()) {
 			reading := en.fake.holdGet(true)
 			return func() { waitFor(en.t, "an output is read", reading) }, func() { en.fake.setGetHook(nil) }
 		}},
