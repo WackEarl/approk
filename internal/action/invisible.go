@@ -8,18 +8,38 @@ import (
 )
 
 // IsHiddenControl reports whether r is a character that a person cannot see
-// or that changes how the text around it is shown: every format character
-// (Unicode category Cf: the bidi controls U+202A to U+202E and U+2066 to
-// U+2069, the zero-width characters, the byte order mark, the soft hyphen)
-// and every control character (category Cc) except the line break and the
-// tab. The web interface writes such a character as <U+XXXX> and the
-// validation refuses it, both through this one function, so what is refused
-// and what is made visible cannot drift apart.
+// or that changes how the text around it is shown:
+//
+//   - every format character (Unicode category Cf: the bidi controls U+202A to
+//     U+202E and U+2066 to U+2069, the zero-width characters, the byte order
+//     mark, the soft hyphen),
+//   - every control character (category Cc) except the line break and the tab,
+//   - every other default ignorable code point, also the unassigned ones
+//     (Other_Default_Ignorable_Code_Point: fillers, the combining grapheme
+//     joiner and others),
+//   - every variation selector except U+FE0E and U+FE0F, which are part of
+//     ordinary emoji,
+//   - the line and paragraph separators U+2028 and U+2029 and the blank braille
+//     pattern U+2800.
+//
+// The validation refuses such a character. The pages make all of them visible,
+// and a few more (IsShownAsCode), so what is refused is always visible.
 func IsHiddenControl(r rune) bool {
-	if r == '\n' || r == '\t' {
+	switch r {
+	case '\n', '\t', 0xFE0E, 0xFE0F:
 		return false
+	case 0x2028, 0x2029, 0x2800:
+		return true
 	}
-	return unicode.Is(unicode.Cf, r) || unicode.Is(unicode.Cc, r)
+	return unicode.In(r, unicode.Cf, unicode.Cc,
+		unicode.Other_Default_Ignorable_Code_Point, unicode.Variation_Selector)
+}
+
+// IsShownAsCode reports whether the pages write r as <U+XXXX>: every character
+// that is refused (IsHiddenControl) and, without refusing them, U+FE0E, U+FE0F
+// and every space other than U+0020 (category Zs).
+func IsShownAsCode(r rune) bool {
+	return IsHiddenControl(r) || r == 0xFE0E || r == 0xFE0F || (r != ' ' && unicode.Is(unicode.Zs, r))
 }
 
 // HiddenControl returns the first hidden character of s (see

@@ -14,7 +14,7 @@ Unknown keys are rejected on purpose, so a typo cannot silently turn a safety se
 | `group` | no | Group name. A client's permission can name a group (`group:maintenance`) instead of single actions. |
 | `approval` | no | `required` (default): a person approves every run. `none`: runs without approval, only with restricted parameters (see below). `disabled`: the action cannot be run; an open approval of it ends as `stale` and an approved run that has not started yet halts. |
 | `params` | no | Typed parameters, see [Parameters](#parameters). |
-| `env` | no | Fixed environment values for all parts (not secret: the approver sees names and values). Names are uppercase (`CONFIG_FILE`); names that change how interpreters or the loader behave are refused, and so is a value with an invisible or control character other than a line break and a tab. |
+| `env` | no | Fixed environment values for all parts (not secret: the approver sees names and values). Names are uppercase (`CONFIG_FILE`); names that change how interpreters or the loader behave are refused, and so is a value with an invisible or control character other than a line break and a tab (the list is in SPEC 16). |
 | `files` | no | Files shipped with the action, see [Files](#files). |
 | `parts` | yes | The steps, 1 to `limits.parts.max_count` (default 5), see [Parts](#parts). |
 | `rate_limit` | no | `{max: N, per: 1h}`: at most N runs of this action per period, counted per client and in total. Beyond it a request is refused (HTTP 429) and recorded in the audit log. |

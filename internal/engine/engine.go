@@ -57,27 +57,17 @@ type Requester struct {
 // characters; a longer one is cut.
 const MaxCommentLength = 2000
 
-// invisibleFormat reports the characters that change how a text reads
-// without being seen: every format character (Unicode category Cf: the
-// direction overrides and isolates U+202A to U+202E and U+2066 to U+2069, the
-// marks U+200E, U+200F and U+061C, the zero-width space U+200B, the word
-// joiner U+2060, the invisible operators U+2061 to U+2064, the soft hyphen
-// U+00AD, the byte order mark U+FEFF, the tag characters U+E0001 to U+E007F
-// that a language model reads and a person does not), the fillers of Hangul
-// (U+115F, U+1160, U+3164, U+FFA0), the combining grapheme joiner U+034F and
-// the line and paragraph separators U+2028 and U+2029. They are removed from a
-// comment: the text of an approver is shown to the bot and to other approvers
-// and must read as it is written. The zero-width non-joiner and joiner
-// (U+200C, U+200D) stay on purpose: emoji sequences and several scripts need
-// them.
+// invisibleFormat reports the characters that are removed from a comment and
+// refused in a decision: those of action.IsHiddenControl, because the text of
+// an approver is shown to the bot and to other approvers and must read as it is
+// written. Two groups are left out: control characters (category Cc), which the
+// callers check themselves, and the zero-width non-joiner and joiner (U+200C,
+// U+200D), which emoji sequences and several scripts need.
 func invisibleFormat(r rune) bool {
-	switch r {
-	case 0x200C, 0x200D:
+	if r == 0x200C || r == 0x200D || unicode.IsControl(r) {
 		return false
-	case 0x115F, 0x1160, 0x3164, 0xFFA0, 0x034F, 0x2028, 0x2029:
-		return true
 	}
-	return unicode.Is(unicode.Cf, r)
+	return action.IsHiddenControl(r)
 }
 
 // clipComment trims a comment, drops control characters except new lines and

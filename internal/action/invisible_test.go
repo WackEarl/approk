@@ -52,8 +52,9 @@ var invisibleFields = []struct {
 
 // invisibleChars are the characters that hide or reorder text: bidi
 // overrides and isolates, zero-width space, the byte order mark, a bell, a
-// next-line control and the carriage return.
-var invisibleChars = []rune{0x202E, 0x2066, 0x200B, 0xFEFF, 0x0007, 0x0085, 0x000D}
+// next-line control, the carriage return and one of each further group.
+var invisibleChars = []rune{0x202E, 0x2066, 0x200B, 0xFEFF, 0x0007, 0x0085, 0x000D,
+	0x034F, 0x3164, 0x180B, 0xFE00, 0xE0100, 0x2028, 0x2029, 0x2800, 0xE0080}
 
 func TestInvisibleBaseIsValid(t *testing.T) {
 	if _, err := Validate(invisibleBase(), opts()); err != nil {
@@ -124,8 +125,8 @@ func TestInvisibleCheckVisible(t *testing.T) {
 	if r, ok := HiddenControl("x\u2066y\u202e"); !ok || r != 0x2066 {
 		t.Fatalf("first hidden character: %U %v", r, ok)
 	}
-	// Printable text of other scripts is not hidden: only Cf and Cc are.
-	for _, s := range []string{"Zürich", "日本語", "emoji 🙂", "a\u00a0b"} {
+	// Printable text, other spaces and emoji are not refused.
+	for _, s := range []string{"Zürich", "日本語", "emoji 🙂", "a\u00a0b", "\u2764\ufe0f", "\u2764\ufe0e"} {
 		if _, ok := HiddenControl(s); ok {
 			t.Errorf("%q is refused", s)
 		}
@@ -153,6 +154,42 @@ func TestInvisibleHiddenControlProblemsMatchValidate(t *testing.T) {
 					t.Fatalf("Validate does not say the same: %v", err)
 				}
 			})
+		}
+	}
+}
+
+type runeRange struct{ lo, hi rune }
+
+// Every range of the rule, with its ends; also unassigned default ignorables.
+func TestInvisibleRuleRanges(t *testing.T) {
+	for _, rg := range []runeRange{
+		{0x034F, 0x034F}, {0x115F, 0x1160}, {0x17B4, 0x17B5}, {0x180B, 0x180F},
+		{0x2028, 0x2029}, {0x2065, 0x2065}, {0x2800, 0x2800}, {0x3164, 0x3164},
+		{0xFE00, 0xFE0D}, {0xFFA0, 0xFFA0}, {0xFFF0, 0xFFF8}, {0xE0000, 0xE0000},
+		{0xE0002, 0xE001F}, {0xE0080, 0xE00FF}, {0xE0100, 0xE01EF}, {0xE01F0, 0xE0FFF},
+	} {
+		for r := rg.lo; r <= rg.hi; r++ {
+			if !IsHiddenControl(r) || !IsShownAsCode(r) {
+				t.Fatalf("%U is not refused or not shown", r)
+			}
+		}
+	}
+}
+
+func TestInvisibleShownButNotRefused(t *testing.T) {
+	for _, r := range []rune{0xFE0E, 0xFE0F, 0x00A0, 0x1680, 0x2000, 0x200A, 0x202F, 0x205F, 0x3000} {
+		if IsHiddenControl(r) || !IsShownAsCode(r) {
+			t.Errorf("%U: refused %v, shown %v", r, IsHiddenControl(r), IsShownAsCode(r))
+		}
+	}
+	for _, r := range []rune{'\n', '\t', ' ', 'a', 0x00E9, 0x2801} {
+		if IsHiddenControl(r) || IsShownAsCode(r) {
+			t.Errorf("%U: refused %v, shown %v", r, IsHiddenControl(r), IsShownAsCode(r))
+		}
+	}
+	for _, r := range []rune{0x200C, 0x200D} {
+		if !IsHiddenControl(r) {
+			t.Errorf("%U is not refused", r)
 		}
 	}
 }

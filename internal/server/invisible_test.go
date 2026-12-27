@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/store"
@@ -245,6 +246,66 @@ func TestInvisibleRawArgumentsAreShownVisible(t *testing.T) {
 		}
 		if !strings.Contains(sec, `<summary>JSON text</summary><pre class="code">`) {
 			t.Errorf("%s: no JSON text of the nested document", p)
+		}
+	}
+}
+
+// Every character of the list is refused in the code of a submission.
+func TestInvisibleFurtherCharactersAreRefused(t *testing.T) {
+	en := newEnv(t, hello())
+	adhoc := en.bearer(en.client("adhoc", store.Permissions{SubmitAdhoc: true}))
+	chars := []rune{0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180F,
+		0x2028, 0x2029, 0x2800, 0x3164, 0xFFA0, 0x2065, 0xFFF0, 0xE0000, 0xE0002, 0xE0080, 0xE01F0, 0xE0FFF}
+	for r := rune(0xFE00); r <= 0xFE0D; r++ {
+		chars = append(chars, r)
+	}
+	for r := rune(0xE0100); r <= 0xE01EF; r++ {
+		chars = append(chars, r)
+	}
+	for _, ch := range chars {
+		var e map[string]any
+		st := adhoc.do("POST", "/api/v1/runs", adhocSubmission(func(_, part map[string]any) {
+			part["code"] = "echo x" + string(ch) + "y"
+		}), &e)
+		b, _ := json.Marshal(e)
+		if want := fmt.Sprintf("(df): code: contains the invisible character U+%04X (not allowed)", ch); st != 400 || !strings.Contains(string(b), want) {
+			t.Fatalf("%U: status %d, answer %s, want 400 with %q", ch, st, b, want)
+		}
+	}
+}
+
+// Emoji selectors and other spaces are accepted, and the approval page writes
+// them as <U+XXXX>.
+func TestInvisibleAcceptedCharactersAreShownVisible(t *testing.T) {
+	chars := []rune{0xFE0E, 0xFE0F, 0x00A0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005,
+		0x2006, 0x2007, 0x2008, 0x2009, 0x200A, 0x202F, 0x205F, 0x3000}
+	var code strings.Builder
+	code.WriteString("echo")
+	for _, ch := range chars {
+		fmt.Fprintf(&code, " C%X%cend", ch, ch)
+	}
+	en := newEnv(t, hello())
+	adhoc := en.bearer(en.client("adhoc", store.Permissions{SubmitAdhoc: true}))
+	var rr runResponse
+	if st := adhoc.do("POST", "/api/v1/runs", adhocSubmission(func(_, part map[string]any) { part["code"] = code.String() }), &rr); st != 201 {
+		t.Fatalf("status %d, want 201", st)
+	}
+	_, body := webLogin(t, en, "alice").page("/approvals/" + approvalID(t, rr.ApprovalURL))
+	for _, ch := range chars {
+		if want := fmt.Sprintf("C%X&lt;U&#43;%04X&gt;end", ch, ch); !strings.Contains(body, want) {
+			t.Errorf("%U: the page lacks %q", ch, want)
+		}
+	}
+}
+
+// Whatever is refused is also made visible, for every rune.
+func TestInvisibleRefusedIsAlwaysShown(t *testing.T) {
+	for r := rune(0); r <= utf8.MaxRune; r++ {
+		if !utf8.ValidRune(r) || !action.IsHiddenControl(r) {
+			continue
+		}
+		if got, want := visibleControls(string(r)), fmt.Sprintf("<U+%04X>", r); got != want {
+			t.Fatalf("%U is refused but shown as %q", r, got)
 		}
 	}
 }

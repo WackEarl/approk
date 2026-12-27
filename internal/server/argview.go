@@ -415,15 +415,13 @@ func previewCut(s string) int {
 }
 
 // visibleControls makes invisible and direction-changing characters visible:
-// every format character (category Cf, such as the bidi controls U+202A to
-// U+202E and U+2066 to U+2069, the zero-width characters and the byte order
-// mark) and every control character (category Cc) except the line break and
-// the tab is written as <U+XXXX>. A value can then not hide text or reverse
-// the order of what is shown, and what is approved is what is displayed.
+// every character of action.IsShownAsCode is written as <U+XXXX>. A value can
+// then not hide text or reverse the order of what is shown, and what is
+// approved is what is displayed.
 func visibleControls(s string) string {
 	clean := true
 	for _, r := range s {
-		if isHiddenControl(r) {
+		if action.IsShownAsCode(r) {
 			clean = false
 			break
 		}
@@ -434,7 +432,7 @@ func visibleControls(s string) string {
 	var b strings.Builder
 	b.Grow(len(s) + 8)
 	for _, r := range s {
-		if isHiddenControl(r) {
+		if action.IsShownAsCode(r) {
 			fmt.Fprintf(&b, "<U+%04X>", r)
 			continue
 		}
@@ -442,8 +440,3 @@ func visibleControls(s string) string {
 	}
 	return b.String()
 }
-
-// isHiddenControl is the rule of the validation (action.IsHiddenControl), so
-// that what is refused on submission and what is made visible on the page
-// are the same characters.
-func isHiddenControl(r rune) bool { return action.IsHiddenControl(r) }
