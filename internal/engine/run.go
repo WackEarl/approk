@@ -221,16 +221,43 @@ func (rc *runCtx) withInputs(ctx context.Context, s executor.Session, env map[st
 // or timed out, for all outputs of the part together (tests shorten it).
 var outputsAfterEnd = 10 * time.Second
 
-// collectOutputs reads declared outputs of a part after it ran.
-func (rc *runCtx) collectOutputs(ctx context.Context, s executor.Session, p action.Part, lw *logWriter) {
-	for _, n := range p.Outputs {
-		v, err := s.Get(ctx, "out/"+n, rc.e.cfg.Limits.MaxValueBytes)
+// collectOutputs reads declared outputs of a part after it ran. A run that was
+// cancelled or timed out still needs them, for the revert, so they are read
+// with a deadline of their own then; an output whose reading the end of the
+// run cut off is read again. There is no revert, and so no reading, while
+// approk shuts down or in a dry run.
+func (rc *runCtx) collectOutputs(ctx context.Context, p action.Part, lw *logWriter) {
+	ended := false
+	for i := 0; i < len(p.Outputs); i++ {
+		if ctx.Err() != nil && !ended {
+			if rc.dryRun || shuttingDown(ctx) {
+				return
+			}
+			ended = true
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), outputsAfterEnd)
+			defer cancel()
+		}
+		n := p.Outputs[i]
+		v, err := rc.readOutput(ctx, p.Executor, n)
 		if err != nil {
+			if ctx.Err() != nil && !ended {
+				i-- // again, with the own deadline
+				continue
+			}
 			lw.Note("output %s not available: %v", n, err)
 			continue
 		}
 		rc.outputs[n] = v
 	}
+}
+
+func (rc *runCtx) readOutput(ctx context.Context, alias, name string) ([]byte, error) {
+	s, err := rc.session(ctx, alias)
+	if err != nil {
+		return nil, err
+	}
+	return s.Get(ctx, "out/"+name, rc.e.cfg.Limits.MaxValueBytes)
 }
 
 func (rc *runCtx) logFor(i int, name string) (*logWriter, error) {
@@ -408,7 +435,7 @@ func (e *Engine) dryRun(runID string) {
 			env, err = rc.withInputs(ctx, s, rc.baseEnv(p), inputNames(p.Inputs))
 			if err == nil {
 				res = rc.exec(ctx, s, p, executor.ModeDryRun, "dryrun", p.Code, env, p.Timeout.D(), lw)
-				rc.collectOutputs(ctx, s, p, lw)
+				rc.collectOutputs(ctx, p, lw)
 			}
 		}
 		if err != nil {
@@ -815,7 +842,7 @@ func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partRe
 		if r.OK() {
 			passed, _ = rc.runTest(ctx, s, p, "backup-test", p.Backup.Test, benv, lw)
 		}
-		rc.collectOutputs(ctx, s, p, lw)
+		rc.collectOutputs(ctx, p, lw)
 		lw.Close()
 		if !passed {
 			return fail(PartFailed, "backup failed, part not started")
@@ -838,7 +865,7 @@ func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partRe
 		rc.setPart(ctx, rp)
 	}
 	r := rc.exec(ctx, s, p, executor.ModeRun, "run", p.Code, env, p.Timeout.D(), lw)
-	rc.collectOutputs(ctx, s, p, lw)
+	rc.collectOutputs(ctx, p, lw)
 	lw.Close()
 	if p.RestartsApprok && (r.Detached || shuttingDown(ctx)) {
 		// The restart is what stops approk, so how the code ended says

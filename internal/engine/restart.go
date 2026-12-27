@@ -262,7 +262,7 @@ func (rc *runCtx) resumePart(ctx context.Context, i int, p action.Part, res *par
 		}
 		return fail(PartFailed, msg)
 	}
-	rc.collectOutputs(wctx, s, p, tl)
+	rc.collectOutputs(wctx, p, tl)
 	rp.State, rp.Message = PartOK, "the test confirmed the restart"
 	return true, false, ""
 }
