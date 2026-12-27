@@ -626,6 +626,36 @@ func TestCancelBeforeShutdown(t *testing.T) {
 			}
 		})
 	}
+	// Both the cancel and the stop are there when the wait looks, and a slot
+	// is free: select may pick any of them, the cancel has to win.
+	t.Run("cancel, stop and slot at once", func(t *testing.T) {
+		en := newEnv(t, longLockWait)
+		ctx, cancel := context.WithCancelCause(context.Background())
+		w := &activeWork{runID: "r", cancel: cancel}
+		if err := en.e.register(w); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := en.e.requestCancel("r", "user:alice"); !ok || err != nil {
+			t.Fatalf("requestCancel() = %v, %v", ok, err)
+		}
+		en.e.Shutdown(time.Second)
+		tooLate := make(chan time.Time)
+		close(tooLate)
+		for range 50 {
+			if free, err := en.e.waitSlot(ctx, tooLate); free != nil || err == nil || err.Error() != "cancelled by user:alice" {
+				t.Fatalf("waitSlot() = slot %v, %v; want the cancel", free != nil, err)
+			}
+		}
+		if len(en.e.sem) != 0 {
+			t.Errorf("%d slots are still taken", len(en.e.sem))
+		}
+		if state, msg, quit := en.e.lockAll(ctx, "r", []string{testTarget}); state != store.StateCancelled || quit || !strings.Contains(msg, "user:alice") {
+			t.Errorf("lockAll() = %q, %q, %v; want the cancel", state, msg, quit)
+		}
+		if err := en.e.beginRevert(ctx, w); err == nil || errors.Is(err, ErrShutdown) {
+			t.Errorf("beginRevert() = %v, want the cancel", err)
+		}
+	})
 	t.Run("cancel after the stop", func(t *testing.T) {
 		en := newEnv(t, longLockWait)
 		en.holdTarget()

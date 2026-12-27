@@ -199,17 +199,17 @@ func (e *Engine) walkBackRemaining(ctx context.Context, w *activeWork, earlier s
 	}
 	end := runEnd{work: w, run: r, from: []string{store.StateReverting}, remaining: true, earlier: earlier}
 
-	select {
-	case e.sem <- struct{}{}:
-		defer func() { <-e.sem }()
-	case <-ctx.Done():
-		if !shuttingDown(ctx) {
-			e.finishRun(bk, end, store.StateHalted, "remaining revert cancelled before it started")
-		}
+	cancelled := func(cause error) {
+		e.finishRun(bk, end, store.StateHalted, "remaining revert "+cause.Error()+" before it started")
+	}
+	free, err := e.waitSlot(ctx, nil)
+	if errors.Is(err, ErrShutdown) {
 		return
-	case <-e.ctx.Done():
+	} else if err != nil {
+		cancelled(err)
 		return
 	}
+	defer free()
 	rc, err := e.prepareRun(bk, r, false)
 	if err != nil {
 		e.finishRun(bk, end, store.StateHalted, "remaining revert could not start: "+err.Error())
@@ -228,7 +228,13 @@ func (e *Engine) walkBackRemaining(ctx context.Context, w *activeWork, earlier s
 		return
 	}
 
-	e.setPhase(w, phaseReverting)
+	if err := e.beginRevert(ctx, w); errors.Is(err, ErrShutdown) {
+		e.releaseRunLocks(bk, runID, r.ActionID)
+		return
+	} else if err != nil {
+		cancelled(err)
+		return
+	}
 	state, msg := rc.revertRemaining(ctx)
 	rc.closeSessions(false)
 	e.finishRun(bk, end, state, msg)

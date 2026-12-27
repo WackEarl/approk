@@ -462,21 +462,18 @@ func (e *Engine) execute(runID string) {
 	ageTimer := time.NewTimer(maxAge - age)
 	defer ageTimer.Stop()
 
-	// Wait for a slot.
-	select {
-	case e.sem <- struct{}{}:
-		defer func() { <-e.sem }()
-	case <-ageTimer.C:
+	free, err := e.waitSlot(ctx, ageTimer.C)
+	switch {
+	case errors.Is(err, ErrShutdown):
+		return
+	case errors.Is(err, errWaitedTooLong):
 		tooOld()
 		return
-	case <-ctx.Done():
-		if !shuttingDown(ctx) {
-			e.finishRun(bk, end, store.StateCancelled, "cancelled while queued")
-		}
-		return
-	case <-e.ctx.Done():
+	case err != nil:
+		e.finishRun(bk, end, store.StateCancelled, err.Error()+" while queued")
 		return
 	}
+	defer free()
 	rc, err := e.prepareRun(bk, r, false)
 	if err != nil {
 		e.finishRun(bk, end, store.StateHalted, "could not start: "+err.Error())
@@ -508,7 +505,12 @@ func (e *Engine) execute(runID string) {
 		e.finishRun(bk, end, store.StateHalted, "not started: "+reason)
 		return
 	}
-	// The check above and the start are two statements, and the saved action
+	// A cancel that came after the last look at the locks: do not start.
+	if err := e.stopCause(ctx); err != nil && !errors.Is(err, ErrShutdown) {
+		e.finishRun(bk, end, store.StateCancelled, err.Error()+" while queued")
+		return
+	}
+	// The check of the action and the start are two statements, and the saved action
 	// can be disabled or deleted between them (a human clicks while the lock
 	// is taken). The start repeats the check in its own UPDATE, so a run
 	// never becomes running after the action was locked.
@@ -521,6 +523,10 @@ func (e *Engine) execute(runID string) {
 	}
 	if ok, err := e.store.StartRun(bk, runID, savedID); !ok {
 		e.logStoreErr("start run", runID, err)
+		if cause := e.leave(ctx, w); cause != nil {
+			e.finishRun(bk, end, store.StateCancelled, cause.Error()+" while queued")
+			return
+		}
 		e.releaseRunLocks(bk, runID, r.ActionID)
 		if err == nil && savedID != "" {
 			// Either the run is not queued any more (cancelled: finishRun
@@ -589,7 +595,13 @@ func (e *Engine) conclude(bk context.Context, rc *runCtx, end runEnd, state, msg
 func (e *Engine) lockAll(ctx context.Context, runID string, all []string) (state, msg string, quit bool) {
 	waitUntil := time.Now().Add(e.cfg.Locks.WaitTimeout.D())
 	for {
-		// ctx is the run's context; a cancel is reported by the select below,
+		// Checked before every attempt, so also after every wait below.
+		if err := e.stopCause(ctx); errors.Is(err, ErrShutdown) {
+			return "", "", true
+		} else if err != nil {
+			return store.StateCancelled, err.Error() + " while waiting for locks", false
+		}
+		// ctx is the run's context; a cancel is reported by the check above,
 		// not as a lock error.
 		holder, err := e.store.TryLock(context.WithoutCancel(ctx), runID, all)
 		if err != nil {
@@ -603,12 +615,7 @@ func (e *Engine) lockAll(ctx context.Context, runID string, all []string) (state
 		}
 		select {
 		case <-ctx.Done():
-			if shuttingDown(ctx) {
-				return "", "", true
-			}
-			return store.StateCancelled, "cancelled while waiting for locks", false
 		case <-e.ctx.Done():
-			return "", "", true
 		case <-time.After(e.LockPoll):
 		}
 	}

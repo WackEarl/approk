@@ -483,7 +483,7 @@ type activeWork struct {
 func (e *Engine) register(w *activeWork) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.closing {
+	if e.stopping() {
 		return errShuttingDown
 	}
 	if cur := e.active[w.runID]; cur != nil && !cur.dryRun && cur.phase != phaseFinishing {
@@ -511,6 +511,114 @@ func (e *Engine) setPhase(w *activeWork, p workPhase) {
 
 // errShuttingDown refuses work and cancels while approk is being stopped.
 var errShuttingDown = fmt.Errorf("%w: approk is shutting down", ErrConflict)
+
+// stopping reports whether approk is being stopped. The caller holds e.mu.
+func (e *Engine) stopping() bool { return e.closing || e.ctx.Err() != nil }
+
+// cancelledError is the cancellation cause of work that Cancel stopped.
+type cancelledError struct{ by string }
+
+func (c *cancelledError) Error() string { return "cancelled by " + c.by }
+func (c *cancelledError) Unwrap() error { return context.Canceled }
+
+// requestCancel cancels the active work of a run for actor. It reports false
+// when there is none, and an error when the work cannot be cancelled. The
+// check and the cancel are one step under e.mu, and stopCause reads under it
+// too: a cancel that was accepted is always seen by the work, also when a
+// shutdown begins right after it.
+func (e *Engine) requestCancel(runID, actor string) (bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stopping() {
+		return false, errShuttingDown
+	}
+	w := e.active[runID]
+	if w == nil || w.dryRun { // a dry run that is about to return is not the run
+		return false, nil
+	}
+	switch w.phase {
+	case phaseReverting:
+		return false, fmt.Errorf("%w: the revert runs to its end and cannot be cancelled", ErrConflict)
+	case phaseFinishing:
+		return false, fmt.Errorf("%w: the run is already finishing", ErrConflict)
+	}
+	w.cancel(&cancelledError{by: actor})
+	return true, nil
+}
+
+// stopCause says why work that waits must not go on: the cause of its cancel,
+// ErrShutdown when approk is being stopped, or nil. A cancel wins over a
+// shutdown that came after it. ctx is the context of the work.
+func (e *Engine) stopCause(ctx context.Context) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.stopCauseLocked(ctx)
+}
+
+func (e *Engine) stopCauseLocked(ctx context.Context) error {
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	if e.stopping() {
+		return ErrShutdown
+	}
+	return nil
+}
+
+// beginRevert moves a remaining revert to phaseReverting, from which it can
+// no longer be cancelled. When it was stopped before, it stays as it is and
+// the cause is returned: no script may start.
+func (e *Engine) beginRevert(ctx context.Context, w *activeWork) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.stopCauseLocked(ctx); err != nil {
+		return err
+	}
+	w.phase = phaseReverting
+	return nil
+}
+
+// leave is for work that returns without having ended its run: from here on
+// it accepts no cancel, and the caller gets the cancel that was accepted
+// before (nil if none), which it has to carry out.
+func (e *Engine) leave(ctx context.Context, w *activeWork) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	w.phase = phaseFinishing
+	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, ErrShutdown) {
+		return cause
+	}
+	return nil
+}
+
+// errWaitedTooLong ends the wait for a slot when its time is over.
+var errWaitedTooLong = errors.New("waited too long for a slot")
+
+// waitSlot waits until fewer than limits.max_parallel_runs runs are active.
+// The caller frees the slot with the returned function. Otherwise the error
+// is errWaitedTooLong (tooLate fired) or the one of stopCause, which counts
+// first: select picks any of the channels that are ready.
+func (e *Engine) waitSlot(ctx context.Context, tooLate <-chan time.Time) (func(), error) {
+	var free func()
+	err := errWaitedTooLong
+	select {
+	case e.sem <- struct{}{}:
+		free, err = func() { <-e.sem }, nil
+	case <-tooLate:
+	case <-ctx.Done():
+	case <-e.ctx.Done():
+	}
+	if cause := e.stopCause(ctx); cause != nil {
+		err = cause
+	}
+	if err != nil {
+		if free != nil {
+			free()
+		}
+		return nil, err
+	}
+	return free, nil
+}
 
 // errRunEnded is the cancellation cause of a dry run whose run was
 // cancelled, denied or expired while the dry run was still running.
@@ -1566,12 +1674,12 @@ func (e *Engine) Cancel(ctx context.Context, runID, actor string) error {
 		}
 		e.stopDryRun(runID)
 	case store.StateQueued, store.StateRunning, store.StateReverting, store.StateRestarting:
-		e.mu.Lock()
-		w := e.active[runID]
-		e.mu.Unlock()
-		if w != nil && !w.dryRun {
-			w.cancel(nil)
-		} else if ok, _ := e.store.SetRunState(ctx, runID, []string{store.StateQueued}, store.StateCancelled, "cancelled by "+actor); !ok {
+		if accepted, err := e.requestCancel(runID, actor); err != nil {
+			return err
+		} else if accepted {
+			break
+		}
+		if ok, _ := e.store.SetRunState(ctx, runID, []string{store.StateQueued}, store.StateCancelled, "cancelled by "+actor); !ok {
 			return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
 		}
 	default:
