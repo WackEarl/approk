@@ -611,7 +611,7 @@ func (e *Engine) waitSlot(ctx context.Context, tooLate <-chan time.Time) (func()
 }
 
 // errRunEnded is the cancellation cause of a dry run whose run was
-// cancelled, denied or expired while the dry run was still running.
+// cancelled, denied, expired or stale while the dry run was still running.
 var errRunEnded = errors.New("the run ended during its dry run")
 
 // stopDryRun stops the script of a dry run that is running for runID, if
@@ -1971,6 +1971,7 @@ func (e *Engine) staleIfIsolationChanged(ctx context.Context, r *store.Run) (boo
 		e.log.Error("close stale approval", "run", r.ID, "error", err)
 		return true, nil
 	}
+	e.stopDryRun(r.ID)
 	e.audit(ctx, "system", "approval_stale", r.ID, r.ActionID, strings.Join(changes, "; "))
 	e.emit(Event{Name: EventRunFinished, RunID: r.ID})
 	e.writeRunJSON(ctx, r.ID)
@@ -2036,6 +2037,7 @@ func (e *Engine) staleIfActionUnavailable(ctx context.Context, r *store.Run, a *
 		if err := e.store.CloseApproval(ctx, ap.ID, store.StateStale, "system", msg, store.StateStale, msg); err != nil {
 			e.log.Error("close stale approval", "run", r.ID, "error", err)
 		} else {
+			e.stopDryRun(r.ID)
 			e.audit(ctx, "system", "approval_stale", r.ID, r.ActionID, reason)
 			e.emit(Event{Name: EventRunFinished, RunID: r.ID})
 			e.writeRunJSON(ctx, r.ID)
