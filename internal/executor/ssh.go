@@ -324,6 +324,7 @@ func call(ctx context.Context, client *sshClient, command string, h header, stdo
 	}
 	sess, err := client.NewSession()
 	if err != nil {
+		_ = client.Close() // lost, or of no use
 		return 0, "", canceled(err)
 	}
 	defer sess.Close()
@@ -338,6 +339,9 @@ func call(ctx context.Context, client *sshClient, command string, h header, stdo
 	}
 	if ee, ok := errors.AsType[*ssh.ExitError](err); ok {
 		return ee.ExitStatus(), strings.TrimSpace(stderr.String()), nil
+	}
+	if err != nil && !stdout.over {
+		_ = client.Close() // no exit status: the connection was lost
 	}
 	return 0, strings.TrimSpace(stderr.String()), err
 }
@@ -450,6 +454,9 @@ func (*SSH) CanRestartApprok() bool { return true }
 
 func (ss *sshSession) Workdir() string { return ss.wd }
 
+// Disconnected implements Disconnecter.
+func (ss *sshSession) Disconnected() bool { return ss.client.closed.Load() }
+
 func (ss *sshSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) (ExecResult, error) {
 	if err := checkRequest(req); err != nil {
 		return ExecResult{}, err
@@ -500,6 +507,7 @@ func (ss *sshSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) 
 	case errors.As(err, &ee):
 		res.ExitCode = ee.ExitStatus()
 	case errors.As(err, &missing):
+		_ = ss.client.Close() // the connection was lost
 		res.ExitCode = -1
 	default:
 		if !res.TimedOut && !res.Canceled {
@@ -541,6 +549,9 @@ func (ss *sshSession) start(ctx context.Context, h header, log io.Writer, timeou
 	}()
 	select {
 	case st := <-ch:
+		if st.err != nil {
+			_ = ss.client.Close() // lost, or of no use
+		}
 		return st.sess, res, st.err
 	case <-timeout:
 		res.TimedOut = true

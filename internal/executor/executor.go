@@ -112,6 +112,19 @@ type Session interface {
 	Close(ctx context.Context, remove bool) error
 }
 
+// Disconnecter is implemented by sessions over a connection that can end
+// before the session is closed (ssh). Such a session fails every request; its
+// work directory is still on the target, and Executor.Prepare reopens it.
+type Disconnecter interface {
+	Disconnected() bool
+}
+
+// Disconnected reports whether the connection of s is known to be closed.
+func Disconnected(s Session) bool {
+	d, ok := s.(Disconnecter)
+	return ok && d.Disconnected()
+}
+
 // Isolator is implemented by executors that confine scripts. Isolation
 // describes the configured confinement; it is part of the binding hash, so
 // weakening it after an approval stops the run.

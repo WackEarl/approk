@@ -98,7 +98,7 @@ type runCtx struct {
 	locks    []string // every target of the run, sorted (resolved once in prepareRun)
 	cats     map[string]action.Category
 	backup   bool
-	sessions map[string]executor.Session
+	sessions map[string]*openSession
 	outputs  map[string][]byte
 	runLog   *syncWriter
 	runFile  *os.File
@@ -115,33 +115,55 @@ type runCtx struct {
 
 func (rc *runCtx) partDir(i int) string { return partDir(rc.run.ArchivePath, i, rc.act.Parts[i]) }
 
+// openSession is a session of a run and whether the next step can use it.
+type openSession struct {
+	executor.Session
+	// ready is set when all files of the action are uploaded. A session that
+	// is not ready is kept all the same: closeSessions has to remove its work
+	// directory.
+	ready bool
+}
+
+// session returns the session of the run on an executor, with the files of
+// the action in its work directory. A session that lost its connection is
+// replaced by a new one on the same work directory, which stays as it is: it
+// can hold outputs and backups.
 func (rc *runCtx) session(ctx context.Context, alias string) (executor.Session, error) {
-	if s, ok := rc.sessions[alias]; ok {
-		return s, nil
+	o := rc.sessions[alias]
+	lost := o != nil && executor.Disconnected(o.Session)
+	if o != nil && o.ready && !lost {
+		return o.Session, nil
 	}
-	ex, ok := rc.e.execs[alias]
-	if !ok {
-		return nil, fmt.Errorf("executor %q is not configured", alias)
+	if o == nil || lost {
+		ex, ok := rc.e.execs[alias]
+		if !ok {
+			return nil, fmt.Errorf("executor %q is not configured", alias)
+		}
+		wid := rc.run.ID
+		if rc.dryRun {
+			wid += dryRunWorkdirSuffix
+		}
+		s, err := ex.Prepare(ctx, wid)
+		if err != nil {
+			return nil, err
+		}
+		if o != nil {
+			_ = o.Close(ctx, false) // its connection is gone already
+		}
+		o = &openSession{Session: s}
+		rc.sessions[alias] = o
 	}
-	wid := rc.run.ID
-	if rc.dryRun {
-		wid += dryRunWorkdirSuffix
-	}
-	s, err := ex.Prepare(ctx, wid)
-	if err != nil {
-		return nil, err
-	}
-	rc.sessions[alias] = s
 	for _, f := range rc.act.Files {
 		data, err := action.FileData(f)
 		if err != nil {
 			return nil, fmt.Errorf("file %s: %w", f.Name, err)
 		}
-		if err := s.Put(ctx, "files/"+f.Name, data); err != nil {
+		if err := o.Put(ctx, "files/"+f.Name, data); err != nil {
 			return nil, err
 		}
 	}
-	return s, nil
+	o.ready = true
+	return o.Session, nil
 }
 
 // closeSessions closes the sessions of the run and, with remove, removes
@@ -320,7 +342,7 @@ func (e *Engine) prepareRun(ctx context.Context, r *store.Run, dry bool) (*runCt
 	}
 	masker := newMasker(secrets)
 	rc := &runCtx{e: e, run: r, act: a, params: params, targets: targets, locks: locks, cats: map[string]action.Category{},
-		sessions: map[string]executor.Session{}, outputs: map[string][]byte{}, masker: masker, dryRun: dry, sandbox: map[string]string{},
+		sessions: map[string]*openSession{}, outputs: map[string][]byte{}, masker: masker, dryRun: dry, sandbox: map[string]string{},
 		backup: r.BackupEnabled}
 	for _, p := range r.Parts {
 		rc.cats[p.PartID] = action.Category(p.Category)
