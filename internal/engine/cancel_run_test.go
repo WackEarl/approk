@@ -756,3 +756,15 @@ func TestActiveEntryOwner(t *testing.T) {
 		}
 	})
 }
+
+// remainingRevert runs a remaining revert whose state change was made by the
+// test instead of StartRemainingRevert.
+func (e *Engine) remainingRevert(runID, earlier string) {
+	ctx, cancel := context.WithCancelCause(e.detached())
+	w := &activeWork{runID: runID, cancel: cancel}
+	if err := e.register(w); err != nil {
+		cancel(err)
+		return
+	}
+	e.walkBackRemaining(ctx, w, earlier)
+}

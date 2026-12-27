@@ -109,6 +109,8 @@ type runCtx struct {
 	sandbox map[string]string
 	// resume is set when the run continues after approk restarted itself.
 	resume *resumeInfo
+	// work is the entry of the run in Engine.active (nil in a dry run).
+	work *activeWork
 }
 
 func (rc *runCtx) partDir(i int) string { return partDir(rc.run.ArchivePath, i, rc.act.Parts[i]) }
@@ -343,10 +345,11 @@ func (e *Engine) dryRun(runID string) {
 	// Cancel, Deny and ExpireApprovals can stop its script (stopDryRun).
 	base, cancelBase := context.WithCancelCause(e.ctx)
 	defer cancelBase(nil)
-	if !e.register(runID, cancelBase) {
+	w := &activeWork{runID: runID, dryRun: true, cancel: cancelBase}
+	if e.register(w) != nil {
 		return // shutting down: the restart marks the dry run as interrupted
 	}
-	defer e.unregister(runID)
+	defer e.unregister(w)
 	r, err := e.store.GetRun(bk, runID)
 	if err != nil {
 		return
@@ -433,16 +436,18 @@ func (e *Engine) execute(runID string) {
 	bk := e.detached()
 	ctx, cancel := context.WithCancelCause(bk)
 	defer cancel(nil)
-	if !e.register(runID, cancel) {
+	w := &activeWork{runID: runID, cancel: cancel}
+	if e.register(w) != nil {
 		return // shutting down: the run stays queued
 	}
-	defer e.unregister(runID)
+	defer e.unregister(w)
 
 	r, err := e.store.GetRun(bk, runID)
 	if err != nil || r.State != store.StateQueued {
 		return
 	}
 	finish := func(state, msg string) {
+		e.setPhase(w, phaseFinishing)
 		if ok, _ := e.store.SetRunState(bk, runID, []string{store.StateQueued, store.StateRunning, store.StateReverting}, state, msg); ok {
 			e.audit(bk, "system", "run_finished", runID, r.ActionID, state+": "+msg)
 			if r.RevertOf != "" { // the original run's history shows how its revert ended
@@ -490,6 +495,7 @@ func (e *Engine) execute(runID string) {
 		return
 	}
 	defer rc.runFile.Close()
+	rc.work = w
 	if rc.act.Source == action.SourceSaved {
 		if err := e.checkSavedPin(bk, rc.act.ID, rc.act.VersionNo, r.CodeHash, r.ActionVersion, false); err != nil {
 			e.audit(bk, "system", pinEvent(err), runID, r.ActionID, err.Error())
@@ -565,6 +571,7 @@ func (e *Engine) queuedSince(ctx context.Context, r *store.Run) time.Time {
 // directories and its locks and is not finished.
 func (e *Engine) conclude(bk context.Context, rc *runCtx, r *store.Run, state, msg string, finish func(state, msg string)) {
 	runID := r.ID
+	e.setPhase(rc.work, phaseFinishing)
 	if state == store.StateRestarting {
 		deadline := time.Now().Add(e.cfg.Limits.RestartWait.D())
 		wait := fmt.Sprintf("approk is restarting; the run continues with the test of the part after the restart (waits until %s)", deadline.UTC().Format("15:04:05 UTC"))
@@ -704,6 +711,7 @@ func (rc *runCtx) runParts(ctx context.Context) (string, string) {
 	if bindingBroken {
 		return rc.holdPath(ctx, failedAt, results, haltNote)
 	}
+	rc.e.setPhase(rc.work, phaseReverting)
 	_, _ = rc.e.store.SetRunState(context.WithoutCancel(ctx), rc.run.ID, []string{store.StateRunning}, store.StateReverting, "")
 	state, msg := rc.revertPath(ctx, failedAt, results)
 	if forceHalt {

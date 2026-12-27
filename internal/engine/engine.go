@@ -223,11 +223,11 @@ type Engine struct {
 	wg      sync.WaitGroup // runs and dry runs
 	bg      sync.WaitGroup // background loop
 	mu      sync.Mutex
-	active  map[string]context.CancelCauseFunc // cancel functions of running work, guarded by mu
-	closing bool                               // Shutdown has begun, guarded by mu
-	dirSig  string                             // guarded by catMu
-	started atomic.Bool                        // Start finished and Shutdown has not begun
-	yaml    []action.Loaded                    // last YAML load, before merging saved actions
+	active  map[string]*activeWork // running work by run ID, guarded by mu
+	closing bool                   // Shutdown has begun, guarded by mu
+	dirSig  string                 // guarded by catMu
+	started atomic.Bool            // Start finished and Shutdown has not begun
+	yaml    []action.Loaded        // last YAML load, before merging saved actions
 	listen  []func(Event)
 	lmu     sync.RWMutex
 	catMu   sync.Mutex
@@ -264,7 +264,7 @@ func New(cfg *config.Config, st *store.Store, execs map[string]executor.Executor
 	e := &Engine{
 		cfg: cfg, store: st, execs: execs, opts: cfg.ValidateOptions(linter), box: box, log: log,
 		sem: make(chan struct{}, cfg.Limits.MaxParallelRuns), ctx: ctx, stop: stop,
-		active: map[string]context.CancelCauseFunc{}, probes: newProbes(),
+		active: map[string]*activeWork{}, probes: newProbes(),
 		docs:     docs.New(st, filepath.Join(cfg.Paths.Archive, "documents"), cfg.Documents.MaxBytes).WithImages(cfg.Documents.MaxImageBytes, cfg.Documents.MaxImages, cfg.Documents.ImportDir),
 		LockPoll: 500 * time.Millisecond, SweepInterval: 30 * time.Second, ReloadPoll: 5 * time.Second,
 		UnlockPauses: []time.Duration{100 * time.Millisecond, time.Second},
@@ -441,8 +441,8 @@ func (e *Engine) Shutdown(timeout time.Duration) {
 	e.stop()
 	e.mu.Lock()
 	e.closing = true
-	for _, cancel := range e.active {
-		cancel(ErrShutdown)
+	for _, w := range e.active {
+		w.cancel(ErrShutdown)
 	}
 	e.mu.Unlock()
 	e.bg.Wait()
@@ -455,23 +455,62 @@ func (e *Engine) Shutdown(timeout time.Duration) {
 	}
 }
 
-// register records the cancel function of a run or revert under its ID. It
-// reports false when the engine is shutting down: the work must not start.
-func (e *Engine) register(runID string, cancel context.CancelCauseFunc) bool {
+// workPhase says what a cancel can still do to active work.
+type workPhase int
+
+const (
+	phaseCancellable workPhase = iota // waits or runs parts
+	phaseReverting                    // a revert runs, it goes to its end
+	phaseFinishing                    // the outcome is known and being stored
+)
+
+// activeWork is a run, a remaining revert or a dry run that a goroutine works
+// on. It belongs to that goroutine: the entry of Engine.active for a run can
+// be replaced by its successor (a dry run by the run, a halted run by its
+// remaining revert) before the goroutine has returned, so its phase is
+// changed here and never looked up by the ID.
+type activeWork struct {
+	runID  string
+	dryRun bool
+	cancel context.CancelCauseFunc
+	phase  workPhase // guarded by Engine.mu
+}
+
+// register records w as the active work of its run. It fails with ErrConflict
+// when the engine is shutting down, or when the run is still being worked on:
+// the work must not start then. A dry run, and work that is only storing its
+// outcome, give way to their successor.
+func (e *Engine) register(w *activeWork) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.closing {
-		return false
+		return errShuttingDown
 	}
-	e.active[runID] = cancel
-	return true
+	if cur := e.active[w.runID]; cur != nil && !cur.dryRun && cur.phase != phaseFinishing {
+		return fmt.Errorf("%w: the run is active already", ErrConflict)
+	}
+	e.active[w.runID] = w
+	return nil
 }
 
-func (e *Engine) unregister(runID string) {
+// unregister removes w, unless a successor has taken its place.
+func (e *Engine) unregister(w *activeWork) {
 	e.mu.Lock()
-	delete(e.active, runID)
-	e.mu.Unlock()
+	defer e.mu.Unlock()
+	if e.active[w.runID] == w {
+		delete(e.active, w.runID)
+	}
 }
+
+// setPhase moves w to a later phase.
+func (e *Engine) setPhase(w *activeWork, p workPhase) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	w.phase = p
+}
+
+// errShuttingDown refuses work and cancels while approk is being stopped.
+var errShuttingDown = fmt.Errorf("%w: approk is shutting down", ErrConflict)
 
 // errRunEnded is the cancellation cause of a dry run whose run was
 // cancelled, denied or expired while the dry run was still running.
@@ -483,10 +522,9 @@ var errRunEnded = errors.New("the run ended during its dry run")
 // executing.
 func (e *Engine) stopDryRun(runID string) {
 	e.mu.Lock()
-	cancel := e.active[runID]
-	e.mu.Unlock()
-	if cancel != nil {
-		cancel(errRunEnded)
+	defer e.mu.Unlock()
+	if w := e.active[runID]; w != nil && w.dryRun {
+		w.cancel(errRunEnded)
 	}
 }
 
@@ -1439,10 +1477,10 @@ func (e *Engine) Cancel(ctx context.Context, runID, actor string) error {
 		e.stopDryRun(runID)
 	case store.StateQueued, store.StateRunning, store.StateReverting, store.StateRestarting:
 		e.mu.Lock()
-		cancel := e.active[runID]
+		w := e.active[runID]
 		e.mu.Unlock()
-		if cancel != nil {
-			cancel(nil)
+		if w != nil && !w.dryRun {
+			w.cancel(nil)
 		} else if ok, _ := e.store.SetRunState(ctx, runID, []string{store.StateQueued}, store.StateCancelled, "cancelled by "+actor); !ok {
 			return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
 		}

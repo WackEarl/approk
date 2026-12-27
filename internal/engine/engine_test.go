@@ -137,8 +137,8 @@ func (en *env) stopOpened() {
 func (e *Engine) cancelActive() {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	for _, cancel := range e.active {
-		cancel(nil)
+	for _, w := range e.active {
+		w.cancel(nil)
 	}
 }
 

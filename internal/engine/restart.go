@@ -110,10 +110,11 @@ func (e *Engine) resumeRun(runID string) {
 	bk := e.detached()
 	ctx, cancel := context.WithCancelCause(bk)
 	defer cancel(nil)
-	if !e.register(runID, cancel) {
+	w := &activeWork{runID: runID, cancel: cancel}
+	if e.register(w) != nil {
 		return // shutting down: the run stays restarting
 	}
-	defer e.unregister(runID)
+	defer e.unregister(w)
 
 	r, err := e.store.GetRun(bk, runID)
 	if err != nil || r.State != store.StateRestarting {
@@ -150,7 +151,7 @@ func (e *Engine) resumeRun(runID string) {
 		return
 	}
 	defer rc.runFile.Close()
-	rc.resume = &resumeInfo{at: at, deadline: deadline}
+	rc.work, rc.resume = w, &resumeInfo{at: at, deadline: deadline}
 	if ok, err := e.store.ResumeRun(bk, runID); !ok {
 		e.logStoreErr("resume run", runID, err)
 		return

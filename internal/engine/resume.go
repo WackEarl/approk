@@ -156,11 +156,23 @@ func (e *Engine) StartRemainingRevert(ctx context.Context, runID string, u *stor
 	case plan == "" || plan != p.Plan:
 		return fmt.Errorf("%w: the remaining parts changed since the confirmation was shown, reload the run", ErrConflict)
 	}
-	msg := "remaining revert of " + strings.Join(p.Parts, ", ") + " started by " + u.Username
-	if ok, err := e.store.SetRunState(ctx, r.ID, []string{store.StateHalted}, store.StateReverting, msg); err != nil {
+	// The revert is registered before the state changes: from the moment the
+	// run is reverting, Cancel and Shutdown reach it.
+	rctx, cancel := context.WithCancelCause(e.detached())
+	w := &activeWork{runID: r.ID, cancel: cancel}
+	if err := e.register(w); err != nil {
+		cancel(nil)
 		return err
-	} else if !ok {
-		return fmt.Errorf("%w: another revert of this run was started first", ErrConflict)
+	}
+	msg := "remaining revert of " + strings.Join(p.Parts, ", ") + " started by " + u.Username
+	ok, err := e.store.SetRunState(ctx, r.ID, []string{store.StateHalted}, store.StateReverting, msg)
+	if err == nil && !ok {
+		err = fmt.Errorf("%w: another revert of this run was started first", ErrConflict)
+	}
+	if err != nil {
+		e.unregister(w)
+		cancel(nil)
+		return err
 	}
 	// The work directory is needed until the revert is done: push its
 	// cleanup out, so the janitor leaves it alone (and still removes it
@@ -168,21 +180,18 @@ func (e *Engine) StartRemainingRevert(ctx context.Context, runID string, u *stor
 	e.logStoreErr("store work directory cleanup time", r.ID, e.store.SetWorkdirCleanup(ctx, r.ID, time.Now().Add(e.cfg.Retention.Workdir.D())))
 	e.audit(ctx, actor, "revert_started", r.ID, r.ActionID, "parts: "+strings.Join(p.Parts, ", ")+"; irreversible parts stay: "+list(p.Irreversible))
 	e.writeRunJSON(ctx, r.ID)
-	e.wg.Go(func() { e.remainingRevert(r.ID, r.Message) })
+	e.wg.Go(func() { e.walkBackRemaining(rctx, w, r.Message) })
 	return nil
 }
 
-// remainingRevert walks back over the parts that were not reverted.
-func (e *Engine) remainingRevert(runID, earlier string) {
-	// Like execute: ctx bounds the revert and is cancelled only by Cancel,
-	// bk records the outcome.
-	bk := e.detached()
-	ctx, cancel := context.WithCancelCause(bk)
-	defer cancel(nil)
-	if !e.register(runID, cancel) {
-		return // shutting down: nothing started, the next start marks the run interrupted
-	}
-	defer e.unregister(runID)
+// walkBackRemaining walks back over the parts that were not reverted. w is its
+// registered entry and ctx the context that Cancel and Shutdown end through
+// it; earlier is the message of the run from when it halted.
+func (e *Engine) walkBackRemaining(ctx context.Context, w *activeWork, earlier string) {
+	defer w.cancel(nil)
+	defer e.unregister(w)
+	runID := w.runID
+	bk := e.detached() // records the outcome
 
 	r, err := e.store.GetRun(bk, runID)
 	if err != nil || r.State != store.StateReverting {
@@ -192,6 +201,7 @@ func (e *Engine) remainingRevert(runID, earlier string) {
 		if earlier != "" {
 			msg += " (halted before: " + earlier + ")"
 		}
+		e.setPhase(w, phaseFinishing)
 		e.logStoreErr("store work directory cleanup time", runID, e.store.SetWorkdirCleanup(bk, runID, time.Now().Add(e.cfg.Retention.Workdir.D())))
 		if ok, _ := e.store.SetRunState(bk, runID, []string{store.StateReverting}, state, msg); ok {
 			e.audit(bk, "system", "run_finished", runID, r.ActionID, "remaining revert: "+state+": "+msg)
@@ -229,6 +239,7 @@ func (e *Engine) remainingRevert(runID, earlier string) {
 		return
 	}
 
+	e.setPhase(w, phaseReverting)
 	state, msg := rc.revertRemaining(ctx)
 	rc.closeSessions(false)
 	e.releaseRunLocks(bk, runID, r.ActionID)
