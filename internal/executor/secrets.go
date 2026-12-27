@@ -164,3 +164,12 @@ func (s *secretSet) rebuild() {
 
 // Replace masks every secret value that was loaded.
 func (s *secretSet) Replace(str string) string { return s.mask.Load().Replace(str) }
+
+// with returns a function that masks the secrets of s and then those that run
+// hides (ExecRequest.Mask, may be nil).
+func (s *secretSet) with(run func(string) string) func(string) string {
+	if run == nil {
+		return s.Replace
+	}
+	return func(str string) string { return run(s.Replace(str)) }
+}
