@@ -7,13 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+> **Upgrading:** run `approk validate` of the new version before you start it. An `env` value with an invisible or control character other than a line break and a tab (also a carriage return from CRLF line breaks) is refused now, as it is in code and titles since 1.2.0. An action file with such a value does not load, and a **saved action** with one is not offered any more: submit it again without the character.
+
 ### Changed
 
+- A submitted action with a `default` for a `secret` parameter is refused, and an open submission with one cannot be approved. Action files load with a warning, and saved actions that are active stay offered (#674).
 - Cancelling answers `409` while a revert runs, while the run is being finished and while approk shuts down. It answered `202` before although nothing was cancelled (#597).
 - The message of a cancelled run names who cancelled it (#597).
 
 ### Fixed
 
+- The approval page, the storage review and the action page show the complete definition of an action (#674).
 - **Cancel of a run in `restarting`:** the run ends as `interrupted` and keeps its locks. Before, it stayed `restarting` and went on after the next start, or the cancel was refused (#597).
 - **End of a run:** the final state and the release of the locks are stored together, and a failure is logged and retried. Before, the state could be lost without a trace while the locks were already free (#597).
 - A cancel right before a shutdown is no longer lost (#597).

@@ -37,6 +37,7 @@ var invisibleFields = []struct {
 	at string
 }{
 	{"action title", func(a *Action, s string) { a.Title = s }, "title: "},
+	{"env value", func(a *Action, s string) { a.Env = map[string]string{"MODE": s} }, `env "MODE": `},
 	{"part title", func(a *Action, s string) { a.Parts[0].Title = s }, "part 1 (a): title: "},
 	{"purpose", func(a *Action, s string) { a.Parts[0].Purpose = s }, "part 1 (a): purpose: "},
 	{"target", func(a *Action, s string) { a.Parts[0].Targets = []string{"svc:ok", s} }, "part 1 (a): target 2: "},
@@ -103,7 +104,7 @@ func TestInvisibleLineBreakAndTabStayAllowed(t *testing.T) {
 	}
 }
 
-// Files may hold any bytes: they are not text that is approved on the page.
+// Files may hold any bytes: they are not refused, the pages make them visible.
 func TestInvisibleFilesStayUntouched(t *testing.T) {
 	a := invisibleBase()
 	a.Files = []File{{Name: "data.bin", Content: "a\u202eb\x00c"}}

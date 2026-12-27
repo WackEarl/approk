@@ -44,7 +44,8 @@
 {{/* While a decision is open, every script is expanded: nothing can be approved unseen. */}}
 {{template "partcard" (dict "P" $p.Part "N" (inc $i) "Total" (len $parts) "Open" (or $pending (eq (str $p.Category) "irreversible")) "Select" $decide "Run" $p.Run "Enforced" $p.Enforced "RunID" "")}}
 {{end}}
-{{template "files" $d.Action.Files}}
+{{template "environment" $d.Action.Env}}
+{{template "files" (dict "Files" $d.Action.Files "Open" $pending)}}
 {{if and $decide .Data.HasBackup}}<label class="check"><input type="checkbox" name="backup" checked> Run the backup before irreversible parts</label>{{end}}
 </form>
 {{if or .Data.Reviews .Data.Reviewers}}

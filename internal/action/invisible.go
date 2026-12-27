@@ -2,6 +2,8 @@ package action
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"unicode"
 )
 
@@ -42,10 +44,11 @@ func CheckVisible(label, s string) error {
 }
 
 // HiddenControlProblems returns one message per text of a with a hidden
-// character, for the texts that Validate checks (title, and per part title,
-// purpose, targets and every script). It is for a definition that was stored
-// before the check existed and is read back without Validate; the messages
-// are the ones Validate gives.
+// character, for the texts that Validate checks (title, the values of env, and
+// per part title, purpose, targets and every script). It is for a definition
+// that was stored before the check existed and is read back without Validate;
+// the messages are the ones Validate gives. The order is always the same (env
+// by name): a caller compares the messages with the ones it recorded before.
 func HiddenControlProblems(a *Action) []string {
 	var out []string
 	check := func(label, s string) {
@@ -54,6 +57,9 @@ func HiddenControlProblems(a *Action) []string {
 		}
 	}
 	check("title", a.Title)
+	for _, name := range slices.Sorted(maps.Keys(a.Env)) {
+		check(envLabel(name), a.Env[name])
+	}
 	for i, p := range a.Parts {
 		label := fmt.Sprintf("part %d (%s)", i+1, p.ID)
 		check(label+": title", p.Title)
@@ -81,6 +87,9 @@ func HiddenControlProblems(a *Action) []string {
 	}
 	return out
 }
+
+// envLabel names an env value in a message.
+func envLabel(name string) string { return fmt.Sprintf("env %q", name) }
 
 // visible records a problem when s has a hidden character; it reports
 // whether s is clean.

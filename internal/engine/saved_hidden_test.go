@@ -54,6 +54,7 @@ var hiddenSavedFields = []struct {
 	at   string
 }{
 	{"action title", func(a *action.Action) { a.Title += "\u202e" }, "title: "},
+	{"env value", func(a *action.Action) { a.Env = map[string]string{"MODE": "x\u202e"} }, `env "MODE": `},
 	{"part title", func(a *action.Action) { a.Parts[0].Title += "\u202e" }, "part 1 (a): title: "},
 	{"purpose", func(a *action.Action) { a.Parts[0].Purpose += "\u202e" }, "part 1 (a): purpose: "},
 	{"target", func(a *action.Action) { a.Parts[0].Targets[0] += "\u202e" }, "part 1 (a): target 1: "},

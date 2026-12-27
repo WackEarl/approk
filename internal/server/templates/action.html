@@ -3,7 +3,7 @@
 <section class="summary cat-{{$risk}}">
   <h1>{{vis .Title}}</h1>
   {{template "riskline" (dict "Risk" $risk "Parts" (len .Parts))}}
-  {{with .Description}}<p>{{.}}</p>{{end}}
+  {{with .Description}}<p>{{vis .}}</p>{{end}}
   <dl class="kv">
     <dt>Approval</dt><dd>{{$s.Approval}}{{if $s.NoApproval}} <span class="chip irreversible">{{template "icon" "irreversible"}}no approval{{with $s.ApprovalUntil}} until {{when .}}{{end}}</span>{{end}}{{if eq $s.Standing "expired"}} <span class="chip">approval required again: the window ended {{when $s.ApprovalUntil}}</span>{{end}}{{if eq $s.Standing "revoked"}} <span class="chip">approval required again: revoked by {{$s.RevokedBy}}, {{when $s.RevokedAt}}</span>{{end}}{{if $s.IrreversibleRun}} <span class="chip irreversible">{{template "icon" "irreversible"}}irreversible, runs without confirmation</span>{{end}}</dd>
     {{if ne $s.State "active"}}<dt>State</dt><dd><span class="chip">{{$s.State}}</span></dd>{{end}}
@@ -25,6 +25,7 @@
     </dl>
   </details>
 </section>
+{{template "warnings" $.Data.Warnings}}
 {{with $.Data.OpenRuns}}{{if and $.Approve (or .Runs .More .Unknown)}}
 <section class="card" aria-labelledby="open-runs-h">
   <h2 id="open-runs-h">Open runs</h2>
@@ -52,8 +53,9 @@
 <form method="post" action="/actions/{{.ID}}/run" class="card">
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
   {{range .Params}}
-  <label>{{.Name}}{{if .Required}} *{{end}} {{with .Description}}<small class="muted">{{.}}</small>{{end}}
-    {{if eq .Type "choice"}}{{$def := str .Default}}<select name="p_{{.Name}}">{{if not .Required}}<option value=""></option>{{end}}{{range .Values}}<option{{if eq . $def}} selected{{end}}>{{.}}</option>{{end}}</select>
+  <label>{{.Name}}{{if .Required}} *{{end}} {{with .Description}}<small class="muted">{{vis .}}</small>{{end}}
+    {{if and .Secret (paramdefault .)}}{{/* The page never says what the default is, so nothing is preselected; an empty field uses it. */}}{{if eq .Type "string" "int" "number"}}<input type="password" name="p_{{.Name}}" autocomplete="off" placeholder="default: set, not shown">{{else}}<select name="p_{{.Name}}"><option value="">default: set, not shown</option>{{if eq .Type "bool"}}<option>true</option><option>false</option>{{else}}{{range .Values}}<option value="{{.}}">{{vis .}}</option>{{end}}{{end}}</select>{{end}}
+    {{else if eq .Type "choice"}}{{$def := str .Default}}<select name="p_{{.Name}}">{{if not .Required}}<option value=""></option>{{end}}{{range .Values}}<option value="{{.}}"{{if eq . $def}} selected{{end}}>{{vis .}}</option>{{end}}</select>
     {{else if eq .Type "bool"}}<input type="checkbox" name="p_{{.Name}}"{{if eq (str .Default) "true"}} checked{{end}}>
     {{else if .Secret}}<input type="password" name="p_{{.Name}}" autocomplete="off">
     {{else}}<input name="p_{{.Name}}" value="{{with .Default}}{{str .}}{{end}}"{{with .Pattern}} title="{{.}}"{{end}}>{{end}}
@@ -65,11 +67,13 @@
   <button class="primary big">{{if $s.NoApproval}}Run now{{else}}Request run{{end}}</button>
 </form>
 {{end}}
+{{with .Params}}<h2 class="section">Parameter definitions</h2>{{template "paramdefs" .}}{{end}}
 <h2 class="section">Parts</h2>
 {{$all := .Parts}}{{range $i, $p := $all}}
 {{template "partcard" (dict "P" $p "N" (inc $i) "Total" (len $all) "Open" (eq (str $p.Category) "irreversible") "Select" false "Run" nil "RunID" "")}}
 {{end}}
-{{template "files" .Files}}
+{{template "environment" .Env}}
+{{template "files" (dict "Files" .Files "Open" false)}}
 {{if and (eq $s.Source "saved") $.Approve}}
 <div class="row">
 {{if eq $s.State "active"}}<form method="post" action="/actions/{{.ID}}/state" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="state" value="disabled"><button>Disable</button></form>
