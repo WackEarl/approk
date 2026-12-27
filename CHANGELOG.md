@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0-rc5] - 2026-12-27
+
+Fifth release candidate of 1.2.0: everything of 1.2.0-rc4 and four fixes. Large integers are taken, shown, approved and sent exactly (#595), an action definition can no longer end approk (#612), inbox cards show how long an approval is still open (#557), and the form *Request review* is a normal card again (#550). There is no new database migration and no new configuration key.
+
+> **Upgrading from 1.2.0-rc4:** take a backup first (`approk backup <file>`) and run `approk validate` with the new binary. Some definitions that were accepted before are refused now: a `default` that is a list, a map or an unquoted YAML timestamp, a `min` or `max` that is not finite, and for an `int` a notation such as `1e18` from 2^53 on. An action file with such a value is not loaded; approk itself starts. The database schema stays at version 21. Everything said for the upgrade under 1.2.0-rc1 to 1.2.0-rc4 below still applies. This is a release candidate: test it before you rely on it.
+
 ### Changed (ticket #557)
 
 - Inbox: a card under *Approvals* shows how long the request is still open ("in 23 h 59 min", "expired") instead of the time of the request, which is now the tooltip of that line. An ad-hoc run no longer shows its generated ID; fixed actions and storage reviews keep theirs ([#557](https://vikunja.wack-earl.com/tasks/557)).
@@ -745,7 +751,8 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
-[Unreleased]: https://github.com/WackEarl/approk/compare/v1.2.0-rc4...HEAD
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.2.0-rc5...HEAD
+[1.2.0-rc5]: https://github.com/WackEarl/approk/compare/v1.2.0-rc4...v1.2.0-rc5
 [1.2.0-rc4]: https://github.com/WackEarl/approk/compare/v1.2.0-rc3...v1.2.0-rc4
 [1.2.0-rc3]: https://github.com/WackEarl/approk/compare/v1.2.0-rc2...v1.2.0-rc3
 [1.2.0-rc2]: https://github.com/WackEarl/approk/compare/v1.2.0-rc1...v1.2.0-rc2
