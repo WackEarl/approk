@@ -175,8 +175,9 @@ func (w *logWriter) emit(line string) {
 	w.emitMasked(line)
 }
 
-// emitMasked writes a line of script output that is already masked. Once the cap is reached it writes
-// the truncation marker and drops everything after it.
+// emitMasked writes a line of script output that is already masked. Once the
+// cap is reached it writes the truncation marker and drops everything after
+// it.
 func (w *logWriter) emitMasked(line string) {
 	if w.truncated {
 		return

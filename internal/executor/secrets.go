@@ -122,11 +122,11 @@ func (s *secretSet) remember1(v string) {
 	if len(v) < 4 {
 		return
 	}
-	if slices.Contains(s.values, v) {
-		return
+	for _, f := range append([]string{v}, JSONForms(v)...) {
+		if !slices.Contains(s.values, f) {
+			s.values = append(s.values, f)
+		}
 	}
-	s.values = append(s.values, v)
-	s.values = append(s.values, JSONForms(v)...)
 	s.rebuild()
 }
 
