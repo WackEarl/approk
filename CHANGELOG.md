@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Cancelling answers `409` while a revert runs, while the run is being finished and while approk shuts down. It answered `202` before although nothing was cancelled (#597).
+- The message of a cancelled run names who cancelled it (#597).
+
+### Fixed
+
+- **Cancel of a run in `restarting`:** the run ends as `interrupted` and keeps its locks. Before, it stayed `restarting` and went on after the next start, or the cancel was refused (#597).
+- **End of a run:** the final state and the release of the locks are stored together, and a failure is logged and retried. Before, the state could be lost without a trace while the locks were already free (#597).
+- A cancel right before a shutdown is no longer lost (#597).
+- A remaining revert, or a run that started right after its dry run, could not be cancelled and was not reached by a shutdown when the work before it returned late (#597).
+- Cancelling a waiting run updates `run.json` in the archive, and `run_finished` is sent only once (#597).
+- A revert run that continued after a restart of approk records `revert_finished` at the run it reverted (#597).
+
 ## [1.2.0] - 2026-12-27
 
 Feature release after 1.1.0. Bots can ask a person a question and get the answer (decisions), with screenshots if needed. The inbox shows everything that waits for you, reviewer bots work over MCP, and the rights of a client can be changed without a new token. The code is that of 1.2.0-rc5: only the version number and this changelog changed. The full details of every change are in the sections 1.2.0-rc1 to 1.2.0-rc5 below.

@@ -109,6 +109,8 @@ type runCtx struct {
 	sandbox map[string]string
 	// resume is set when the run continues after approk restarted itself.
 	resume *resumeInfo
+	// work is the entry of the run in Engine.active (nil in a dry run).
+	work *activeWork
 }
 
 func (rc *runCtx) partDir(i int) string { return partDir(rc.run.ArchivePath, i, rc.act.Parts[i]) }
@@ -343,10 +345,11 @@ func (e *Engine) dryRun(runID string) {
 	// Cancel, Deny and ExpireApprovals can stop its script (stopDryRun).
 	base, cancelBase := context.WithCancelCause(e.ctx)
 	defer cancelBase(nil)
-	if !e.register(runID, cancelBase) {
+	w := &activeWork{runID: runID, dryRun: true, cancel: cancelBase}
+	if e.register(w) != nil {
 		return // shutting down: the restart marks the dry run as interrupted
 	}
-	defer e.unregister(runID)
+	defer e.unregister(w)
 	r, err := e.store.GetRun(bk, runID)
 	if err != nil {
 		return
@@ -433,34 +436,24 @@ func (e *Engine) execute(runID string) {
 	bk := e.detached()
 	ctx, cancel := context.WithCancelCause(bk)
 	defer cancel(nil)
-	if !e.register(runID, cancel) {
+	w := &activeWork{runID: runID, cancel: cancel}
+	if e.register(w) != nil {
 		return // shutting down: the run stays queued
 	}
-	defer e.unregister(runID)
+	defer e.unregister(w)
 
 	r, err := e.store.GetRun(bk, runID)
 	if err != nil || r.State != store.StateQueued {
 		return
 	}
-	finish := func(state, msg string) {
-		if ok, _ := e.store.SetRunState(bk, runID, []string{store.StateQueued, store.StateRunning, store.StateReverting}, state, msg); ok {
-			e.audit(bk, "system", "run_finished", runID, r.ActionID, state+": "+msg)
-			if r.RevertOf != "" { // the original run's history shows how its revert ended
-				e.audit(bk, "system", "revert_finished", r.RevertOf, r.ActionID, "revert run "+runID+": "+state)
-			}
-			e.writeRunJSON(bk, runID)
-			e.emit(Event{Name: EventRunFinished, RunID: runID})
-			return
-		}
-		e.writeRunJSON(bk, runID)
-	}
+	end := runEnd{work: w, run: r, from: []string{store.StateQueued, store.StateRunning, store.StateReverting}}
 
 	// A run that has been queued for too long does not start: whoever still
 	// wants it requests it again (a new decision).
 	maxAge := e.cfg.Limits.QueuedMaxAge.D()
 	age := time.Since(e.queuedSince(bk, r))
 	tooOld := func() {
-		finish(store.StateQueuedTimeout, "queued for longer than limits.queued_max_age ("+maxAge.String()+")")
+		e.finishRun(bk, end, store.StateQueuedTimeout, "queued for longer than limits.queued_max_age ("+maxAge.String()+")")
 	}
 	if age >= maxAge {
 		tooOld()
@@ -469,31 +462,29 @@ func (e *Engine) execute(runID string) {
 	ageTimer := time.NewTimer(maxAge - age)
 	defer ageTimer.Stop()
 
-	// Wait for a slot.
-	select {
-	case e.sem <- struct{}{}:
-		defer func() { <-e.sem }()
-	case <-ageTimer.C:
+	free, err := e.waitSlot(ctx, ageTimer.C)
+	switch {
+	case errors.Is(err, ErrShutdown):
+		return
+	case errors.Is(err, errWaitedTooLong):
 		tooOld()
 		return
-	case <-ctx.Done():
-		if !shuttingDown(ctx) {
-			finish(store.StateCancelled, "cancelled while queued")
-		}
-		return
-	case <-e.ctx.Done():
+	case err != nil:
+		e.finishRun(bk, end, store.StateCancelled, err.Error()+" while queued")
 		return
 	}
+	defer free()
 	rc, err := e.prepareRun(bk, r, false)
 	if err != nil {
-		finish(store.StateHalted, "could not start: "+err.Error())
+		e.finishRun(bk, end, store.StateHalted, "could not start: "+err.Error())
 		return
 	}
 	defer rc.runFile.Close()
+	rc.work = w
 	if rc.act.Source == action.SourceSaved {
 		if err := e.checkSavedPin(bk, rc.act.ID, rc.act.VersionNo, r.CodeHash, r.ActionVersion, false); err != nil {
 			e.audit(bk, "system", pinEvent(err), runID, r.ActionID, err.Error())
-			finish(store.StateHalted, "not started: "+err.Error())
+			e.finishRun(bk, end, store.StateHalted, "not started: "+err.Error())
 			return
 		}
 	}
@@ -502,7 +493,7 @@ func (e *Engine) execute(runID string) {
 	if state, msg, quit := e.lockAll(ctx, runID, rc.locks); quit {
 		return
 	} else if state != "" {
-		finish(state, msg)
+		e.finishRun(bk, end, state, msg)
 		return
 	}
 	// The action may have been disabled or deleted while the run waited for
@@ -511,13 +502,17 @@ func (e *Engine) execute(runID string) {
 		if err != nil {
 			reason = "could not check the state of action " + r.ActionID + ": " + err.Error()
 		}
-		e.releaseRunLocks(bk, runID, r.ActionID)
-		finish(store.StateHalted, "not started: "+reason)
+		e.finishRun(bk, end, store.StateHalted, "not started: "+reason)
 		return
 	}
-	// The check above and the start are two statements, and the saved action
-	// can be disabled or deleted between them (a human clicks while the lock
-	// is taken). The start repeats the check in its own UPDATE, so a run
+	// A cancel that came after the last look at the locks: do not start.
+	if err := e.stopCause(ctx); err != nil && !errors.Is(err, ErrShutdown) {
+		e.finishRun(bk, end, store.StateCancelled, err.Error()+" while queued")
+		return
+	}
+	// The check of the action and the start are two statements, and the saved
+	// action can be disabled or deleted between them (a human clicks while the
+	// lock is taken). The start repeats the check in its own UPDATE, so a run
 	// never becomes running after the action was locked.
 	if e.beforeStartRun != nil {
 		e.beforeStartRun(runID)
@@ -528,12 +523,16 @@ func (e *Engine) execute(runID string) {
 	}
 	if ok, err := e.store.StartRun(bk, runID, savedID); !ok {
 		e.logStoreErr("start run", runID, err)
+		if cause := e.leave(ctx, w); cause != nil {
+			e.finishRun(bk, end, store.StateCancelled, cause.Error()+" while queued")
+			return
+		}
 		e.releaseRunLocks(bk, runID, r.ActionID)
 		if err == nil && savedID != "" {
-			// Either the run is not queued any more (cancelled: finish does
-			// nothing then) or the action was locked just now.
+			// Either the run is not queued any more (cancelled: finishRun
+			// changes nothing then) or the action was locked just now.
 			if reason, rerr := e.unavailableReason(bk, r, rc.act); rerr == nil && reason != "" {
-				finish(store.StateHalted, "not started: "+reason)
+				e.finishRun(bk, end, store.StateHalted, "not started: "+reason)
 			}
 		}
 		return
@@ -543,7 +542,7 @@ func (e *Engine) execute(runID string) {
 	defer cancelT()
 
 	state, msg := rc.runParts(runCtxT)
-	e.conclude(bk, rc, r, state, msg, finish)
+	e.conclude(bk, rc, end, state, msg)
 }
 
 // queuedSince is when the run began to wait: its creation, or the decision
@@ -559,12 +558,13 @@ func (e *Engine) queuedSince(ctx context.Context, r *store.Run) time.Time {
 }
 
 // conclude records how a run that holds its locks ended: it closes the
-// sessions, keeps or removes the work directories, releases the locks and
-// finishes the run. A run that waits for approk to come back
-// (store.StateRestarting) is none of that: it keeps its sessions' work
+// sessions, keeps or removes the work directories and finishes the run
+// (finishRun, which releases the locks). A run that waits for approk to come
+// back (store.StateRestarting) is none of that: it keeps its sessions' work
 // directories and its locks and is not finished.
-func (e *Engine) conclude(bk context.Context, rc *runCtx, r *store.Run, state, msg string, finish func(state, msg string)) {
-	runID := r.ID
+func (e *Engine) conclude(bk context.Context, rc *runCtx, end runEnd, state, msg string) {
+	r, runID := end.run, end.run.ID
+	e.setPhase(rc.work, phaseFinishing)
 	if state == store.StateRestarting {
 		deadline := time.Now().Add(e.cfg.Limits.RestartWait.D())
 		wait := fmt.Sprintf("approk is restarting; the run continues with the test of the part after the restart (waits until %s)", deadline.UTC().Format("15:04:05 UTC"))
@@ -585,12 +585,7 @@ func (e *Engine) conclude(bk context.Context, rc *runCtx, r *store.Run, state, m
 	if keep {
 		e.logStoreErr("store work directory cleanup time", runID, e.store.SetWorkdirCleanup(bk, runID, time.Now().Add(e.cfg.Retention.Workdir.D())))
 	}
-	if state != store.StateInterrupted {
-		// An interrupted run keeps its locks: it is unclear whether its
-		// processes on the target are gone, a person releases them.
-		e.releaseRunLocks(bk, runID, r.ActionID)
-	}
-	finish(state, msg)
+	e.finishRun(bk, end, state, msg)
 }
 
 // lockAll takes the locks of a run, waiting up to locks.wait_timeout. It
@@ -600,7 +595,13 @@ func (e *Engine) conclude(bk context.Context, rc *runCtx, r *store.Run, state, m
 func (e *Engine) lockAll(ctx context.Context, runID string, all []string) (state, msg string, quit bool) {
 	waitUntil := time.Now().Add(e.cfg.Locks.WaitTimeout.D())
 	for {
-		// ctx is the run's context; a cancel is reported by the select below,
+		// Checked before every attempt, so also after every wait below.
+		if err := e.stopCause(ctx); errors.Is(err, ErrShutdown) {
+			return "", "", true
+		} else if err != nil {
+			return store.StateCancelled, err.Error() + " while waiting for locks", false
+		}
+		// ctx is the run's context; a cancel is reported by the check above,
 		// not as a lock error.
 		holder, err := e.store.TryLock(context.WithoutCancel(ctx), runID, all)
 		if err != nil {
@@ -614,12 +615,7 @@ func (e *Engine) lockAll(ctx context.Context, runID string, all []string) (state
 		}
 		select {
 		case <-ctx.Done():
-			if shuttingDown(ctx) {
-				return "", "", true
-			}
-			return store.StateCancelled, "cancelled while waiting for locks", false
 		case <-e.ctx.Done():
-			return "", "", true
 		case <-time.After(e.LockPoll):
 		}
 	}
@@ -704,6 +700,7 @@ func (rc *runCtx) runParts(ctx context.Context) (string, string) {
 	if bindingBroken {
 		return rc.holdPath(ctx, failedAt, results, haltNote)
 	}
+	rc.e.setPhase(rc.work, phaseReverting)
 	_, _ = rc.e.store.SetRunState(context.WithoutCancel(ctx), rc.run.ID, []string{store.StateRunning}, store.StateReverting, "")
 	state, msg := rc.revertPath(ctx, failedAt, results)
 	if forceHalt {

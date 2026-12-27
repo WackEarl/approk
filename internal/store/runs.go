@@ -417,6 +417,37 @@ func countPending(ctx context.Context, q queryer, clientID string) (int, error) 
 // SetRunState moves a run to state if it is currently in one of from.
 // It returns false when the run was not in an expected state.
 func (s *Store) SetRunState(ctx context.Context, id string, from []string, to, message string) (bool, error) {
+	return setRunState(ctx, s.db, id, from, to, message)
+}
+
+// FinishRun is SetRunState for the end of a run: it stores the final state
+// and releases the locks of the run in one transaction, so a run never ends
+// with its locks held, nor loses them before its end is stored. When the run
+// was not in an expected state, nothing changes and it returns false.
+func (s *Store) FinishRun(ctx context.Context, id string, from []string, to, message string) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if ok, err := setRunState(ctx, tx, id, from, to, message); err != nil || !ok {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM locks WHERE run_id = ?`, id); err != nil {
+		return false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// execer is the part of sql.DB and sql.Tx that a write needs.
+type execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func setRunState(ctx context.Context, db execer, id string, from []string, to, message string) (bool, error) {
 	q := `UPDATE runs SET state = ?, message = ?`
 	args := []any{to, message}
 	switch {
@@ -427,12 +458,12 @@ func (s *Store) SetRunState(ctx context.Context, id string, from []string, to, m
 		q += `, finished_at = ?`
 		args = append(args, ts(now()))
 	}
-	q += ` WHERE id = ? AND state IN (?` + strings.Repeat(",?", len(from)-1) + `)` //nolint:gosec // G202: only placeholders and a validated integer are concatenated; values are bound
+	q += ` WHERE id = ? AND state IN (?` + strings.Repeat(",?", len(from)-1) + `)`
 	args = append(args, id)
 	for _, f := range from {
 		args = append(args, f)
 	}
-	res, err := s.db.ExecContext(ctx, q, args...)
+	res, err := db.ExecContext(ctx, q, args...)
 	if err != nil {
 		return false, err
 	}

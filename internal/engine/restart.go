@@ -81,13 +81,19 @@ func (e *Engine) resumeRestarting(ctx context.Context) error {
 	return nil
 }
 
-// abandonRestart ends a restarting run that cannot continue the old way:
-// interrupted, locks kept, like a run that was active when approk stopped.
-func (e *Engine) abandonRestart(bk context.Context, r *store.Run, why string) {
+// restartCancelled follows "cancelled by <actor>" in the message of a run that
+// was cancelled in the state restarting.
+const restartCancelled = " while the run waited for the restart of approk"
+
+// abandonRestart ends a restarting run that does not continue: interrupted,
+// locks kept, like a run that was active when approk stopped, because
+// something may still run on the target. It reports whether it ended the run
+// (false without an error: the run is not restarting any more); only then the
+// end is announced. An error is logged and means that nothing changed.
+func (e *Engine) abandonRestart(bk context.Context, r *store.Run, why string) (bool, error) {
 	msg := why + "; locks kept until released"
-	if ok, err := e.store.SetRunState(bk, r.ID, []string{store.StateRestarting}, store.StateInterrupted, msg); !ok {
-		e.logStoreErr("interrupt restarting run", r.ID, err)
-		return
+	if ok, err := e.storeEnd(bk, r, []string{store.StateRestarting}, store.StateInterrupted, msg); !ok {
+		return false, err
 	}
 	for _, p := range r.Parts {
 		if p.State == PartAwaitingRestart {
@@ -103,73 +109,82 @@ func (e *Engine) abandonRestart(bk context.Context, r *store.Run, why string) {
 	e.audit(bk, "system", "run_finished", r.ID, r.ActionID, store.StateInterrupted+": "+msg)
 	e.writeRunJSON(bk, r.ID)
 	e.emit(Event{Name: EventRunFinished, RunID: r.ID})
+	return true, nil
 }
 
-// resumeRun continues a restarting run.
+// resumeRun takes up a restarting run. When it does not come to continue it,
+// the run stays restarting for the next start, unless it was cancelled.
 func (e *Engine) resumeRun(runID string) {
 	bk := e.detached()
 	ctx, cancel := context.WithCancelCause(bk)
 	defer cancel(nil)
-	if !e.register(runID, cancel) {
+	w := &activeWork{runID: runID, cancel: cancel}
+	if e.register(w) != nil {
 		return // shutting down: the run stays restarting
 	}
-	defer e.unregister(runID)
+	defer e.unregister(w)
 
 	r, err := e.store.GetRun(bk, runID)
 	if err != nil || r.State != store.StateRestarting {
 		return
 	}
+	if e.continueRestarting(ctx, w, r) {
+		return
+	}
+	if cause := e.leave(ctx, w); cause != nil {
+		_, _ = e.abandonRestart(bk, r, cause.Error()+restartCancelled) // logs its error
+	}
+}
+
+// continueRestarting waits for a slot and runs the rest of a restarting run.
+// It reports false when it left the run as it was.
+func (e *Engine) continueRestarting(ctx context.Context, w *activeWork, r *store.Run) bool {
+	bk, runID := e.detached(), r.ID
+	abandon := func(why string) bool {
+		e.setPhase(w, phaseFinishing)
+		ok, _ := e.abandonRestart(bk, r, why) // logs its error
+		return ok
+	}
 	deadline, err := e.store.RestartDeadline(bk, runID)
 	if err != nil {
 		e.logStoreErr("read restart deadline", runID, err)
-		return
+		return false
 	}
 	if deadline.IsZero() {
 		deadline = time.Now().Add(e.cfg.Limits.RestartWait.D())
 	}
 	at := restartingPart(r)
 	if at < 0 {
-		e.abandonRestart(bk, r, "the run waits for a restart, but no part is restarting approk")
-		return
+		return abandon("the run waits for a restart, but no part is restarting approk")
 	}
 	if time.Now().After(deadline) {
-		e.abandonRestart(bk, r, "approk was not back within limits.restart_wait")
-		return
+		return abandon("approk was not back within limits.restart_wait")
 	}
-	select {
-	case e.sem <- struct{}{}:
-		defer func() { <-e.sem }()
-	case <-ctx.Done():
-		return
-	case <-e.ctx.Done():
-		return
+	free, err := e.waitSlot(ctx, nil)
+	if err != nil {
+		return false
 	}
+	defer free()
 	rc, err := e.prepareRun(bk, r, false)
 	if err != nil {
-		e.abandonRestart(bk, r, "the run could not be taken up again: "+err.Error())
-		return
+		return abandon("the run could not be taken up again: " + err.Error())
 	}
 	defer rc.runFile.Close()
-	rc.resume = &resumeInfo{at: at, deadline: deadline}
+	rc.work, rc.resume = w, &resumeInfo{at: at, deadline: deadline}
+	if e.stopCause(ctx) != nil {
+		return false // the last look: a later cancel is one of a running run
+	}
 	if ok, err := e.store.ResumeRun(bk, runID); !ok {
 		e.logStoreErr("resume run", runID, err)
-		return
+		return false
 	}
 	e.audit(bk, "system", "run_resumed", runID, r.ActionID, "part "+rc.act.Parts[at].ID)
 	rc.note("approk is back; the run continues with the test of part %s", rc.act.Parts[at].ID)
-	finish := func(state, msg string) {
-		if ok, _ := e.store.SetRunState(bk, runID, []string{store.StateRunning, store.StateReverting}, state, msg); ok {
-			e.audit(bk, "system", "run_finished", runID, r.ActionID, state+": "+msg)
-			e.writeRunJSON(bk, runID)
-			e.emit(Event{Name: EventRunFinished, RunID: runID})
-			return
-		}
-		e.writeRunJSON(bk, runID)
-	}
 	runCtxT, cancelT := context.WithTimeout(ctx, e.cfg.Limits.RunTimeoutMax.D())
 	defer cancelT()
 	state, msg := rc.runParts(runCtxT)
-	e.conclude(bk, rc, r, state, msg, finish)
+	e.conclude(bk, rc, runEnd{work: w, run: r, from: []string{store.StateRunning, store.StateReverting}}, state, msg)
+	return true
 }
 
 // resumePart continues the restarting part: it reopens the session, reads

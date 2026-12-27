@@ -223,11 +223,11 @@ type Engine struct {
 	wg      sync.WaitGroup // runs and dry runs
 	bg      sync.WaitGroup // background loop
 	mu      sync.Mutex
-	active  map[string]context.CancelCauseFunc // cancel functions of running work, guarded by mu
-	closing bool                               // Shutdown has begun, guarded by mu
-	dirSig  string                             // guarded by catMu
-	started atomic.Bool                        // Start finished and Shutdown has not begun
-	yaml    []action.Loaded                    // last YAML load, before merging saved actions
+	active  map[string]*activeWork // running work by run ID, guarded by mu
+	closing bool                   // Shutdown has begun, guarded by mu
+	dirSig  string                 // guarded by catMu
+	started atomic.Bool            // Start finished and Shutdown has not begun
+	yaml    []action.Loaded        // last YAML load, before merging saved actions
 	listen  []func(Event)
 	lmu     sync.RWMutex
 	catMu   sync.Mutex
@@ -264,7 +264,7 @@ func New(cfg *config.Config, st *store.Store, execs map[string]executor.Executor
 	e := &Engine{
 		cfg: cfg, store: st, execs: execs, opts: cfg.ValidateOptions(linter), box: box, log: log,
 		sem: make(chan struct{}, cfg.Limits.MaxParallelRuns), ctx: ctx, stop: stop,
-		active: map[string]context.CancelCauseFunc{}, probes: newProbes(),
+		active: map[string]*activeWork{}, probes: newProbes(),
 		docs:     docs.New(st, filepath.Join(cfg.Paths.Archive, "documents"), cfg.Documents.MaxBytes).WithImages(cfg.Documents.MaxImageBytes, cfg.Documents.MaxImages, cfg.Documents.ImportDir),
 		LockPoll: 500 * time.Millisecond, SweepInterval: 30 * time.Second, ReloadPoll: 5 * time.Second,
 		UnlockPauses: []time.Duration{100 * time.Millisecond, time.Second},
@@ -441,8 +441,8 @@ func (e *Engine) Shutdown(timeout time.Duration) {
 	e.stop()
 	e.mu.Lock()
 	e.closing = true
-	for _, cancel := range e.active {
-		cancel(ErrShutdown)
+	for _, w := range e.active {
+		w.cancel(ErrShutdown)
 	}
 	e.mu.Unlock()
 	e.bg.Wait()
@@ -455,22 +455,169 @@ func (e *Engine) Shutdown(timeout time.Duration) {
 	}
 }
 
-// register records the cancel function of a run or revert under its ID. It
-// reports false when the engine is shutting down: the work must not start.
-func (e *Engine) register(runID string, cancel context.CancelCauseFunc) bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if e.closing {
-		return false
-	}
-	e.active[runID] = cancel
-	return true
+// workPhase says what a cancel can still do to active work.
+type workPhase int
+
+const (
+	phaseCancellable workPhase = iota // waits or runs parts
+	phaseReverting                    // a revert runs, it goes to its end
+	phaseFinishing                    // the outcome is known and being stored
+)
+
+// activeWork is a run, a remaining revert or a dry run that a goroutine works
+// on. It belongs to that goroutine: the entry of Engine.active for a run can
+// be replaced by its successor (a dry run by the run, a halted run by its
+// remaining revert) before the goroutine has returned, so its phase is
+// changed here and never looked up by the ID.
+type activeWork struct {
+	runID  string
+	dryRun bool
+	cancel context.CancelCauseFunc
+	phase  workPhase // guarded by Engine.mu
 }
 
-func (e *Engine) unregister(runID string) {
+// register records w as the active work of its run. It fails with ErrConflict
+// when the engine is shutting down, or when the run is still being worked on:
+// the work must not start then. A dry run, and work that is only storing its
+// outcome, give way to their successor.
+func (e *Engine) register(w *activeWork) error {
 	e.mu.Lock()
-	delete(e.active, runID)
-	e.mu.Unlock()
+	defer e.mu.Unlock()
+	if e.stopping() {
+		return errShuttingDown
+	}
+	if cur := e.active[w.runID]; cur != nil && !cur.dryRun && cur.phase != phaseFinishing {
+		return fmt.Errorf("%w: the run is active already", ErrConflict)
+	}
+	e.active[w.runID] = w
+	return nil
+}
+
+// unregister removes w, unless a successor has taken its place.
+func (e *Engine) unregister(w *activeWork) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.active[w.runID] == w {
+		delete(e.active, w.runID)
+	}
+}
+
+// setPhase moves w to a later phase.
+func (e *Engine) setPhase(w *activeWork, p workPhase) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	w.phase = p
+}
+
+// errShuttingDown refuses work and cancels while approk is being stopped.
+var errShuttingDown = fmt.Errorf("%w: approk is shutting down", ErrConflict)
+
+// stopping reports whether approk is being stopped. The caller holds e.mu.
+func (e *Engine) stopping() bool { return e.closing || e.ctx.Err() != nil }
+
+// cancelledError is the cancellation cause of work that Cancel stopped.
+type cancelledError struct{ by string }
+
+func (c *cancelledError) Error() string { return "cancelled by " + c.by }
+func (c *cancelledError) Unwrap() error { return context.Canceled }
+
+// requestCancel cancels the active work of a run for actor. It reports false
+// when there is none, and an error when the work cannot be cancelled. The
+// check and the cancel are one step under e.mu, and stopCause reads under it
+// too: a cancel that was accepted is always seen by the work, also when a
+// shutdown begins right after it.
+func (e *Engine) requestCancel(runID, actor string) (bool, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stopping() {
+		return false, errShuttingDown
+	}
+	w := e.active[runID]
+	if w == nil || w.dryRun { // a dry run that is about to return is not the run
+		return false, nil
+	}
+	switch w.phase {
+	case phaseReverting:
+		return false, fmt.Errorf("%w: the revert runs to its end and cannot be cancelled", ErrConflict)
+	case phaseFinishing:
+		return false, fmt.Errorf("%w: the run is already finishing", ErrConflict)
+	}
+	w.cancel(&cancelledError{by: actor})
+	return true, nil
+}
+
+// stopCause says why work that waits must not go on: the cause of its cancel,
+// ErrShutdown when approk is being stopped, or nil. A cancel wins over a
+// shutdown that came after it. ctx is the context of the work.
+func (e *Engine) stopCause(ctx context.Context) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.stopCauseLocked(ctx)
+}
+
+func (e *Engine) stopCauseLocked(ctx context.Context) error {
+	if cause := context.Cause(ctx); cause != nil {
+		return cause
+	}
+	if e.stopping() {
+		return ErrShutdown
+	}
+	return nil
+}
+
+// beginRevert moves a remaining revert to phaseReverting, from which it can
+// no longer be cancelled. When it was stopped before, it stays as it is and
+// the cause is returned: no script may start.
+func (e *Engine) beginRevert(ctx context.Context, w *activeWork) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.stopCauseLocked(ctx); err != nil {
+		return err
+	}
+	w.phase = phaseReverting
+	return nil
+}
+
+// leave is for work that returns without having ended its run: from here on
+// it accepts no cancel, and the caller gets the cancel that was accepted
+// before (nil if none), which it has to carry out.
+func (e *Engine) leave(ctx context.Context, w *activeWork) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	w.phase = phaseFinishing
+	if cause := context.Cause(ctx); cause != nil && !errors.Is(cause, ErrShutdown) {
+		return cause
+	}
+	return nil
+}
+
+// errWaitedTooLong ends the wait for a slot when its time is over.
+var errWaitedTooLong = errors.New("waited too long for a slot")
+
+// waitSlot waits until fewer than limits.max_parallel_runs runs are active.
+// The caller frees the slot with the returned function. Otherwise the error
+// is errWaitedTooLong (tooLate fired) or the one of stopCause, which counts
+// first: select picks any of the channels that are ready.
+func (e *Engine) waitSlot(ctx context.Context, tooLate <-chan time.Time) (func(), error) {
+	var free func()
+	err := errWaitedTooLong
+	select {
+	case e.sem <- struct{}{}:
+		free, err = func() { <-e.sem }, nil
+	case <-tooLate:
+	case <-ctx.Done():
+	case <-e.ctx.Done():
+	}
+	if cause := e.stopCause(ctx); cause != nil {
+		err = cause
+	}
+	if err != nil {
+		if free != nil {
+			free()
+		}
+		return nil, err
+	}
+	return free, nil
 }
 
 // errRunEnded is the cancellation cause of a dry run whose run was
@@ -483,10 +630,9 @@ var errRunEnded = errors.New("the run ended during its dry run")
 // executing.
 func (e *Engine) stopDryRun(runID string) {
 	e.mu.Lock()
-	cancel := e.active[runID]
-	e.mu.Unlock()
-	if cancel != nil {
-		cancel(errRunEnded)
+	defer e.mu.Unlock()
+	if w := e.active[runID]; w != nil && w.dryRun {
+		w.cancel(errRunEnded)
 	}
 }
 
@@ -612,7 +758,8 @@ func (e *Engine) logStoreErr(op, runID string, err error) {
 	}
 }
 
-// releaseRunLocks frees the locks of a run that ended. A failure (e.g. a
+// releaseRunLocks frees the locks of a run that ends without a new state of
+// its own (finishRun releases them together with the state). A failure (e.g. a
 // busy database) is retried; locks that stay held are logged and audited,
 // so an operator can release them by hand instead of later runs on the same
 // targets timing out without a visible cause.
@@ -626,13 +773,102 @@ func (e *Engine) releaseRunLocks(ctx context.Context, runID, actionID string) {
 			break
 		}
 		e.log.Warn("release locks failed, retrying", "run", runID, "error", err)
-		timer := time.NewTimer(e.UnlockPauses[i])
-		select {
-		case <-timer.C:
-		case <-e.ctx.Done(): // shutting down: do not hold the shutdown for the pause
-			timer.Stop()
+		e.pause(e.UnlockPauses[i])
+	}
+	e.locksStillHeld(ctx, runID, actionID, err)
+}
+
+// runEnd describes the work whose end finishRun records.
+type runEnd struct {
+	work *activeWork
+	run  *store.Run
+	from []string // the states the run can be in
+	// remaining is set for a remaining revert, earlier is then the message
+	// of the run from when it halted.
+	remaining bool
+	earlier   string
+}
+
+// finishRun ends a run: it stores the final state and releases the locks
+// (not those of an interrupted run), and only when that is done it writes the
+// audit entries and run.json and tells the listeners. It is the one place
+// where a run that was worked on ends, except for abandonRestart.
+func (e *Engine) finishRun(bk context.Context, end runEnd, state, msg string) {
+	e.setPhase(end.work, phaseFinishing)
+	r, detail := end.run, ""
+	if end.remaining {
+		detail = "remaining revert: "
+		if end.earlier != "" {
+			msg += " (halted before: " + end.earlier + ")"
+		}
+		e.logStoreErr("store work directory cleanup time", r.ID, e.store.SetWorkdirCleanup(bk, r.ID, time.Now().Add(e.cfg.Retention.Workdir.D())))
+	}
+	ok, err := e.storeEnd(bk, r, end.from, state, msg)
+	if err != nil {
+		return // logged; the next start marks the run interrupted
+	}
+	if ok {
+		e.audit(bk, "system", "run_finished", r.ID, r.ActionID, detail+state+": "+msg)
+		if r.RevertOf != "" && !end.remaining { // the original run's history shows how its revert ended
+			e.audit(bk, "system", "revert_finished", r.RevertOf, r.ActionID, "revert run "+r.ID+": "+state)
 		}
 	}
+	e.writeRunJSON(bk, r.ID)
+	if ok {
+		e.emit(Event{Name: EventRunFinished, RunID: r.ID})
+	}
+}
+
+// storeEnd stores the final state of a run together with the release of its
+// locks; an interrupted run keeps them, because it is unclear whether its
+// processes on the target are gone. A failure is retried. It reports whether
+// it changed the state (false without an error: someone else ended the run),
+// and returns an error, which it has logged, when the state is not stored.
+func (e *Engine) storeEnd(ctx context.Context, r *store.Run, from []string, state, msg string) (bool, error) {
+	write := e.store.FinishRun
+	if state == store.StateInterrupted {
+		write = e.store.SetRunState
+	}
+	var ok bool
+	var err error
+	for i := 0; ; i++ {
+		if ok, err = write(ctx, r.ID, from, state, msg); err == nil {
+			if !ok && state != store.StateInterrupted {
+				e.releaseRunLocks(ctx, r.ID, r.ActionID)
+			}
+			return ok, nil
+		}
+		if i == len(e.UnlockPauses) {
+			break
+		}
+		e.log.Warn("store final state and release locks failed, retrying", "run", r.ID, "error", err)
+		e.pause(e.UnlockPauses[i])
+	}
+	// Perhaps only the locks cannot be released: the state alone is worth
+	// more than none.
+	ok, serr := e.store.SetRunState(ctx, r.ID, from, state, msg)
+	if serr != nil {
+		e.log.Error("store final state failed, the run keeps its state and its locks until the next start", "run", r.ID, "state", state, "error", serr)
+		return false, serr
+	}
+	if state != store.StateInterrupted {
+		e.locksStillHeld(ctx, r.ID, r.ActionID, err)
+	}
+	return ok, nil
+}
+
+// pause waits for d, but not when approk is shutting down.
+func (e *Engine) pause(d time.Duration) {
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+	case <-e.ctx.Done():
+	}
+}
+
+// locksStillHeld reports locks that could not be released.
+func (e *Engine) locksStillHeld(ctx context.Context, runID, actionID string, err error) {
 	e.log.Error("release locks failed, locks still held until released by hand", "run", runID, "error", err)
 	e.audit(ctx, "system", "locks_release_failed", runID, actionID, err.Error())
 }
@@ -1416,44 +1652,75 @@ func (e *Engine) ExpireApprovals(ctx context.Context) {
 
 // ---- cancel, dry run button, locks ----
 
-// Cancel stops a run: pending and queued runs end as cancelled, active
-// runs are terminated and reverted.
+// Cancel stops a run: pending and queued runs end as cancelled, a running run
+// is terminated and reverted, a run that waits for the restart of approk ends
+// as interrupted and keeps its locks. A revert that runs, a run that is being
+// finished and a shutdown refuse it with ErrConflict. An accepted cancel is in
+// the audit log.
 func (e *Engine) Cancel(ctx context.Context, runID, actor string) error {
-	r, err := e.store.GetRun(ctx, runID)
-	if errors.Is(err, store.ErrNotFound) {
-		return ErrNotFound
-	} else if err != nil {
-		return err
+	var state string
+	// The run can change between the look at it and the cancel. Look again
+	// once: the second look finds its goroutine or its end.
+	for range 2 {
+		r, err := e.store.GetRun(ctx, runID)
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		state = r.State
+		done, ended, err := e.cancelRun(ctx, r, actor)
+		if err != nil {
+			return err
+		}
+		if !done {
+			continue
+		}
+		e.audit(ctx, actor, "cancel", runID, r.ActionID, "")
+		if ended {
+			e.writeRunJSON(ctx, runID)
+			e.emit(Event{Name: EventRunFinished, RunID: runID})
+		}
+		return nil
 	}
+	return fmt.Errorf("%w: run is %s", ErrConflict, state)
+}
+
+// cancelRun cancels r as it was read. done is false when the run is not in
+// that state any more or cannot be cancelled in it. ended says that this call
+// ended the run, so that the caller has to announce it; otherwise finishRun
+// or abandonRestart does.
+func (e *Engine) cancelRun(ctx context.Context, r *store.Run, actor string) (done, ended bool, err error) {
+	why := "cancelled by " + actor
 	switch r.State {
 	case store.StatePendingApproval, store.StateDryRun:
-		ap, err := e.store.ApprovalByRun(ctx, runID)
-		if err == nil {
-			err = e.store.CloseApproval(ctx, ap.ID, store.ApprovalCancelled, actor, "cancelled by "+actor, store.StateCancelled, "cancelled by "+actor)
+		if ap, aerr := e.store.ApprovalByRun(ctx, r.ID); aerr == nil {
+			done, err = true, e.store.CloseApproval(ctx, ap.ID, store.ApprovalCancelled, actor, why, store.StateCancelled, why)
 		} else {
-			_, err = e.store.SetRunState(ctx, runID, []string{r.State}, store.StateCancelled, "cancelled by "+actor)
+			done, err = e.store.SetRunState(ctx, r.ID, []string{r.State}, store.StateCancelled, why)
 		}
 		if err != nil {
-			return fmt.Errorf("%w: %w", ErrConflict, err)
+			return false, false, fmt.Errorf("%w: %w", ErrConflict, err)
 		}
-		e.stopDryRun(runID)
+		if done {
+			e.stopDryRun(r.ID)
+		}
+		return done, done, nil
 	case store.StateQueued, store.StateRunning, store.StateReverting, store.StateRestarting:
-		e.mu.Lock()
-		cancel := e.active[runID]
-		e.mu.Unlock()
-		if cancel != nil {
-			cancel(nil)
-		} else if ok, _ := e.store.SetRunState(ctx, runID, []string{store.StateQueued}, store.StateCancelled, "cancelled by "+actor); !ok {
-			return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
+		if done, err = e.requestCancel(r.ID, actor); done || err != nil {
+			return done, false, err
 		}
-	default:
-		return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
+		// Nothing works on the run.
+		switch r.State {
+		case store.StateQueued:
+			done, err = e.store.SetRunState(ctx, r.ID, []string{store.StateQueued}, store.StateCancelled, why)
+			return done, done, err
+		case store.StateRestarting:
+			done, err = e.abandonRestart(e.detached(), r, why+restartCancelled)
+			return done, false, err
+		}
 	}
-	e.audit(ctx, actor, "cancel", runID, r.ActionID, "")
-	if cur, err := e.store.GetRun(ctx, runID); err == nil && store.Final(cur.State) {
-		e.emit(Event{Name: EventRunFinished, RunID: runID})
-	}
-	return nil
+	return false, false, nil
 }
 
 // StartDryRun starts a dry run of a pending run after a human has seen
