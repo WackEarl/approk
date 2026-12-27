@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/engine"
 	"github.com/WackEarl/approk/internal/store"
 )
@@ -139,7 +140,7 @@ func (s *Server) reviewDetail(ctx context.Context, p *principal, id string) (map
 	if err != nil {
 		return nil, err
 	}
-	out := map[string]any{"review": newReviewItem(v, run), "valid": v.ValidFor(run), "run": run, "action": a}
+	out := map[string]any{"review": newReviewItem(v, run), "valid": v.ValidFor(run), "run": run, "action": action.WithoutSecretDefaults(a)}
 
 	// What the approver reads with the approval and the reviewer needs to
 	// judge the run: until when it waits, and the plan of the dry run (the log

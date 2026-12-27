@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A submitted action with a `default` for a `secret` parameter is refused, and an open submission with one cannot be approved. Action files load with a warning, and saved actions that are active stay offered (#674).
 - Cancelling answers `409` while a revert runs, while the run is being finished and while approk shuts down. It answered `202` before although nothing was cancelled (#597).
 - The message of a cancelled run names who cancelled it (#597).
+- API and MCP answers that contain a definition give the `default` of a `secret` parameter as `"***"` (#729).
 
 ### Fixed
 

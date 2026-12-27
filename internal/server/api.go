@@ -285,7 +285,7 @@ func (s *Server) apiAction(w http.ResponseWriter, r *http.Request, p *principal)
 	if err != nil {
 		return err
 	}
-	writeJSON(w, 200, map[string]any{"summary": summarize(a, c).forCaller(p), "definition": a, "code_hash": action.CodeHash(a)})
+	writeJSON(w, 200, map[string]any{"summary": summarize(a, c).forCaller(p), "definition": action.WithoutSecretDefaults(a), "code_hash": action.CodeHash(a)})
 	return nil
 }
 
@@ -478,7 +478,7 @@ func (s *Server) apiSubmission(w http.ResponseWriter, r *http.Request, p *princi
 	s.addSubmissionVotes(r.Context(), out, v)
 	if p.user != nil {
 		if a, err := engine.SubmissionAction(v); err == nil {
-			out["definition"] = a
+			out["definition"] = action.WithoutSecretDefaults(a)
 		}
 	}
 	writeJSON(w, 200, out)
@@ -703,6 +703,7 @@ func (s *Server) apiApproval(w http.ResponseWriter, r *http.Request, _ *principa
 	if err != nil {
 		return err
 	}
+	d.Action = action.WithoutSecretDefaults(d.Action)
 	writeJSON(w, 200, d)
 	return nil
 }
