@@ -416,6 +416,13 @@ func (e *Engine) dryRun(runID string) {
 	if err != nil {
 		return
 	}
+	// The request may have been closed before the dry run was registered, when
+	// stopDryRun found nothing. The run is read after register, so a close is
+	// seen here or stops the registered work.
+	if r.State != store.StatePendingApproval && r.State != store.StateDryRun {
+		e.logStoreErr("store dry run result", runID, e.store.SetDryRun(bk, runID, "failed", ""))
+		return
+	}
 	rc, err := e.prepareRun(bk, r, true)
 	if err != nil {
 		e.logStoreErr("store dry run result", runID, e.store.SetDryRun(bk, runID, "failed", "dry run could not start: "+err.Error()))
