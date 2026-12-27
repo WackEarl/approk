@@ -106,7 +106,8 @@ type Session interface {
 	// Put writes a value or file below the work directory ("in/<name>" or
 	// "files/<name>").
 	Put(ctx context.Context, name string, data []byte) error
-	// Get reads a declared output ("out/<name>"), at most limit bytes.
+	// Get reads a declared output ("out/<name>"), at most limit bytes. See
+	// ErrOutputUnavailable for its errors.
 	Get(ctx context.Context, name string, limit int) ([]byte, error)
 	// Close releases the session; remove deletes the work directory.
 	Close(ctx context.Context, remove bool) error
@@ -329,6 +330,12 @@ type CallChecker interface {
 type ContainerUser interface {
 	TouchedContainers(code string) []string
 }
+
+// ErrOutputUnavailable is wrapped by the error of Session.Get when the target
+// answered for good that there is no value: the output was never written, is
+// too large or is no regular file. Asking again does not help. Any other
+// error of Get means that the output could not be read this time.
+var ErrOutputUnavailable = errors.New("output not available")
 
 // ErrWorkdirNotRemoved is returned by Session.Close(ctx, true) when the
 // remote work directory could not be removed, not even over a new
