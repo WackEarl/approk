@@ -38,6 +38,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Dry run, approval:** a request can no longer be approved in the moment in which its dry run starts, so a dry run and the run never overlap. Votes are refused while a dry run is running, also when more approvals are needed (#599).
 - **Dry run, closed request:** a request that is closed as `stale` stops its dry run, as a denial does. A request that is closed right before its dry run begins no longer runs the script (#599).
 - **Dry run, restart:** after approk died during a dry run that a person had started, the request could not be approved and no new dry run could be started. The dry run now ends as `failed` at the next start (#599).
+- **Secrets in logs, messages and the audit log (#602).** Known secrets could stay readable, whole or in part, in some places. They are masked there now. Older logs and audit entries are not changed: if a server repeats your tokens in its answers, check them and rotate the token.
+  - Errors of the `http` executor no longer show the value of a secret header.
+  - A value that a failed JSON check shortens for the log is masked before it is cut, and secrets are also recognized as they are written inside JSON.
+  - A secret in a line of more than 64 KiB stays masked where the log divides the line.
+  - The audit entry `callback_failed` names only the scheme, host and port of the callback URL.
+- `approk doctor` also checks callback `bearer_token_file`, `tls.key_file` and header `file` entries, so it can show new warnings about files that the script user can read (#602).
 
 ## [1.2.0] - 2026-12-27
 

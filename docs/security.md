@@ -44,6 +44,8 @@ What confines a script therefore depends on the kernel and the settings. `approk
 - **Resource exhaustion by an approved script.** Memory, total disk usage and CPU time are not limited by approk; use container limits. The part timeout bounds the run time.
 - **Concurrent runs of the `script` executor** share the script user. Landlock separates their work directories, the user alone does not.
 - **A provisioning file that others can read.** Provisioned passwords and tokens are only as safe as their files and the container secrets or mounts that hold them. approk warns about readable files but does not change their permissions. A provisioned password stays valid until someone resets it, so use a one-time value and change it after the first sign-in where that matters.
+- **A secret in another form.** approk masks the secrets it knows (`secret` parameters and the secret headers of `http` and `mcp` executors) in run logs, messages and the audit log, also as they are written inside JSON, in error texts, in shortened values and in very long lines. A value that a script or a server encodes in another way (base64, URL encoding) or splits is not recognized. Of a callback URL, a failed delivery records only the scheme, host and port.
+- **Readable secret files.** `approk doctor` warns when the script user can read a configured secret file: keys, tokens, provisioning files, header values (`file`), TLS keys and callback bearer tokens. It does not change permissions.
 - **Protected paths.** approk can warn about patterns (`ui.warn_paths`) but does not block them; a script with the executor's rights could read them. The control is the approval.
 
 ## Supply chain
