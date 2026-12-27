@@ -422,14 +422,15 @@ func writeFile(root *os.Root, name string, data []byte, mode os.FileMode) error 
 
 // readRegular reads a regular file below root of at most limit bytes. A
 // symlink is refused even when it points inside root: the file must be
-// the one the script wrote.
+// the one the script wrote. The errors for a file of the wrong kind or size are
+// ErrOutputUnavailable.
 func readRegular(root *os.Root, name string, limit int) ([]byte, error) {
 	before, err := root.Lstat(name)
 	if err != nil {
 		return nil, err
 	}
 	if !before.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", name)
+		return nil, &unavailableError{fmt.Errorf("%s is not a regular file", name)}
 	}
 	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -444,11 +445,11 @@ func readRegular(root *os.Root, name string, limit int) ([]byte, error) {
 		return nil, fmt.Errorf("%s changed while it was opened", name)
 	}
 	if fi.Size() > int64(limit) {
-		return nil, fmt.Errorf("%s exceeds %d bytes", name, limit)
+		return nil, &unavailableError{fmt.Errorf("%s exceeds %d bytes", name, limit)}
 	}
 	b, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
 	if err == nil && len(b) > limit {
-		return nil, fmt.Errorf("%s exceeds %d bytes", name, limit)
+		return nil, &unavailableError{fmt.Errorf("%s exceeds %d bytes", name, limit)}
 	}
 	return b, err
 }
@@ -521,6 +522,9 @@ func (ss *scriptSession) Get(_ context.Context, name string, limit int) ([]byte,
 		return nil, err
 	}
 	b, err := readRegular(ss.root, dir+"/"+file, limit)
+	if errors.Is(err, os.ErrNotExist) {
+		err = &unavailableError{err}
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}

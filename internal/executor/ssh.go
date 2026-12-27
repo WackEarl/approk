@@ -350,6 +350,34 @@ func call(ctx context.Context, client *sshClient, command string, h header, stdo
 // answer with a path, a status line or nothing.
 const answerLimit = 64 << 10
 
+// wrapperError is the answer of the wrapper to a request that failed.
+type wrapperError struct {
+	mode   string
+	code   int
+	stderr string
+}
+
+func (e *wrapperError) Error() string {
+	return fmt.Sprintf("wrapper %s failed (%d): %s", e.mode, e.code, e.stderr)
+}
+
+// noOutput reports whether the wrapper answered a get request with one of its
+// messages for an output that is not there for good. When it cannot read the
+// size of the file, it says "output too large" as well, after the error
+// message of its test command "[": that is not such an answer.
+func (e *wrapperError) noOutput() bool {
+	if e.code != 254 || strings.Contains(e.stderr, " [: ") {
+		return false
+	}
+	for line := range strings.Lines(e.stderr) {
+		msg, ok := strings.CutPrefix(strings.TrimSpace(line), "approk-wrapper: ")
+		if ok && (msg == "missing output" || msg == "output too large" || strings.HasPrefix(msg, "symlink refused: ")) {
+			return true
+		}
+	}
+	return false
+}
+
 // callOK runs a wrapper request that must succeed and returns its stdout.
 // stdout is capped while it is read: at limit+1 bytes the request is ended
 // and errLimit returned.
@@ -364,7 +392,7 @@ func callOK(ctx context.Context, client *sshClient, command string, h header, li
 		return nil, err
 	}
 	if code != 0 {
-		return nil, fmt.Errorf("wrapper %s failed (%d): %s", h.mode, code, stderr)
+		return nil, &wrapperError{mode: h.mode, code: code, stderr: stderr}
 	}
 	return out.Bytes(), nil
 }
@@ -617,7 +645,10 @@ func (ss *sshSession) Get(ctx context.Context, name string, limit int) ([]byte, 
 	}
 	out, err := callOK(ctx, ss.client, ss.s.command, header{mode: "get", run: ss.run, name: name}, limit)
 	if errors.Is(err, errLimit) {
-		return nil, fmt.Errorf("%s exceeds %d bytes", name, limit)
+		return nil, &unavailableError{fmt.Errorf("%s exceeds %d bytes", name, limit)}
+	}
+	if we, ok := errors.AsType[*wrapperError](err); ok && we.noOutput() {
+		return nil, &unavailableError{err}
 	}
 	return out, err
 }

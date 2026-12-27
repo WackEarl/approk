@@ -337,6 +337,12 @@ type ContainerUser interface {
 // error of Get means that the output could not be read this time.
 var ErrOutputUnavailable = errors.New("output not available")
 
+// unavailableError makes err an ErrOutputUnavailable and keeps its text.
+type unavailableError struct{ err error }
+
+func (u *unavailableError) Error() string   { return u.err.Error() }
+func (u *unavailableError) Unwrap() []error { return []error{ErrOutputUnavailable, u.err} }
+
 // ErrWorkdirNotRemoved is returned by Session.Close(ctx, true) when the
 // remote work directory could not be removed, not even over a new
 // connection. The caller schedules a later cleanup then.
