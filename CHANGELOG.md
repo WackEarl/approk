@@ -32,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`ssh` executor, revert after a stop:** when a part with `outputs` was cancelled or the run exceeded `limits.run_timeout_max`, the automatic revert failed on a closed connection and the run ended as `halted`. The outputs are now read within 10 seconds, and the revert opens a new connection if it needs one (#596).
 - When the target does not confirm that a stopped script ended, the run log and the message of the part say `the remote process did not stop` (#596).
 - After a failed upload of the `files` of an action, the next script no longer runs without them (#596).
+- **Remaining revert, restart:** when approk shuts down before the first revert script, the run is `halted` again and the button "Start remaining revert" is back after the start. Before, the run ended as `interrupted`, without a way back in the web UI (#598).
+- **Remaining revert, inputs:** it no longer starts when the outputs it needs cannot be read, for example because the connection is lost. The run is `halted`, the message names the output, and the revert can be started again. Before, the revert scripts ran without their inputs (#598).
 
 ## [1.2.0] - 2026-12-27
 

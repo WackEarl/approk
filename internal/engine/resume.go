@@ -12,6 +12,7 @@ import (
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/auth"
+	"github.com/WackEarl/approk/internal/executor"
 	"github.com/WackEarl/approk/internal/store"
 )
 
@@ -184,9 +185,23 @@ func (e *Engine) StartRemainingRevert(ctx context.Context, runID string, u *stor
 	return nil
 }
 
+// haltedBefore returns what is worth keeping of msg, the message of a halted
+// run, in the message of its next remaining revert, so that it does not grow
+// with every attempt. Attempts that did not start are left out. With first,
+// so are attempts that ran something, and why the run halted at first is left.
+func haltedBefore(msg string, first bool) string {
+	for strings.HasPrefix(msg, "remaining revert") && (first || !strings.HasPrefix(msg, remainingDetail)) {
+		_, msg, _ = strings.Cut(msg, haltedBeforeMark)
+		msg = strings.TrimSuffix(msg, ")")
+	}
+	return msg
+}
+
 // walkBackRemaining walks back over the parts that were not reverted. w is its
 // registered entry and ctx the context that Cancel and Shutdown end through
-// it; earlier is the message of the run from when it halted.
+// it; earlier is the message of the run from when it halted. When it is
+// stopped before the first script, or the inputs of the reverts cannot be
+// read, the run is halted again, so that a person can start another attempt.
 func (e *Engine) walkBackRemaining(ctx context.Context, w *activeWork, earlier string) {
 	defer w.cancel(nil)
 	defer e.unregister(w)
@@ -197,16 +212,18 @@ func (e *Engine) walkBackRemaining(ctx context.Context, w *activeWork, earlier s
 	if err != nil || r.State != store.StateReverting {
 		return
 	}
-	end := runEnd{work: w, run: r, from: []string{store.StateReverting}, remaining: true, earlier: earlier}
+	end := runEnd{work: w, run: r, from: []string{store.StateReverting}, remaining: true, earlier: haltedBefore(earlier, false)}
 
-	cancelled := func(cause error) {
-		e.finishRun(bk, end, store.StateHalted, "remaining revert "+cause.Error()+" before it started")
+	stopped := func(cause error) {
+		msg := "remaining revert " + cause.Error() + " before it started"
+		if errors.Is(cause, ErrShutdown) {
+			msg = "remaining revert not started: " + cause.Error()
+		}
+		e.finishRun(bk, end, store.StateHalted, msg)
 	}
 	free, err := e.waitSlot(ctx, nil)
-	if errors.Is(err, ErrShutdown) {
-		return
-	} else if err != nil {
-		cancelled(err)
+	if err != nil {
+		stopped(err)
 		return
 	}
 	defer free()
@@ -222,30 +239,38 @@ func (e *Engine) walkBackRemaining(ctx context.Context, w *activeWork, earlier s
 		return
 	}
 	if state, msg, quit := e.lockAll(ctx, runID, rc.locks); quit {
+		stopped(ErrShutdown)
 		return
 	} else if state != "" {
 		e.finishRun(bk, end, store.StateHalted, "remaining revert not started: "+msg)
 		return
 	}
 
-	if err := e.beginRevert(ctx, w); errors.Is(err, ErrShutdown) {
-		e.releaseRunLocks(bk, runID, r.ActionID)
-		return
-	} else if err != nil {
-		cancelled(err)
+	// The outputs are read while the revert can still be stopped. A stop is
+	// looked for before the error of the reading, which it may have caused.
+	// The work directories stay: the next attempt needs them.
+	loadErr := rc.loadOutputs(ctx)
+	if err := e.beginRevert(ctx, w); err != nil {
+		rc.closeSessions(false)
+		stopped(err)
 		return
 	}
-	state, msg := rc.revertRemaining(ctx)
+	if loadErr != nil {
+		rc.closeSessions(false)
+		e.finishRun(bk, end, store.StateHalted, "remaining revert not started: "+loadErr.Error())
+		return
+	}
+	state, msg := rc.revertRemaining()
 	rc.closeSessions(false)
+	end.earlier = haltedBefore(earlier, true)
 	e.finishRun(bk, end, state, msg)
 }
 
 // revertRemaining reverts the parts left over by a halted run, last part
 // first, and stops at the first revert that does not pass. Irreversible
 // parts are never touched.
-func (rc *runCtx) revertRemaining(ctx context.Context) (string, string) {
+func (rc *runCtx) revertRemaining() (string, string) {
 	idx := remainingParts(rc.run)
-	rc.loadOutputs(ctx)
 	var reverted, failed, left []string
 	for n, i := range idx {
 		p := rc.act.Parts[i]
@@ -260,7 +285,7 @@ func (rc *runCtx) revertRemaining(ctx context.Context) (string, string) {
 		}
 		break
 	}
-	summary := fmt.Sprintf("remaining revert: reverted: %s; revert failed: %s; not reverted: %s", list(reverted), list(failed), list(left))
+	summary := fmt.Sprintf(remainingDetail+"reverted: %s; revert failed: %s; not reverted: %s", list(reverted), list(failed), list(left))
 	stays := changedIrreversible(rc.run)
 	if len(stays) > 0 {
 		summary += "; irreversible parts stay changed: " + list(stays)
@@ -274,34 +299,40 @@ func (rc *runCtx) revertRemaining(ctx context.Context) (string, string) {
 	return store.StateReverted, summary
 }
 
-// loadOutputs reads the declared outputs of every part back from the kept
-// work directories: the reverts of earlier parts need them as inputs.
-func (rc *runCtx) loadOutputs(ctx context.Context) {
-	for _, p := range rc.act.Parts {
-		if len(p.Outputs) == 0 {
-			continue
-		}
-		s, err := rc.session(ctx, p.Executor)
-		if err != nil {
-			rc.note("outputs of %s not available: %v", p.ID, err)
-			continue
-		}
+// loadOutputs reads the declared outputs back from the kept work directories,
+// up to the last part that is left to revert: a revert needs those of its own
+// part and of the parts before it. An output that is not there for good is
+// noted and left out, as in a run that never stopped. An error means that an
+// output could not be read, so that a revert would run without its input.
+func (rc *runCtx) loadOutputs(ctx context.Context) error {
+	idx := remainingParts(rc.run)
+	if len(idx) == 0 {
+		return nil
+	}
+	for _, p := range rc.act.Parts[:idx[0]+1] {
 		for _, n := range p.Outputs {
-			v, err := s.Get(ctx, "out/"+n, rc.e.cfg.Limits.MaxValueBytes)
-			if err != nil {
+			v, err := rc.readOutput(ctx, p.Executor, n)
+			if errors.Is(err, executor.ErrOutputUnavailable) {
 				rc.note("output %s of %s not available: %v", n, p.ID, err)
 				continue
+			} else if err != nil {
+				return errors.New(rc.mask(fmt.Sprintf("output %s of part %s cannot be read: %v", n, p.ID, err)))
 			}
 			rc.outputs[n] = v
 		}
 	}
+	return nil
+}
+
+// mask hides the secrets of the run in s.
+func (rc *runCtx) mask(s string) string {
+	if rc.masker == nil { // the run has no secrets
+		return s
+	}
+	return rc.masker.Replace(s)
 }
 
 // note writes a line of the service to the run log, with secrets masked.
 func (rc *runCtx) note(format string, args ...any) {
-	line := "[approk] " + fmt.Sprintf(format, args...)
-	if rc.masker != nil { // nil when the run has no secrets
-		line = rc.masker.Replace(line)
-	}
-	_, _ = rc.runLog.Write([]byte(line + "\n"))
+	_, _ = rc.runLog.Write([]byte(rc.mask("[approk] "+fmt.Sprintf(format, args...)) + "\n"))
 }

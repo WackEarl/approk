@@ -37,6 +37,9 @@ type fakeExec struct {
 	prepared     int                     // number of Prepare calls
 	prepareErr   error                   // returned by Prepare
 	dropOnPutErr bool                    // a failed Put also loses the connection
+
+	getHook func(ctx context.Context, name string) error // decides about every Get, called without mu (nil: all pass)
+	open    int                                          // sessions that are not closed
 }
 
 func newFake() *fakeExec {
@@ -69,6 +72,25 @@ func (f *fakeExec) Env(key string) map[string]string {
 	return f.envs[key]
 }
 
+func (f *fakeExec) setGetHook(hook func(ctx context.Context, name string) error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.getHook = hook
+}
+
+func (f *fakeExec) setPrepareErr(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.prepareErr = err
+}
+
+// Open is the number of sessions that are not closed.
+func (f *fakeExec) Open() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.open
+}
+
 // CanRestartApprok lets parts of the fake executor use restarts_approk.
 func (f *fakeExec) CanRestartApprok() bool { return true }
 
@@ -79,6 +101,7 @@ func (f *fakeExec) Prepare(_ context.Context, runID string) (executor.Session, e
 		return nil, f.prepareErr
 	}
 	f.prepared++
+	f.open++
 	return &fakeSession{f: f, wd: "/fake/" + runID}, nil
 }
 
@@ -206,18 +229,27 @@ func (s *fakeSession) Put(_ context.Context, name string, data []byte) error {
 	return nil
 }
 
-func (s *fakeSession) Get(_ context.Context, name string, _ int) ([]byte, error) {
+func (s *fakeSession) Get(ctx context.Context, name string, _ int) ([]byte, error) {
+	s.f.mu.Lock()
+	hook := s.f.getHook
+	s.f.mu.Unlock()
+	if hook != nil {
+		if err := hook(ctx, name); err != nil {
+			return nil, err
+		}
+	}
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
 	d, ok := s.f.files[s.wd+"/"+name]
 	if !ok {
-		return nil, fmt.Errorf("missing %s", name)
+		return nil, fmt.Errorf("missing %s: %w", name, executor.ErrOutputUnavailable)
 	}
 	return d, nil
 }
 
 func (s *fakeSession) Close(_ context.Context, remove bool) error {
 	s.f.mu.Lock()
+	s.f.open--
 	cerr := s.f.closeRemoveErr
 	s.f.mu.Unlock()
 	if remove && cerr != nil {
