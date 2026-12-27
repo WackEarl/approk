@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After a failed upload of the `files` of an action, the next script no longer runs without them (#596).
 - **Remaining revert, restart:** when approk shuts down before the first revert script, the run is `halted` again and the button "Start remaining revert" is back after the start. Before, the run ended as `interrupted`, without a way back in the web UI (#598).
 - **Remaining revert, inputs:** it no longer starts when the outputs it needs cannot be read, for example because the connection is lost. The run is `halted`, the message names the output, and the revert can be started again. Before, the revert scripts ran without their inputs (#598).
+- **Dry run, start:** two clicks on "Start dry run" at the same moment no longer start two dry runs: the second one answers `409` (#599).
+- **Dry run, approval:** a request can no longer be approved in the moment in which its dry run starts, so a dry run and the run never overlap. Votes are refused while a dry run is running, also when more approvals are needed (#599).
+- **Dry run, closed request:** a request that is closed as `stale` stops its dry run, as a denial does. A request that is closed right before its dry run begins no longer runs the script (#599).
+- **Dry run, restart:** after approk died during a dry run that a person had started, the request could not be approved and no new dry run could be started. The dry run now ends as `failed` at the next start (#599).
 
 ## [1.2.0] - 2026-12-27
 

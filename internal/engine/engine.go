@@ -363,6 +363,10 @@ func dirSignature(dir string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// dryRunInterruptedMsg is the result of a dry run that was running when
+// approk stopped.
+const dryRunInterruptedMsg = "dry run interrupted by a restart"
+
 // Start recovers state after a restart and starts background jobs. ctx
 // bounds the recovery and is the parent of the engine's lifetime: when it is
 // cancelled, background jobs, dry runs and runs waiting for a slot or locks
@@ -396,8 +400,13 @@ func (e *Engine) Start(ctx context.Context) error {
 			e.goExecute(r.ID)
 			continue
 		}
-		e.logStoreErr("store dry run result", r.ID, e.store.SetDryRun(ctx, r.ID, "failed", "dry run interrupted by a restart"))
+		e.logStoreErr("store dry run result", r.ID, e.store.SetDryRun(ctx, r.ID, "failed", dryRunInterruptedMsg))
 		e.afterDryRun(ctx, r.ID)
+	}
+	// A dry run that a person started leaves its run in pending_approval. It
+	// does not start again by itself, but the request can be decided again.
+	if err := e.store.FailPendingDryRuns(ctx, dryRunInterruptedMsg); err != nil {
+		return err
 	}
 	if err := e.resumeRestarting(ctx); err != nil {
 		return err
@@ -611,7 +620,7 @@ func (e *Engine) waitSlot(ctx context.Context, tooLate <-chan time.Time) (func()
 }
 
 // errRunEnded is the cancellation cause of a dry run whose run was
-// cancelled, denied or expired while the dry run was still running.
+// cancelled, denied, expired or stale while the dry run was still running.
 var errRunEnded = errors.New("the run ended during its dry run")
 
 // stopDryRun stops the script of a dry run that is running for runID, if
@@ -1751,8 +1760,10 @@ func (e *Engine) StartDryRun(ctx context.Context, runID string, u *store.User) e
 	if err := e.staleIfActionUnavailable(ctx, r, a); err != nil {
 		return err
 	}
-	if err := e.store.SetDryRun(ctx, runID, "running", ""); err != nil {
+	if ok, err := e.store.StartDryRun(ctx, runID); err != nil {
 		return err
+	} else if !ok {
+		return fmt.Errorf("%w: a dry run is running already, or the run no longer waits for its approval", ErrConflict)
 	}
 	e.audit(ctx, "user:"+u.Username, "dry_run_started", runID, r.ActionID, "")
 	e.goDryRun(runID, false)
@@ -1969,6 +1980,7 @@ func (e *Engine) staleIfIsolationChanged(ctx context.Context, r *store.Run) (boo
 		e.log.Error("close stale approval", "run", r.ID, "error", err)
 		return true, nil
 	}
+	e.stopDryRun(r.ID)
 	e.audit(ctx, "system", "approval_stale", r.ID, r.ActionID, strings.Join(changes, "; "))
 	e.emit(Event{Name: EventRunFinished, RunID: r.ID})
 	e.writeRunJSON(ctx, r.ID)
@@ -2034,6 +2046,7 @@ func (e *Engine) staleIfActionUnavailable(ctx context.Context, r *store.Run, a *
 		if err := e.store.CloseApproval(ctx, ap.ID, store.StateStale, "system", msg, store.StateStale, msg); err != nil {
 			e.log.Error("close stale approval", "run", r.ID, "error", err)
 		} else {
+			e.stopDryRun(r.ID)
 			e.audit(ctx, "system", "approval_stale", r.ID, r.ActionID, reason)
 			e.emit(Event{Name: EventRunFinished, RunID: r.ID})
 			e.writeRunJSON(ctx, r.ID)

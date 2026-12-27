@@ -404,7 +404,7 @@ func (e *Engine) prepareRun(ctx context.Context, r *store.Run, dry bool) (*runCt
 func (e *Engine) dryRun(runID string) {
 	bk := e.detached()
 	// The dry run is registered under the run's ID like a run, so that
-	// Cancel, Deny and ExpireApprovals can stop its script (stopDryRun).
+	// whatever closes the request can stop its script (stopDryRun).
 	base, cancelBase := context.WithCancelCause(e.ctx)
 	defer cancelBase(nil)
 	w := &activeWork{runID: runID, dryRun: true, cancel: cancelBase}
@@ -414,6 +414,13 @@ func (e *Engine) dryRun(runID string) {
 	defer e.unregister(w)
 	r, err := e.store.GetRun(bk, runID)
 	if err != nil {
+		return
+	}
+	// The request may have been closed before the dry run was registered, when
+	// stopDryRun found nothing. The run is read after register, so a close is
+	// seen here or stops the registered work.
+	if r.State != store.StatePendingApproval && r.State != store.StateDryRun {
+		e.logStoreErr("store dry run result", runID, e.store.SetDryRun(bk, runID, "failed", ""))
 		return
 	}
 	rc, err := e.prepareRun(bk, r, true)
@@ -462,7 +469,7 @@ func (e *Engine) dryRun(runID string) {
 		e.logStoreErr("store work directory cleanup time", runID, e.store.SetWorkdirCleanup(bk, runID, time.Now().Add(e.cfg.Retention.Workdir.D())))
 	}
 	if errors.Is(context.Cause(ctx), errRunEnded) {
-		// The run was cancelled, denied or expired meanwhile: what the stopped
+		// The request was closed meanwhile: what the stopped
 		// script printed is no plan, so none is kept.
 		e.logStoreErr("store dry run result", runID, e.store.SetDryRun(bk, runID, "failed", ""))
 		return
