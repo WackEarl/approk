@@ -195,6 +195,10 @@ func (rc *runCtx) withInputs(ctx context.Context, s executor.Session, env map[st
 	return out, nil
 }
 
+// outputsAfterEnd bounds reading the outputs of a part whose run was cancelled
+// or timed out, for all outputs of the part together (tests shorten it).
+var outputsAfterEnd = 10 * time.Second
+
 // collectOutputs reads declared outputs of a part after it ran.
 func (rc *runCtx) collectOutputs(ctx context.Context, s executor.Session, p action.Part, lw *logWriter) {
 	for _, n := range p.Outputs {

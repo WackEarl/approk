@@ -32,6 +32,11 @@ type fakeExec struct {
 	causes  []error  // context.Cause of every cancelled sleep
 
 	closeRemoveErr error // returned by Close(remove=true), and by Prepare while set
+
+	putErr       func(name string) error // decides about every Put (nil: all pass)
+	prepared     int                     // number of Prepare calls
+	prepareErr   error                   // returned by Prepare
+	dropOnPutErr bool                    // a failed Put also loses the connection
 }
 
 func newFake() *fakeExec {
@@ -68,6 +73,12 @@ func (f *fakeExec) Env(key string) map[string]string {
 func (f *fakeExec) CanRestartApprok() bool { return true }
 
 func (f *fakeExec) Prepare(_ context.Context, runID string) (executor.Session, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.prepareErr != nil {
+		return nil, f.prepareErr
+	}
+	f.prepared++
 	return &fakeSession{f: f, wd: "/fake/" + runID}, nil
 }
 
@@ -81,8 +92,15 @@ func (f *fakeExec) Status(_ context.Context, runID string) (bool, string, error)
 }
 
 type fakeSession struct {
-	f  *fakeExec
-	wd string
+	f    *fakeExec
+	wd   string
+	lost bool // the connection is closed, like that of an ssh session
+}
+
+func (s *fakeSession) Disconnected() bool {
+	s.f.mu.Lock()
+	defer s.f.mu.Unlock()
+	return s.lost
 }
 
 func (s *fakeSession) Workdir() string { return s.wd }
@@ -175,6 +193,15 @@ func (s *fakeSession) Exec(ctx context.Context, req executor.ExecRequest, log io
 func (s *fakeSession) Put(_ context.Context, name string, data []byte) error {
 	s.f.mu.Lock()
 	defer s.f.mu.Unlock()
+	if s.lost {
+		return errors.New("connection closed")
+	}
+	if s.f.putErr != nil {
+		if err := s.f.putErr(name); err != nil {
+			s.lost = s.f.dropOnPutErr
+			return err
+		}
+	}
 	s.f.files[s.wd+"/"+name] = data
 	return nil
 }

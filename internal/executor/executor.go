@@ -75,6 +75,9 @@ type ExecResult struct {
 	// ExecRequest.Restarts ran, and the code was left running on the target.
 	// Canceled is set too; ExitCode is -1: the outcome is not known.
 	Detached bool
+	// EndUnconfirmed is set when the script was to be stopped (timeout or
+	// cancel) but the target did not confirm that it ended: it may still run.
+	EndUnconfirmed bool
 	// Err is set when the executor could not run the script or the result
 	// cannot be trusted, for example when the sandbox supervisor ended
 	// unexpectedly. ExitCode is -1 then.
