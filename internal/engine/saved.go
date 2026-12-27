@@ -186,6 +186,10 @@ func (e *Engine) submitParsed(ctx context.Context, req Requester, a *action.Acti
 		e.audit(ctx, req.Actor, "validation_failed", "", a.ID, err.Error())
 		return nil, false, err
 	}
+	if err := action.CheckSubmitted(a); err != nil {
+		e.audit(ctx, req.Actor, "validation_failed", "", a.ID, err.Error())
+		return nil, false, err
+	}
 	e.catMu.Lock()
 	for _, l := range e.yaml {
 		if l.Action != nil && l.Action.ID == a.ID {
@@ -309,8 +313,14 @@ func (e *Engine) ApproveSubmission(ctx context.Context, id string, u *store.User
 		return err
 	}
 	// A version that was submitted before the check got stricter: approving
-	// it would only make it active and not offered at once.
-	if err := revalidateSaved(sa); err != nil {
+	// it would only make it active and not offered at once. What is refused
+	// in a submission is refused here too, but not in revalidateSaved: a
+	// version that is active already stays offered.
+	err = revalidateSaved(sa)
+	if err == nil {
+		err = action.CheckSubmitted(sa)
+	}
+	if err != nil {
 		e.audit(ctx, "user:"+u.Username, "validation_failed", "", v.ActionID, err.Error())
 		return err
 	}

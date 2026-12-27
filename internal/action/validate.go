@@ -1,6 +1,7 @@
 package action
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -201,12 +202,14 @@ func (v *validator) action(a *Action) {
 		v.declared[p.Name] = p
 	}
 	v.status(a)
-	for name := range a.Env {
+	for name, value := range a.Env {
 		if !EnvNameAllowed(name) {
 			v.bad("env %q is not an allowed variable name", name)
 		}
+		v.visible(envLabel(name), value)
 	}
 	v.files(a)
+	v.res.Warnings = append(v.res.Warnings, DefinitionWarnings(a)...)
 
 	maxParts := v.o.MaxParts
 	if maxParts <= 0 {
@@ -350,6 +353,57 @@ func (v *validator) files(a *Action) {
 		}
 		v.pathHits("file "+f.Name, string(data))
 	}
+}
+
+// IsBinary reports whether the content of a file is not plain text: it is not
+// valid UTF-8 or it has a NUL byte. The pages show such bytes as <0x...>.
+func IsBinary(data []byte) bool {
+	return !utf8.Valid(data) || bytes.IndexByte(data, 0) >= 0
+}
+
+// DefinitionWarnings returns the warnings about what a person cannot simply
+// read in the definition: files with binary content and secret parameters with
+// a default. Validate has them in its result; a stored action that is read back
+// without Validate gets them from here.
+func DefinitionWarnings(a *Action) []string {
+	var out []string
+	for _, f := range a.Files {
+		if data, err := FileData(f); err == nil && IsBinary(data) {
+			out = append(out, fmt.Sprintf(warnBinary, "file "+f.Name))
+		}
+	}
+	for _, name := range secretDefaults(a) {
+		out = append(out, fmt.Sprintf(warnUnshown, name))
+	}
+	return out
+}
+
+// secretDefaults lists the secret parameters that have a default.
+func secretDefaults(a *Action) []string {
+	var out []string
+	for _, p := range a.Params {
+		if p.Secret && p.Default != nil {
+			out = append(out, p.Name)
+		}
+	}
+	return out
+}
+
+// CheckSubmitted returns what is refused in a definition that somebody
+// submits, but not in one that the operator keeps as a file: a secret parameter
+// with a default. The value is never shown, so whoever reviews the submission
+// would approve something that the page cannot show. It is no rule of Validate:
+// the files of the operator and the versions that are active already stay as
+// they are. The message does not have the value.
+func CheckSubmitted(a *Action) error {
+	var problems []string
+	for _, name := range secretDefaults(a) {
+		problems = append(problems, fmt.Sprintf("parameter %q: a secret parameter of a submitted action must not have a default, because the reviewer cannot see the value", name))
+	}
+	if len(problems) == 0 {
+		return nil
+	}
+	return &ValidationError{Problems: problems}
 }
 
 // FileData returns the decoded content of a file.

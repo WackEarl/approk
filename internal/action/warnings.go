@@ -16,6 +16,7 @@ const (
 	kindSize    = "long script"
 	kindRestart = "restarts approk"
 	kindParam   = "parameter"
+	kindBinary  = "binary file"
 	kindOther   = "note"
 )
 
@@ -106,6 +107,8 @@ const (
 	warnLong         = "%s: %d characters exceeds the soft limit of %d"
 	warnRestarts     = "%s: this part restarts approk itself; the run continues after the restart with the test of this part"
 	warnOptional     = "%s: parameter %q is optional without a default, but the code needs a value"
+	warnBinary       = "%s: binary content, the bytes that are not text are shown as <0x...>"
+	warnUnshown      = "parameter %q: secret with a default, the value is not shown"
 )
 
 var (
@@ -114,6 +117,8 @@ var (
 	longRE      = regexp.MustCompile(`^(.+?): \d+ characters exceeds the soft limit of \d+$`)
 	restartRE   = regexp.MustCompile(`^(.+?): this part restarts approk itself`)
 	optionalRE  = regexp.MustCompile(`^(.+?): parameter (".*") is optional without a default`)
+	binaryRE    = regexp.MustCompile(`^(file .+?): binary content, `)
+	secretRE    = regexp.MustCompile(`^parameter (".*"): secret with a default, `)
 	shellRE     = regexp.MustCompile(`^(.+?): shellcheck: (.*)$`)
 )
 
@@ -188,6 +193,12 @@ func describeWarning(w string) WarningItem {
 		m := optionalRE.FindStringSubmatch(w)
 		it.Part, it.Kind = m[1], kindParam
 		it.Text = "The parameter " + m[2] + " may stay empty, but the code needs a value."
+	case binaryRE.MatchString(w):
+		it.Part, it.Kind = binaryRE.FindStringSubmatch(w)[1], kindBinary
+		it.Text = "This file is not plain text. The page shows all of it, with the bytes that are not text as <0x...>."
+	case secretRE.MatchString(w):
+		it.Kind = kindParam
+		it.Text = "The secret parameter " + secretRE.FindStringSubmatch(w)[1] + " has a default. It is used when a request gives no value, and it is not shown."
 	case shellRE.MatchString(w):
 		m := shellRE.FindStringSubmatch(w)
 		it.Part, it.Kind = m[1], kindShell
