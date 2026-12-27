@@ -142,3 +142,45 @@ func TestSavedHiddenCharacterIsRefusedOnEnable(t *testing.T) {
 		t.Fatalf("state after the refusal: %+v %v", h, err)
 	}
 }
+
+// A stored version with a filler character is not offered; one with an emoji
+// selector still is.
+func TestSavedHiddenFillerIsRefusedAndEmojiSelectorStays(t *testing.T) {
+	en := newEnv(t, nil)
+	en.storeHiddenVersion("filler", action.ApprovalRequired, func(a *action.Action) { a.Parts[0].Code += "\u3164" }, true)
+	en.storeHiddenVersion("emoji", action.ApprovalRequired, func(a *action.Action) { a.Parts[0].Code += " # \u2764\ufe0f" }, true)
+	c, err := en.e.Reload(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.Actions["filler"]; ok {
+		t.Error("the action with U+3164 is offered")
+	}
+	if err := loadedErr(c, "filler"); err == nil || !strings.Contains(err.Error(), "U+3164") {
+		t.Errorf("message: %v", err)
+	}
+	if c.Actions["emoji"] == nil || loadedErr(c, "emoji") != nil {
+		t.Errorf("the action with U+FE0F is not offered: %v", loadedErr(c, "emoji"))
+	}
+}
+
+func TestInvisibleCommentAndDecisionText(t *testing.T) {
+	for _, r := range []rune{0x17B4, 0x180B, 0x2800, 0xFE00, 0xE0100, 0xE0080, 0x3164, 0x202E} {
+		in := "a" + string(r) + "b"
+		if got := clipComment(in); got != "ab" {
+			t.Errorf("%U stays in a comment: %q", r, got)
+		}
+		if plainLine(in) {
+			t.Errorf("%U is accepted in a decision", r)
+		}
+	}
+	for _, r := range []rune{0x200C, 0x200D, 0xFE0E, 0xFE0F, 0x00A0} {
+		in := "a" + string(r) + "b"
+		if got := clipComment(in); got != in || !plainLine(in) {
+			t.Errorf("%U: comment %q, accepted in a decision %v", r, got, plainLine(in))
+		}
+	}
+	if got := clipComment("a\n\tb"); got != "a\n\tb" {
+		t.Errorf("line break and tab: %q", got)
+	}
+}

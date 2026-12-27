@@ -8,9 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 > **Upgrading:** run `approk validate` of the new version before you start it. An `env` value with an invisible or control character other than a line break and a tab (also a carriage return from CRLF line breaks) is refused now, as it is in code and titles since 1.2.0. An action file with such a value does not load, and a **saved action** with one is not offered any more: submit it again without the character.
+>
+> More characters count as invisible now: all default ignorable code points, variation selectors except U+FE0E and U+FE0F, and U+2028, U+2029 and U+2800. Action files with one of them do not load, and **saved actions** with one are not offered any more.
 
 ### Changed
 
+- More invisible characters are refused in submissions and actions and are removed from comments; decision texts with one are refused. The pages also write U+FE0E, U+FE0F and spaces other than U+0020 as `<U+XXXX>`, without refusing them.
 - A submitted action with a `default` for a `secret` parameter is refused, and an open submission with one cannot be approved. Action files load with a warning, and saved actions that are active stay offered (#674).
 - Cancelling answers `409` while a revert runs, while the run is being finished and while approk shuts down. It answered `202` before although nothing was cancelled (#597).
 - The message of a cancelled run names who cancelled it (#597).
