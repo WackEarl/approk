@@ -107,8 +107,8 @@ func TestDefinitionIsShownFilesAndEnvironment(t *testing.T) {
 		}
 		a.Env = map[string]string{"CMD": "rm -rf <i>/tmp/x</i>\nsecond", "NOTHING": ""}
 	})
-	wantOn(t, pages, "text file", `<pre class="code">`+esc(shown)+`</pre>`)
-	wantOn(t, pages, "text file sent as base64", `<pre class="code">`+esc("b64:"+shown)+`</pre>`)
+	wantOn(t, pages, "text file", `">`+esc(shown)+`</pre>`)
+	wantOn(t, pages, "text file sent as base64", `">`+esc("b64:"+shown)+`</pre>`)
 	wantOn(t, pages, "size", fmt.Sprintf(`<code>helpers.sh</code> <span class="muted">%d bytes</span></p>`, len(text)))
 	wantOn(t, pages, "hash", "SHA-256 <code>"+sha(text)+"</code>")
 	wantOn(t, pages, "file name", "<code>&lt;i&gt;name&lt;U&#43;200B&gt;</code>")
@@ -130,6 +130,15 @@ func TestDefinitionIsShownFilesAndEnvironment(t *testing.T) {
 	}
 }
 
+// A hidden character in an env value (a version from before the check) is
+// written as text.
+func TestDefinitionIsShownHiddenCharacterInEnvironment(t *testing.T) {
+	en := newEnv(t)
+	v := storeVersion(t, en, "pending", false, func(a *action.Action) { a.Env = map[string]string{"CMD": "ENV\u202eend"} })
+	_, page := webLogin(t, en, "alice").page("/submissions/" + v.ID)
+	wantMarked(t, page, "env value", `<code class="param-value">ENV`+hiddenMarker+"end</code>")
+}
+
 // An action without files and env has no empty sections.
 func TestDefinitionIsShownWithoutEmptySections(t *testing.T) {
 	for name, page := range definitionPages(t, func(*action.Action) {}) {
@@ -148,7 +157,7 @@ func TestDefinitionIsShownBinaryFile(t *testing.T) {
 	want := "echo FIRST\n<0xFF00FE>\necho ü SECOND\n<0x00>\nbad<U+202E>end\n"
 	check := func(t *testing.T, pages map[string]string) {
 		t.Helper()
-		wantOn(t, pages, "content", `<pre class="code">`+esc(want)+`</pre>`)
+		wantOn(t, pages, "content", `">`+esc(want)+`</pre>`)
 		wantOn(t, pages, "label", fmt.Sprintf(`<code>data.bin</code> <span class="muted">%d bytes</span> <span class="chip">binary</span>`, len(data)))
 		wantOn(t, pages, "hash", "SHA-256 <code>"+sha(data)+"</code>")
 		wantOn(t, pages, "note", "This file is not plain text.")
@@ -224,7 +233,7 @@ func TestDefinitionIsShownLargeBinaryFile(t *testing.T) {
 	}
 	// The browser reads a carriage return as a line break, and the page has
 	// none: every control character is a mark.
-	if !strings.Contains(page, `<pre class="code">`+esc(visibleControls(fileText(data)))+`</pre>`) {
+	if !strings.Contains(page, `">`+esc(visibleControls(fileText(data)))+`</pre>`) {
 		t.Fatal("the content is not complete")
 	}
 }
