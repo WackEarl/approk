@@ -288,6 +288,31 @@ func TestRemainingRevertOutputs(t *testing.T) {
 	})
 }
 
+// The message keeps the last attempt that ran something and why the run
+// halted at first, and does not grow with every attempt.
+func TestHaltedBefore(t *testing.T) {
+	const (
+		halt = "stopped at irreversible part c; part d failed"
+		ran  = "remaining revert: reverted: b; revert failed: a; not reverted: none (halted before: " + halt + ")"
+	)
+	for _, c := range []struct{ msg, last, first string }{
+		{"", "", ""},
+		{halt, halt, halt},
+		{ran, ran, halt},
+		{"remaining revert not started: x", "", ""},
+		{"remaining revert not started: x (halted before: " + halt + ")", halt, halt},
+		{"remaining revert cancelled by y before it started (halted before: " + ran + ")", ran, halt},
+		{"remaining revert not started: x (halted before: remaining revert not started: x (halted before: " + ran + "))", ran, halt},
+	} {
+		if got := haltedBefore(c.msg, false); got != c.last {
+			t.Errorf("haltedBefore(%q, false) = %q, want %q", c.msg, got, c.last)
+		}
+		if got := haltedBefore(c.msg, true); got != c.first {
+			t.Errorf("haltedBefore(%q, true) = %q, want %q", c.msg, got, c.first)
+		}
+	}
+}
+
 // The run changes its state between the look of Cancel and the cancel: the
 // second look finds its goroutine.
 func TestCancelLooksAgain(t *testing.T) {

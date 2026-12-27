@@ -768,13 +768,21 @@ func (e *Engine) releaseRunLocks(ctx context.Context, runID, actionID string) {
 	e.locksStillHeld(ctx, runID, actionID, err)
 }
 
+// Parts of the message of a remaining revert, which haltedBefore takes apart
+// again: the start of one that ran something, and what precedes the message
+// from before it.
+const (
+	remainingDetail  = "remaining revert: "
+	haltedBeforeMark = " (halted before: "
+)
+
 // runEnd describes the work whose end finishRun records.
 type runEnd struct {
 	work *activeWork
 	run  *store.Run
 	from []string // the states the run can be in
-	// remaining is set for a remaining revert, earlier is then the message
-	// of the run from when it halted.
+	// remaining is set for a remaining revert, earlier is then what its
+	// message keeps of the one from when the run halted (haltedBefore).
 	remaining bool
 	earlier   string
 }
@@ -787,9 +795,9 @@ func (e *Engine) finishRun(bk context.Context, end runEnd, state, msg string) {
 	e.setPhase(end.work, phaseFinishing)
 	r, detail := end.run, ""
 	if end.remaining {
-		detail = "remaining revert: "
+		detail = remainingDetail
 		if end.earlier != "" {
-			msg += " (halted before: " + end.earlier + ")"
+			msg += haltedBeforeMark + end.earlier + ")"
 		}
 		e.logStoreErr("store work directory cleanup time", r.ID, e.store.SetWorkdirCleanup(bk, r.ID, time.Now().Add(e.cfg.Retention.Workdir.D())))
 	}
