@@ -145,7 +145,7 @@ func TestLongLineSecretNone(t *testing.T) {
 		pieces []string
 		want   string
 	}{
-		{[]string{line[:longLine], "x\n"}, line[:longLine] + "\nx\n"},
+		{[]string{line[:longLine], "x\n"}, line[:longLine] + "x\n"},
 		{[]string{line[:longLine]}, line[:longLine] + "\n"},
 		{[]string{line[:longLine+1], "rest"}, line[:longLine+1] + "\nrest\n"},
 		{[]string{line, "rest\nnext\n"}, line + "\nrest\nnext\n"},
