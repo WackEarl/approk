@@ -510,9 +510,9 @@ func (e *Engine) execute(runID string) {
 		e.finishRun(bk, end, store.StateCancelled, err.Error()+" while queued")
 		return
 	}
-	// The check of the action and the start are two statements, and the saved action
-	// can be disabled or deleted between them (a human clicks while the lock
-	// is taken). The start repeats the check in its own UPDATE, so a run
+	// The check of the action and the start are two statements, and the saved
+	// action can be disabled or deleted between them (a human clicks while the
+	// lock is taken). The start repeats the check in its own UPDATE, so a run
 	// never becomes running after the action was locked.
 	if e.beforeStartRun != nil {
 		e.beforeStartRun(runID)

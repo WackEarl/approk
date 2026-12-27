@@ -140,3 +140,23 @@ func TestFinishRunStoreError(t *testing.T) {
 		}
 	})
 }
+
+// A revert run that continued after a restart of approk is recorded at the run
+// it reverts, like one that never stopped.
+func TestFinishRunOfResumedRevertRun(t *testing.T) {
+	en := newEnv(t, nil)
+	lockedAction(en)
+	original := en.finishedRun("act")
+	en.addAction(restartingAction())
+	r := en.startedRestarting("selfrestart")
+	if _, err := openSide(t, en).Exec(`UPDATE runs SET revert_of = ? WHERE id = ?`, original.ID, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	en.reopen()
+	if got := en.waitFinal(r.ID); got.State != store.StateSucceeded {
+		t.Fatalf("run is %q (%s)", got.State, got.Message)
+	}
+	if ev := en.auditEvents(original.ID); countCalls(ev, "revert_finished") != 1 {
+		t.Errorf("audit of the original run %v, want one revert_finished", ev)
+	}
+}

@@ -656,6 +656,24 @@ func TestCancelBeforeShutdown(t *testing.T) {
 			t.Errorf("beginRevert() = %v, want the cancel", err)
 		}
 	})
+	// A remaining revert is not started while approk stops: the run stays
+	// halted and the button comes back after the start.
+	t.Run("remaining revert after the stop", func(t *testing.T) {
+		en := newEnv(t, nil)
+		en.lockedHaltingAction("exit 0")
+		r := en.finishedRun("halts")
+		en.e.Shutdown(5 * time.Second)
+		if err := en.startPlannedRevert(r.ID); !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "approk is shutting down") {
+			t.Errorf("StartRemainingRevert() = %v, want a conflict", err)
+		}
+		if s := en.state(r.ID); s != store.StateHalted {
+			t.Errorf("run is %q, want it still halted", s)
+		}
+		w := &activeWork{runID: r.ID}
+		if err := en.e.beginRevert(t.Context(), w); !errors.Is(err, ErrShutdown) || w.phase != phaseCancellable {
+			t.Errorf("beginRevert() = %v, phase %v; want ErrShutdown and no revert", err, w.phase)
+		}
+	})
 	t.Run("cancel after the stop", func(t *testing.T) {
 		en := newEnv(t, longLockWait)
 		en.holdTarget()

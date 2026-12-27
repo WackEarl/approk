@@ -1652,44 +1652,75 @@ func (e *Engine) ExpireApprovals(ctx context.Context) {
 
 // ---- cancel, dry run button, locks ----
 
-// Cancel stops a run: pending and queued runs end as cancelled, active
-// runs are terminated and reverted.
+// Cancel stops a run: pending and queued runs end as cancelled, a running run
+// is terminated and reverted, a run that waits for the restart of approk ends
+// as interrupted and keeps its locks. A revert that runs, a run that is being
+// finished and a shutdown refuse it with ErrConflict. An accepted cancel is in
+// the audit log.
 func (e *Engine) Cancel(ctx context.Context, runID, actor string) error {
-	r, err := e.store.GetRun(ctx, runID)
-	if errors.Is(err, store.ErrNotFound) {
-		return ErrNotFound
-	} else if err != nil {
-		return err
+	var state string
+	// The run can change between the look at it and the cancel. Look again
+	// once: the second look finds its goroutine or its end.
+	for range 2 {
+		r, err := e.store.GetRun(ctx, runID)
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		state = r.State
+		done, ended, err := e.cancelRun(ctx, r, actor)
+		if err != nil {
+			return err
+		}
+		if !done {
+			continue
+		}
+		e.audit(ctx, actor, "cancel", runID, r.ActionID, "")
+		if ended {
+			e.writeRunJSON(ctx, runID)
+			e.emit(Event{Name: EventRunFinished, RunID: runID})
+		}
+		return nil
 	}
+	return fmt.Errorf("%w: run is %s", ErrConflict, state)
+}
+
+// cancelRun cancels r as it was read. done is false when the run is not in
+// that state any more or cannot be cancelled in it. ended says that this call
+// ended the run, so that the caller has to announce it; otherwise finishRun
+// or abandonRestart does.
+func (e *Engine) cancelRun(ctx context.Context, r *store.Run, actor string) (done, ended bool, err error) {
+	why := "cancelled by " + actor
 	switch r.State {
 	case store.StatePendingApproval, store.StateDryRun:
-		ap, err := e.store.ApprovalByRun(ctx, runID)
-		if err == nil {
-			err = e.store.CloseApproval(ctx, ap.ID, store.ApprovalCancelled, actor, "cancelled by "+actor, store.StateCancelled, "cancelled by "+actor)
+		if ap, aerr := e.store.ApprovalByRun(ctx, r.ID); aerr == nil {
+			done, err = true, e.store.CloseApproval(ctx, ap.ID, store.ApprovalCancelled, actor, why, store.StateCancelled, why)
 		} else {
-			_, err = e.store.SetRunState(ctx, runID, []string{r.State}, store.StateCancelled, "cancelled by "+actor)
+			done, err = e.store.SetRunState(ctx, r.ID, []string{r.State}, store.StateCancelled, why)
 		}
 		if err != nil {
-			return fmt.Errorf("%w: %w", ErrConflict, err)
+			return false, false, fmt.Errorf("%w: %w", ErrConflict, err)
 		}
-		e.stopDryRun(runID)
+		if done {
+			e.stopDryRun(r.ID)
+		}
+		return done, done, nil
 	case store.StateQueued, store.StateRunning, store.StateReverting, store.StateRestarting:
-		if accepted, err := e.requestCancel(runID, actor); err != nil {
-			return err
-		} else if accepted {
-			break
+		if done, err = e.requestCancel(r.ID, actor); done || err != nil {
+			return done, false, err
 		}
-		if ok, _ := e.store.SetRunState(ctx, runID, []string{store.StateQueued}, store.StateCancelled, "cancelled by "+actor); !ok {
-			return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
+		// Nothing works on the run.
+		switch r.State {
+		case store.StateQueued:
+			done, err = e.store.SetRunState(ctx, r.ID, []string{store.StateQueued}, store.StateCancelled, why)
+			return done, done, err
+		case store.StateRestarting:
+			done, err = e.abandonRestart(e.detached(), r, why+restartCancelled)
+			return done, false, err
 		}
-	default:
-		return fmt.Errorf("%w: run is %s", ErrConflict, r.State)
 	}
-	e.audit(ctx, actor, "cancel", runID, r.ActionID, "")
-	if cur, err := e.store.GetRun(ctx, runID); err == nil && store.Final(cur.State) {
-		e.emit(Event{Name: EventRunFinished, RunID: runID})
-	}
-	return nil
+	return false, false, nil
 }
 
 // StartDryRun starts a dry run of a pending run after a human has seen

@@ -458,7 +458,7 @@ func setRunState(ctx context.Context, db execer, id string, from []string, to, m
 		q += `, finished_at = ?`
 		args = append(args, ts(now()))
 	}
-	q += ` WHERE id = ? AND state IN (?` + strings.Repeat(",?", len(from)-1) + `)` //nolint:gosec // G202: only placeholders and a validated integer are concatenated; values are bound
+	q += ` WHERE id = ? AND state IN (?` + strings.Repeat(",?", len(from)-1) + `)`
 	args = append(args, id)
 	for _, f := range from {
 		args = append(args, f)
