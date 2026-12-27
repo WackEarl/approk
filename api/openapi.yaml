@@ -1086,7 +1086,7 @@ paths:
       tags: [Runs]
       operationId: cancelRun
       summary: Cancel a run
-      description: Clients need the permission `cancel` and can cancel only their own runs. Viewers cannot cancel.
+      description: Clients need the permission `cancel` and can cancel only their own runs. Viewers cannot cancel. A run in `restarting` ends as `interrupted` and keeps its locks.
       x-approk-access: any
       x-approk-client-permission: cancel
       security:
@@ -1107,7 +1107,11 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          $ref: "#/components/responses/Conflict"
+          description: The run has already finished or is being finished, a revert runs (it goes to its end), or approk is shutting down (`conflict`). Nothing was cancelled.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
   /api/v1/runs/{id}/dry-run:
     parameters:
       - $ref: "#/components/parameters/Id"

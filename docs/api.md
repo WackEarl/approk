@@ -100,15 +100,22 @@ decides the request elsewhere. The client needs the permission `cancel`
 - A run that is `pending_approval` (or in a dry run) ends as `cancelled`, and
   its approval is closed. A later approval of it is refused, so a run that
   the client gave up on cannot start afterwards.
-- A queued run ends as `cancelled`. A running or reverting run is terminated
-  and reverted, as when an approver cancels it.
-- The answer is `202` with `{"status": "cancel requested"}`. A run that has
-  already finished answers `409`. A client with `cancel`
+- A queued run ends as `cancelled`. A running run is terminated and reverted, as
+  when an approver cancels it. A remaining revert that still waits does not
+  start, and the run is `halted` again.
+- A run that waits for the restart of approk (`restarting`) ends as
+  `interrupted` and keeps its locks until a person releases them, because
+  something may still run on the target.
+- The answer is `202` with `{"status": "cancel requested"}`. It is `409`, and
+  nothing is cancelled, when the run has already finished or is just being
+  finished (`the run is already finishing`), while a revert runs (`the revert
+  runs to its end and cannot be cancelled`) and while approk shuts down
+  (`approk is shutting down`). A client with `cancel`
   that can see another client's run gets `403`, and so does a client without
   `cancel` that can see the run. A client that cannot see the run (another
   client's run without `read_all_runs`) gets `404`, like an unknown run.
-- The audit log records `cancel`, and a `run_finished` callback is sent when
-  the run ends as `cancelled`.
+- The audit log records an accepted `cancel`, and one `run_finished` callback is
+  sent when the run has ended.
 - A run that is cancelled while it waits for approval (`pending_approval` or
   `dry_run`) ends as `cancelled`, and its approval gets the state `cancelled` (not
   `denied`), with `decided_by` the one who cancelled it and the comment
