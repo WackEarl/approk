@@ -493,6 +493,8 @@ The plan is **reported by the script**: approk does not verify that a dry run ch
 
 **Risk:** In a dry run, code runs that nobody has approved yet, and a part may ignore `APPROK_DRY_RUN`. A dry run before approval runs automatically only for fixed actions maintained by the admin. For ad-hoc scripts **no** automatic dry run runs before approval, not even with the permission `dry_run_adhoc`. There is only the button "Start dry run" after a human has looked at the code. The dry run never uses backup, revert or test.
 
+**One at a time:** a request has at most one dry run at any moment, and it never runs next to the run itself. While a dry run is running, another start and every approval (also a vote that is not the last one) are refused with `409`; both checks are part of the write in the database, so two requests at the same moment cannot both pass. Whatever closes the request (denied, expired, cancelled, `stale`) stops the script of the dry run, or keeps it from starting, and its plan is not stored. A dry run that was interrupted by a restart of approk ends as `failed` with the result `dry run interrupted by a restart`. It does not start again by itself; the request can be approved, and a person can start a new dry run.
+
 ### 9.3 Login and clients
 
 **Users (web UI):**
