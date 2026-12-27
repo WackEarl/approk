@@ -498,7 +498,9 @@ func (ss *sshSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) 
 		return res, nil
 	}
 	if res.TimedOut || res.Canceled {
-		err = ss.kill(req.Key(), done)
+		var ended bool
+		ended, err = ss.kill(req.Key(), done)
+		res.EndUnconfirmed = !ended
 	}
 	var ee *ssh.ExitError
 	var missing *ssh.ExitMissingError
@@ -581,17 +583,21 @@ func (ss *sshSession) start(ctx context.Context, h header, log io.Writer, timeou
 // then SIGKILL after the wrapper's grace period), then waits for the exec
 // session to end. Both steps together take at most the grace period plus
 // 5 s; when the target does not answer in time, the connection is closed,
-// which also ends the exec session.
-func (ss *sshSession) kill(key string, done <-chan error) error {
+// which also ends the exec session. ended reports whether the target
+// confirmed the end: by the exit status of the exec session, or by its answer
+// to the kill. Without that the script may still run, for example when the
+// connection was lost.
+func (ss *sshSession) kill(key string, done <-chan error) (ended bool, err error) {
 	ctx, cancel := context.WithTimeout(context.Background(), ss.s.grace+5*time.Second)
 	defer cancel()
-	_, _ = callOK(ctx, ss.client, ss.s.command, header{mode: "kill", run: ss.run, name: key}, answerLimit)
+	_, killErr := callOK(ctx, ss.client, ss.s.command, header{mode: "kill", run: ss.run, name: key}, answerLimit)
 	select {
-	case err := <-done:
-		return err
+	case err = <-done:
+		_, exited := errors.AsType[*ssh.ExitError](err)
+		return err == nil || exited || killErr == nil, err
 	case <-ctx.Done():
 		_ = ss.client.Close()
-		return errors.New("remote process did not stop")
+		return false, errors.New("remote process did not stop")
 	}
 }
 

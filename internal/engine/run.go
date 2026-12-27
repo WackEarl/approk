@@ -285,13 +285,22 @@ func (rc *runCtx) exec(ctx context.Context, s executor.Session, p action.Part, m
 	}
 	switch {
 	case res.TimedOut:
-		lw.Note("%s timed out after %s", step, timeout)
+		lw.Note("%s timed out after %s%s", step, timeout, stopNote(res))
 	case res.Canceled:
-		lw.Note("%s cancelled", step)
+		lw.Note("%s cancelled%s", step, stopNote(res))
 	default:
 		lw.Note("%s exited with %d", step, res.ExitCode)
 	}
 	return res
+}
+
+// stopNote is added to the message of a stopped script when the target did not
+// confirm that it ended.
+func stopNote(res executor.ExecResult) string {
+	if res.EndUnconfirmed {
+		return "; the remote process did not stop"
+	}
+	return ""
 }
 
 // runTest runs a test script with retries within its total timeout.
@@ -879,9 +888,9 @@ func (rc *runCtx) runPart(ctx context.Context, i int, p action.Part, res *partRe
 	rp.ExitCode = new(r.ExitCode)
 	switch {
 	case r.TimedOut:
-		return fail(PartTimeout, "code timed out")
+		return fail(PartTimeout, "code timed out"+stopNote(r))
 	case r.Canceled:
-		return fail(PartFailed, "cancelled")
+		return fail(PartFailed, "cancelled"+stopNote(r))
 	case r.Err != nil:
 		return fail(PartFailed, r.Err.Error())
 	case r.ExitCode != 0:
