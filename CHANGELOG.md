@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-27
+
+Feature release after 1.1.0. Bots can ask a person a question and get the answer (decisions), with screenshots if needed. The inbox shows everything that waits for you, reviewer bots work over MCP, and the rights of a client can be changed without a new token. The code is that of 1.2.0-rc5: only the version number and this changelog changed. The full details of every change are in the sections 1.2.0-rc1 to 1.2.0-rc5 below.
+
+> **Upgrading from 1.1.0:**
+>
+> 1. Take a backup first (`approk backup <file>`). The migrations `0016` to `0021` run at the start and cannot be undone: a 1.1.0 binary refuses the migrated database, so the way back is this backup.
+> 2. Run `approk validate` of the new version before you start it. It names the actions that are refused now: `approval: none` with a `string` pattern that can match a shell metacharacter, invisible or control characters in code and titles (also CRLF line breaks), a `default` that is a list, a map or an unquoted YAML timestamp, a `min` or `max` that is not finite, and for an `int` a notation such as `1e18` from 2^53 on. approk itself starts, only such an action is not offered.
+> 3. With `review.required_for` and `review.reviewers`, a request reaches the approvers up to `review.hold_timeout` (10 minutes) later. Set `review.hold_until_answered: false` unless a reviewer is woken by a callback and answers in that time.
+> 4. At the first start, `queued` runs older than `limits.queued_max_age` (3h) end as `queued_timeout`, and open approvals of runs on an `ssh` executor become `stale` once. Request them again.
+> 5. Every client that is not revoked may ask decisions after the update. Take the right away with `approk client set NAME --ask-decision=false`.
+>
+> No new configuration key is required. From 1.2.0-rc5 there is nothing to do; from an earlier release candidate, see the notes of the sections after it.
+
+### Added
+
+- **Decisions:** a client asks a question with 2 to 6 options, a person answers with one tap on the phone, and the client gets the answer as a callback or reads it (#543, #544).
+- **Images in decisions and documents,** with a full-screen viewer and a before/after comparison. Images by file name are off until `documents.import_dir` is set (#586).
+- **Inbox:** open decisions and new documents next to the approvals, a *Next decision* button, and the time left on approval cards (#585, #557).
+- **Reviews over MCP:** `approk_list_reviews`, `approk_get_review`, `approk_answer_review`. A request that asked for reviews is held back until they are answered or the time is over.
+- **Rights of a client without a new token:** `approk client set`, an admin page and `PATCH /api/v1/admin/clients/{id}` (#548).
+- `limits.queued_max_age`: a run that waits too long in `queued` ends as `queued_timeout` (#518).
+
+### Changed
+
+- **For clients:** a run withdrawn before a decision has the approval state `cancelled`, not `denied` (#532). A second open ad-hoc request with the same title is refused with `409` (#533). Every image needs an alt text and a matching `mime` (#586).
+- Approval page and run page: the parts and the log come first.
+- A user keeps at most 20 sign-in sessions.
+
+### Fixed
+
+- Large integers are taken, shown, approved and sent exactly (#595).
+- An action definition can no longer end approk (#612).
+- A slow callback target no longer delays the callbacks of other clients (#517).
+- SQLite syncs every commit to disk (#552).
+- The ssh executor offers only the host key types that `known_hosts` has.
+- Cancelling, denying or expiring a request stops its running dry run.
+- The web app no longer keeps an old style sheet after an update (#584).
+
+### Security
+
+- Invisible and direction-changing characters are refused in what an approver reads, and made visible in what is already stored (#551).
+- The check of `approval: none` reads the syntax tree of the pattern (#411) and is applied to saved actions again when they are loaded (#412).
+- A run of a saved action can no longer start after the action was disabled or deleted.
+- The target of an `ssh` executor is part of the binding hash.
+- The session cookie is `Secure` behind a trusted TLS proxy.
+
 ## [1.2.0-rc5] - 2026-12-27
 
 Fifth release candidate of 1.2.0: everything of 1.2.0-rc4 and four fixes. Large integers are taken, shown, approved and sent exactly (#595), an action definition can no longer end approk (#612), inbox cards show how long an approval is still open (#557), and the form *Request review* is a normal card again (#550). There is no new database migration and no new configuration key.
@@ -751,7 +798,8 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
-[Unreleased]: https://github.com/WackEarl/approk/compare/v1.2.0-rc5...HEAD
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.2.0...HEAD
+[1.2.0]: https://github.com/WackEarl/approk/compare/v1.1.0...v1.2.0
 [1.2.0-rc5]: https://github.com/WackEarl/approk/compare/v1.2.0-rc4...v1.2.0-rc5
 [1.2.0-rc4]: https://github.com/WackEarl/approk/compare/v1.2.0-rc3...v1.2.0-rc4
 [1.2.0-rc3]: https://github.com/WackEarl/approk/compare/v1.2.0-rc2...v1.2.0-rc3
