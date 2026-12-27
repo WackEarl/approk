@@ -34,6 +34,7 @@ func checkHidden(t *testing.T, text, host string) {
 
 func TestAuditHidesURL(t *testing.T) {
 	closed := func(t *testing.T) string {
+		t.Helper()
 		l, err := net.Listen("tcp", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -43,6 +44,7 @@ func TestAuditHidesURL(t *testing.T) {
 	}
 	server := func(h http.HandlerFunc) func(t *testing.T) string {
 		return func(t *testing.T) string {
+			t.Helper()
 			srv := httptest.NewServer(h)
 			t.Cleanup(srv.Close)
 			return srv.Listener.Addr().String()
