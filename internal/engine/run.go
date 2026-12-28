@@ -217,6 +217,11 @@ func (rc *runCtx) withInputs(ctx context.Context, s executor.Session, env map[st
 	return out, nil
 }
 
+// sessionRequestMax bounds each request that prepares a session or uploads to
+// it: the context of a run ends late or not at all, and a target can accept the
+// connection without answering (tests shorten it).
+var sessionRequestMax = 30 * time.Second
+
 // outputsAfterEnd bounds reading the outputs of a part whose run was cancelled
 // or timed out, for all outputs of the part together (tests shorten it).
 var outputsAfterEnd = 10 * time.Second

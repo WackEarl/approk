@@ -308,3 +308,127 @@ func TestSessionUploadFails(t *testing.T) {
 		}
 	})
 }
+
+// A target that accepts connection and login, but no longer answers, must not
+// keep a run waiting.
+func TestTargetStopsAnswering(t *testing.T) {
+	setup := func(t *testing.T) (*env, *sshfake.Server) {
+		t.Helper()
+		old := sessionRequestMax
+		sessionRequestMax = time.Second
+		t.Cleanup(func() { sessionRequestMax = old })
+		return newSSHEnv(t, nil)
+	}
+	const cause = "the target did not answer within 1s"
+	// finished is en.wait with room for the grace of the stop as well.
+	finished := func(en *env, id string) *store.Run {
+		en.t.Helper()
+		deadline := time.Now().Add(15 * time.Second)
+		for !store.Final(en.state(id)) {
+			if time.Now().After(deadline) {
+				en.t.Fatalf("run %s stuck in %s", id, en.state(id))
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return en.wait(id)
+	}
+	// loseConnection lets the stop of the part drop the connection, and leaves
+	// the preparation of the connections that hang picks unanswered.
+	loseConnection := func(srv *sshfake.Server, hang func(conn int) bool) {
+		srv.SetHook(func(r sshfake.Request) sshfake.Verdict {
+			switch {
+			case r.Mode == "kill":
+				return sshfake.Drop
+			case r.Mode == "prepare" && hang(r.Conn):
+				return sshfake.Hang
+			}
+			return sshfake.Pass
+		})
+	}
+	// start approves a run of the action without waiting for it.
+	start := func(en *env, a action.Action) *store.Run {
+		en.t.Helper()
+		en.addAction(a)
+		r := en.request(a.ID, nil)
+		if err := en.approve(r.ID, ApprovalInput{}); err != nil {
+			en.t.Fatal(err)
+		}
+		return r
+	}
+
+	t.Run("no command runs any more", func(t *testing.T) {
+		en, srv := setup(t)
+		r := en.startSlowOutput(srv, 2*time.Second)
+		srv.HoldExec()
+		r = finished(en, r.ID)
+		if r.State != store.StateHalted || !strings.Contains(r.Message, "revert of part a failed") {
+			t.Errorf("run is %s (%s), want halted by the failed revert", r.State, r.Message)
+		}
+		if got := archived(t, r, "parts/01-a/revert.log"); !strings.Contains(got, cause) {
+			t.Errorf("revert log %q, want the cause", got)
+		}
+	})
+	t.Run("one preparation hangs", func(t *testing.T) {
+		en, srv := setup(t)
+		loseConnection(srv, func(conn int) bool { return conn == 2 })
+		r := finished(en, en.startSlowOutput(srv, 2*time.Second).ID)
+		if r.State != store.StateReverted {
+			t.Errorf("run is %s (%s), want reverted\n%s", r.State, r.Message, archived(t, r, "run.log"))
+		}
+		if n := srv.Conns(); n != 3 {
+			t.Errorf("%d connections, want a third one for the revert", n)
+		}
+	})
+	t.Run("no session for the outputs", func(t *testing.T) {
+		en, srv := setup(t)
+		loseConnection(srv, func(conn int) bool { return conn > 1 })
+		p := part("a", action.Reversible, `sleep 30`)
+		p.Outputs, p.Timeout = []string{"x", "y", "z"}, action.Duration(2*time.Second)
+		r := finished(en, start(en, action.Action{ID: "act", Title: "t", Parts: []action.Part{p}}).ID)
+		if r.State != store.StateHalted {
+			t.Errorf("run is %s (%s), want halted", r.State, r.Message)
+		}
+		log := archived(t, r, "parts/01-a/run.log")
+		for _, n := range p.Outputs {
+			if !strings.Contains(log, "output "+n+" not available: ") {
+				t.Errorf("run log %q, want a line for output %s", log, n)
+			}
+		}
+		if n := srv.Conns(); n != 3 {
+			t.Errorf("%d connections, want one to read the outputs and one for the revert", n)
+		}
+	})
+	t.Run("upload of a file hangs", func(t *testing.T) {
+		en, srv := setup(t)
+		srv.SetHook(func(r sshfake.Request) sshfake.Verdict {
+			if r.Mode == "put" {
+				return sshfake.Hang
+			}
+			return sshfake.Pass
+		})
+		a := action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")},
+			Files: []action.File{{Name: "one", Content: "1"}}}
+		r := finished(en, start(en, a).ID)
+		if got := r.Parts[0].Message; !strings.HasPrefix(got, "executor: ") || !strings.Contains(got, cause) {
+			t.Errorf("message %q, want the cause", got)
+		}
+	})
+	t.Run("upload of an input hangs", func(t *testing.T) {
+		en, srv := setup(t)
+		srv.SetHook(func(r sshfake.Request) sshfake.Verdict {
+			if r.Mode == "put" && r.Conn == 1 {
+				return sshfake.Hang
+			}
+			return sshfake.Pass
+		})
+		a, b := part("a", action.Reversible, `printf 41 >"$APPROK_OUT/x"`), part("b", action.Safe, "exit 0")
+		a.Outputs, b.Inputs = []string{"x"}, []string{"x"}
+		r := finished(en, start(en, action.Action{ID: "act", Title: "t", Parts: []action.Part{a, b}}).ID)
+		if got := r.Parts[1].Message; !strings.HasPrefix(got, "inputs: ") || !strings.Contains(got, cause) {
+			t.Errorf("message %q, want the cause", got)
+		}
+		if r.State != store.StateReverted {
+			t.Errorf("run is %s (%s), want reverted", r.State, r.Message)
+		}
+	})
+}
