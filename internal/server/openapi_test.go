@@ -69,8 +69,11 @@ var webUIRoutes = []string{
 	"POST /admin/clients",
 	"GET /admin/clients/{id}/edit",
 	"POST /admin/clients/{id}/rights",
+	"GET /admin/clients/{id}/rotate",
 	"POST /admin/clients/{id}/rotate",
+	"GET /admin/clients/{id}/revoke",
 	"POST /admin/clients/{id}/revoke",
+	"GET /admin/clients/{id}/callback",
 	"POST /admin/clients/{id}/callback",
 	"POST /admin/reload",
 	"GET /documents",
@@ -633,20 +636,22 @@ func TestOpenAPIResponsesMatchServer(t *testing.T) {
 
 	// Admin.
 	k.do(admin, "listUsers", nil, "", nil, 200)
-	user := asMap(t, k.do(admin, "createUser", nil, "", map[string]any{"username": "carol", "password": password, "role": "viewer"}, 201))
-	k.do(admin, "createUser", nil, "", map[string]any{"username": "carol", "password": password, "role": "viewer"}, 400)
+	user := asMap(t, k.do(admin, "createUser", nil, "", map[string]any{"confirm_password": password, "username": "carol", "password": password, "role": "viewer"}, 201))
+	k.do(admin, "createUser", nil, "", map[string]any{"confirm_password": password, "username": "carol", "password": password, "role": "viewer"}, 400)
 	k.do(admin, "disableUser", id(field(t, user["user"].(map[string]any), "id")), "", nil, 200)
 	k.do(admin, "disableUser", id("nope"), "", nil, 404)
 	k.do(approver, "listUsers", nil, "", nil, 403)
-	created := asMap(t, k.do(admin, "createClient", nil, "", map[string]any{"name": "extra", "permissions": map[string]any{"actions": []string{"hello"}, "cancel": true}}, 201))
+	created := asMap(t, k.do(admin, "createClient", nil, "", map[string]any{"confirm_password": password, "name": "extra", "permissions": map[string]any{"actions": []string{"hello"}, "cancel": true}}, 201))
 	clientID := id(field(t, created["client"].(map[string]any), "id"))
 	k.do(admin, "listClients", nil, "", nil, 200)
-	k.do(admin, "rotateClientToken", clientID, "", nil, 200)
-	k.do(admin, "setClientCallback", clientID, "", map[string]any{"url": "https://hooks.example/approk"}, 200)
-	k.do(admin, "setClientCallback", clientID, "", map[string]any{"url": "ftp://hooks.example"}, 400)
-	k.do(admin, "removeClientCallback", clientID, "", nil, 200)
-	k.do(admin, "revokeClient", clientID, "", nil, 200)
-	k.do(admin, "revokeClient", id("nope"), "", nil, 404)
+	confirm := map[string]any{"confirm_password": password}
+	k.do(admin, "rotateClientToken", clientID, "", map[string]any{"confirm_password": "wrong password!"}, 403)
+	k.do(admin, "rotateClientToken", clientID, "", confirm, 200)
+	k.do(admin, "setClientCallback", clientID, "", map[string]any{"confirm_password": password, "url": "https://hooks.example/approk"}, 200)
+	k.do(admin, "setClientCallback", clientID, "", map[string]any{"confirm_password": password, "url": "ftp://hooks.example"}, 400)
+	k.do(admin, "removeClientCallback", clientID, "", confirm, 200)
+	k.do(admin, "revokeClient", clientID, "", confirm, 200)
+	k.do(admin, "revokeClient", id("nope"), "", confirm, 404)
 	k.do(admin, "reloadConfig", nil, "", nil, 200)
 	k.do(admin, "getValidation", nil, "", nil, 200)
 

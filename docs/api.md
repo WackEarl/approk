@@ -15,6 +15,35 @@ Authentication:
 Approving and denying always needs a user session; API tokens can never
 approve.
 
+### Confirming admin actions
+
+An admin session alone cannot create or change access. These requests also need
+the password of the signed-in admin and, when that admin uses TOTP, a code, as
+`confirm_password` and `confirm_code` in the JSON body (also of `DELETE` and
+`rotate`, which have no other content):
+
+- `POST /admin/users`
+- `POST /admin/clients`, `PATCH` and `DELETE /admin/clients/{id}`,
+  `POST /admin/clients/{id}/rotate`
+- `PUT` and `DELETE /admin/clients/{id}/callback`
+
+```sh
+curl -b cookies.txt -H "X-CSRF-Token: $CSRF" -H 'Content-Type: application/json' \
+  -d '{"confirm_password": "...", "confirm_code": "123456"}' \
+  https://approk.example/api/v1/admin/clients/$ID/rotate
+```
+
+`password` in `POST /admin/users` is the password of the new user. A code is an
+authenticator code or a recovery code and works once, so two actions need two
+codes. A missing or wrong password is `403` with code `bad_login`, a missing or
+wrong code `403` with `bad_totp`; nothing is changed then. After 5 wrong
+attempts every confirmation of that user, including turning TOTP on or off, is
+refused for 15 minutes with `429` and code `throttled`; a missing field does not
+count. Refusals are audited as `stepup_failed` and `stepup_throttled` with the
+name of the action. Disabling a user (`DELETE /admin/users/{id}`) and
+`POST /admin/reload` need no confirmation, and neither do `approk user` and
+`approk client` on the console.
+
 ## OpenAPI description
 
 [`api/openapi.yaml`](../api/openapi.yaml) describes the API as OpenAPI 3.1:
@@ -74,10 +103,10 @@ fails the tests.
 | `POST /approvals/{id}/approve` | approver | `{categories: {part: category}, backup, double_confirm, confirm_failed_review}` |
 | `POST /approvals/{id}/deny` | approver | `{reason}` |
 | `GET /audit?q=&actor=&event=&action=&run=&from=&to=` | user, client with `read_audit` | search the audit log |
-| `GET/POST /admin/users`, `DELETE /admin/users/{id}` | admin | users (delete disables) |
-| `GET/POST /admin/clients`, `DELETE /admin/clients/{id}`, `POST /admin/clients/{id}/rotate` | admin | clients and tokens |
-| `PATCH /admin/clients/{id}` | admin | change the rights of a client that is not revoked, without a new token: `{"permissions": {"ask_decision": false, "actions": ["a"]}}`. Only the named rights change, `actions` replaces the list; an unknown key, `name`, `token` or an empty body is `400`, an unknown client `404`, a revoked one `409`. Answers `{"client", "changes": ["-ask_decision", "actions+=a"]}` (an empty list when nothing changed). Only a user session of an admin: a client token, even with every right, an approver and a viewer get `403`. Audit `client_rights_changed`. |
-| `PUT /admin/clients/{id}/callback`, `DELETE /admin/clients/{id}/callback` | admin | set the callback URL `{url}` (returns a new signing secret once) or remove it. A bearer token for the callback is not part of the API: the operator configures it in the configuration file ([callbacks](callbacks.md#bearer-token)) |
+| `GET/POST /admin/users`, `DELETE /admin/users/{id}` | admin | users (delete disables); creating one needs the [confirmation](#confirming-admin-actions) |
+| `GET/POST /admin/clients`, `DELETE /admin/clients/{id}`, `POST /admin/clients/{id}/rotate` | admin | clients and tokens; every change needs the [confirmation](#confirming-admin-actions) |
+| `PATCH /admin/clients/{id}` | admin | change the rights of a client that is not revoked, without a new token: `{"permissions": {"ask_decision": false, "actions": ["a"]}, "confirm_password": "..."}` ([confirmation](#confirming-admin-actions)). Only the named rights change, `actions` replaces the list; an unknown key, `name`, `token` or an empty body is `400`, an unknown client `404`, a revoked one `409`. Answers `{"client", "changes": ["-ask_decision", "actions+=a"]}` (an empty list when nothing changed). Only a user session of an admin: a client token, even with every right, an approver and a viewer get `403`. Audit `client_rights_changed`. |
+| `PUT /admin/clients/{id}/callback`, `DELETE /admin/clients/{id}/callback` | admin | set the callback URL `{url}` (returns a new signing secret once) or remove it, both with the [confirmation](#confirming-admin-actions). A bearer token for the callback is not part of the API: the operator configures it in the configuration file ([callbacks](callbacks.md#bearer-token)) |
 | `POST /admin/reload`, `GET /admin/validation` | admin | reload actions, validation results |
 | `POST /documents` | client with `share_document` | share a read-only document (see below) |
 | `GET /documents`, `GET /documents/{id}` | user | list and read shared documents |

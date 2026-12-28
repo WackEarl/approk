@@ -6,10 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/admin"
+	"github.com/WackEarl/approk/internal/auth"
 	"github.com/WackEarl/approk/internal/store"
 )
 
@@ -107,7 +110,7 @@ func TestAccessibilityAxe(t *testing.T) {
 	}
 	fullSub := storeVersion(t, en, "full-review", false, full)
 	storeVersion(t, en, "full-action", true, full)
-	pages := []string{"/submissions/" + fullSub.ID, "/actions/full-action", "/decisions", "/decisions/" + openDec, "/decisions/" + answerDec, "/decisions/" + expiredDec, "/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + docApproval, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/runs/" + savedRun + "#template", "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/admin/clients/" + rightsBot.ID + "/edit", "/status"}
+	pages := []string{"/submissions/" + fullSub.ID, "/actions/full-action", "/decisions", "/decisions/" + openDec, "/decisions/" + answerDec, "/decisions/" + expiredDec, "/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + docApproval, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/runs/" + savedRun + "#template", "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/admin/clients/" + rightsBot.ID + "/edit", "/admin/clients/" + rightsBot.ID + "/rotate", "/admin/clients/" + rightsBot.ID + "/revoke", "/admin/clients/" + rightsBot.ID + "/callback", "/admin/users/" + uidOf(t, en, "alice") + "/delete", "/status"}
 
 	// run checks the pages as the user with the given environment
 	// (APPROK_UI_USER and APPROK_UI_PASSWORD), or signed out without one.
@@ -125,6 +128,32 @@ func TestAccessibilityAxe(t *testing.T) {
 		}
 	}
 	run(en.srv.URL, signInEnv("admin"), pages...)
+	// The pages that need a confirmation, for an admin who uses TOTP: they have
+	// a second field for the code. The scripts sign in without a code, so this
+	// admin is signed in here and hands over the session cookie.
+	if _, err := admin.CreateUser(t.Context(), en.st, "test", "dora", password, auth.RoleAdmin); err != nil {
+		t.Fatal(err)
+	}
+	dora := webLogin(t, en, "dora")
+	freshTOTP(t, en, "dora")
+	srvURL, err := url.Parse(en.srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var session string
+	for _, c := range dora.hc.Jar.Cookies(srvURL) {
+		if c.Name == sessionCookie {
+			session = c.Name + "=" + c.Value
+		}
+	}
+	confirmPages := []string{"/admin", "/admin/users/" + uidOf(t, en, "alice") + "/delete"}
+	for _, op := range []string{"/edit", "/rotate", "/revoke", "/callback"} {
+		confirmPages = append(confirmPages, "/admin/clients/"+rightsBot.ID+op)
+	}
+	if _, body := dora.page(confirmPages[len(confirmPages)-1]); !strings.Contains(body, `name="confirm_code"`) {
+		t.Fatal("the pages of an admin with TOTP have no field for the code")
+	}
+	run(en.srv.URL, []string{"APPROK_UI_USER=", "APPROK_UI_COOKIE=" + session}, confirmPages...)
 	// The open decision with the option "go to the next open decision" on
 	// (the cookie fills the checkbox).
 	run(en.srv.URL, append(signInEnv("admin"), "APPROK_UI_COOKIE=approk_next=1"), "/decisions/"+openDec)

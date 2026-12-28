@@ -1965,7 +1965,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [username, password, role]
+              required: [username, password, role, confirm_password]
               properties:
                 username:
                   type: string
@@ -1973,8 +1973,13 @@ paths:
                 password:
                   type: string
                   format: password
+                  description: The password of the new user, not yours (`confirm_password`).
                 role:
                   $ref: "#/components/schemas/Role"
+                confirm_password:
+                  $ref: "#/components/schemas/ConfirmPassword"
+                confirm_code:
+                  $ref: "#/components/schemas/ConfirmCode"
       responses:
         "201":
           description: The user was created.
@@ -1991,7 +1996,9 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/NotConfirmed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
   /api/v1/admin/users/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -2059,13 +2066,17 @@ paths:
           application/json:
             schema:
               type: object
-              required: [name]
+              required: [name, confirm_password]
               properties:
                 name:
                   type: string
                   pattern: "^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$"
                 permissions:
                   $ref: "#/components/schemas/Permissions"
+                confirm_password:
+                  $ref: "#/components/schemas/ConfirmPassword"
+                confirm_code:
+                  $ref: "#/components/schemas/ConfirmCode"
       responses:
         "201":
           description: The client was created.
@@ -2085,7 +2096,9 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/NotConfirmed"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
   /api/v1/admin/clients/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -2097,6 +2110,12 @@ paths:
       security:
         - cookieAuth: []
           csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Confirmation"
       responses:
         "200":
           description: The client is revoked.
@@ -2104,12 +2123,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Status"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/NotConfirmed"
         "404":
           $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
     patch:
       tags: [Admin]
       operationId: changeClientPermissions
@@ -2132,11 +2155,15 @@ paths:
           application/json:
             schema:
               type: object
-              required: [permissions]
+              required: [permissions, confirm_password]
               additionalProperties: false
               properties:
                 permissions:
                   $ref: "#/components/schemas/Permissions"
+                confirm_password:
+                  $ref: "#/components/schemas/ConfirmPassword"
+                confirm_code:
+                  $ref: "#/components/schemas/ConfirmCode"
       responses:
         "200":
           description: The rights were changed (or were already as asked).
@@ -2158,7 +2185,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/NotConfirmed"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -2167,6 +2194,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
   /api/v1/admin/clients/{id}/rotate:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -2179,6 +2208,12 @@ paths:
       security:
         - cookieAuth: []
           csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Confirmation"
       responses:
         "200":
           description: The new token.
@@ -2190,12 +2225,16 @@ paths:
                 properties:
                   token:
                     type: string
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/NotConfirmed"
         "404":
           $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
   /api/v1/admin/clients/{id}/callback:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -2217,11 +2256,15 @@ paths:
           application/json:
             schema:
               type: object
-              required: [url]
+              required: [url, confirm_password]
               properties:
                 url:
                   type: string
                   format: uri
+                confirm_password:
+                  $ref: "#/components/schemas/ConfirmPassword"
+                confirm_code:
+                  $ref: "#/components/schemas/ConfirmCode"
       responses:
         "200":
           description: The callback is set.
@@ -2243,11 +2286,13 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/NotConfirmed"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
     delete:
       tags: [Admin]
       operationId: removeClientCallback
@@ -2256,6 +2301,12 @@ paths:
       security:
         - cookieAuth: []
           csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Confirmation"
       responses:
         "200":
           description: The callback is removed.
@@ -2263,12 +2314,16 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Status"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/NotConfirmed"
         "404":
           $ref: "#/components/responses/NotFound"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
   /api/v1/admin/reload:
     post:
       tags: [Admin]
@@ -3006,6 +3061,15 @@ components:
         application/json:
           schema:
             $ref: "#/components/schemas/Error"
+    NotConfirmed:
+      description: |
+        Refused as in `Forbidden`, or the action is not confirmed: the password
+        of the signed-in admin is missing or wrong (`bad_login`), or the code is
+        missing or wrong (`bad_totp`). Nothing was changed.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Error"
     NotFound:
       description: "No such resource, or the caller may not see it (`not_found`)."
       content:
@@ -3085,6 +3149,24 @@ components:
             type: string
 
   schemas:
+    ConfirmPassword:
+      type: string
+      format: password
+      description: The password of the signed-in admin, to confirm the action.
+    ConfirmCode:
+      type: string
+      description: |
+        A current authenticator code or an unused recovery code of the signed-in
+        admin. Needed when the admin uses TOTP. Each code works once.
+    Confirmation:
+      type: object
+      required: [confirm_password]
+      additionalProperties: false
+      properties:
+        confirm_password:
+          $ref: "#/components/schemas/ConfirmPassword"
+        confirm_code:
+          $ref: "#/components/schemas/ConfirmCode"
     Error:
       type: object
       required: [error, code]

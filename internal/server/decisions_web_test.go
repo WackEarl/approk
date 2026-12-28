@@ -416,7 +416,7 @@ func TestDecisionWebAdminCanGiveTheRight(t *testing.T) {
 	adm := webLogin(t, en, "admin")
 	_, page := adm.page("/admin")
 	contains(t, page, `<input type="checkbox" name="ask_decision" checked> ask_decision`)
-	st, _, body := adm.form("/admin/clients", url.Values{"name": {"asker"}, "ask_decision": {"on"}})
+	st, _, body := adm.form("/admin/clients", url.Values{"confirm_password": {password}, "name": {"asker"}, "ask_decision": {"on"}})
 	if st != 200 {
 		t.Fatalf("create client: %d", st)
 	}
@@ -431,7 +431,7 @@ func TestDecisionWebAdminCanGiveTheRight(t *testing.T) {
 	if !found {
 		t.Error("the client has no ask_decision right")
 	}
-	if st, _, _ := adm.form("/admin/clients", url.Values{"name": {"plain"}}); st != 200 {
+	if st, _, _ := adm.form("/admin/clients", url.Values{"confirm_password": {password}, "name": {"plain"}}); st != 200 {
 		t.Fatalf("create client without the right: %d", st)
 	}
 	cs, _ = en.st.Clients(t.Context())
@@ -440,7 +440,7 @@ func TestDecisionWebAdminCanGiveTheRight(t *testing.T) {
 			t.Error("the right is on without the checkbox")
 		}
 	}
-	if st, _, _ := webLogin(t, en, "alice").form("/admin/clients", url.Values{"name": {"x"}, "ask_decision": {"on"}}); st != 403 {
+	if st, _, _ := webLogin(t, en, "alice").form("/admin/clients", url.Values{"confirm_password": {password}, "name": {"x"}, "ask_decision": {"on"}}); st != 403 {
 		t.Errorf("approver creates a client: %d", st)
 	}
 }

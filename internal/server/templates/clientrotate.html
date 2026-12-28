@@ -1,0 +1,15 @@
+{{define "content"}}{{$c := .Data.Client}}
+<h1>Rotate the token of {{$c.Name}}?</h1>
+<div class="card">
+  <p>The client <strong>{{$c.Name}}</strong> gets a new token, shown once on the next page. The old one, <code>apk_{{$c.TokenPrefix}}_…</code>, stops working at once.</p>
+  <p class="muted">The rights, the callback and the name stay as they are.</p>
+  <form method="post" action="/admin/clients/{{$c.ID}}/rotate" class="confirm-form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{template "stepup" dict "User" .User "Error" .Data.Error}}
+    <div class="buttons">
+      <button class="primary">Rotate token</button>
+      <a class="button" href="/admin">Cancel</a>
+    </div>
+  </form>
+</div>
+{{end}}

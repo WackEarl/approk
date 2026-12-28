@@ -37,12 +37,13 @@ func permsFromForm(r *http.Request) store.Permissions {
 }
 
 // apiPatchClient is PATCH /api/v1/admin/clients/{id}: body
-// {"permissions": {...}}. Only the rights that are named change; "actions"
+// {"permissions": {...}} and the confirmation. Only the rights that are named change; "actions"
 // replaces the list. An unknown key, name, token or an empty body is 400,
 // an unknown client 404, a revoked one 409.
 func (s *Server) apiPatchClient(w http.ResponseWriter, r *http.Request, p *principal) error {
 	var in struct {
 		Permissions map[string]json.RawMessage `json:"permissions"`
+		confirmation
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		return err
@@ -51,7 +52,20 @@ func (s *Server) apiPatchClient(w http.ResponseWriter, r *http.Request, p *princ
 	if err != nil {
 		return err
 	}
-	c, changes, err := admin.UpdateClientPermissions(r.Context(), s.st, p.actor(), r.PathValue("id"), ch.Apply)
+	c, err := s.st.ClientByID(r.Context(), r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	if !c.RevokedAt.IsZero() {
+		return store.ErrClientRevoked
+	}
+	if err := ch.Apply(&c.Permissions); err != nil { // c is a copy; this only checks the change
+		return err
+	}
+	if err := s.confirmAdmin(r.Context(), p, "change_rights", in.confirmation); err != nil {
+		return err
+	}
+	c, changes, err := admin.UpdateClientPermissions(r.Context(), s.st, p.actor(), c.ID, ch.Apply)
 	if err != nil {
 		return err
 	}
@@ -67,6 +81,7 @@ type rightsPage struct {
 	Client  *store.Client
 	Rights  []rightField
 	Actions string
+	Error   string // why the change was not confirmed
 }
 
 type rightField struct {
@@ -85,12 +100,18 @@ func (s *Server) webEditClientRights(w http.ResponseWriter, r *http.Request, p *
 		redirect(w, r, "/admin", "Client "+c.Name+" is revoked: its rights cannot be changed.")
 		return nil
 	}
-	cur := admin.RightsOf(c.Permissions)
-	page := rightsPage{Client: c, Actions: strings.Join(c.Permissions.Actions, ", ")}
+	return s.renderClientRights(w, r, p, http.StatusOK, c, c.Permissions, strings.Join(c.Permissions.Actions, ", "), "")
+}
+
+// renderClientRights shows the form with the rights of perms and the text of
+// the field "Allowed actions".
+func (s *Server) renderClientRights(w http.ResponseWriter, r *http.Request, p *principal, status int, c *store.Client, perms store.Permissions, actions, refused string) error {
+	cur := admin.RightsOf(perms)
+	page := rightsPage{Client: c, Actions: actions, Error: refused}
 	for _, name := range admin.RightNames() {
 		page.Rights = append(page.Rights, rightField{Name: name, On: cur.Flags[name]})
 	}
-	s.render(w, r, p, http.StatusOK, "clientrights", "Edit rights of "+c.Name, page)
+	s.render(w, r, p, status, "clientrights", "Edit rights of "+c.Name, page)
 	return nil
 }
 
@@ -107,7 +128,18 @@ func (s *Server) webSaveClientRights(w http.ResponseWriter, r *http.Request, p *
 		redirect(w, r, "/admin", "Client "+c.Name+" is revoked: its rights were not changed.")
 		return nil
 	}
-	ch := admin.RightsOf(permsFromForm(r))
+	perms := permsFromForm(r)
+	ch := admin.RightsOf(perms)
+	if _, err := admin.CheckActions(perms.Actions); err != nil {
+		return err
+	}
+	err = s.confirmAdmin(r.Context(), p, "change_rights", formConfirmation(r))
+	if ae := refusal(err); ae != nil {
+		return s.renderClientRights(w, r, p, ae.status, c, perms, r.PostFormValue("actions"), ae.msg)
+	}
+	if err != nil {
+		return err
+	}
 	c, changes, err := admin.UpdateClientPermissions(r.Context(), s.st, p.actor(), id, ch.Apply)
 	if err != nil {
 		return err

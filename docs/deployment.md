@@ -150,8 +150,9 @@ the line of `client list` with the new rights, or `unchanged: ...` when nothing
 changed. Without a flag it is a usage error (exit 2); an unknown or revoked
 client is an error (exit 1): a revocation is final. The same is possible on the
 admin page ("Edit rights") and with `PATCH /api/v1/admin/clients/{id}`; only an
-admin session or the operator on the console can do it, never a client token,
-and there is no MCP tool for it. Every change is audited as
+admin session, with the password and a TOTP code as
+[confirmation](api.md#confirming-admin-actions), or the operator on the console
+can do it, never a client token, and there is no MCP tool for it. Every change is audited as
 `client_rights_changed` (details `client=NAME +ask_decision -cancel actions+=a,b actions-=c`:
 names of rights and patterns only). Open decisions of a client that lost
 `ask_decision` stay open and a person can still answer them (the client can no

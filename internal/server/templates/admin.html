@@ -11,36 +11,38 @@
 <form method="post" action="/admin/users" class="card">
   <h3>New user</h3>
   <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <label>Username <input name="username" autocomplete="username" required></label>
-  <label>Password <input name="password" type="password" autocomplete="new-password" required></label>
-  <label>Role <select name="role"><option>viewer</option><option>approver</option><option>admin</option></select></label>
+  <label>Username <input name="username" autocomplete="username" required{{with .Data.NewUser.Username}} value="{{.}}"{{end}}></label>
+  <label>Password of the new user <input name="password" type="password" autocomplete="new-password" required></label>
+  <label>Role <select name="role">{{$role := .Data.NewUser.Role}}<option{{if eq $role "viewer"}} selected{{end}}>viewer</option><option{{if eq $role "approver"}} selected{{end}}>approver</option><option{{if eq $role "admin"}} selected{{end}}>admin</option></select></label>
+  {{template "stepup" dict "User" .User "Error" .Data.NewUser.Error}}
   <button class="primary">Create user</button>
 </form>
 <h2>Clients</h2>
 <table class="clients"><tr><th scope="col">Client</th><th scope="col">Token</th><th scope="col">Rights</th><th scope="col">Callback</th><th scope="col">Last used</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
 {{range .Data.Clients}}<tr><td class="user-name">{{.Name}}</td><td data-label="Token"><code>apk_{{.TokenPrefix}}_…</code></td>
 <td class="rights" data-label="Rights"><ul class="rights-list">{{range .Permissions.Actions}}<li class="chip">{{.}}</li>{{end}}{{if .Permissions.SubmitAdhoc}}<li class="chip">submit_adhoc</li>{{end}}{{if .Permissions.SubmitAction}}<li class="chip">submit_action</li>{{end}}{{if .Permissions.ReadAllRuns}}<li class="chip">read_all_runs</li>{{end}}{{if .Permissions.ReadAudit}}<li class="chip">read_audit</li>{{end}}{{if .Permissions.Cancel}}<li class="chip">cancel</li>{{end}}{{if .Permissions.RequestRevert}}<li class="chip">request_revert</li>{{end}}{{if .Permissions.Review}}<li class="chip">review</li>{{end}}{{if .Permissions.ShareDocument}}<li class="chip">share_document</li>{{end}}{{if .Permissions.AskDecision}}<li class="chip">ask_decision</li>{{end}}</ul></td>
-<td class="callback-cell" data-label="Callback">{{if .RevokedAt.IsZero}}<form method="post" action="/admin/clients/{{.ID}}/callback" class="inline callback"><input type="hidden" name="csrf" value="{{$.CSRF}}">
-<input name="url" type="url" value="{{.CallbackURL}}" placeholder="https://…" aria-label="Callback URL"><button data-confirm="Save the callback URL? A new signing secret is issued.">Save</button></form>{{else}}{{.CallbackURL}}{{end}}</td>
+<td class="callback-cell" data-label="Callback">{{with .CallbackURL}}<span class="callback-url">{{.}}</span>{{else}}<span class="muted">none</span>{{end}}{{if .RevokedAt.IsZero}}
+<a class="button" href="/admin/clients/{{.ID}}/callback">Edit callback<span class="sr-only"> of {{.Name}}</span></a>{{end}}</td>
 <td data-label="Last used">{{when .LastUsedAt}}</td>
 <td class="row-actions">{{if .RevokedAt.IsZero}}<a class="button" href="/admin/clients/{{.ID}}/edit">Edit rights<span class="sr-only"> of {{.Name}}</span></a>
-<form method="post" action="/admin/clients/{{.ID}}/rotate" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button data-confirm="Rotate the token? The old one stops working.">Rotate</button></form>
-<form method="post" action="/admin/clients/{{.ID}}/revoke" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger" data-confirm="Revoke this client?">Revoke</button></form>{{else}}revoked {{when .RevokedAt}}{{end}}</td></tr>{{end}}
+<a class="button" href="/admin/clients/{{.ID}}/rotate">Rotate<span class="sr-only"> the token of {{.Name}}</span></a>
+<a class="button danger" href="/admin/clients/{{.ID}}/revoke">Revoke<span class="sr-only"> client {{.Name}}</span></a>{{else}}revoked {{when .RevokedAt}}{{end}}</td></tr>{{end}}
 </table>
 <form method="post" action="/admin/clients" class="card">
   <h3>New client</h3>
   <input type="hidden" name="csrf" value="{{.CSRF}}">
-  <label>Name <input name="name" required></label>
-  <label>Allowed actions <small class="muted">IDs or patterns like <code>restart-*</code>, <code>group:maintenance</code>, comma separated</small><input name="actions"></label>
-  <label class="check"><input type="checkbox" name="submit_adhoc"> submit_adhoc</label>
-  <label class="check"><input type="checkbox" name="submit_action"> submit_action</label>
-  <label class="check"><input type="checkbox" name="read_all_runs"> read_all_runs</label>
-  <label class="check"><input type="checkbox" name="read_audit"> read_audit</label>
-  <label class="check"><input type="checkbox" name="cancel"> cancel</label>
-  <label class="check"><input type="checkbox" name="request_revert"> request_revert</label>
-  <label class="check"><input type="checkbox" name="review"> review</label>
-  <label class="check"><input type="checkbox" name="share_document"> share_document</label>
-  <label class="check"><input type="checkbox" name="ask_decision" checked> ask_decision</label>
+  <label>Name <input name="name" value="{{.Data.NewClient.Name}}" autocomplete="off" required></label>
+  <label>Allowed actions <small class="muted">IDs or patterns like <code>restart-*</code>, <code>group:maintenance</code>, comma separated</small><input name="actions" value="{{.Data.NewClient.Actions}}"></label>
+  <label class="check"><input type="checkbox" name="submit_adhoc"{{if .Data.NewClient.Rights.submit_adhoc}} checked{{end}}> submit_adhoc</label>
+  <label class="check"><input type="checkbox" name="submit_action"{{if .Data.NewClient.Rights.submit_action}} checked{{end}}> submit_action</label>
+  <label class="check"><input type="checkbox" name="read_all_runs"{{if .Data.NewClient.Rights.read_all_runs}} checked{{end}}> read_all_runs</label>
+  <label class="check"><input type="checkbox" name="read_audit"{{if .Data.NewClient.Rights.read_audit}} checked{{end}}> read_audit</label>
+  <label class="check"><input type="checkbox" name="cancel"{{if .Data.NewClient.Rights.cancel}} checked{{end}}> cancel</label>
+  <label class="check"><input type="checkbox" name="request_revert"{{if .Data.NewClient.Rights.request_revert}} checked{{end}}> request_revert</label>
+  <label class="check"><input type="checkbox" name="review"{{if .Data.NewClient.Rights.review}} checked{{end}}> review</label>
+  <label class="check"><input type="checkbox" name="share_document"{{if .Data.NewClient.Rights.share_document}} checked{{end}}> share_document</label>
+  <label class="check"><input type="checkbox" name="ask_decision"{{if .Data.NewClient.Rights.ask_decision}} checked{{end}}> ask_decision</label>
+  {{template "stepup" dict "User" .User "Error" .Data.NewClient.Error}}
   <button class="primary">Create client</button>
 </form>
 <h2 id="validation">Action validation</h2>

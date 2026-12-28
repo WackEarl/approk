@@ -245,7 +245,6 @@ td.audit-head .audit-actor, td.audit-head .audit-event { display: none; }
 .doc th, .doc td { padding: .4rem .5rem; background: transparent; border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
 .doc pre { overflow-x: auto; }
 .doc-text { white-space: pre-wrap; overflow-wrap: anywhere; }
-form.callback input { width: 14em; max-width: 100%; }
 /* Sun/moon theme toggle: a moon in the light theme (click: dark), a sun in
    the dark theme (click: light). It needs JavaScript, so it is hidden
    without it. */
@@ -428,7 +427,7 @@ a.button { text-decoration: none; }
    phones. On wide screens the first line has the name, the token prefix, the
    last use and the buttons; the rights follow as chips that wrap in the full
    width of the card (in a narrow table column the list of rights was very
-   tall), and the callback field comes last. On phones the lines are stacked. */
+   tall), and the callback comes last. On phones the lines are stacked. */
 table.clients, table.clients tbody { display: block; }
 table.clients tr:first-child { display: none; }
 table.clients tr { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: "name name" "token used" "rights rights" "callback callback" "actions actions"; gap: .15rem .75rem; padding: .75rem 1rem; margin: 0 0 .6rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
@@ -441,15 +440,14 @@ table.clients td.rights { grid-area: rights; display: flex; align-items: baselin
 table.clients td.rights::before { flex: none; }
 table.clients td.callback-cell { grid-area: callback; display: flex; align-items: center; gap: .4rem; }
 table.clients td.callback-cell::before { flex: none; }
-table.clients td.callback-cell form.callback { flex: 1; min-width: 0; }
+table.clients td.callback-cell .callback-url { min-width: 0; overflow-wrap: anywhere; }
+table.clients td.callback-cell .button { flex: none; display: inline-flex; align-items: center; min-height: 2.75rem; margin-left: .35rem; }
 table.clients td.row-actions { grid-area: actions; display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .35rem; }
 table.clients td.row-actions > * + * { margin-left: 0; }
 table.clients td.row-actions button, table.clients td.row-actions .button { min-height: 2.75rem; }
 table.clients ul.rights-list { display: flex; flex: 1; flex-wrap: wrap; gap: .3rem; min-width: 0; margin: 0; padding: 0; list-style: none; }
 table.clients ul.rights-list:empty::after { content: "none"; color: var(--muted); }
 table.clients .rights-list .chip { white-space: normal; max-width: 100%; overflow-wrap: anywhere; }
-table.clients form.callback { display: flex; align-items: center; gap: .5rem; }
-table.clients form.callback input { flex: 1; width: auto; max-width: 28em; min-width: 0; }
 @media (min-width: 56.01rem) {
   table.clients tr { grid-template-columns: minmax(0, 1fr) auto auto auto; grid-template-areas: "name token used actions" "rights rights rights rights" "callback callback callback callback"; align-items: center; }
   table.clients td.row-actions { margin-top: 0; justify-content: flex-end; }
@@ -481,8 +479,11 @@ table.decisions td.decision-q { overflow-wrap: anywhere; }
 
 /* Edit rights (#548): every checkbox row and every button is a 44 px touch target. */
 .rights-form label.check { align-items: center; min-height: 2.75rem; margin: 0; }
-.rights-form .buttons { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
-.rights-form .buttons button, .rights-form .buttons .button { min-height: 2.75rem; min-width: 2.75rem; display: inline-flex; align-items: center; justify-content: center; }
+.rights-form .buttons, .confirm-form .buttons { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }
+.rights-form .buttons button, .rights-form .buttons .button, .confirm-form .buttons button, .confirm-form .buttons .button { min-height: 2.75rem; min-width: 2.75rem; display: inline-flex; align-items: center; justify-content: center; }
+/* The confirmation of an admin action (your password, a code): set off from the fields above it. */
+.stepup { margin: 1rem 0; padding-top: .4rem; border-top: 1px solid var(--line); }
+.stepup small { display: block; }
 .row-actions a.button { display: inline-flex; align-items: center; min-height: 2.75rem; }
 
 /* Images in documents (#586). Every picture is a link to its file (a tap opens it without JavaScript); app.js opens it in a

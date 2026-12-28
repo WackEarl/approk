@@ -52,7 +52,7 @@ func TestAPIPatchClient(t *testing.T) {
 	path := "/api/v1/admin/clients/" + c.ID
 
 	var got patchReply
-	if st := adm.do("PATCH", path, map[string]any{"permissions": map[string]any{"ask_decision": false}}, &got); st != 200 ||
+	if st := adm.do("PATCH", path, map[string]any{"confirm_password": password, "permissions": map[string]any{"ask_decision": false}}, &got); st != 200 ||
 		!slices.Equal(got.Changes, []string{"-ask_decision"}) || got.Client == nil || got.Client.Name != "bot" {
 		t.Fatalf("patch: %d %+v", st, got)
 	}
@@ -62,7 +62,7 @@ func TestAPIPatchClient(t *testing.T) {
 	}
 
 	// actions replaces the list; false and true are both fine
-	if st := adm.do("PATCH", path, map[string]any{"permissions": map[string]any{"actions": []string{"z"}, "review": true}}, &got); st != 200 ||
+	if st := adm.do("PATCH", path, map[string]any{"confirm_password": password, "permissions": map[string]any{"actions": []string{"z"}, "review": true}}, &got); st != 200 ||
 		!slices.Equal(got.Changes, []string{"+review", "actions+=z", "actions-=a,b"}) {
 		t.Fatalf("actions: %d %+v", st, got)
 	}
@@ -72,7 +72,7 @@ func TestAPIPatchClient(t *testing.T) {
 	// no change: 200 with an empty list (not null) and no audit entry
 	n := len(en.rightsAudit())
 	var raw map[string]any
-	if st := adm.do("PATCH", path, map[string]any{"permissions": map[string]any{"review": true}}, &raw); st != 200 {
+	if st := adm.do("PATCH", path, map[string]any{"confirm_password": password, "permissions": map[string]any{"review": true}}, &raw); st != 200 {
 		t.Fatal(st)
 	}
 	if ch, ok := raw["changes"].([]any); !ok || len(ch) != 0 || len(en.rightsAudit()) != n {
@@ -104,14 +104,14 @@ func TestAPIPatchClient(t *testing.T) {
 		t.Errorf("the name changed: %s", cl.Name)
 	}
 
-	if st := adm.do("PATCH", "/api/v1/admin/clients/nobody", map[string]any{"permissions": map[string]any{"cancel": true}}, nil); st != 404 {
+	if st := adm.do("PATCH", "/api/v1/admin/clients/nobody", map[string]any{"confirm_password": password, "permissions": map[string]any{"cancel": true}}, nil); st != 404 {
 		t.Errorf("unknown client: %d, want 404", st)
 	}
 	rev, _ := en.clientRow("gone", store.Permissions{})
 	if err := admin.RevokeClient(t.Context(), en.st, "test", rev.ID); err != nil {
 		t.Fatal(err)
 	}
-	if st := adm.do("PATCH", "/api/v1/admin/clients/"+rev.ID, map[string]any{"permissions": map[string]any{"cancel": true}}, nil); st != 409 {
+	if st := adm.do("PATCH", "/api/v1/admin/clients/"+rev.ID, map[string]any{"confirm_password": password, "permissions": map[string]any{"cancel": true}}, nil); st != 409 {
 		t.Errorf("revoked client: %d, want 409", st)
 	}
 	if en.rights(rev.ID).Cancel {
@@ -144,7 +144,7 @@ func TestAPIPatchClientOnlyAnAdminSession(t *testing.T) {
 	all := store.Permissions{Actions: []string{"*"}, SubmitAdhoc: true, SubmitAction: true, ShareDocument: true, ReadAllRuns: true, ReadAudit: true,
 		Cancel: true, RequestRevert: true, Review: true, AskDecision: true}
 	strong, strongTok := en.clientRow("strong", all)
-	body := map[string]any{"permissions": map[string]any{"cancel": true, "actions": []string{"*"}}}
+	body := map[string]any{"confirm_password": password, "permissions": map[string]any{"cancel": true, "actions": []string{"*"}}}
 
 	for name, c := range map[string]*caller{
 		"client with every right": en.bearer(strongTok),
@@ -204,7 +204,7 @@ func TestRightsChangeAppliesNextRequest(t *testing.T) {
 	adm, alice := en.session("admin"), en.session("alice")
 	set := func(on bool) {
 		t.Helper()
-		if st := adm.do("PATCH", "/api/v1/admin/clients/"+c.ID, map[string]any{"permissions": map[string]any{"ask_decision": on}}, nil); st != 200 {
+		if st := adm.do("PATCH", "/api/v1/admin/clients/"+c.ID, map[string]any{"confirm_password": password, "permissions": map[string]any{"ask_decision": on}}, nil); st != 200 {
 			t.Fatalf("patch %v: %d", on, st)
 		}
 	}
@@ -259,10 +259,10 @@ func TestAskDecisionDefaultServer(t *testing.T) {
 		body map[string]any
 		want bool
 	}{
-		{"rest-no-permissions", map[string]any{"name": "rest-no-permissions"}, true},
-		{"rest-no-key", map[string]any{"name": "rest-no-key", "permissions": map[string]any{"actions": []string{"x"}}}, true},
-		{"rest-true", map[string]any{"name": "rest-true", "permissions": map[string]any{"ask_decision": true}}, true},
-		{"rest-false", map[string]any{"name": "rest-false", "permissions": map[string]any{"ask_decision": false}}, false},
+		{"rest-no-permissions", map[string]any{"confirm_password": password, "name": "rest-no-permissions"}, true},
+		{"rest-no-key", map[string]any{"confirm_password": password, "name": "rest-no-key", "permissions": map[string]any{"actions": []string{"x"}}}, true},
+		{"rest-true", map[string]any{"confirm_password": password, "name": "rest-true", "permissions": map[string]any{"ask_decision": true}}, true},
+		{"rest-false", map[string]any{"confirm_password": password, "name": "rest-false", "permissions": map[string]any{"ask_decision": false}}, false},
 	} {
 		if st := adm.do("POST", "/api/v1/admin/clients", tc.body, &made); st != 201 || made.Client.Permissions.AskDecision != tc.want {
 			t.Errorf("%s: %d, ask_decision = %v, want %v", tc.name, st, made.Client.Permissions.AskDecision, tc.want)
@@ -277,7 +277,7 @@ func TestAskDecisionDefaultServer(t *testing.T) {
 	}
 	// a box that is left out of the post (unchecked) turns it off, a checked one on
 	for name, want := range map[string]bool{"form-on": true, "form-off": false} {
-		v := url.Values{"name": {name}}
+		v := url.Values{"confirm_password": {password}, "name": {name}}
 		if want {
 			v.Set("ask_decision", "on")
 		}
@@ -323,7 +323,7 @@ func TestAdminClientRights(t *testing.T) {
 	}
 
 	// Save: ask_decision off (box not sent), review on, actions replaced.
-	stt, loc, _ := web.form("/admin/clients/"+c.ID+"/rights", url.Values{"cancel": {"on"}, "review": {"on"}, "actions": {"a, new-*"}})
+	stt, loc, _ := web.form("/admin/clients/"+c.ID+"/rights", url.Values{"confirm_password": {password}, "cancel": {"on"}, "review": {"on"}, "actions": {"a, new-*"}})
 	if stt != 303 || !strings.HasPrefix(loc, "/admin?msg=") {
 		t.Fatalf("POST: %d %q", stt, loc)
 	}
@@ -343,13 +343,13 @@ func TestAdminClientRights(t *testing.T) {
 	}
 
 	// Saving the same again changes nothing and writes nothing.
-	web.form("/admin/clients/"+c.ID+"/rights", url.Values{"cancel": {"on"}, "review": {"on"}, "actions": {"a new-*"}})
+	web.form("/admin/clients/"+c.ID+"/rights", url.Values{"confirm_password": {password}, "cancel": {"on"}, "review": {"on"}, "actions": {"a new-*"}})
 	if len(en.rightsAudit()) != 1 {
 		t.Error("an unchanged save wrote an audit entry")
 	}
 
 	// A list with a duplicate is refused and nothing changes.
-	if st, _, _ := web.form("/admin/clients/"+c.ID+"/rights", url.Values{"actions": {"x, x"}}); st != 400 {
+	if st, _, _ := web.form("/admin/clients/"+c.ID+"/rights", url.Values{"confirm_password": {password}, "actions": {"x, x"}}); st != 400 {
 		t.Errorf("duplicate action: %d, want 400", st)
 	}
 	if got := en.rights(c.ID); !slices.Equal(got.Actions, p.Actions) || !got.Cancel {
@@ -358,7 +358,7 @@ func TestAdminClientRights(t *testing.T) {
 
 	// No CSRF token: 403 and nothing changes.
 	before := en.rights(c.ID)
-	if st, _, _ := web.form("/admin/clients/"+c.ID+"/rights", url.Values{"csrf": {"bad"}, "review": {"on"}, "actions": {"zzz"}}); st != 403 {
+	if st, _, _ := web.form("/admin/clients/"+c.ID+"/rights", url.Values{"confirm_password": {password}, "csrf": {"bad"}, "review": {"on"}, "actions": {"zzz"}}); st != 403 {
 		t.Errorf("bad CSRF: %d, want 403", st)
 	}
 	if got := en.rights(c.ID); !slices.Equal(got.Actions, before.Actions) {
@@ -374,7 +374,7 @@ func TestAdminClientRightsRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	edit, save := "/admin/clients/"+c.ID+"/edit", "/admin/clients/"+c.ID+"/rights"
-	form := url.Values{"cancel": {"on"}, "ask_decision": {"on"}, "actions": {"hijack"}}
+	form := url.Values{"confirm_password": {password}, "cancel": {"on"}, "ask_decision": {"on"}, "actions": {"hijack"}}
 	unchanged := func(what string) {
 		t.Helper()
 		if p := en.rights(c.ID); p.Cancel || p.AskDecision || !slices.Equal(p.Actions, []string{"a"}) {
@@ -432,7 +432,7 @@ func TestAdminClientRightsRefusals(t *testing.T) {
 			return r.StatusCode, r.Header.Get("Location")
 		},
 		"POST": func() (int, string) {
-			st, loc, _ := adm.form("/admin/clients/"+rev.ID+"/rights", url.Values{"cancel": {"on"}})
+			st, loc, _ := adm.form("/admin/clients/"+rev.ID+"/rights", url.Values{"confirm_password": {password}, "cancel": {"on"}})
 			return st, loc
 		},
 	} {

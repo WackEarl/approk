@@ -158,3 +158,10 @@
   {{end}}
 </section>
 {{end}}{{end}}
+{{/* stepup: the confirmation of an admin action. .User is the acting admin, .Error why the last try was refused. */}}
+{{define "stepup"}}<div class="stepup">
+  {{with .Error}}<p class="error" role="alert">Not confirmed: {{.}}. Nothing was changed.</p>{{end}}
+  <label>Your password <input name="confirm_password" type="password" autocomplete="current-password" required{{if .Error}} autofocus{{end}}></label>
+  {{if .User.TOTPEnabled}}<label>Authenticator or recovery code <small class="muted">Each code works once: the next action needs a new one.</small>
+    <input name="confirm_code" autocomplete="one-time-code" required></label>{{end}}
+</div>{{end}}

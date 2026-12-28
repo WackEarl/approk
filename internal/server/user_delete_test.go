@@ -71,7 +71,7 @@ func TestDeleteUserWeb(t *testing.T) {
 	if st != 200 || !strings.Contains(confirm, "Delete user alice?") || !strings.Contains(confirm, `action="/admin/users/`+id+`/delete"`) {
 		t.Fatalf("confirmation page = %d, lacks the question or the form", st)
 	}
-	st, loc, _ := adm.form("/admin/users/"+id+"/delete", nil)
+	st, loc, _ := adm.form("/admin/users/"+id+"/delete", url.Values{"confirm_password": {password}})
 	if st != 303 || !strings.HasPrefix(loc, "/admin?") || !strings.Contains(loc, "deleted") {
 		t.Fatalf("POST delete = %d -> %q, want 303 to /admin with a deleted message", st, loc)
 	}
@@ -102,13 +102,13 @@ func TestDeleteUserWebRefusals(t *testing.T) {
 	adminID := uidOf(t, en, "admin")
 	aliceID := uidOf(t, en, "alice")
 
-	if st, _, _ := adm.form("/admin/users/"+aliceID+"/delete", url.Values{"csrf": {"wrong"}}); st != 403 {
+	if st, _, _ := adm.form("/admin/users/"+aliceID+"/delete", url.Values{"confirm_password": {password}, "csrf": {"wrong"}}); st != 403 {
 		t.Errorf("POST delete with a wrong CSRF token = %d, want 403", st)
 	}
-	if st, _, _ := en.session("alice").form("/admin/users/"+uidOf(t, en, "victor")+"/delete", nil); st != 403 {
+	if st, _, _ := en.session("alice").form("/admin/users/"+uidOf(t, en, "victor")+"/delete", url.Values{"confirm_password": {password}}); st != 403 {
 		t.Errorf("POST delete by an approver = %d, want 403", st)
 	}
-	if st, _, body := adm.form("/admin/users/"+adminID+"/delete", nil); st != 400 || !strings.Contains(body, "cannot delete yourself") {
+	if st, _, body := adm.form("/admin/users/"+adminID+"/delete", url.Values{"confirm_password": {password}}); st != 400 || !strings.Contains(body, "cannot delete yourself") {
 		t.Errorf("POST delete self = %d %q, want 400 and 'cannot delete yourself'", st, body)
 	}
 	if st, body := getBody(t, adm, "/admin/users/"+adminID+"/delete"); st != 400 || !strings.Contains(body, "cannot delete yourself") {
@@ -120,7 +120,7 @@ func TestDeleteUserWebRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	carolID := uidOf(t, en, "carol")
-	if st, _, _ := en.session("carol").form("/admin/users/"+adminID+"/delete", nil); st != 303 {
+	if st, _, _ := en.session("carol").form("/admin/users/"+adminID+"/delete", url.Values{"confirm_password": {password}}); st != 303 {
 		t.Errorf("carol deletes admin = %d, want 303", st)
 	}
 	if st, body := getBody(t, en.session("carol"), "/admin/users/"+carolID+"/delete"); st != 400 || !strings.Contains(body, "cannot delete yourself") {
