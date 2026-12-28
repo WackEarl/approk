@@ -14,7 +14,7 @@ import (
 // required.
 func TestDryRunEndDoesNotStartTheRunWhenTheApprovalLookupFails(t *testing.T) {
 	en := newEnv(t, nil)
-	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Reversible, "sleep 400ms")}})
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{dryPart("a", action.Reversible, "sleep 400ms")}})
 	c, err := en.e.RequestFixed(t.Context(), bot, "act", nil, "", "", true)
 	if err != nil {
 		t.Fatal(err)

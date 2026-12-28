@@ -214,7 +214,8 @@ part names the server URL and a short hash of the alias configuration.
 
 ## Dry run
 
-In a dry run, approk connects, lists the tools and checks every call
+Only a part with `dry_run: true` takes part in a dry run. In a dry run,
+approk connects, lists the tools and checks every call
 against its schema, but only calls with `read_only: true` are made (and
 checked). The log says which other tools would be called.
 

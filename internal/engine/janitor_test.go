@@ -206,7 +206,7 @@ func TestUnremovedWorkdirIsScheduledForCleanup(t *testing.T) {
 func TestDryRunUnremovedWorkdirIsScheduledForCleanup(t *testing.T) {
 	en, _ := newLoggedEnv(t)
 	en.cfg.Retention.Workdir = action.Duration(time.Hour)
-	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}})
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{dryPart("a", action.Safe, "exit 0")}})
 	en.fake.mu.Lock()
 	en.fake.closeRemoveErr = fmt.Errorf("%w: connection lost", executor.ErrWorkdirNotRemoved)
 	en.fake.mu.Unlock()

@@ -27,7 +27,7 @@ const (
 func vault() action.Action {
 	return action.Action{ID: "vault", Title: "Open the vault",
 		Params: []action.Param{{Name: "who", Type: "string"}, {Name: "pin", Type: "string", Secret: true}},
-		Parts:  []action.Part{part("open", action.Safe, `echo "opening with $APPROK_PARAM_PIN"`)}}
+		Parts:  []action.Part{dryPart("open", action.Safe, `echo "opening with $APPROK_PARAM_PIN"`)}}
 }
 
 // mcpReviews has a run of the client "bot" (secret parameter) that waits for

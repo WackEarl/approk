@@ -37,7 +37,9 @@ func TestApprovalPageShowsThePartsBeforeReviewsAndHints(t *testing.T) {
 		approvedAdhoc(t, en, bot, alice, deploy(i+1, w))
 	}
 	var rr runResponse
-	if st := bot.do("POST", "/api/v1/runs", deploy(7, "delta"), &rr); st != 201 {
+	sub := deploy(7, "delta")
+	sub["parts"].([]any)[0].(map[string]any)["dry_run"] = true // for the button
+	if st := bot.do("POST", "/api/v1/runs", sub, &rr); st != 201 {
 		t.Fatal(st)
 	}
 	apID := approvalID(t, rr.ApprovalURL)

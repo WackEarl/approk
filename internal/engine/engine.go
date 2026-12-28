@@ -1319,6 +1319,9 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 		return nil, &action.ValidationError{Problems: []string{err.Error()}}
 	}
 	warnings := append(slices.Clone(res.Warnings), callWarnings...)
+	if dryRun && a.Kind == action.KindFixed && !a.AnyDryRun() {
+		warnings = append(warnings, action.WarnNoDryRun)
+	}
 
 	sealed := ""
 	secretVals := map[string]string{}
@@ -1355,7 +1358,7 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 	for _, o := range opts {
 		o(r)
 	}
-	autoDryRun := dryRun && a.Kind == action.KindFixed && anyDryRun(a)
+	autoDryRun := dryRun && a.Kind == action.KindFixed && a.AnyDryRun()
 	var ap *store.Approval
 	switch {
 	case needsApproval:
@@ -1465,15 +1468,6 @@ func (e *Engine) checkCalls(ctx context.Context, a *action.Action, params map[st
 		}
 	}
 	return warnings, nil
-}
-
-func anyDryRun(a *action.Action) bool {
-	for _, p := range a.Parts {
-		if p.DryRunEnabled() {
-			return true
-		}
-	}
-	return false
 }
 
 // runParams returns the real parameter values of a run (secrets unsealed).
@@ -1867,7 +1861,7 @@ func (e *Engine) cancelRun(ctx context.Context, r *store.Run, actor string) (don
 
 // StartDryRun starts a dry run of a pending run after a human has seen
 // the code (the "Start dry run" button). It never runs automatically for
-// ad-hoc code.
+// ad-hoc code. A run without a part that has dry_run: true is refused.
 func (e *Engine) StartDryRun(ctx context.Context, runID string, u *store.User) error {
 	if u == nil || !auth.CanApprove(u.Role) {
 		return ErrForbidden
@@ -1894,6 +1888,9 @@ func (e *Engine) StartDryRun(ctx context.Context, runID string, u *store.User) e
 	}
 	if err := e.staleIfActionUnavailable(ctx, r, a); err != nil {
 		return err
+	}
+	if !a.AnyDryRun() {
+		return fmt.Errorf("%w: no part of this run has dry_run: true", ErrConflict)
 	}
 	if ok, err := e.store.StartDryRun(ctx, runID); err != nil {
 		return err

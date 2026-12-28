@@ -507,7 +507,11 @@ func (e *Engine) dryRun(runID string) {
 	state := "done"
 	for i, p := range rc.act.Parts {
 		if !p.DryRunEnabled() {
-			fmt.Fprintf(&plan, "== %s: not executed in dry run (dry_run: false)\n", p.ID)
+			why := "dry_run: false"
+			if p.DryRun == nil {
+				why = "no dry_run: true"
+			}
+			fmt.Fprintf(&plan, "== %s: not executed in dry run (%s)\n", p.ID, why)
 			continue
 		}
 		lw, err := rc.logFor(i, "dryrun")

@@ -31,6 +31,7 @@ parts:
     targets: ["file:${CONFIG_FILE}"]
     outputs: [old_log_level]
     timeout: 30s
+    dry_run: true                      # the code reads APPROK_DRY_RUN and only prints its plan then
     code: |
       # --- Remember old value ---
       grep -m1 '^log_level=' "$CONFIG_FILE" | cut -d= -f2 > "$APPROK_OUT/old_log_level"
@@ -66,7 +67,6 @@ parts:
     language: bash
     targets: ["container:${container}"]
     timeout: 60s
-    dry_run: false
     code: |
       # --- Restart ---
       docker restart "$APPROK_PARAM_CONTAINER"

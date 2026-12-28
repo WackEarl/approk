@@ -28,7 +28,7 @@ var (
 
 func mixedAction() action.Action {
 	return action.Action{ID: "mixed", Title: "Mixed change", Parts: []action.Part{
-		part("probe", action.Safe, "echo probe"),
+		dryPart("probe", action.Safe, "echo probe"),
 		part("tweak", action.Reversible, "echo tweak"),
 		part("wipe", action.Irreversible, "echo wipe"),
 	}}

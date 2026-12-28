@@ -135,7 +135,7 @@
         {{with $p.Outputs}}<dt>Outputs</dt><dd>{{join . ", "}}</dd>{{end}}
         <dt>Timeout</dt><dd>{{$p.Timeout}}</dd>
         {{if $p.RestartsApprok}}<dt>Restarts approk</dt><dd>yes</dd>{{end}}
-        {{if $p.DryRun}}<dt>Dry run</dt><dd>{{deref $p.DryRun}}</dd>{{end}}
+        <dt>Dry run</dt><dd>{{$p.DryRunEnabled}}</dd>
       </dl>
     </details>
   </div>

@@ -514,6 +514,11 @@ paths:
                   type: string
                 dry_run:
                   type: boolean
+                  description: |
+                    Run the parts that have `dry_run: true` as a dry run first and add their
+                    plan to the request, which then goes on as usual (with `approval: none`
+                    the action runs for real). If no part has it, no dry run runs and
+                    `warnings` says so.
                 approval_ttl:
                   type: string
                   example: 15m
@@ -1119,6 +1124,10 @@ paths:
       tags: [Runs]
       operationId: startDryRun
       summary: Start a dry run of a pending run
+      description: |
+        Runs the parts that have `dry_run: true`. Answers `409` when no part of the run
+        has it, when a dry run is running already and when the run no longer waits for
+        its approval.
       x-approk-access: approver
       security:
         - cookieAuth: []
@@ -3260,7 +3269,9 @@ components:
           $ref: "#/components/schemas/Step"
         dry_run:
           type: boolean
-          description: Whether the part runs in dry-run mode. The default is true.
+          description: |
+            Whether the part runs in a dry run, with `APPROK_DRY_RUN=1` and before the
+            approval. Without the key it does not.
         restarts_approk:
           type: boolean
           description: |
@@ -3482,6 +3493,9 @@ components:
             $ref: "#/components/schemas/ActionFile"
         dry_run:
           type: boolean
+          description: |
+            Has no effect: an ad-hoc run never starts a dry run by itself. A person can
+            start one when a part has `dry_run: true`.
         approval_ttl:
           type: string
           example: 15m

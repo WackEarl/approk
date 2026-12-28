@@ -61,7 +61,7 @@ func TestExamplesAreValid(t *testing.T) {
 	if a.Version == "" || a.Category() != Reversible {
 		t.Fatalf("version %q category %s", a.Version, a.Category())
 	}
-	if a.Parts[0].Test.Retries != 1 || a.Parts[1].DryRunEnabled() {
+	if a.Parts[0].Test.Retries != 1 || !a.Parts[0].DryRunEnabled() || a.Parts[1].DryRunEnabled() {
 		t.Fatal("defaults or dry_run not applied")
 	}
 	_ = res
@@ -633,6 +633,8 @@ func TestBindingHashCoversRestartsApprok(t *testing.T) {
 // change to the hashed fields or their order must show up here.
 func TestBindingHashIsStableForExistingActions(t *testing.T) {
 	a := loadExample(t)
+	// The dry_run keys of the example as they were in 1.0.5.
+	a.Parts[0].DryRun, a.Parts[1].DryRun = nil, new(false)
 	if _, err := Validate(a, opts()); err != nil {
 		t.Fatal(err)
 	}

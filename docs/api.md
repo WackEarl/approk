@@ -49,7 +49,7 @@ fails the tests.
 | `POST /me/totp`, `POST /me/totp/confirm`, `DELETE /me/totp` | user | set up TOTP (returns secret and QR code), confirm with `{code}` (returns 10 recovery codes once), turn off with `{password, code}` |
 | `GET /me/push`, `POST /me/push/subscriptions`, `POST /me/push/status`, `POST /me/push/resubscribe`, `DELETE /me/push/subscriptions/{id}`, `POST /me/push/unsubscribe`, `POST /me/push/test`, `PUT /me/push/prefs` | user | Web Push devices and choices of the signed-in user (see [Push notifications](push.md)) |
 | `GET /actions`, `GET /actions/{id}` | any | fixed actions (clients only see allowed ones); in the definition of `GET /actions/{id}` the `default` of a `secret` parameter is `"***"` |
-| `POST /actions/{id}/runs` | client, approver | request a run `{params, reason, ticket, dry_run, approval_ttl}` |
+| `POST /actions/{id}/runs` | client, approver | request a run `{params, reason, ticket, dry_run, approval_ttl}`. `dry_run: true` runs the parts with `dry_run: true` as a dry run first, then the request goes on as usual (with `approval: none` the action runs for real); if no part has it, `warnings` says that no dry run was run |
 | `POST /actions/{id}/disable`, `/enable`, `DELETE /actions/{id}` | approver | manage saved actions |
 | `POST /action-submissions` | client with `submit_action` | submit an action definition (YAML or JSON, same format as action files) |
 | `GET /action-submissions/{id}` | submitter, user | state of a storage review |
@@ -59,7 +59,7 @@ fails the tests.
 | `GET /runs/{id}/logs?part=&max_lines=&dry_run=` | any | run or part log |
 | `GET /runs/{id}/stream` | any | live run log as Server-Sent Events (see below) |
 | `POST /runs/{id}/cancel` | client with `cancel` (own runs), approver | cancel |
-| `POST /runs/{id}/dry-run` | approver | start a dry run of a pending run |
+| `POST /runs/{id}/dry-run` | approver | start a dry run of a pending run; `409` when no part of the run has `dry_run: true` |
 | `POST /runs/{id}/request-again` | approver | request a `stale` run again; creates a new run that needs its own approval (see below) |
 | `POST /runs/{id}/request-revert` | client with `request_revert`, approver | request the revert of a `succeeded` run; creates a revert run that needs its own approval (see below) |
 | `POST /runs/{id}/revert` | approver | start the remaining revert of a halted run `{plan, confirm: true}` (see below) |

@@ -93,6 +93,26 @@ func TestCLI(t *testing.T) {
 	}
 }
 
+// validate warns about a script part that opts in to dry runs but does not
+// read APPROK_DRY_RUN. A warning is no failure.
+func TestCLIValidateDryRunWarning(t *testing.T) {
+	cfg, dir := writeConfig(t, "127.0.0.1:0")
+	file := filepath.Join(dir, "actions", "dry.yaml")
+	if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for code, want := range map[string]bool{"echo hi": false, `[ "$APPROK_DRY_RUN" = 1 ] || echo hi`: true} {
+		src := "id: dry\ntitle: Dry\nparts:\n  - id: a\n    title: A\n    purpose: Prints a line.\n    category: safe\n    executor: local\n    language: bash\n    dry_run: true\n    code: |\n      " + code + "\n"
+		if err := os.WriteFile(file, []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		exit, out, e := cli(t, "", "-config", cfg, "validate")
+		if exit != 0 || !strings.Contains(out, "ok   dry.yaml") || strings.Contains(out, "APPROK_DRY_RUN") == want {
+			t.Errorf("code %q: exit %d, stdout %q, stderr %q; want exit 0 and the warning only without the variable", code, exit, out, e)
+		}
+	}
+}
+
 // A client with the right "review" shows it in the list.
 func TestCLIClientReviewRight(t *testing.T) {
 	cfg, _ := writeConfig(t, "127.0.0.1:0")

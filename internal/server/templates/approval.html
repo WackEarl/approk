@@ -102,7 +102,7 @@
 {{with $d.Run.DryRunResult}}<p>{{.}}</p>{{end}}
 {{with $.Data.DryRunLog}}<pre class="log">{{.}}</pre>{{end}}
 {{end}}
-{{if and $decide (ne $d.Run.DryRunState "running")}}
+{{if and $decide .Data.DryRunnable (ne $d.Run.DryRunState "running")}}
 <form method="post" action="/runs/{{$d.Run.ID}}/dry-run" class="inline"><input type="hidden" name="csrf" value="{{$csrf}}"><button>Start dry run</button></form>
 {{end}}
 {{if $decide}}

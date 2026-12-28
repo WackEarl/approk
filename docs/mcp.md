@@ -27,6 +27,8 @@ The tool list depends on the client's permissions:
 | `approk_ask_decision` | `ask_decision` (on by default) | ask a person a question with 2 to 6 options: `{question, options: [{key, label, recommended}], context, attachments, document_id, ticket_url, ttl, allow_comment}`; `attachments` are images for `context` (as for `approk_share_document`, needs `share_document` too); answers with `decision_id`, `state`, `expires_at`, `view_url`. The question is in the push notification: no secrets. Same as `POST /decisions` (see [Decisions](api.md#decisions)) |
 | `approk_get_decision` | `ask_decision` | one decision of this client: `{decision_id}`; the state and, once answered, the answer (`key`, `label`, `comment`, `answered_at`); same as `GET /decisions/{id}`. No tool answers a decision: only a person does |
 
+`dry_run: true` in a request runs the parts of the action that have `dry_run: true` as a dry run first and adds their plan to the request. It is not a "dry run only": the request then goes on as usual, and with `approval: none` the action runs for real. If no part has `dry_run: true`, no dry run runs and `warnings` says so.
+
 Requests return at once with `run_id`, `state`, `approval_url` and
 `run_url`. With `wait_seconds` (at most 90) the call waits for the run to
 finish and then includes the finished run. A person approves in the web UI;

@@ -42,7 +42,7 @@ A part is one step. Every part, and its `precheck`, `test`, `revert` and `backup
 | `test` | see below | `{run, retries, interval, timeout}`: checks the effect, not only the exit code. Exit 0 passes; failed attempts are repeated up to `retries` at `interval`, within `timeout`. |
 | `revert` | see below | `{run, timeout, test}`: undoes the part. Needs its own `test`. |
 | `backup` | optional | `{run, timeout, test}` for `irreversible` parts: runs before the first change, and the part does not start if it fails. The approver can turn it off. |
-| `dry_run` | no | `false` excludes the part from a dry run. Default `true`. |
+| `dry_run` | no | `true` lets the part take part in a dry run: its `code` then runs **before the approval** with `APPROK_DRY_RUN=1` and must only print what it would do. Without the key, or with `false`, a dry run leaves the part out and says so in the plan. Set it only when the code reads `APPROK_DRY_RUN`; validation warns about a script that does not (the `docker`, `http` and `mcp` executors take care of it themselves). |
 
 ### Categories
 
@@ -100,7 +100,7 @@ Rules and advice:
 - A run in `restarting` can be cancelled over the API and MCP (`POST /runs/{id}/cancel`, `approk_cancel_run`). It ends `interrupted` and its locks stay until a person releases them, because the restart code may still run on the target. The run page hides the Cancel button until the run has resumed.
 - If the run is given up (approk not back, or the test not passing within `limits.restart_wait`), it ends `interrupted` and the part stays `awaiting_restart`: whether the restart code ran to its end is not known.
 - Only `code` can restart approk. If the *revert* script of a part restarts approk, the run ends `interrupted` as before: the shutdown stops the revert, and no run waits for it.
-- A dry run does not execute the restart code, and a shutdown during a dry run is never treated as a restart.
+- A dry run leaves the restart code out unless the part has `dry_run: true`, and a shutdown during a dry run is never treated as a restart.
 
 ### Environment of a part
 

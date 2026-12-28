@@ -17,6 +17,7 @@ const (
 	kindRestart = "restarts approk"
 	kindParam   = "parameter"
 	kindBinary  = "binary file"
+	kindDryRun  = "dry run"
 	kindOther   = "note"
 )
 
@@ -109,7 +110,12 @@ const (
 	warnOptional     = "%s: parameter %q is optional without a default, but the code needs a value"
 	warnBinary       = "%s: binary content, the bytes that are not text are shown as <0x...>"
 	warnUnshown      = "parameter %q: secret with a default, the value is not shown"
+	warnDryRunCode   = "%s: dry_run: true, but the code never reads APPROK_DRY_RUN; a dry run would run it for real"
 )
+
+// WarnNoDryRun is the warning of a run whose request asked for a dry run
+// although no part of the action takes part in one.
+const WarnNoDryRun = "dry run requested, but no part of this action has dry_run: true: no dry run was run"
 
 var (
 	containsRE  = regexp.MustCompile(`^(.+?): (safe part |code )contains (.+) \(([^()]+)\)(?:, .*)?$`)
@@ -119,6 +125,7 @@ var (
 	optionalRE  = regexp.MustCompile(`^(.+?): parameter (".*") is optional without a default`)
 	binaryRE    = regexp.MustCompile(`^(file .+?): binary content, `)
 	secretRE    = regexp.MustCompile(`^parameter (".*"): secret with a default, `)
+	dryRunRE    = regexp.MustCompile(`^(.+?): dry_run: true, but the code never reads APPROK_DRY_RUN`)
 	shellRE     = regexp.MustCompile(`^(.+?): shellcheck: (.*)$`)
 )
 
@@ -199,6 +206,12 @@ func describeWarning(w string) WarningItem {
 	case secretRE.MatchString(w):
 		it.Kind = kindParam
 		it.Text = "The secret parameter " + secretRE.FindStringSubmatch(w)[1] + " has a default. It is used when a request gives no value, and it is not shown."
+	case dryRunRE.MatchString(w):
+		it.Part, it.Kind = dryRunRE.FindStringSubmatch(w)[1], kindDryRun
+		it.Text = "This part takes part in a dry run, but its code never reads APPROK_DRY_RUN. A dry run would make the real change."
+	case w == WarnNoDryRun:
+		it.Kind = kindDryRun
+		it.Text = "The request asked for a dry run, but no part of this action has dry_run: true. No dry run was run, so there is no plan."
 	case shellRE.MatchString(w):
 		m := shellRE.FindStringSubmatch(w)
 		it.Part, it.Kind = m[1], kindShell

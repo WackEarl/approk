@@ -15,7 +15,7 @@ import (
 // minute and waits until the dry run is under way.
 func startSleepingDryRun(t *testing.T, en *env) string {
 	t.Helper()
-	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Reversible, "sleep 60s")}})
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{dryPart("a", action.Reversible, "sleep 60s")}})
 	c, err := en.e.RequestFixed(t.Context(), bot, "act", nil, "", "", true)
 	if err != nil {
 		t.Fatal(err)

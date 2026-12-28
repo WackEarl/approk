@@ -761,7 +761,7 @@ func TestActiveEntryOwner(t *testing.T) {
 		p := part("a", action.Reversible, "sleep 60s")
 		p.Timeout = action.Duration(2 * time.Minute)
 		p.DryRun = new(false)
-		en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{p}})
+		en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{p, dryPart("b", action.Safe, "exit 0")}})
 		ended, goOn, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		injectFailure(t, en, "fail_audit", "BEFORE INSERT ON audit WHEN NEW.event = 'dry_run'")
 		log.setHook(func(_ slog.Level, msg string) {

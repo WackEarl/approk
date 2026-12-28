@@ -163,6 +163,13 @@ func part(id string, cat action.Category, code string) action.Part {
 	return p
 }
 
+// dryPart is a part that takes part in dry runs.
+func dryPart(id string, cat action.Category, code string) action.Part {
+	p := part(id, cat, code)
+	p.DryRun = new(true)
+	return p
+}
+
 func (en *env) addAction(a action.Action) {
 	en.t.Helper()
 	b, err := yaml.Marshal(a)
@@ -726,7 +733,7 @@ func TestDryRun(t *testing.T) {
 		nodry := part("b", action.Safe, "echo real")
 		f := false
 		nodry.DryRun = &f
-		en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Reversible, "expectenv APPROK_DRY_RUN 1\necho plan-a"), nodry}})
+		en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{dryPart("a", action.Reversible, "expectenv APPROK_DRY_RUN 1\necho plan-a"), nodry}})
 		c, err := en.e.RequestFixed(t.Context(), bot, "act", nil, "", "", true)
 		if err != nil {
 			t.Fatal(err)
@@ -741,7 +748,7 @@ func TestDryRun(t *testing.T) {
 	})
 	t.Run("never automatic for ad-hoc, only by button", func(t *testing.T) {
 		en := newEnv(t, nil)
-		sub := &action.Submission{Title: "x", Reason: "r", DryRun: true, Parts: []action.Part{part("a", action.Reversible, "echo hi")}}
+		sub := &action.Submission{Title: "x", Reason: "r", DryRun: true, Parts: []action.Part{dryPart("a", action.Reversible, "echo hi")}}
 		c, err := en.e.SubmitAdhoc(t.Context(), bot, sub)
 		if err != nil {
 			t.Fatal(err)

@@ -148,9 +148,15 @@ func BindingHash(codeHash string, a *Action, params map[string]string, targets m
 		if c == "" {
 			c = p.Category
 		}
+		// Not DryRunEnabled: a missing dry_run counted as true when it was the
+		// default, and the hash keeps that. Otherwise approved runs that wait
+		// or continue after an update, and open remaining reverts, would fail
+		// the check of their binding. A missing key and an explicit true still
+		// differ in ActionVersion.
+		dryRun := p.DryRun == nil || *p.DryRun
 		b.Parts = append(b.Parts, bindingPart{
 			ID: p.ID, Category: c, Executor: p.Executor, Targets: targets[p.ID],
-			Timeouts: timeouts(p), DryRun: p.DryRunEnabled(), Sandbox: isolation[p.ID], RestartsApprok: p.RestartsApprok,
+			Timeouts: timeouts(p), DryRun: dryRun, Sandbox: isolation[p.ID], RestartsApprok: p.RestartsApprok,
 		})
 	}
 	return sum(b)

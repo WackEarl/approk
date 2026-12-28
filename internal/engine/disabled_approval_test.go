@@ -276,7 +276,7 @@ func TestCheckApprovalAndDryRunRefuseUnavailableAction(t *testing.T) {
 	for _, tc := range blockCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			en := newEnv(t, nil)
-			block := tc.setup(en, part("a", action.Safe, "exit 0"))
+			block := tc.setup(en, dryPart("a", action.Safe, "exit 0"))
 			dry := en.request("act", map[string]any{})
 			ap, _ := en.st.ApprovalByRun(t.Context(), dry.ID)
 			if err := en.e.CheckApproval(t.Context(), ap.ID); err != nil {

@@ -768,7 +768,7 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 	s.render(w, r, p, 200, "approval", "Approval", map[string]any{
 		"Document": docView, "DocumentGone": docGone, "Voted": voted, "Own": own, "Reviews": d.Reviews, "Reviewers": reviewers, "Similar": sim,
 		"D": d, "Parts": parts, "Risk": overallRisk(parts, string(d.Action.Category())), "Requester": s.requesterName(r.Context(), d.Run.ClientID, d.Run.UserID),
-		"HasBackup": hasBackup(d.Action), "DryRunLog": dryLog, "CodeHash": d.Run.CodeHash,
+		"HasBackup": hasBackup(d.Action), "DryRunLog": dryLog, "DryRunnable": d.Action.AnyDryRun(), "CodeHash": d.Run.CodeHash,
 		"Pending": d.Approval.State == "pending", "Blocked": d.Blocked,
 	})
 	return nil
@@ -923,7 +923,7 @@ func (s *Server) webAction(w http.ResponseWriter, r *http.Request, p *principal)
 	data := map[string]any{"ID": id}
 	if ok {
 		data["A"], data["S"], data["CodeHash"] = a, summarize(a, c), action.CodeHash(a)
-		data["DryRunnable"] = anyDryRun(a)
+		data["DryRunnable"] = a.AnyDryRun()
 		data["Warnings"] = action.DefinitionWarnings(a)
 		data["Probes"] = s.probeViews(a)
 		data["IsSaved"] = c.Saved[id] != nil
@@ -947,15 +947,6 @@ func (s *Server) webAction(w http.ResponseWriter, r *http.Request, p *principal)
 	}
 	s.render(w, r, p, 200, "action", "Action", data)
 	return nil
-}
-
-func anyDryRun(a *action.Action) bool {
-	for _, p := range a.Parts {
-		if p.DryRun != nil && *p.DryRun {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Server) webRunAction(w http.ResponseWriter, r *http.Request, p *principal) error {

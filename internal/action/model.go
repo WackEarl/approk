@@ -5,6 +5,7 @@ package action
 import (
 	"encoding/json"
 	"math"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -127,8 +128,13 @@ func (p Part) Scripts() []string {
 	return out
 }
 
-// DryRunEnabled reports whether the part runs in dry-run mode (default true).
-func (p Part) DryRunEnabled() bool { return p.DryRun == nil || *p.DryRun }
+// DryRunEnabled reports whether the part runs in a dry run. Only an explicit
+// dry_run: true turns it on: a dry run executes the code before anybody has
+// approved it, and only its author knows whether it reads APPROK_DRY_RUN.
+func (p Part) DryRunEnabled() bool { return p.DryRun != nil && *p.DryRun }
+
+// AnyDryRun reports whether at least one part runs in a dry run.
+func (a *Action) AnyDryRun() bool { return slices.ContainsFunc(a.Parts, Part.DryRunEnabled) }
 
 // Param defines a typed parameter of a fixed action.
 type Param struct {

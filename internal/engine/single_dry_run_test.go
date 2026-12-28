@@ -82,7 +82,7 @@ func newRaceEnv(t *testing.T, code string, tweak func(*config.Config)) (*env, *r
 	en := newEnv(t, tweak)
 	f := &raceFake{fakeExec: en.fake}
 	en.e.execs["fake"] = f
-	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Reversible, code)}})
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{dryPart("a", action.Reversible, code)}})
 	return en, f, en.request("act", nil)
 }
 
@@ -270,13 +270,13 @@ func TestStaleStopsDryRun(t *testing.T) {
 	}
 	t.Run("isolation changed", func(t *testing.T) {
 		en, iso := newIsoEnv(t)
-		en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Reversible, "sleep 60s")}})
+		en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{dryPart("a", action.Reversible, "sleep 60s")}})
 		check(t, en, func() { iso.set("profile none") })
 	})
 	for _, tc := range blockCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			en := newEnv(t, nil)
-			check(t, en, tc.setup(en, part("a", action.Reversible, "sleep 60s")))
+			check(t, en, tc.setup(en, dryPart("a", action.Reversible, "sleep 60s")))
 		})
 	}
 }
@@ -293,7 +293,7 @@ func TestDryRunRestart(t *testing.T) {
 	}
 	t.Run("decide again", func(t *testing.T) {
 		en := newEnv(t, nil)
-		en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Reversible, "exit 0")}})
+		en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{dryPart("a", action.Reversible, "exit 0")}})
 		r := en.request("act", nil)
 		leaveRunning(t, en, r.ID)
 		en.reopen()
@@ -367,7 +367,7 @@ func TestDryRunClosedBeforeStart(t *testing.T) {
 			t.Errorf("Deny() = %v", err)
 		}
 	}
-	act := action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Reversible, "exit 0")}}
+	act := action.Action{ID: "act", Title: "t", Parts: []action.Part{dryPart("a", action.Reversible, "exit 0")}}
 	t.Run("started by hand", func(t *testing.T) {
 		en, log := newLoggedEnv(t)
 		en.addAction(act)
