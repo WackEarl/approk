@@ -233,3 +233,34 @@ func TestReviewFormBrowser(t *testing.T) {
 		return []string{"/approvals/" + apID}
 	})
 }
+
+// TestReviewStatusBrowser: what the reviews say is visible without scrolling
+// under the title of the approval page and, while not everything is ok, at the
+// buttons; the lines are 44 px links to the reviews and nothing scrolls
+// sideways, also with the longest reviewer name.
+func TestReviewStatusBrowser(t *testing.T) {
+	uiBrowserWith(t, "review-status", func(en *env) []string {
+		bot := en.bearer(en.client("runner", store.Permissions{SubmitAdhoc: true}))
+		long := strings.Repeat("longname", 8)
+		var paths []string
+		for i, c := range []struct {
+			name, reviewer, state string
+			valid                 bool
+		}{
+			{"failed", long, store.ReviewFailed, true},
+			{"queued", long, store.ReviewRequested, true},
+			{"stale", "second", store.ReviewOK, false},
+			{"succeeded", long, store.ReviewOK, true},
+		} {
+			var rr runResponse
+			run := deploy(i+1, c.name)
+			run["title"] = "Update the shop to 2.4.1 in production, " + c.name
+			if st := bot.do("POST", "/api/v1/runs", run, &rr); st != 201 {
+				t.Fatalf("ad-hoc run %s: %d", c.name, st)
+			}
+			putReview(t, en, rr.RunID, c.reviewer, c.state, strings.Repeat("The revert does not restore the old file. ", 8), c.valid)
+			paths = append(paths, "/approvals/"+approvalID(t, rr.ApprovalURL)+"?state="+c.name)
+		}
+		return paths
+	})
+}

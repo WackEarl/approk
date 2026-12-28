@@ -3,6 +3,7 @@ package server
 import (
 	"database/sql"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -344,7 +345,75 @@ func TestInboxApiUnchanged(t *testing.T) {
 			t.Errorf("the list has a %q key", k)
 		}
 	}
-	if it, _ := items[0].(map[string]any); it["type"] != "run" {
-		t.Errorf("item = %v, want a run approval", items[0])
+	it, _ := items[0].(map[string]any)
+	if it["type"] != "run" {
+		t.Fatalf("item = %v, want a run approval", items[0])
+	}
+
+	// The reviews of a run are a badge of the page, not a field of the list.
+	putReview(t, en, it["run_id"].(string), "second", store.ReviewFailed, "no", true)
+	var after map[string]any
+	if st := alice.do("GET", "/api/v1/approvals", nil, &after); st != 200 {
+		t.Fatal(st)
+	}
+	if !reflect.DeepEqual(after, list) {
+		t.Errorf("with a review the list is %v, want %v", after, list)
+	}
+}
+
+// The card of a run approval says what its reviews say; no other card has the
+// badge.
+func TestInboxReviewBadge(t *testing.T) {
+	en := newEnv(t, hello())
+	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true, ShareDocument: true, SubmitAdhoc: true, SubmitAction: true}))
+	alice := webLogin(t, en, "alice")
+	type review struct {
+		state string
+		valid bool
+	}
+	for i, c := range []struct {
+		name    string
+		reviews []review
+		badge   string
+	}{
+		{"plain", nil, ""},
+		{"failed", []review{{store.ReviewFailed, true}}, `<span class="state failed">review: failed</span>`},
+		{"requested", []review{{store.ReviewRequested, true}}, `<span class="state queued">review: no answer yet</span>`},
+		{"invalid", []review{{store.ReviewFailed, false}}, `<span class="state stale">review: invalid</span>`},
+		{"ok", []review{{store.ReviewOK, true}}, `<span class="state succeeded">review: ok</span>`},
+		{"several", []review{{store.ReviewOK, true}, {store.ReviewRequested, true}}, `<span class="state queued">reviews: 1 of 2 answered</span>`},
+	} {
+		var rr runResponse
+		run := deploy(i+1, c.name)
+		run["title"] = "Run " + c.name
+		if st := bot.do("POST", "/api/v1/runs", run, &rr); st != 201 {
+			t.Fatalf("%s: %d", c.name, st)
+		}
+		for j, v := range c.reviews {
+			putReview(t, en, rr.RunID, []string{"second", "third"}[j], v.state, "comment", v.valid)
+		}
+		_, page := alice.page("/")
+		card := cardOf(t, page, "/approvals/"+approvalID(t, rr.ApprovalURL))
+		if c.badge == "" {
+			lacks(t, card, `class="state`, "review")
+		} else {
+			contains(t, card, c.badge+"</div>")
+		}
+	}
+
+	sub := map[string]any{"id": "saved", "title": "Saved", "parts": []any{map[string]any{
+		"id": "a", "title": "a", "purpose": "p", "category": "safe", "executor": "local", "language": "bash",
+		"code": "# --- a ---\necho saved", "test": map[string]any{"run": "true"}}}}
+	var saved struct {
+		ID string `json:"submission_id"`
+	}
+	if st := bot.do("POST", "/api/v1/action-submissions", sub, &saved); st != 201 {
+		t.Fatalf("submit: %d", st)
+	}
+	dec := webDecision(t, bot, nil)
+	doc := shareDoc(t, bot, "# New")
+	_, page := alice.page("/")
+	for _, href := range []string{"/submissions/" + saved.ID, "/decisions/" + dec, "/documents/" + doc} {
+		lacks(t, cardOf(t, page, href), `class="state`)
 	}
 }
