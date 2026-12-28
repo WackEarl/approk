@@ -38,6 +38,9 @@ func checkPassword(pw string) error {
 	if utf8.RuneCountInString(pw) < auth.MinPasswordLen {
 		return invalid(fmt.Sprintf("password needs at least %d characters", auth.MinPasswordLen))
 	}
+	if len(pw) > auth.MaxPasswordLen {
+		return invalid(fmt.Sprintf("password must have at most %d bytes", auth.MaxPasswordLen))
+	}
 	return nil
 }
 
@@ -132,6 +135,11 @@ func CreateClient(ctx context.Context, st *store.Store, actor, name string, perm
 			return nil, "", invalid("client name already exists (names of revoked clients stay reserved)")
 		}
 	}
+	actions, err := CheckActions(perms.Actions)
+	if err != nil {
+		return nil, "", err
+	}
+	perms.Actions = actions
 	tok, prefix, hash := auth.NewToken()
 	c := &store.Client{ID: ulid.New(), Name: name, TokenPrefix: prefix, TokenHash: hash, Permissions: perms}
 	if err := st.CreateClient(ctx, c); err != nil {
@@ -160,6 +168,11 @@ func CreateClientWithToken(ctx context.Context, st *store.Store, actor, name, to
 			return nil, invalid("the token belongs to another client")
 		}
 	}
+	actions, err := CheckActions(perms.Actions)
+	if err != nil {
+		return nil, err
+	}
+	perms.Actions = actions
 	c := &store.Client{ID: ulid.New(), Name: name, TokenPrefix: prefix, TokenHash: auth.SHA256(token), Permissions: perms}
 	if err := st.CreateClient(ctx, c); err != nil {
 		return nil, err
