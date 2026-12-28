@@ -676,28 +676,28 @@ func TestCallbackAdmin(t *testing.T) {
 	cs, _ := en.st.Clients(t.Context())
 	adm := en.session("admin")
 	var e map[string]any
-	if st := adm.do("PUT", "/api/v1/admin/clients/"+cs[0].ID+"/callback", map[string]string{"url": "ftp://x"}, &e); st != 400 {
+	if st := adm.do("PUT", "/api/v1/admin/clients/"+cs[0].ID+"/callback", map[string]string{"confirm_password": password, "url": "ftp://x"}, &e); st != 400 {
 		t.Fatal(st)
 	}
 	var out map[string]string
-	if st := adm.do("PUT", "/api/v1/admin/clients/"+cs[0].ID+"/callback", map[string]string{"url": "https://hooks.example/a"}, &out); st != 200 || !strings.HasPrefix(out["secret"], "whsec_") {
+	if st := adm.do("PUT", "/api/v1/admin/clients/"+cs[0].ID+"/callback", map[string]string{"confirm_password": password, "url": "https://hooks.example/a"}, &out); st != 200 || !strings.HasPrefix(out["secret"], "whsec_") {
 		t.Fatal(st, out)
 	}
 	if c, _ := en.st.ClientByID(t.Context(), cs[0].ID); c.CallbackURL != "https://hooks.example/a" {
 		t.Fatal(c)
 	}
-	if st := en.session("alice").do("PUT", "/api/v1/admin/clients/"+cs[0].ID+"/callback", map[string]string{"url": "https://x.example"}, &e); st != 403 {
+	if st := en.session("alice").do("PUT", "/api/v1/admin/clients/"+cs[0].ID+"/callback", map[string]string{"confirm_password": password, "url": "https://x.example"}, &e); st != 403 {
 		t.Fatal("non-admin set callback")
 	}
 	_, page := adm.page("/admin")
-	if !strings.Contains(page, `value="https://hooks.example/a"`) {
+	if !strings.Contains(page, `<span class="callback-url">https://hooks.example/a</span>`) {
 		t.Fatal("admin page lacks callback")
 	}
-	st, _, body := adm.form("/admin/clients/"+cs[0].ID+"/callback", url.Values{"url": {"https://hooks.example/b"}})
+	st, _, body := adm.form("/admin/clients/"+cs[0].ID+"/callback", url.Values{"confirm_password": {password}, "url": {"https://hooks.example/b"}})
 	if st != 200 || !strings.Contains(body, "whsec_") {
 		t.Fatal(st)
 	}
-	if st := adm.do("DELETE", "/api/v1/admin/clients/"+cs[0].ID+"/callback", nil, &e); st != 200 {
+	if st := adm.do("DELETE", "/api/v1/admin/clients/"+cs[0].ID+"/callback", map[string]string{"confirm_password": password}, &e); st != 200 {
 		t.Fatal(st)
 	}
 	if c, _ := en.st.ClientByID(t.Context(), cs[0].ID); c.CallbackURL != "" {
@@ -740,7 +740,7 @@ func TestCallbacksEndToEnd(t *testing.T) {
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"hello"}}))
 	cs, _ := en.st.Clients(t.Context())
 	var out map[string]string
-	en.session("admin").do("PUT", "/api/v1/admin/clients/"+cs[0].ID+"/callback", map[string]string{"url": hook.URL + "/cb"}, &out)
+	en.session("admin").do("PUT", "/api/v1/admin/clients/"+cs[0].ID+"/callback", map[string]string{"confirm_password": password, "url": hook.URL + "/cb"}, &out)
 	mu.Lock()
 	secret = out["secret"]
 	mu.Unlock()

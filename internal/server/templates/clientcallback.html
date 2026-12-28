@@ -1,0 +1,16 @@
+{{define "content"}}{{$c := .Data.Client}}
+<h1>Edit the callback of {{$c.Name}}</h1>
+<div class="card">
+  <p>approk sends signed messages about the runs of <strong>{{$c.Name}}</strong> to this URL. Saving a URL issues a new signing secret, shown once on the next page; the old one is no longer used.</p>
+  <form method="post" action="/admin/clients/{{$c.ID}}/callback" class="confirm-form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    <label>Callback URL <small class="muted">Leave it empty to remove the callback.</small>
+      <input name="url" type="url" value="{{.Data.URL}}" placeholder="https://…" autocomplete="off"></label>
+    {{template "stepup" dict "User" .User "Error" .Data.Error}}
+    <div class="buttons">
+      <button class="primary">Save callback</button>
+      <a class="button" href="/admin">Cancel</a>
+    </div>
+  </form>
+</div>
+{{end}}

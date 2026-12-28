@@ -552,28 +552,28 @@ func TestAdminAPI(t *testing.T) {
 		Client store.Client
 		Token  string
 	}
-	if st := adm.do("POST", "/api/v1/admin/clients", map[string]any{"name": "new-bot", "permissions": map[string]any{"actions": []string{"hello"}}}, &c); st != 201 || !strings.HasPrefix(c.Token, "apk_") {
+	if st := adm.do("POST", "/api/v1/admin/clients", map[string]any{"confirm_password": password, "name": "new-bot", "permissions": map[string]any{"actions": []string{"hello"}}}, &c); st != 201 || !strings.HasPrefix(c.Token, "apk_") {
 		t.Fatal(st)
 	}
 	if st := en.bearer(c.Token).do("GET", "/api/v1/actions", nil, nil); st != 200 {
 		t.Fatal("new token rejected")
 	}
 	var rot struct{ Token string }
-	adm.do("POST", "/api/v1/admin/clients/"+c.Client.ID+"/rotate", nil, &rot)
+	adm.do("POST", "/api/v1/admin/clients/"+c.Client.ID+"/rotate", map[string]string{"confirm_password": password}, &rot)
 	if st := en.bearer(c.Token).do("GET", "/api/v1/actions", nil, nil); st != 401 {
 		t.Fatal("old token still valid")
 	}
-	if st := adm.do("DELETE", "/api/v1/admin/clients/"+c.Client.ID, nil, nil); st != 200 {
+	if st := adm.do("DELETE", "/api/v1/admin/clients/"+c.Client.ID, map[string]string{"confirm_password": password}, nil); st != 200 {
 		t.Fatal(st)
 	}
 	if st := en.bearer(rot.Token).do("GET", "/api/v1/actions", nil, nil); st != 401 {
 		t.Fatal("revoked token valid")
 	}
-	if st := adm.do("POST", "/api/v1/admin/users", map[string]any{"username": "bob", "password": "short", "role": "viewer"}, nil); st != 400 {
+	if st := adm.do("POST", "/api/v1/admin/users", map[string]any{"confirm_password": password, "username": "bob", "password": "short", "role": "viewer"}, nil); st != 400 {
 		t.Fatal("short password accepted")
 	}
 	var u struct{ User store.User }
-	if st := adm.do("POST", "/api/v1/admin/users", map[string]any{"username": "bob", "password": password, "role": "viewer"}, &u); st != 201 {
+	if st := adm.do("POST", "/api/v1/admin/users", map[string]any{"confirm_password": password, "username": "bob", "password": password, "role": "viewer"}, &u); st != 201 {
 		t.Fatal(st)
 	}
 	bob := en.session("bob")
@@ -752,7 +752,7 @@ func TestWebActionsAndSubmissions(t *testing.T) {
 func TestWebAdmin(t *testing.T) {
 	en := newEnv(t, hello())
 	adm := webLogin(t, en, "admin")
-	st, _, body := adm.form("/admin/clients", url.Values{"name": {"web-bot"}, "actions": {"hello, group:demo"}, "read_audit": {"on"}})
+	st, _, body := adm.form("/admin/clients", url.Values{"confirm_password": {password}, "name": {"web-bot"}, "actions": {"hello, group:demo"}, "read_audit": {"on"}})
 	if st != 200 || !strings.Contains(body, "shown once") {
 		t.Fatal(st)
 	}
@@ -764,7 +764,7 @@ func TestWebAdmin(t *testing.T) {
 	if len(c.Permissions.Actions) != 2 || !c.Permissions.ReadAudit || c.Permissions.SubmitAdhoc {
 		t.Fatalf("%+v", c.Permissions)
 	}
-	if st, _, _ := adm.form("/admin/users", url.Values{"username": {"carol"}, "password": {password}, "role": {"approver"}}); st != 303 {
+	if st, _, _ := adm.form("/admin/users", url.Values{"confirm_password": {password}, "username": {"carol"}, "password": {password}, "role": {"approver"}}); st != 303 {
 		t.Fatal(st)
 	}
 	if st, _, _ := adm.form("/admin/reload", nil); st != 303 {

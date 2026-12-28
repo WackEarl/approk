@@ -243,7 +243,7 @@ func runCount(t *testing.T, en *env) int {
 func TestClientPermissionRequestRevertCanBeGranted(t *testing.T) {
 	en := newEnv(t, deployAction())
 	adm := webLogin(t, en, "admin")
-	st, _, _ := adm.form("/admin/clients", url.Values{"name": {"reverter"}, "request_revert": {"on"}, "actions": {"*"}})
+	st, _, _ := adm.form("/admin/clients", url.Values{"confirm_password": {password}, "name": {"reverter"}, "request_revert": {"on"}, "actions": {"*"}})
 	if st != 303 && st != 200 {
 		t.Fatalf("create client: %d", st)
 	}

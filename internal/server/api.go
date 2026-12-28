@@ -162,21 +162,8 @@ func (s *Server) routesAPI() {
 		return nil
 	}))
 	m.HandleFunc("POST /api/v1/admin/clients", s.api(adminReq, s.apiCreateClient))
-	m.HandleFunc("DELETE /api/v1/admin/clients/{id}", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := admin.RevokeClient(r.Context(), s.st, p.actor(), r.PathValue("id")); err != nil {
-			return err
-		}
-		writeJSON(w, 200, map[string]string{"status": "revoked"})
-		return nil
-	}))
-	m.HandleFunc("POST /api/v1/admin/clients/{id}/rotate", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		tok, err := admin.RotateClient(r.Context(), s.st, p.actor(), r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		writeJSON(w, 200, map[string]string{"token": tok})
-		return nil
-	}))
+	m.HandleFunc("DELETE /api/v1/admin/clients/{id}", s.api(adminReq, s.apiRevokeClient))
+	m.HandleFunc("POST /api/v1/admin/clients/{id}/rotate", s.api(adminReq, s.apiRotateClient))
 	m.HandleFunc("POST /api/v1/admin/reload", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		c, err := s.e.Reload(r.Context())
 		if err != nil {
@@ -799,8 +786,15 @@ func (s *Server) apiCreateUser(w http.ResponseWriter, r *http.Request, p *princi
 		Username string `json:"username"`
 		Password string `json:"password"`
 		Role     string `json:"role"`
+		confirmation
 	}
 	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	if err := admin.CheckNewUser(r.Context(), s.st, in.Username, in.Password, in.Role); err != nil {
+		return err
+	}
+	if err := s.confirmAdmin(r.Context(), p, "create_user", in.confirmation); err != nil {
 		return err
 	}
 	u, err := admin.CreateUser(r.Context(), s.st, p.actor(), in.Username, in.Password, in.Role)
@@ -817,8 +811,15 @@ func (s *Server) apiCreateClient(w http.ResponseWriter, r *http.Request, p *prin
 	in := struct {
 		Name        string            `json:"name"`
 		Permissions store.Permissions `json:"permissions"`
+		confirmation
 	}{Permissions: store.Permissions{AskDecision: true}}
 	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	if err := admin.CheckNewClient(r.Context(), s.st, in.Name, in.Permissions); err != nil {
+		return err
+	}
+	if err := s.confirmAdmin(r.Context(), p, "create_client", in.confirmation); err != nil {
 		return err
 	}
 	c, tok, err := admin.CreateClient(r.Context(), s.st, p.actor(), in.Name, in.Permissions)

@@ -473,13 +473,7 @@ func (s *Server) routesWeb() {
 	m.HandleFunc("GET /admin", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		return s.renderAdmin(w, r, p, "")
 	}))
-	m.HandleFunc("POST /admin/users", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if _, err := admin.CreateUser(r.Context(), s.st, p.actor(), r.PostFormValue("username"), r.PostFormValue("password"), r.PostFormValue("role")); err != nil {
-			return err
-		}
-		redirect(w, r, "/admin", "User created.")
-		return nil
-	}))
+	m.HandleFunc("POST /admin/users", s.web(adminReq, s.webCreateUser))
 	m.HandleFunc("POST /admin/users/{id}/disabled", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		disable := r.PostFormValue("disabled") == "true"
 		if disable && r.PathValue("id") == p.user.ID {
@@ -499,39 +493,12 @@ func (s *Server) routesWeb() {
 		s.render(w, r, p, 200, "userdelete", "Delete user", map[string]any{"U": u})
 		return nil
 	}))
-	m.HandleFunc("POST /admin/users/{id}/delete", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		u, err := s.deletableUser(r, p)
-		if err != nil {
-			return err
-		}
-		if err := admin.DeleteUser(r.Context(), s.st, p.actor(), p.user.ID, u.ID); err != nil {
-			return deleteUserError(err)
-		}
-		redirect(w, r, "/admin", "User "+u.Username+" deleted.")
-		return nil
-	}))
-	m.HandleFunc("POST /admin/clients", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		perms := permsFromForm(r)
-		c, tok, err := admin.CreateClient(r.Context(), s.st, p.actor(), r.PostFormValue("name"), perms)
-		if err != nil {
-			return err
-		}
-		return s.renderAdmin(w, r, p, "Token for "+c.Name+" (shown once): "+tok)
-	}))
-	m.HandleFunc("POST /admin/clients/{id}/rotate", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		tok, err := admin.RotateClient(r.Context(), s.st, p.actor(), r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		return s.renderAdmin(w, r, p, "New token (shown once): "+tok)
-	}))
-	m.HandleFunc("POST /admin/clients/{id}/revoke", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		if err := admin.RevokeClient(r.Context(), s.st, p.actor(), r.PathValue("id")); err != nil {
-			return err
-		}
-		redirect(w, r, "/admin", "Client revoked.")
-		return nil
-	}))
+	m.HandleFunc("POST /admin/users/{id}/delete", s.web(adminReq, s.webDeleteUser))
+	m.HandleFunc("POST /admin/clients", s.web(adminReq, s.webCreateClient))
+	m.HandleFunc("GET /admin/clients/{id}/rotate", s.web(adminReq, s.webClientConfirm("clientrotate", "Rotate token")))
+	m.HandleFunc("POST /admin/clients/{id}/rotate", s.web(adminReq, s.webRotateClient))
+	m.HandleFunc("GET /admin/clients/{id}/revoke", s.web(adminReq, s.webClientConfirm("clientrevoke", "Revoke client")))
+	m.HandleFunc("POST /admin/clients/{id}/revoke", s.web(adminReq, s.webRevokeClient))
 	m.HandleFunc("POST /admin/reload", s.web(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		if _, err := s.e.Reload(r.Context()); err != nil {
 			return err
@@ -1056,7 +1023,19 @@ func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) er
 	return nil
 }
 
+// adminPage is what the admin page shows besides the lists.
+type adminPage struct {
+	Token string // a new token or signing secret, shown once
+	// The forms, filled in and with the reason, after a refused confirmation.
+	NewUser   userForm
+	NewClient *clientForm // nil: a new form
+}
+
 func (s *Server) renderAdmin(w http.ResponseWriter, r *http.Request, p *principal, token string) error {
+	return s.renderAdminPage(w, r, p, http.StatusOK, adminPage{Token: token})
+}
+
+func (s *Server) renderAdminPage(w http.ResponseWriter, r *http.Request, p *principal, status int, page adminPage) error {
 	us, err := s.st.Users(r.Context())
 	if err != nil {
 		return err
@@ -1065,8 +1044,12 @@ func (s *Server) renderAdmin(w http.ResponseWriter, r *http.Request, p *principa
 	if err != nil {
 		return err
 	}
-	s.render(w, r, p, 200, "admin", "Admin", map[string]any{"Users": us, "Clients": cs, "Token": token,
-		"Validation": validationReport(s.e.Catalog())})
+	if page.NewClient == nil {
+		// ask_decision is on for a new client (#548).
+		page.NewClient = &clientForm{Rights: map[string]bool{"ask_decision": true}}
+	}
+	s.render(w, r, p, status, "admin", "Admin", map[string]any{"Users": us, "Clients": cs, "Token": page.Token,
+		"NewUser": page.NewUser, "NewClient": page.NewClient, "Validation": validationReport(s.e.Catalog())})
 	return nil
 }
 

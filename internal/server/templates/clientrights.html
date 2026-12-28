@@ -10,6 +10,7 @@
     {{range .Data.Rights}}<label class="check"><input type="checkbox" name="{{.Name}}"{{if .On}} checked{{end}}> {{.Name}}</label>
     {{end}}
   </fieldset>
+  {{template "stepup" dict "User" .User "Error" .Data.Error}}
   <div class="buttons">
     <button class="primary">Save rights</button>
     <a class="button" href="/admin">Cancel</a>

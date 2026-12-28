@@ -44,19 +44,28 @@ func checkPassword(pw string) error {
 	return nil
 }
 
-// CreateUser adds a local user.
-func CreateUser(ctx context.Context, st *store.Store, actor, username, password, role string) (*store.User, error) {
+// CheckNewUser reports why CreateUser would refuse this user. It changes
+// nothing.
+func CheckNewUser(ctx context.Context, st *store.Store, username, password, role string) error {
 	if !nameRe.MatchString(username) {
-		return nil, invalid("username: letters, digits, '.', '_' and '-' only")
+		return invalid("username: letters, digits, '.', '_' and '-' only")
 	}
 	if !auth.ValidRole(role) {
-		return nil, invalid("role must be admin, approver or viewer")
+		return invalid("role must be admin, approver or viewer")
 	}
 	if err := checkPassword(password); err != nil {
-		return nil, err
+		return err
 	}
 	if _, err := st.UserByName(ctx, username); err == nil {
-		return nil, invalid("username already exists")
+		return invalid("username already exists")
+	}
+	return nil
+}
+
+// CreateUser adds a local user.
+func CreateUser(ctx context.Context, st *store.Store, actor, username, password, role string) (*store.User, error) {
+	if err := CheckNewUser(ctx, st, username, password, role); err != nil {
+		return nil, err
 	}
 	hash, err := auth.HashPassword(password)
 	if err != nil {
@@ -125,15 +134,25 @@ func DeleteUser(ctx context.Context, st *store.Store, actor, actorID, id string)
 	return nil
 }
 
-// CreateClient adds an API client and returns its token (shown once).
-func CreateClient(ctx context.Context, st *store.Store, actor, name string, perms store.Permissions) (*store.Client, string, error) {
+// CheckNewClient reports why CreateClient would refuse this client. It changes
+// nothing.
+func CheckNewClient(ctx context.Context, st *store.Store, name string, perms store.Permissions) error {
 	if !nameRe.MatchString(name) {
-		return nil, "", invalid("client name: letters, digits, '.', '_' and '-' only")
+		return invalid("client name: letters, digits, '.', '_' and '-' only")
 	}
 	for _, c := range mustClients(ctx, st) {
 		if c.Name == name {
-			return nil, "", invalid("client name already exists (names of revoked clients stay reserved)")
+			return invalid("client name already exists (names of revoked clients stay reserved)")
 		}
+	}
+	_, err := CheckActions(perms.Actions)
+	return err
+}
+
+// CreateClient adds an API client and returns its token (shown once).
+func CreateClient(ctx context.Context, st *store.Store, actor, name string, perms store.Permissions) (*store.Client, string, error) {
+	if err := CheckNewClient(ctx, st, name, perms); err != nil {
+		return nil, "", err
 	}
 	actions, err := CheckActions(perms.Actions)
 	if err != nil {

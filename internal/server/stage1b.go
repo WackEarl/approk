@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/WackEarl/approk/internal/auth"
-	"github.com/WackEarl/approk/internal/callback"
 	"github.com/WackEarl/approk/internal/docs"
 	"github.com/WackEarl/approk/internal/store"
 )
@@ -32,18 +31,7 @@ func (s *Server) routesStage1b() {
 	m.HandleFunc("DELETE /api/v1/me/totp", s.api(userOnly, s.apiTOTPDisable))
 
 	m.HandleFunc("PUT /api/v1/admin/clients/{id}/callback", s.api(adminReq, s.apiSetCallback))
-	m.HandleFunc("DELETE /api/v1/admin/clients/{id}/callback", s.api(adminReq, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		c, err := s.st.ClientByID(r.Context(), r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		if err := s.st.SetClientCallback(r.Context(), c.ID, "", ""); err != nil {
-			return err
-		}
-		s.audit(r.Context(), p.actor(), "callback_removed", "", "", "client="+c.Name)
-		writeJSON(w, 200, map[string]string{"status": "callback removed"})
-		return nil
-	}))
+	m.HandleFunc("DELETE /api/v1/admin/clients/{id}/callback", s.api(adminReq, s.apiRemoveCallback))
 
 	m.HandleFunc("POST /api/v1/documents", s.api(anyCaller, s.apiShareDocument))
 	m.HandleFunc("GET /api/v1/documents", s.api(userOnly, func(w http.ResponseWriter, r *http.Request, _ *principal) error {
@@ -90,6 +78,7 @@ func (s *Server) routesStage1b() {
 	m.HandleFunc("POST /account/totp", s.web(userOnly, s.webTOTPSetup))
 	m.HandleFunc("POST /account/totp/confirm", s.web(userOnly, s.webTOTPConfirm))
 	m.HandleFunc("POST /account/totp/disable", s.web(userOnly, s.webTOTPDisable))
+	m.HandleFunc("GET /admin/clients/{id}/callback", s.web(adminReq, s.webClientConfirm("clientcallback", "Edit callback")))
 	m.HandleFunc("POST /admin/clients/{id}/callback", s.web(adminReq, s.webSetCallback))
 }
 
@@ -179,13 +168,13 @@ func (s *Server) startTOTP(ctx context.Context, u *store.User) (*totpSetup, erro
 	return &totpSetup{Secret: secret, URI: uri, QR: qr}, nil
 }
 
-// totpGuard throttles guesses of the password or code when TOTP is changed
-// with a valid session. It uses its own key, so these attempts do not lock
-// the user's login. An attempt is counted here, before anything is checked;
-// the caller resets the key on success and releases it when it ends without
-// having checked a password or code.
+// totpGuard throttles guesses of the code when TOTP is confirmed with a valid
+// session. It shares its key with stepUp and not with the sign-in, so these
+// attempts do not lock the user's login. An attempt is counted here, before
+// anything is checked; the caller resets the key on success and releases it
+// when it ends without having checked a code.
 func (s *Server) totpGuard(ctx context.Context, u *store.User) (string, error) {
-	key := "totp:" + u.ID
+	key := stepUpKey(u)
 	if !s.limiter.Reserve(key) {
 		s.audit(ctx, "user:"+u.Username, "totp_change_throttled", "", "", "")
 		return key, errf(http.StatusTooManyRequests, "throttled", errThrottled.Error())
@@ -229,22 +218,13 @@ func (s *Server) disableTOTP(ctx context.Context, u *store.User, password, code 
 	if !u.TOTPEnabled {
 		return errf(http.StatusConflict, "conflict", "TOTP is not enabled")
 	}
-	key, err := s.totpGuard(ctx, u)
+	err := s.stepUp(ctx, u, password, code)
+	if ae := refusal(err); ae != nil && ae.status == http.StatusTooManyRequests {
+		s.audit(ctx, "user:"+u.Username, "totp_change_throttled", "", "", "")
+	}
 	if err != nil {
 		return err
 	}
-	if len(password) > auth.MaxPasswordLen || !auth.CheckPassword(u.PasswordHash, password) {
-		return errf(http.StatusForbidden, "bad_login", "wrong password")
-	}
-	ok, err := s.checkCode(ctx, u, strings.TrimSpace(code))
-	if err != nil {
-		s.limiter.Release(key)
-		return err
-	}
-	if !ok {
-		return errf(http.StatusForbidden, "bad_totp", errBadCode.Error())
-	}
-	s.limiter.Reset(key)
 	if err := s.st.DisableTOTP(ctx, u.ID); err != nil {
 		return err
 	}
@@ -347,73 +327,6 @@ func (s *Server) webTOTPDisable(w http.ResponseWriter, r *http.Request, p *princ
 	}
 	redirect(w, r, "/account", "TOTP disabled")
 	return nil
-}
-
-// ---- callbacks ----
-
-// setCallback stores a callback URL with a fresh signing secret and returns
-// the secret (shown once).
-func (s *Server) setCallback(ctx context.Context, actor, clientID, rawURL string) (string, error) {
-	c, err := s.st.ClientByID(ctx, clientID)
-	if err != nil {
-		return "", err
-	}
-	if err := callback.ValidateURL(rawURL); err != nil {
-		return "", errf(http.StatusBadRequest, "bad_request", err.Error())
-	}
-	if s.box == nil {
-		return "", errf(http.StatusConflict, "no_secret_key", "callbacks need APPROK_SECRET_KEY on the server")
-	}
-	secret := callback.NewSecret()
-	sealed, err := s.box.Seal([]byte(secret))
-	if err != nil {
-		return "", err
-	}
-	if err := s.st.SetClientCallback(ctx, c.ID, rawURL, sealed); err != nil {
-		return "", err
-	}
-	s.audit(ctx, actor, "callback_set", "", "", "client="+c.Name)
-	if callback.BearerOverPlainHTTP(s.cfg, c.Name, rawURL) {
-		s.log.Warn(callback.BearerOverHTTPWarning, "client", c.Name)
-	}
-	return secret, nil
-}
-
-func (s *Server) apiSetCallback(w http.ResponseWriter, r *http.Request, p *principal) error {
-	var in struct {
-		URL string `json:"url"`
-	}
-	if err := decodeJSON(r, &in); err != nil {
-		return err
-	}
-	secret, err := s.setCallback(r.Context(), p.actor(), r.PathValue("id"), in.URL)
-	if err != nil {
-		return err
-	}
-	writeJSON(w, 200, map[string]string{"url": in.URL, "secret": secret,
-		"note": "the secret is shown only once; verify " + callback.HeaderSignature + " with it"})
-	return nil
-}
-
-func (s *Server) webSetCallback(w http.ResponseWriter, r *http.Request, p *principal) error {
-	u := strings.TrimSpace(r.PostFormValue("url"))
-	if u == "" {
-		c, err := s.st.ClientByID(r.Context(), r.PathValue("id"))
-		if err != nil {
-			return err
-		}
-		if err := s.st.SetClientCallback(r.Context(), c.ID, "", ""); err != nil {
-			return err
-		}
-		s.audit(r.Context(), p.actor(), "callback_removed", "", "", "client="+c.Name)
-		redirect(w, r, "/admin", "callback removed")
-		return nil
-	}
-	secret, err := s.setCallback(r.Context(), p.actor(), r.PathValue("id"), u)
-	if err != nil {
-		return err
-	}
-	return s.renderAdmin(w, r, p, "Callback signing secret (shown once): "+secret)
 }
 
 // ---- documents ----

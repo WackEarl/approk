@@ -1,0 +1,15 @@
+{{define "content"}}{{$c := .Data.Client}}
+<h1>Revoke {{$c.Name}}?</h1>
+<div class="card">
+  <p>The token <code>apk_{{$c.TokenPrefix}}_…</code> of the client <strong>{{$c.Name}}</strong> stops working at once. This cannot be undone.</p>
+  <p class="muted">Runs, approvals and audit entries keep the name {{$c.Name}}. The name stays reserved and cannot be used for a new client. To replace the token only, use Rotate.</p>
+  <form method="post" action="/admin/clients/{{$c.ID}}/revoke" class="confirm-form">
+    <input type="hidden" name="csrf" value="{{.CSRF}}">
+    {{template "stepup" dict "User" .User "Error" .Data.Error}}
+    <div class="buttons">
+      <button class="danger">Revoke client</button>
+      <a class="button" href="/admin">Cancel</a>
+    </div>
+  </form>
+</div>
+{{end}}
