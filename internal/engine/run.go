@@ -102,7 +102,7 @@ type runCtx struct {
 	outputs  map[string][]byte
 	runLog   *syncWriter
 	runFile  *os.File
-	masker   *strings.Replacer
+	masker   *masker
 	approval *store.Approval
 	dryRun   bool
 	// sandbox is the enforced confinement reported per part ID.
@@ -266,8 +266,12 @@ func (rc *runCtx) logFor(i int, name string) (*logWriter, error) {
 }
 
 func (rc *runCtx) exec(ctx context.Context, s executor.Session, p action.Part, mode executor.Mode, step, code string, env map[string]string, timeout time.Duration, lw *logWriter) executor.ExecResult {
-	res, err := s.Exec(ctx, executor.ExecRequest{Mode: mode, Part: p.ID, Step: step, Language: p.Language, Code: code, Env: env, Timeout: timeout,
-		Restarts: p.RestartsApprok && mode == executor.ModeRun}, lw)
+	req := executor.ExecRequest{Mode: mode, Part: p.ID, Step: step, Language: p.Language, Code: code, Env: env, Timeout: timeout,
+		Restarts: p.RestartsApprok && mode == executor.ModeRun}
+	if rc.masker != nil {
+		req.Mask = rc.masker.Replace
+	}
+	res, err := s.Exec(ctx, req, lw)
 	if res.Sandbox != "" {
 		lw.Note("%s sandbox: %s", step, res.Sandbox)
 		rc.sandbox[p.ID] = res.Sandbox

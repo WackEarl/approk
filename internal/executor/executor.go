@@ -48,6 +48,10 @@ type ExecRequest struct {
 	Code     string
 	Env      map[string]string
 	Timeout  time.Duration
+	// Mask hides the secrets of the run in a text; nil means that there are
+	// none. The log is masked anyway: an executor needs Mask only for a text
+	// that it cuts, because a secret that is cut is not recognised any more.
+	Mask func(string) string
 	// Restarts is set for the code of a part with restarts_approk: the code
 	// may restart approk itself. When approk is shut down (ErrShutdown) while
 	// it runs, the executor leaves it running on the target instead of

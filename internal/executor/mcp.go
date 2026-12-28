@@ -876,7 +876,7 @@ func (s *mcpSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) (
 		}
 	}
 	for i, n := range names {
-		code, err := s.call(tctx, cs, n, args[i], req.Env, req.Mode == ModeDryRun, log)
+		code, err := s.call(tctx, cs, n, args[i], req.Env, req.Mode == ModeDryRun, m.secrets.with(req.Mask), log)
 		if tctx.Err() != nil {
 			return stopped("tool call " + n)
 		}
@@ -894,7 +894,7 @@ func (s *mcpSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) (
 // call makes one tool call and checks the result. It returns 0 when the
 // result matches the expectation and 1 when it does not; transport and
 // protocol failures are errors.
-func (s *mcpSession) call(ctx context.Context, cs *mcpsdk.ClientSession, name string, args map[string]any, env map[string]string, dry bool, log io.Writer) (int, error) {
+func (s *mcpSession) call(ctx context.Context, cs *mcpsdk.ClientSession, name string, args map[string]any, env map[string]string, dry bool, mask func(string) string, log io.Writer) (int, error) {
 	c := s.m.calls[name]
 	if dry && !c.ReadOnly {
 		fmt.Fprintf(log, "would call tool %s (call %s); the arguments match its input schema; nothing called in a dry run\n", c.Tool, name)
@@ -938,7 +938,7 @@ func (s *mcpSession) call(ctx context.Context, cs *mcpsdk.ClientSession, name st
 			fmt.Fprintln(log, "failed: the result has no structured content and its text is not a JSON document")
 			return 1, nil
 		}
-		f, err := checkJSON(doc, c.Expect.JSON, env, log)
+		f, err := checkJSON(doc, c.Expect.JSON, env, mask, log)
 		if err != nil {
 			return -1, err
 		}
@@ -961,8 +961,8 @@ func resultJSON(r *mcpsdk.CallToolResult, text string) (any, bool) {
 }
 
 // checkJSON runs the JSON checks on doc and logs each result. It reports
-// whether any check failed.
-func checkJSON(doc any, checks []config.HTTPJSONCheck, env map[string]string, log io.Writer) (bool, error) {
+// whether any check failed. mask hides the secrets in a value before it is cut.
+func checkJSON(doc any, checks []config.HTTPJSONCheck, env map[string]string, mask func(string) string, log io.Writer) (bool, error) {
 	failed := false
 	for _, ck := range checks {
 		segs, _ := parseJSONPath(ck.Path)
@@ -990,7 +990,7 @@ func checkJSON(doc any, checks []config.HTTPJSONCheck, env map[string]string, lo
 				continue
 			}
 			gj, _ := json.Marshal(got)
-			fmt.Fprintf(log, "failed: %s is %s; expected %s\n", ck.Path, shorten(string(gj)), wj)
+			fmt.Fprintf(log, "failed: %s is %s; expected %s\n", ck.Path, shorten(mask(string(gj))), wj)
 		}
 	}
 	return failed, nil

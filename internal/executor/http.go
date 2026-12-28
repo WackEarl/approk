@@ -712,14 +712,15 @@ func (s *httpSession) Exec(ctx context.Context, req ExecRequest, log io.Writer) 
 	}
 	defer cancel()
 	for _, n := range names {
-		code, err := s.call(tctx, n, req.Env, req.Mode == ModeDryRun, log)
+		code, err := s.call(tctx, n, req.Env, req.Mode == ModeDryRun, h.secrets.with(req.Mask), log)
 		switch {
 		case ctx.Err() != nil:
 			res.Canceled, res.ExitCode = true, -1
 		case tctx.Err() != nil:
 			res.TimedOut, res.ExitCode = true, -1
 		case err != nil:
-			return res, err
+			// The error can quote the request or what the server sent.
+			return res, errors.New(h.secrets.Replace(err.Error()))
 		default:
 			res.ExitCode = code
 		}
@@ -901,7 +902,7 @@ func (h *HTTP) build(ctx context.Context, name string, env map[string]string) (*
 // call sends one request and checks the response. It returns 0 when the
 // response matches the expectation and 1 when it does not; transport
 // failures are errors.
-func (s *httpSession) call(ctx context.Context, name string, env map[string]string, dry bool, log io.Writer) (int, error) {
+func (s *httpSession) call(ctx context.Context, name string, env map[string]string, dry bool, mask func(string) string, log io.Writer) (int, error) {
 	h := s.h
 	r := h.requests[name]
 	hr, err := h.build(ctx, name, env)
@@ -944,7 +945,7 @@ func (s *httpSession) call(ctx context.Context, name string, env map[string]stri
 		fmt.Fprintln(log, "response body is not a JSON document")
 		return 1, nil
 	}
-	failed, err := checkJSON(doc, r.Expect.JSON, env, log)
+	failed, err := checkJSON(doc, r.Expect.JSON, env, mask, log)
 	if err != nil {
 		return -1, err
 	}
@@ -961,6 +962,8 @@ func statusOK(want []int, got int) bool {
 	return slices.Contains(want, got)
 }
 
+// shorten cuts s for the log. Secrets in s must be masked before: the first
+// part of one is not recognised any more.
 func shorten(s string) string {
 	if len(s) <= httpShowLimit {
 		return s

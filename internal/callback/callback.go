@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -559,15 +560,29 @@ func retryable(status int) bool {
 	return status == http.StatusRequestTimeout || status == http.StatusTooManyRequests || status >= 500
 }
 
+// quotedRE matches a text that an error quotes.
+var quotedRE = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+// withoutURL returns the cause of a failed request without the callback URL,
+// which can hold a secret in its path or query. *url.Error names the URL, and
+// causes that quote the answer (a redirect address, a line that is not HTTP)
+// can repeat it.
+func withoutURL(err error) string {
+	if ue, ok := errors.AsType[*url.Error](err); ok {
+		err = ue.Err
+	}
+	return quotedRE.ReplaceAllString(err.Error(), "[not shown]")
+}
+
 // post sends one attempt. A configured bearer token is read for the attempt
 // and sent in addition to the signature; when it cannot be read nothing is
-// sent.
+// sent. Errors name only the scheme, host and port of the target.
 func (d *Dispatcher) post(client *http.Client, target, secret string, bearer *bearerSource, p *Payload, body []byte) (int, error) {
 	ctx, cancel := context.WithTimeout(d.ctx, d.cfg.Callbacks.Timeout.D())
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 	if err != nil {
-		return 0, err
+		return 0, errors.New("no request can be made for the callback URL") // the cause quotes the URL
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("User-Agent", "approk/"+d.version)
@@ -584,7 +599,7 @@ func (d *Dispatcher) post(client *http.Client, target, secret string, bearer *be
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return 0, errors.New(redact(err.Error(), token))
+		return 0, fmt.Errorf("%s://%s: %s", req.URL.Scheme, req.URL.Host, redact(withoutURL(err), token))
 	}
 	defer resp.Body.Close()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10)) // drain a bounded amount so the connection can be reused
