@@ -684,9 +684,9 @@ func (a *app) validate(ctx context.Context) error {
 	}
 	// A part that is valid on its own is still refused at run time when the
 	// executor leaves it unconfined; say so here, not only in doctor.
-	if so, err := sandboxOptions(cfg); err == nil && !so.RunAs.Set && !so.AllowUnconfined {
+	if so, err := sandboxOptions(cfg); err == nil {
 		for _, alias := range sortedAliases(cfg) {
-			if e := cfg.Executors[alias]; e.Type == "script" && e.Sandbox == string(sandbox.None) {
+			if e := cfg.Executors[alias]; e.Type == "script" && errors.Is(sandbox.Refusal(scriptSpec(e, so), sandbox.ABI()), sandbox.ErrNoneUnconfined) {
 				fmt.Fprintf(a.out, "warning: %s\n", noneUnconfinedWarning(alias))
 			}
 		}
