@@ -9,11 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [1.2.1-rc1] - 2026-12-28
 
-First release candidate of 1.2.1, with fixes only: cancelling and the end of a run (#597), timeouts and reverts of the `ssh` executor (#596), remaining reverts (#598), dry runs (#599), the masking of secrets (#602, #729), and what the pages show of an action (#674, #675). There is no new database migration and no new configuration key.
+First release candidate of 1.2.1, with fixes only: cancelling and the end of a run (#597), timeouts and reverts of the `ssh` executor (#596, #743), remaining reverts (#598), dry runs (#599), the masking of secrets (#602, #729), and what the pages show of an action (#674, #675). There is no new database migration and no new configuration key.
 
 > **Upgrading from 1.2.0:** take a backup first (`approk backup <file>`). The database schema stays at version 21. This is a release candidate: test it before you rely on it.
 >
-> Run `approk validate` of the new version before you start it. An `env` value with an invisible or control character other than a line break and a tab (also a carriage return from CRLF line breaks) is refused now, as it is in code and titles since 1.2.0. An action file with such a value does not load, and a **saved action** with one is not offered any more: submit it again without the character.
+> **Before the start:** Run `approk validate` of the new version before you start it. An `env` value with an invisible or control character other than a line break and a tab (also a carriage return from CRLF line breaks) is refused now, as it is in code and titles since 1.2.0. An action file with such a value does not load, and a **saved action** with one is not offered any more: submit it again without the character.
 >
 > More characters count as invisible now: all default ignorable code points, variation selectors except U+FE0E and U+FE0F, and U+2028, U+2029 and U+2800. Action files with one of them do not load, and **saved actions** with one are not offered any more.
 
@@ -27,6 +27,7 @@ First release candidate of 1.2.1, with fixes only: cancelling and the end of a r
 
 ### Fixed
 
+- A step no longer waits without a limit for a target that accepts the connection but does not answer while a session is prepared or files are uploaded.
 - The approval page, the storage review and the action page show the complete definition of an action (#674).
 - **Cancel of a run in `restarting`:** the run ends as `interrupted` and keeps its locks. Before, it stayed `restarting` and went on after the next start, or the cancel was refused (#597).
 - **End of a run:** the final state and the release of the locks are stored together, and a failure is logged and retried. Before, the state could be lost without a trace while the locks were already free (#597).
