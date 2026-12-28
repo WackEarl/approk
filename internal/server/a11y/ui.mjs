@@ -4,7 +4,7 @@
 // and the closed "Save as template…" box of the run page.
 // Called by TestThemeToggleBrowser, TestUsersTableMobile,
 // TestArgumentsViewBrowser, TestStatusPageBrowser and TestSaveAsTemplateBrowser:
-//   node ui.mjs <base url> <theme|users|args|status|template|decision|review-form> [path]
+//   node ui.mjs <base url> <theme|users|args|status|template|decision|review-form|review-status> [path]
 // Needs APPROK_UI_USER and APPROK_UI_PASSWORD: an admin to sign in as.
 // Exit code 1 when a check fails. Screenshots go to APPROK_UI_SHOTS when set.
 import { chromium } from "playwright";
@@ -13,8 +13,8 @@ import { join } from "node:path";
 import { newContext } from "./signin.mjs";
 
 const [base, suite, suitePath, nestedPath, decidedPath] = process.argv.slice(2);
-if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
-  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]>");
+if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
+  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]|review-status [approval paths]>");
   process.exit(2);
 }
 if (!process.env.APPROK_UI_USER) {
@@ -790,6 +790,97 @@ async function reviewFormSuite() {
   }
 }
 
+// What the reviews say on the approval page, at 390 px and 1280 px, light and
+// dark: the line under the title is in view without scrolling, the one at the
+// buttons too on a phone (none when all is ok), both lead to the reviews.
+// Paths: open approvals with ?state=<class of the line>.
+async function reviewStatusSuite() {
+  for (const [scheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]]) {
+    const phone = width < 500;
+    const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width, height: phone ? 844 : 800 } });
+    const page = await ctx.newPage();
+    for (const path of process.argv.slice(4)) {
+      const url = new URL(path, base);
+      const state = url.searchParams.get("state");
+      const tag = `[review-status ${state} ${scheme}, ${width}px]`;
+      await page.goto(url.href, { waitUntil: "load" });
+      const m = await page.evaluate(() => {
+        const box = (el) => {
+          if (!el) return null;
+          const r = el.getBoundingClientRect();
+          return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: r.width, h: r.height };
+        };
+        const button = (name) => box([...document.querySelectorAll(".actionbar button")].find((b) => b.textContent.trim() === name));
+        // Room between the edges of a line and its first and last text. Text
+        // that the comment cuts off does not count.
+        const room = (el) => {
+          if (!el) return null;
+          const outer = el.getBoundingClientRect();
+          let top = Infinity;
+          let bottom = -Infinity;
+          const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          while (texts.nextNode()) {
+            if (!texts.currentNode.data.trim()) continue;
+            const cut = texts.currentNode.parentElement.closest(".reviewcomment")?.getBoundingClientRect().bottom ?? Infinity;
+            const range = document.createRange();
+            range.selectNodeContents(texts.currentNode);
+            for (const r of range.getClientRects()) {
+              top = Math.min(top, r.top);
+              bottom = Math.max(bottom, Math.min(r.bottom, cut));
+            }
+          }
+          return { top: top - outer.top, bottom: outer.bottom - bottom };
+        };
+        const comment = document.querySelector(".reviewcomment");
+        return {
+          upper: box(document.querySelector(".summary .reviewbox")),
+          upperClass: document.querySelector(".summary .reviewbox")?.className,
+          upperLink: box(document.querySelector(".summary .reviewlink")),
+          lower: box(document.querySelector(".actionbar .reviewlink")),
+          upperRoom: room(document.querySelector(".summary .reviewbox")),
+          lowerRoom: room(document.querySelector(".actionbar .reviewlink")),
+          comment: comment && { h: comment.clientHeight, line: parseFloat(getComputedStyle(comment).lineHeight) },
+          deny: button("Deny"),
+          approve: button("Approve"),
+          scroll: document.documentElement.scrollWidth,
+          inner: window.innerWidth,
+          height: window.innerHeight,
+        };
+      });
+      const inView = (b) => !!b && b.top >= 0 && b.bottom <= m.height && b.left >= 0 && b.right <= m.inner;
+      check(inView(m.upper) && m.upperClass === `reviewbox ${state}`, `${tag} the line under the title is in view (${JSON.stringify(m.upper)}, ${m.upperClass})`);
+      check(!!m.upperLink && m.upperLink.h >= 44, `${tag} its link is at least 44 px high (${m.upperLink?.h})`);
+      const roomy = (r) => !!r && r.top >= 4 && r.bottom >= 4;
+      check(roomy(m.upperRoom), `${tag} the text under the title is at least 4 px from the edges (${JSON.stringify(m.upperRoom)})`);
+      if (state !== "succeeded") check(roomy(m.lowerRoom), `${tag} the text at the buttons is at least 4 px from the edges (${JSON.stringify(m.lowerRoom)})`);
+      if (state === "succeeded") {
+        check(m.lower === null, `${tag} no line at the buttons`);
+      } else {
+        check(!!m.lower && m.lower.h >= 44, `${tag} the link at the buttons is at least 44 px high (${m.lower?.h})`);
+        check(!!m.lower && m.lower.bottom <= m.deny.top, `${tag} it is above the buttons`);
+        if (phone) check(inView(m.lower), `${tag} the line at the buttons is in view (${JSON.stringify(m.lower)})`);
+      }
+      if (state === "failed") check(!!m.comment && m.comment.h <= 2 * m.comment.line + 1, `${tag} the comment has at most two lines (${JSON.stringify(m.comment)})`);
+      if (phone) check(Math.abs(m.deny.w - m.approve.w) < 1 && Math.abs(m.deny.top - m.approve.top) < 1, `${tag} Deny and Approve are the same width, side by side (${m.deny.w}, ${m.approve.w})`);
+      check(m.scroll === m.inner, `${tag} no sideways scrolling (${m.scroll} vs ${m.inner})`);
+      await shot(page, `review-status-${state}-${scheme}-${width}`);
+      if (shots) await page.screenshot({ path: join(shots, `review-status-${state}-${scheme}-${width}-view.png`) });
+      for (const where of state === "succeeded" ? [".summary"] : [".summary", ".actionbar"]) {
+        await page.goto(url.href, { waitUntil: "load" });
+        if (!(await click(page, `${where} .reviewlink`, tag))) continue;
+        await page.waitForFunction(() => location.hash === "#reviews", null, { timeout: 3000 }).catch(() => {});
+        const seen = await page.evaluate(() => {
+          const r = document.getElementById("reviews").getBoundingClientRect();
+          const top = document.elementFromPoint(r.left + 5, r.top + r.height / 2);
+          return { hash: location.hash, top: r.top, bottom: r.bottom, uncovered: top?.id === "reviews" };
+        });
+        check(seen.hash === "#reviews" && seen.top >= 0 && seen.bottom <= m.height && seen.uncovered, `${tag} the link in ${where} leads to the reviews (${JSON.stringify(seen)})`);
+      }
+    }
+    await ctx.close();
+  }
+}
+
 // The Next decision button of the decision page: on an open decision (second
 // button, after the form), on an answered one (primary, directly under the
 // answer card), and at the end the empty state. Paths: an open decision, an
@@ -893,6 +984,7 @@ if (suite === "theme") await themeSuite();
 else if (suite === "inbox") await inboxSuite();
 else if (suite === "next") await nextSuite();
 else if (suite === "review-form") await reviewFormSuite();
+else if (suite === "review-status") await reviewStatusSuite();
 else if (suite === "status") await statusSuite();
 else if (suite === "template") await templateSuite();
 else if (suite === "decision") {

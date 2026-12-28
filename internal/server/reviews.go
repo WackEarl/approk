@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -41,6 +42,111 @@ func (s *Server) reviewEntries(ctx context.Context, run *store.Run) ([]reviewEnt
 		out[i] = reviewEntry{Review: *v, Valid: v.ValidFor(run)}
 	}
 	return out, nil
+}
+
+// reviewStatus is what the reviews of a run say together: the lines of the
+// approval page and the badge of the inbox.
+type reviewStatus struct {
+	Class   string // of the .state chip, as in the list of the reviews
+	Head    string // "Review: failed", "Reviews: 1 of 2 failed"
+	Extra   string // who, or how many in each state; may be empty
+	Badge   string // Head as a chip of the inbox
+	Link    string // what the link to the reviews says
+	Comment string // of the first failed review
+	OK      bool   // nothing to look at before deciding
+}
+
+// newReviewStatus sums up the reviews of a run, nil without any. The state is
+// the first that applies: a valid review failed, a valid one has no answer, a
+// review is invalid, all are ok.
+func newReviewStatus(reviews []reviewEntry) *reviewStatus {
+	if len(reviews) == 0 {
+		return nil
+	}
+	var failed, open, invalid, ok, answers int
+	comment := ""
+	for _, v := range reviews {
+		if v.State != store.ReviewRequested {
+			answers++
+		}
+		switch {
+		case !v.Valid:
+			invalid++
+		case v.State == store.ReviewFailed:
+			if failed == 0 {
+				comment = v.Comment
+			}
+			failed++
+		case v.State == store.ReviewOK:
+			ok++
+		default:
+			open++
+		}
+	}
+	st := &reviewStatus{Comment: comment}
+	var one, who, many string // the texts for one review and for several
+	n := 0
+	switch {
+	case failed > 0:
+		st.Class, one, who, many, n = "failed", "failed", "by ", "failed", failed
+	case open > 0:
+		st.Class, one, who, many, n = "queued", "no answer yet", "asked ", "answered", failed+ok
+	case invalid > 0:
+		st.Class, one, many, n = "stale", "invalid", "invalid", invalid
+	default:
+		st.Class, one, who, many, n, st.OK = "succeeded", "ok", "by ", "ok", ok, true
+	}
+	st.Link = "Show details"
+	if len(reviews) == 1 {
+		st.Head, st.Badge = "Review: "+one, "review: "+one
+		if name := reviews[0].ReviewerName; who == "" {
+			st.Extra = "the run is not what was reviewed"
+		} else if name != "" {
+			st.Extra = who + name
+		}
+		if answers > 0 {
+			st.Link = "Read review"
+		}
+		return st
+	}
+	count := fmt.Sprintf("eviews: %d of %d %s", n, len(reviews), many)
+	st.Head, st.Badge = "R"+count, "r"+count
+	var counts []string
+	for _, c := range []struct {
+		n    int
+		text string
+	}{{failed, "failed"}, {open, "no answer yet"}, {invalid, "invalid"}, {ok, "ok"}} {
+		if c.n > 0 {
+			counts = append(counts, fmt.Sprintf("%d %s", c.n, c.text))
+		}
+	}
+	st.Extra = strings.Join(counts, ", ")
+	if answers > 0 {
+		st.Link = "Read reviews"
+	}
+	return st
+}
+
+// inboxReviews is the review status of the run approvals of the inbox page, by
+// approval ID. It is a hint: a card whose reviews cannot be read has no badge.
+func (s *Server) inboxReviews(ctx context.Context, items []approvalItem) map[string]*reviewStatus {
+	out := map[string]*reviewStatus{}
+	for _, it := range items {
+		if it.Type != "run" {
+			continue
+		}
+		run, err := s.st.GetRun(ctx, it.RunID)
+		var reviews []reviewEntry
+		if err == nil {
+			reviews, err = s.reviewEntries(ctx, run)
+		}
+		if err != nil {
+			s.log.Warn("inbox: reviews", "run", it.RunID, "error", err)
+			continue
+		}
+		out[it.ID] = newReviewStatus(reviews)
+	}
+	return out
 }
 
 // reviewItem is a review in the list of its reviewer, with what the reviewer

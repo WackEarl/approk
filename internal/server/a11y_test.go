@@ -52,6 +52,10 @@ func TestAccessibilityAxe(t *testing.T) {
 	docApproval := requestWithDocument(t, en)
 	// An approval with the one-line warnings and the folded details.
 	warnApproval := requestClean(t, en)
+	// It also waits for the answer of a reviewer.
+	if st, _, _ := en.session("alice").form("/approvals/"+warnApproval+"/reviews", url.Values{"reviewer": {"third"}}); st != 303 {
+		t.Fatalf("ask for a review: %d", st)
+	}
 	// An approval and a run with long script arguments, shown as a structure.
 	callRun, callApproval := requestCall(t, en, map[string]any{"server": "box", "tool": "exec", "arguments": callArguments(longScript(40), "echo second")})
 	_, nestedApproval := requestCall(t, en, map[string]any{"server": "approk", "tool": "call_tool", "arguments": callToolArguments(submitScriptArgs(longScript(30)))})

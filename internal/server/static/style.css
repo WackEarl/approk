@@ -305,6 +305,20 @@ h2.section { font-size: 1.05rem; margin: 1.4rem 0 .2rem; color: var(--muted); te
    instead of leaving a separator dot at the start of the next line. */
 .riskline { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; margin: .3rem 0; }
 .riskline > * { white-space: nowrap; }
+/* What the reviews say, under the title and above the buttons: the whole line
+   is a link to the reviews, in the tint of its state. */
+.reviewbox { display: flow-root; margin: .5rem 0; padding: 0 .7rem; border-left: 4px solid; border-radius: var(--radius); }
+.reviewbox.failed { background: var(--cat-irreversible-bg); border-color: var(--cat-irreversible); }
+.reviewbox.queued { background: var(--info-bg); border-color: var(--info); }
+.reviewbox.stale { background: var(--cat-reversible-bg); border-color: var(--cat-reversible); }
+.reviewbox.succeeded { background: var(--cat-safe-bg); border-color: var(--cat-safe); }
+.reviewlink { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .6rem; min-height: 2.75rem; padding-top: .35rem; padding-bottom: .35rem; color: var(--fg); text-decoration: none; }
+.reviewlink .state { padding-left: 0; padding-right: 0; font-size: .95rem; }
+.reviewlink .muted { min-width: 0; overflow-wrap: anywhere; }
+.reviewlink .go { margin-left: auto; text-decoration: underline; }
+.reviewcomment { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; margin: 0 0 .5rem; font-size: .9rem; overflow-wrap: anywhere; }
+#reviews { scroll-margin-top: .75rem; }
+.reviews { overflow-wrap: anywhere; }
 /* A text preview is a scroll box; a document with pictures is shown in full
    (the page scrolls), so no picture is cut off. */
 .docpreview .doc:not(:has(img)), .docpreview .doc-text { max-height: 28rem; overflow: auto; }
@@ -350,8 +364,9 @@ details.code pre.code { margin: .3rem 0; max-height: 28rem; overflow: auto; }
 /* Approval cards (the request time is the title): a long requester is cut, never the time left. */
 .item-meta[title] > span:last-child { flex: none; }
 
-.actionbar { display: flex; gap: .6rem; align-items: center; margin: 1rem 0; }
+.actionbar { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: 1rem 0; }
 .actionbar .bar-risk { margin-right: auto; }
+.actionbar .reviewlink { flex: 0 0 100%; margin: 0; }
 .actionbar button { min-height: 2.75rem; padding: .5rem 1.4rem; }
 /* Decision bar: Approve in the brand green, Deny quiet (neutral outline, text in the text colour). */
 .actionbar button.primary { background: var(--brand); border-color: var(--brand-edge); color: var(--on-brand); font-weight: 600; }

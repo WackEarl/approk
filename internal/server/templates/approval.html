@@ -2,6 +2,10 @@
 <section class="summary cat-{{$risk}}">
   <h1>{{vis $d.Run.Title}}</h1>
   {{template "riskline" (dict "Risk" $risk "Parts" (len $parts) "Confirm" $pending)}}
+  {{with .Data.ReviewStatus}}<div class="reviewbox {{.Class}}">
+    <a class="reviewlink" href="#reviews"><span class="state {{.Class}}">{{.Head}}</span> {{with .Extra}}<span class="muted">{{vis .}}</span> {{end}}<span class="go">{{.Link}}</span></a>
+    {{with .Comment}}<p class="reviewcomment">{{vis .}}</p>{{end}}
+  </div>{{end}}
   {{template "warnings" $d.Run.Warnings}}
   <dl class="kv">
     <dt>Requested by</dt><dd>{{.Data.Requester}}</dd>
@@ -111,6 +115,7 @@
   <label>Comment for the requester (optional) <input name="comment" form="approve" maxlength="2000"{{with $d.Run.DocumentID}} placeholder="for example which draft"{{end}}></label>
 </div>
 <div class="actionbar" role="group" aria-label="Decision">
+  {{with .Data.ReviewStatus}}{{if not .OK}}<a class="reviewbox reviewlink {{.Class}}" href="#reviews"><span class="state {{.Class}}">{{.Head}}</span> <span class="go">{{.Link}}</span></a>{{end}}{{end}}
   <span class="bar-risk">{{template "chip" $risk}}</span>
   <button class="danger" form="approve" formaction="/approvals/{{$d.Approval.ID}}/deny">Deny</button>
   <button class="primary" form="approve">Approve</button>

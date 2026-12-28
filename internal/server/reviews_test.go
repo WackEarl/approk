@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -335,4 +336,137 @@ func addFailedReview(t *testing.T, en *env, runID, apID string) {
 		t.Fatalf("ask for a review: %d", st)
 	}
 	answerFailed(t, en, tok, runID, "The second part changes more than the title says.")
+}
+
+// putReview stores a review of the run by the client with this name (created
+// when it is new). A review that is not valid was asked about other code.
+func putReview(t *testing.T, en *env, runID, client, state, comment string, valid bool) {
+	t.Helper()
+	c, err := en.st.ActiveClientByName(t.Context(), client)
+	if err != nil {
+		en.client(client, store.Permissions{Review: true})
+		if c, err = en.st.ActiveClientByName(t.Context(), client); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run, err := en.st.GetRun(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := &store.Review{ID: runID + "-" + client, RunID: runID, ReviewerClientID: c.ID, CodeHash: run.CodeHash, ParamsHash: store.ParamsViewHash(run.Params), RequestedBy: "user:alice"}
+	if !valid {
+		v.CodeHash = "other"
+	}
+	if err := en.st.CreateReview(t.Context(), v); err != nil {
+		t.Fatal(err)
+	}
+	if state != store.ReviewRequested {
+		if err := en.st.DecideReview(t.Context(), v.ID, state, comment); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestReviewStatus(t *testing.T) {
+	rev := func(name, state string, valid bool) reviewEntry {
+		v := reviewEntry{ReviewerName: name, State: state, Valid: valid}
+		if state == store.ReviewFailed {
+			v.Comment = "comment of " + name
+		}
+		return v
+	}
+	okA, okB := rev("a", store.ReviewOK, true), rev("b", store.ReviewOK, true)
+	failedA, failedB := rev("a", store.ReviewFailed, true), rev("b", store.ReviewFailed, true)
+	openA := rev("a", store.ReviewRequested, true)
+	for _, c := range []struct {
+		name    string
+		reviews []reviewEntry
+		want    *reviewStatus
+	}{
+		{"none", nil, nil},
+		{"failed", []reviewEntry{failedA}, &reviewStatus{Class: "failed", Head: "Review: failed", Extra: "by a", Badge: "review: failed", Link: "Read review", Comment: "comment of a"}},
+		{"requested", []reviewEntry{openA}, &reviewStatus{Class: "queued", Head: "Review: no answer yet", Extra: "asked a", Badge: "review: no answer yet", Link: "Show details"}},
+		{"invalid ok", []reviewEntry{rev("a", store.ReviewOK, false)}, &reviewStatus{Class: "stale", Head: "Review: invalid", Extra: "the run is not what was reviewed", Badge: "review: invalid", Link: "Read review"}},
+		{"invalid requested", []reviewEntry{rev("a", store.ReviewRequested, false)}, &reviewStatus{Class: "stale", Head: "Review: invalid", Extra: "the run is not what was reviewed", Badge: "review: invalid", Link: "Show details"}},
+		{"ok", []reviewEntry{okA}, &reviewStatus{Class: "succeeded", Head: "Review: ok", Extra: "by a", Badge: "review: ok", Link: "Read review", OK: true}},
+		{"failed and ok", []reviewEntry{okA, failedB}, &reviewStatus{Class: "failed", Head: "Reviews: 1 of 2 failed", Extra: "1 failed, 1 ok", Badge: "reviews: 1 of 2 failed", Link: "Read reviews", Comment: "comment of b"}},
+		{"two failed", []reviewEntry{failedA, failedB}, &reviewStatus{Class: "failed", Head: "Reviews: 2 of 2 failed", Extra: "2 failed", Badge: "reviews: 2 of 2 failed", Link: "Read reviews", Comment: "comment of a"}},
+		{"requested and ok", []reviewEntry{openA, okB}, &reviewStatus{Class: "queued", Head: "Reviews: 1 of 2 answered", Extra: "1 no answer yet, 1 ok", Badge: "reviews: 1 of 2 answered", Link: "Read reviews"}},
+		{"two requested", []reviewEntry{openA, openA}, &reviewStatus{Class: "queued", Head: "Reviews: 0 of 2 answered", Extra: "2 no answer yet", Badge: "reviews: 0 of 2 answered", Link: "Show details"}},
+		{"requested and invalid", []reviewEntry{openA, rev("b", store.ReviewOK, false)}, &reviewStatus{Class: "queued", Head: "Reviews: 0 of 2 answered", Extra: "1 no answer yet, 1 invalid", Badge: "reviews: 0 of 2 answered", Link: "Read reviews"}},
+		{"invalid and ok", []reviewEntry{rev("a", store.ReviewOK, false), okB}, &reviewStatus{Class: "stale", Head: "Reviews: 1 of 2 invalid", Extra: "1 invalid, 1 ok", Badge: "reviews: 1 of 2 invalid", Link: "Read reviews"}},
+		{"failed and requested", []reviewEntry{openA, failedB}, &reviewStatus{Class: "failed", Head: "Reviews: 1 of 2 failed", Extra: "1 failed, 1 no answer yet", Badge: "reviews: 1 of 2 failed", Link: "Read reviews", Comment: "comment of b"}},
+		{"invalid failed and ok", []reviewEntry{rev("a", store.ReviewFailed, false), okB}, &reviewStatus{Class: "stale", Head: "Reviews: 1 of 2 invalid", Extra: "1 invalid, 1 ok", Badge: "reviews: 1 of 2 invalid", Link: "Read reviews"}},
+		{"two ok", []reviewEntry{okA, okB}, &reviewStatus{Class: "succeeded", Head: "Reviews: 2 of 2 ok", Extra: "2 ok", Badge: "reviews: 2 of 2 ok", Link: "Read reviews", OK: true}},
+		{"no name", []reviewEntry{rev("", store.ReviewOK, true)}, &reviewStatus{Class: "succeeded", Head: "Review: ok", Badge: "review: ok", Link: "Read review", OK: true}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := newReviewStatus(c.reviews); !reflect.DeepEqual(got, c.want) {
+				t.Errorf("got  %+v\nwant %+v", got, c.want)
+			}
+		})
+	}
+}
+
+// The approval page says what the reviews say under the title, in every state
+// and for everybody, and again at the buttons while not everything is ok.
+func TestReviewStatusOnApprovalPage(t *testing.T) {
+	const upper, lower = `<div class="reviewbox `, `<a class="reviewbox reviewlink `
+	// bar is the decision bar of the page, up to the button Deny.
+	bar := func(t *testing.T, page string) string {
+		t.Helper()
+		_, rest, ok := strings.Cut(page, `class="actionbar"`)
+		if !ok {
+			t.Fatal("no decision bar")
+		}
+		rest, _, _ = strings.Cut(rest, ">Deny<")
+		return rest
+	}
+	for _, c := range []struct {
+		name, state string
+		valid       bool
+		class, head string
+		extra, link string
+		atButtons   bool
+	}{
+		{"failed", store.ReviewFailed, true, "failed", "Review: failed", "by second", "Read review", true},
+		{"requested", store.ReviewRequested, true, "queued", "Review: no answer yet", "asked second", "Show details", true},
+		{"invalid", store.ReviewOK, false, "stale", "Review: invalid", "the run is not what was reviewed", "Read review", true},
+		{"ok", store.ReviewOK, true, "succeeded", "Review: ok", "by second", "Read review", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			en, _, _, rr, apID := reviewSetup(t)
+			alice, victor := webLogin(t, en, "alice"), webLogin(t, en, "victor")
+			_, page := alice.page("/approvals/" + apID)
+			lacks(t, page, upper, lower)
+
+			putReview(t, en, rr.RunID, "second", c.state, "<b>bad</b> \u202eidea", c.valid)
+			line := `<a class="reviewlink" href="#reviews"><span class="state ` + c.class + `">` + c.head + `</span> <span class="muted">` + c.extra + `</span> <span class="go">` + c.link + `</span></a>`
+			_, page = alice.page("/approvals/" + apID)
+			inOrder(t, page, `<h1>`, `class="riskline"`, upper+c.class+`"`, line, `<dt>Requested by</dt>`, `<h2 class="section">Parts</h2>`, `<h2 class="section" id="reviews">`)
+			if c.atButtons {
+				contains(t, bar(t, page), lower+c.class+`" href="#reviews"><span class="state `+c.class+`">`+c.head+`</span> <span class="go">`+c.link+`</span></a>`)
+			} else {
+				lacks(t, page, lower)
+			}
+			const comment = `<p class="reviewcomment">&lt;b&gt;bad&lt;/b&gt; &lt;U&#43;202E&gt;idea</p>`
+			if c.state == store.ReviewFailed {
+				contains(t, page, comment)
+			} else {
+				lacks(t, page, "reviewcomment")
+			}
+			lacks(t, page, "<b>bad</b>")
+
+			// A viewer cannot decide, and after the decision nobody can.
+			_, page = victor.page("/approvals/" + apID)
+			contains(t, page, line)
+			lacks(t, page, lower)
+			if st := en.session("alice").do("POST", "/api/v1/approvals/"+apID+"/deny", map[string]any{}, nil); st != 200 {
+				t.Fatalf("deny: %d", st)
+			}
+			_, page = alice.page("/approvals/" + apID)
+			contains(t, page, line)
+			lacks(t, page, lower)
+		})
+	}
 }

@@ -576,7 +576,8 @@ func (s *Server) webInbox(w http.ResponseWriter, r *http.Request, p *principal) 
 	for _, d := range fresh {
 		documents = append(documents, documentRow{Document: d, Client: requesterOf(names, d.ClientID)})
 	}
-	s.render(w, r, p, 200, "inbox", "Inbox", map[string]any{"Items": items, "Decisions": decisions, "Documents": documents, "Active": active})
+	s.render(w, r, p, 200, "inbox", "Inbox", map[string]any{"Items": items, "Decisions": decisions, "Documents": documents, "Active": active,
+		"ReviewStatus": s.inboxReviews(r.Context(), items)})
 	return nil
 }
 
@@ -733,7 +734,7 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 		own = d.Approval.Required > 1 && d.Run.UserID != "" && d.Run.UserID == p.user.ID
 	}
 	s.render(w, r, p, 200, "approval", "Approval", map[string]any{
-		"Document": docView, "DocumentGone": docGone, "Voted": voted, "Own": own, "Reviews": d.Reviews, "Reviewers": reviewers, "Similar": sim,
+		"Document": docView, "DocumentGone": docGone, "Voted": voted, "Own": own, "Reviews": d.Reviews, "ReviewStatus": newReviewStatus(d.Reviews), "Reviewers": reviewers, "Similar": sim,
 		"D": d, "Parts": parts, "Risk": overallRisk(parts, string(d.Action.Category())), "Requester": s.requesterName(r.Context(), d.Run.ClientID, d.Run.UserID),
 		"HasBackup": hasBackup(d.Action), "DryRunLog": dryLog, "DryRunnable": d.Action.AnyDryRun(), "CodeHash": d.Run.CodeHash,
 		"Pending": d.Approval.State == "pending", "Blocked": d.Blocked,
