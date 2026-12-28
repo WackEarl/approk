@@ -490,6 +490,12 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 	if validName {
 		u, err = s.st.UserByName(r.Context(), username)
 	}
+	if err != nil && !errors.Is(err, errBadLogin) && !errors.Is(err, store.ErrNotFound) {
+		// The store failed: nothing was checked, so this is not a failed login.
+		s.releaseLogin(keyUser, keyIP, false)
+		s.log.Error("login: read user", "error", err)
+		return nil, "", err
+	}
 	if err != nil || u.Disabled || u.Deleted {
 		auth.DummyCheck(password)
 		s.audit(r.Context(), actor, "login_failed", "", "", client)
@@ -508,10 +514,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request, username, passwor
 			s.ipLimit.Fail(keyIP)
 			s.audit(r.Context(), "user:"+u.Username, "login_failed", "", "", "invalid second factor; "+client)
 			s.loginResult("failed")
-		} else if errors.Is(err, errNeedCode) {
-			// The password was right: not a failed guess. The pair is not
-			// cleared: it also holds the wrong codes of earlier attempts.
+		} else {
+			// No code (the password was right) or a store error: not a failed
+			// guess. The pair is not cleared: it also holds the wrong codes of
+			// earlier attempts.
 			s.releaseLogin(keyUser, keyIP, false)
+			if !errors.Is(err, errNeedCode) {
+				s.log.Error("login: check second factor", "error", err)
+			}
 		}
 		return nil, "", err
 	}

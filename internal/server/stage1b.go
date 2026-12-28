@@ -181,10 +181,12 @@ func (s *Server) startTOTP(ctx context.Context, u *store.User) (*totpSetup, erro
 
 // totpGuard throttles guesses of the password or code when TOTP is changed
 // with a valid session. It uses its own key, so these attempts do not lock
-// the user's login.
+// the user's login. An attempt is counted here, before anything is checked;
+// the caller resets the key on success and releases it when it ends without
+// having checked a password or code.
 func (s *Server) totpGuard(ctx context.Context, u *store.User) (string, error) {
 	key := "totp:" + u.ID
-	if !s.limiter.Allowed(key) {
+	if !s.limiter.Reserve(key) {
 		s.audit(ctx, "user:"+u.Username, "totp_change_throttled", "", "", "")
 		return key, errf(http.StatusTooManyRequests, "throttled", errThrottled.Error())
 	}
@@ -198,18 +200,20 @@ func (s *Server) confirmTOTP(ctx context.Context, u *store.User, code string) ([
 	}
 	t, err := s.st.UserTOTP(ctx, u.ID)
 	if err != nil {
+		s.limiter.Release(key)
 		return nil, err
 	}
 	if t.Enabled || t.Sealed == "" {
+		s.limiter.Release(key)
 		return nil, errf(http.StatusConflict, "conflict", "no TOTP setup in progress")
 	}
 	secret, err := s.box.Open(t.Sealed)
 	if err != nil {
+		s.limiter.Release(key)
 		return nil, err
 	}
 	step, ok := auth.CheckTOTP(string(secret), code, time.Now())
 	if !ok {
-		s.limiter.Fail(key)
 		return nil, errf(http.StatusBadRequest, "bad_totp", "the code does not match; check the device clock and try again")
 	}
 	s.limiter.Reset(key)
@@ -230,15 +234,14 @@ func (s *Server) disableTOTP(ctx context.Context, u *store.User, password, code 
 		return err
 	}
 	if len(password) > auth.MaxPasswordLen || !auth.CheckPassword(u.PasswordHash, password) {
-		s.limiter.Fail(key)
 		return errf(http.StatusForbidden, "bad_login", "wrong password")
 	}
 	ok, err := s.checkCode(ctx, u, strings.TrimSpace(code))
 	if err != nil {
+		s.limiter.Release(key)
 		return err
 	}
 	if !ok {
-		s.limiter.Fail(key)
 		return errf(http.StatusForbidden, "bad_totp", errBadCode.Error())
 	}
 	s.limiter.Reset(key)

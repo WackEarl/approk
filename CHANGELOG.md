@@ -7,6 +7,63 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Creating a client checks the list of actions like changing its rights does: an empty or repeated entry is refused, and spaces around an entry are removed.
+
+### Fixed
+
+- Attempts to confirm or turn off TOTP are counted before the password or code is checked. Requests that check nothing are not counted.
+- A database error during sign-in answers `500` and is logged; it no longer counts as a failed login.
+- A password longer than 1024 bytes is refused as invalid input when a user is created or a password is reset (before: creating such a user answered `500`).
+
+## [1.2.1] - 2026-12-28
+
+Bug fix release after 1.2.0. It is the code of 1.2.1-rc1: only the version number and this changelog changed. It fixes cancelling and the end of a run (Vikunja 597), timeouts and reverts of the `ssh` executor (Vikunja 596, 743), remaining reverts (Vikunja 598), dry runs (Vikunja 599), the masking of secrets (Vikunja 602, 729), and what the pages show of an action (Vikunja 674, 675). There is no new database migration and no new configuration key.
+
+> **Upgrading from 1.2.0:** take a backup first (`approk backup <file>`). The database schema stays at version 21.
+>
+> **Before the start:** Run `approk validate` of the new version before you start it. An `env` value with an invisible or control character other than a line break and a tab (also a carriage return from CRLF line breaks) is refused now, as it is in code and titles since 1.2.0. An action file with such a value does not load, and a **saved action** with one is not offered any more: submit it again without the character.
+>
+> More characters count as invisible now: all default ignorable code points, variation selectors except U+FE0E and U+FE0F, and U+2028, U+2029 and U+2800. Action files with one of them do not load, and **saved actions** with one are not offered any more.
+>
+> **Upgrading from 1.2.1-rc1:** nothing to do, the code is the same.
+
+### Changed
+
+- More invisible characters are refused in submissions and actions and are removed from comments; decision texts with one are refused. The pages also write U+FE0E, U+FE0F and spaces other than U+0020 as `<U+XXXX>`, without refusing them.
+- A submitted action with a `default` for a `secret` parameter is refused, and an open submission with one cannot be approved. Action files load with a warning, and saved actions that are active stay offered (Vikunja 674).
+- Cancelling answers `409` while a revert runs, while the run is being finished and while approk shuts down. It answered `202` before although nothing was cancelled (Vikunja 597).
+- The message of a cancelled run names who cancelled it (Vikunja 597).
+- API and MCP answers that contain a definition give the `default` of a `secret` parameter as `"***"` (Vikunja 729).
+
+### Fixed
+
+- A step no longer waits without a limit for a target that accepts the connection but does not answer while a session is prepared or files are uploaded.
+- The approval page, the storage review and the action page show the complete definition of an action (Vikunja 674).
+- **Cancel of a run in `restarting`:** the run ends as `interrupted` and keeps its locks. Before, it stayed `restarting` and went on after the next start, or the cancel was refused (Vikunja 597).
+- **End of a run:** the final state and the release of the locks are stored together, and a failure is logged and retried. Before, the state could be lost without a trace while the locks were already free (Vikunja 597).
+- A cancel right before a shutdown is no longer lost (Vikunja 597).
+- A remaining revert, or a run that started right after its dry run, could not be cancelled and was not reached by a shutdown when the work before it returned late (Vikunja 597).
+- Cancelling a waiting run updates `run.json` in the archive, and `run_finished` is sent only once (Vikunja 597).
+- A revert run that continued after a restart of approk records `revert_finished` at the run it reverted (Vikunja 597).
+- **`ssh` executor, timeout:** the timeout of a script and a cancel now also end a step whose target stops answering while the step starts. Before, the run hung until the connection broke (Vikunja 596).
+- **`ssh` executor, revert after a stop:** when a part with `outputs` was cancelled or the run exceeded `limits.run_timeout_max`, the automatic revert failed on a closed connection and the run ended as `halted`. The outputs are now read within 10 seconds, and the revert opens a new connection if it needs one (Vikunja 596).
+- When the target does not confirm that a stopped script ended, the run log and the message of the part say `the remote process did not stop` (Vikunja 596).
+- After a failed upload of the `files` of an action, the next script no longer runs without them (Vikunja 596).
+- **Remaining revert, restart:** when approk shuts down before the first revert script, the run is `halted` again and the button "Start remaining revert" is back after the start. Before, the run ended as `interrupted`, without a way back in the web UI (Vikunja 598).
+- **Remaining revert, inputs:** it no longer starts when the outputs it needs cannot be read, for example because the connection is lost. The run is `halted`, the message names the output, and the revert can be started again. Before, the revert scripts ran without their inputs (Vikunja 598).
+- **Dry run, start:** two clicks on "Start dry run" at the same moment no longer start two dry runs: the second one answers `409` (Vikunja 599).
+- **Dry run, approval:** a request can no longer be approved in the moment in which its dry run starts, so a dry run and the run never overlap. Votes are refused while a dry run is running, also when more approvals are needed (Vikunja 599).
+- **Dry run, closed request:** a request that is closed as `stale` stops its dry run, as a denial does. A request that is closed right before its dry run begins no longer runs the script (Vikunja 599).
+- **Dry run, restart:** after approk died during a dry run that a person had started, the request could not be approved and no new dry run could be started. The dry run now ends as `failed` at the next start (Vikunja 599).
+- **Secrets in logs, messages and the audit log (Vikunja 602).** Known secrets could stay readable, whole or in part, in some places. They are masked there now. Older logs and audit entries are not changed: if a server repeats your tokens in its answers, check them and rotate the token.
+  - Errors of the `http` executor no longer show the value of a secret header.
+  - A value that a failed JSON check shortens for the log is masked before it is cut, and secrets are also recognized as they are written inside JSON.
+  - A secret in a line of more than 64 KiB stays masked where the log divides the line.
+  - The audit entry `callback_failed` names only the scheme, host and port of the callback URL.
+- `approk doctor` also checks callback `bearer_token_file`, `tls.key_file` and header `file` entries, so it can show new warnings about files that the script user can read (Vikunja 602).
+
 ## [1.2.1-rc1] - 2026-12-28
 
 First release candidate of 1.2.1, with fixes only: cancelling and the end of a run (#597), timeouts and reverts of the `ssh` executor (#596, #743), remaining reverts (#598), dry runs (#599), the masking of secrets (#602, #729), and what the pages show of an action (#674, #675). There is no new database migration and no new configuration key.
@@ -843,7 +900,8 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
-[Unreleased]: https://github.com/WackEarl/approk/compare/v1.2.1-rc1...HEAD
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.2.1...HEAD
+[1.2.1]: https://github.com/WackEarl/approk/compare/v1.2.0...v1.2.1
 [1.2.1-rc1]: https://github.com/WackEarl/approk/compare/v1.2.0...v1.2.1-rc1
 [1.2.0]: https://github.com/WackEarl/approk/compare/v1.1.0...v1.2.0
 [1.2.0-rc5]: https://github.com/WackEarl/approk/compare/v1.2.0-rc4...v1.2.0-rc5
