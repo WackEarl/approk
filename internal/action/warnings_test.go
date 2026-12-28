@@ -48,6 +48,7 @@ func TestValidatorMessagesAreDescribed(t *testing.T) {
 		fmt.Sprintf(warnLong, "part x", 9000, 8000),
 		fmt.Sprintf(warnRestarts, "part x"),
 		fmt.Sprintf(warnOptional, "part x", "name"),
+		fmt.Sprintf(warnDryRunCode, "part x"),
 	} {
 		it := DescribeWarnings([]string{w}).Items[0]
 		if it.Kind == kindOther || it.Part != "part x" {

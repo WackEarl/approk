@@ -63,6 +63,8 @@ var waitProp = obj{"type": "integer", "minimum": 0, "maximum": maxWait,
 
 var docProp = str("optional ID of a shared document (see approk documents) that the approver reads with the approval, for example a design or a spec; it must exist")
 
+var dryRunProp = obj{"type": "boolean", "description": "run the parts with dry_run: true as a dry run first and add their plan to the request; the request then goes on as usual (with approval: none the action runs for real)"}
+
 var ttlProp = str("optional shorter time to live of the approval, a duration such as 15m or 2h (at least 1m; longer than approvals.ttl is capped to it)")
 
 // toolResult turns a value or an error into an MCP result. Errors are tool
@@ -189,7 +191,7 @@ func paramSchema(a *action.Action) obj {
 		"params":       schema(props, req...),
 		"reason":       str("why the action is needed (shown to the approver)"),
 		"ticket":       str("optional ticket reference"),
-		"dry_run":      obj{"type": "boolean", "description": "ask for a dry run only"},
+		"dry_run":      dryRunProp,
 		"approval_ttl": ttlProp,
 		"document_id":  docProp,
 		"wait_seconds": waitProp,
@@ -321,7 +323,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			InputSchema: schema(obj{
 				"action": str("action ID"), "params": obj{"type": "object", "description": "parameter values"},
 				"reason": str("why the action is needed"), "ticket": str("optional ticket reference"),
-				"dry_run": obj{"type": "boolean"}, "approval_ttl": ttlProp, "document_id": docProp, "wait_seconds": waitProp,
+				"dry_run": dryRunProp, "approval_ttl": ttlProp, "document_id": docProp, "wait_seconds": waitProp,
 			}, "action")},
 			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 				var in runInput

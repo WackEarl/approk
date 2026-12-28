@@ -79,7 +79,7 @@ func TestShutdownInterruptsActiveRunAndKeepsLocks(t *testing.T) {
 // of after kill_grace.
 func TestShutdownStopsDryRunWithShutdownCause(t *testing.T) {
 	en := newEnv(t, nil)
-	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Reversible, "sleep 60s")}})
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{dryPart("a", action.Reversible, "sleep 60s")}})
 	if _, err := en.e.RequestFixed(t.Context(), bot, "act", nil, "", "", true); err != nil {
 		t.Fatal(err)
 	}

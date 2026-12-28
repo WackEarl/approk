@@ -101,7 +101,7 @@ func TestWeakerSandboxAfterApprovalStopsRun(t *testing.T) {
 
 func TestDryRunPlanIsLabelledAsReported(t *testing.T) {
 	en, _ := newIsoEnv(t)
-	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "echo would do x")}})
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{dryPart("a", action.Safe, "echo would do x")}})
 	c, err := en.e.RequestFixed(t.Context(), bot, "act", nil, "because", "", true)
 	if err != nil {
 		t.Fatal(err)
@@ -181,7 +181,7 @@ func TestRestartClosesApprovalsWithChangedIsolation(t *testing.T) {
 func TestIsolationChangeBlocksManualDryRun(t *testing.T) {
 	for _, change := range []bool{false, true} {
 		en, iso := newIsoEnv(t)
-		en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}})
+		en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{dryPart("a", action.Safe, "exit 0")}})
 		r := en.request("act", nil)
 		if change {
 			iso.set("profile workdir, write paths /srv/wp")
@@ -242,7 +242,7 @@ func TestStaleCheckFailsClosedOnStoreError(t *testing.T) {
 }
 
 func action2(id string) action.Action {
-	return action.Action{ID: id, Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}}
+	return action.Action{ID: id, Title: "t", Parts: []action.Part{dryPart("a", action.Safe, "exit 0")}}
 }
 
 // H1: when the executor reports that the sandbox supervisor was lost, the
@@ -270,7 +270,7 @@ func TestUnreadableApprovalIsNotShownToUsers(t *testing.T) {
 	en, iso := newIsoEnv(t)
 	var logs strings.Builder
 	en.e.log = slog.New(slog.NewTextHandler(&logs, nil))
-	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}})
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{dryPart("a", action.Safe, "exit 0")}})
 	r := en.request("act", nil)
 	db, err := sql.Open("sqlite", filepath.Join(en.dbDir, "approk.db"))
 	if err != nil {

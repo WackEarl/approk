@@ -472,6 +472,12 @@ func (v *validator) part(a *Action, p *Part, label string, known map[string]bool
 		v.bad("%s: code is required", label)
 	}
 	v.script(label+": code", p.Language, p.Code)
+	// approk itself keeps the dry run of a declarative executor from changing
+	// anything; a script has to do it. Only code counts, a dry run runs
+	// nothing else.
+	if ok && info.Plan == nil && p.DryRunEnabled() && !strings.Contains(p.Code, "APPROK_DRY_RUN") {
+		v.warn(warnDryRunCode, label)
+	}
 	if p.Precheck != "" {
 		v.script(label+": precheck", p.Language, p.Precheck)
 	}

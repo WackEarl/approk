@@ -149,7 +149,7 @@ func TestUnlockFailureIsReported(t *testing.T) {
 // Errors when the dry run result is stored are logged, not dropped.
 func TestDryRunStoreErrorIsLogged(t *testing.T) {
 	en, rec := newLoggedEnv(t)
-	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Reversible, "echo plan")}})
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{dryPart("a", action.Reversible, "echo plan")}})
 	injectFailure(t, en, "fail_dry", "BEFORE UPDATE OF dry_run_result ON runs WHEN NEW.dry_run_state = 'done'")
 	c, err := en.e.RequestFixed(t.Context(), bot, "act", nil, "", "", true)
 	if err != nil {

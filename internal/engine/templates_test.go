@@ -365,8 +365,7 @@ func TestSimilarDiffShowsPartSettings(t *testing.T) {
 	}
 	a.Parts[0].Targets = []string{"prod"}
 	a.Parts[0].Timeout = action.Duration(time.Hour)
-	f := false
-	a.Parts[0].DryRun = &f
+	a.Parts[0].DryRun = new(true)
 	s, err := en.e.SimilarApprovals(t.Context(), r, a)
 	if err != nil || s == nil || s.Best == nil || s.Best.RunID != first.ID || s.Same || len(s.Diff) == 0 {
 		t.Fatalf("hint %+v %v", s, err)
@@ -378,7 +377,7 @@ func TestSimilarDiffShowsPartSettings(t *testing.T) {
 		}
 	}
 	added := strings.Join(lines, "\n")
-	for _, want := range []string{"targets prod", "timeout 1h0m0s", "dry run false"} {
+	for _, want := range []string{"targets prod", "timeout 1h0m0s", "dry run true"} {
 		if !strings.Contains(added, want) {
 			t.Errorf("diff lacks %q:\n%s", want, added)
 		}

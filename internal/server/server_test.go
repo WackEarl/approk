@@ -241,6 +241,13 @@ func part(id string, cat action.Category, code string) action.Part {
 	return p
 }
 
+// dryPart is a part that takes part in dry runs.
+func dryPart(id string, cat action.Category, code string) action.Part {
+	p := part(id, cat, code)
+	p.DryRun = new(true)
+	return p
+}
+
 func hello() action.Action {
 	return action.Action{ID: "hello", Title: "Say hello", Group: "demo",
 		Params: []action.Param{{Name: "who", Type: "choice", Values: []string{"world", "moon"}, Default: "world"}},

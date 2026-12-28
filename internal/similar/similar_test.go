@@ -126,13 +126,13 @@ func TestDocumentCoversEveryScript(t *testing.T) {
 		}
 	}
 	// The settings that the approver confirms are part of the document.
-	if !strings.Contains(doc, "targets -, timeout 0s, dry run true") {
+	if !strings.Contains(doc, "targets -, timeout 0s, dry run false") {
 		t.Errorf("document lacks the part settings:\n%s", doc)
 	}
 	for name, change := range map[string]func(*action.Part){
 		"targets":  func(p *action.Part) { p.Targets = []string{"prod"} },
 		"timeout":  func(p *action.Part) { p.Timeout = action.Duration(time.Minute) },
-		"dry run":  func(p *action.Part) { f := false; p.DryRun = &f },
+		"dry run":  func(p *action.Part) { p.DryRun = new(true) },
 		"restarts": func(p *action.Part) { p.RestartsApprok = true },
 	} {
 		c := *a
