@@ -439,6 +439,8 @@ instead. The same applies to `network: deny` when the kernel's ABI is below
 4: with `sandbox.required: true` the part is refused, otherwise the run view
 and `approk doctor` say that the rule is not enforced. The run view shows
 the effective sandbox of every part.
+With `sandbox.required: true` the approval view already shows before the run
+that a part will be refused, and why.
 
 ### Local scripts: processes and resource limits
 
