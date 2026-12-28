@@ -2119,7 +2119,9 @@ func (e *Engine) staleIfIsolationChanged(ctx context.Context, r *store.Run) (boo
 
 // unavailableReason says why a run of the fixed action a must not start now:
 // the saved action was disabled or deleted, the version of the run is refused
-// by revalidateSaved, or the YAML action is blocked with `approval: disabled`.
+// by revalidateSaved, or the YAML action is blocked with `approval: disabled`
+// or is not in the catalog any more (file deleted or invalid, or a saved
+// action has taken its ID).
 // It returns "" when nothing speaks against it.
 // Ad-hoc and revert runs have no catalog entry and are never refused here
 // (a revert undoes a finished run and stays possible). The saved state is
@@ -2147,14 +2149,18 @@ func (e *Engine) unavailableReason(ctx context.Context, r *store.Run, a *action.
 		}
 		return "", nil
 	}
-	if cur, ok := e.Catalog().Actions[r.ActionID]; ok && cur.Approval == action.ApprovalDisabled {
+	cur, ok := e.Catalog().Actions[r.ActionID]
+	if !ok || cur.Source != action.SourceYAML {
+		return "action " + r.ActionID + " was removed", nil
+	}
+	if cur.Approval == action.ApprovalDisabled {
 		return "action " + r.ActionID + " is disabled", nil
 	}
 	return "", nil
 }
 
 // staleIfActionUnavailable closes the pending approval of a run whose fixed
-// action was disabled or deleted since the request (state stale, like a
+// action was disabled, deleted or removed since the request (state stale, like a
 // changed sandbox configuration) and returns a conflict. A decision on it
 // would otherwise start an action that "cannot be started" (SPEC 3.1). The
 // run can be requested again once the action is enabled. The error is safe
@@ -2197,7 +2203,7 @@ func staleNote(r *store.Run) string {
 
 // staleApprovals closes every open approval whose isolation changed, for
 // example by a configuration change before a restart, or whose fixed action
-// is disabled or deleted. With a non-empty onlyAction it looks at the open
+// is disabled, deleted or removed. With a non-empty onlyAction it looks at the open
 // approvals of that action only (SetSavedState calls it, so the inbox and
 // the count of open requests do not keep an approval that cannot be given).
 func (e *Engine) staleApprovals(ctx context.Context, onlyAction string) {

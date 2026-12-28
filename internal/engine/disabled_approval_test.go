@@ -2,6 +2,8 @@ package engine
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -54,6 +56,160 @@ func blockCases() []blockCase {
 				en.addAction(action.Action{ID: "act", Title: "t", Approval: action.ApprovalDisabled, Parts: []action.Part{p}})
 			}
 		}, "disabled"},
+		{"yaml action file deleted", func(en *env, p action.Part) func() {
+			en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{p}})
+			return func() { en.removeAction("act") }
+		}, "was removed"},
+	}
+}
+
+// removeAction deletes the YAML file of an action and reloads the catalog.
+func (en *env) removeAction(id string) {
+	en.t.Helper()
+	if err := os.Remove(en.actionFile(id)); err != nil {
+		en.t.Fatal(err)
+	}
+	en.reload()
+}
+
+// breakAction makes the YAML file of an action invalid and reloads.
+func (en *env) breakAction(id string) {
+	en.t.Helper()
+	if err := os.WriteFile(en.actionFile(id), []byte("id: ["), 0o600); err != nil {
+		en.t.Fatal(err)
+	}
+	en.reload()
+}
+
+func (en *env) actionFile(id string) string {
+	return filepath.Join(en.cfg.Paths.Actions, id+".yaml")
+}
+
+func (en *env) reload() {
+	en.t.Helper()
+	if _, err := en.e.Reload(en.t.Context()); err != nil {
+		en.t.Fatal(err)
+	}
+}
+
+// requireStaleRemoved checks that the decision on r was refused because its
+// action is gone: run and approval are stale and no script ran.
+func requireStaleRemoved(t *testing.T, en *env, runID string, err error) {
+	t.Helper()
+	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), "was removed") {
+		t.Fatalf("%v, want a conflict that says the action was removed", err)
+	}
+	en.e.Wait()
+	if got, _ := en.st.GetRun(t.Context(), runID); got.State != store.StateStale || !strings.Contains(got.Message, "was removed") {
+		t.Errorf("run %s %q, want stale", got.State, got.Message)
+	}
+	if ap, _ := en.st.ApprovalByRun(t.Context(), runID); ap.State != store.StateStale {
+		t.Errorf("approval %s, want stale", ap.State)
+	}
+	if calls := en.fake.Calls(); len(calls) != 0 {
+		t.Fatalf("script ran: %v", calls)
+	}
+}
+
+// A pending approval of a YAML action whose file is deleted or no longer
+// valid cannot be given.
+func TestRemovedYAMLActionIsNotApproved(t *testing.T) {
+	for name, remove := range map[string]func(*env, string){
+		"file deleted": (*env).removeAction,
+		"file invalid": (*env).breakAction,
+	} {
+		t.Run(name, func(t *testing.T) {
+			en := newEnv(t, nil)
+			en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}})
+			r := en.request("act", nil)
+			remove(en, "act")
+			requireStaleRemoved(t, en, r.ID, en.approve(r.ID, ApprovalInput{}))
+		})
+	}
+}
+
+// The start of approk closes the open approval of a removed action.
+func TestRemovedYAMLActionClosedAtStart(t *testing.T) {
+	en := newEnv(t, nil)
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}})
+	r := en.request("act", nil)
+	if err := os.Remove(en.actionFile("act")); err != nil {
+		t.Fatal(err)
+	}
+	en.close()
+	en.open()
+	if got, _ := en.st.GetRun(t.Context(), r.ID); got.State != store.StateStale || !strings.Contains(got.Message, "was removed") {
+		t.Errorf("run %s %q, want stale", got.State, got.Message)
+	}
+}
+
+// A reload alone closes nothing: a file that is back before the decision
+// leaves the request approvable.
+func TestRemovedYAMLActionRestoredBeforeDecision(t *testing.T) {
+	en := newEnv(t, nil)
+	a := action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}}
+	en.addAction(a)
+	r := en.request("act", nil)
+	en.removeAction("act")
+	en.addAction(a)
+	if err := en.approve(r.ID, ApprovalInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := en.wait(r.ID); got.State != store.StateSucceeded {
+		t.Fatalf("run %s %q", got.State, got.Message)
+	}
+}
+
+// A saved action that takes the ID of a removed YAML action does not revive
+// the approval of the YAML action.
+func TestRemovedYAMLActionReplacedBySaved(t *testing.T) {
+	en := newEnv(t, nil)
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}})
+	r := en.request("act", nil)
+	en.removeAction("act")
+	en.saveAction("act", part("a", action.Safe, "exit 0"))
+	if c := en.e.Catalog().Actions["act"]; c == nil || c.Source != action.SourceSaved {
+		t.Fatalf("catalog entry %+v, want the saved action", c)
+	}
+	requireStaleRemoved(t, en, r.ID, en.approve(r.ID, ApprovalInput{}))
+}
+
+// An approved run that still waits halts when its action is removed.
+func TestRemovedYAMLActionQueuedRunHalts(t *testing.T) {
+	en := newEnv(t, nil)
+	en.cfg.Locks.WaitTimeout = action.Duration(time.Minute)
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{lockedPart("exit 0")}})
+	r := en.request("act", nil)
+	if holder, err := en.st.TryLock(t.Context(), "holder", []string{"container:web"}); err != nil || holder != "" {
+		t.Fatal(holder, err)
+	}
+	if err := en.approve(r.ID, ApprovalInput{}); err != nil {
+		t.Fatal(err)
+	}
+	en.removeAction("act")
+	if err := en.st.Unlock(t.Context(), "holder"); err != nil {
+		t.Fatal(err)
+	}
+	if got := en.wait(r.ID); got.State != store.StateHalted || !strings.Contains(got.Message, "was removed") {
+		t.Fatalf("run %s %q, want halted", got.State, got.Message)
+	}
+	if calls := en.fake.Calls(); len(calls) != 0 {
+		t.Fatalf("script ran: %v", calls)
+	}
+}
+
+// An ad-hoc run has no catalog entry and is not affected.
+func TestRemovedYAMLActionLeavesAdhocRunsAlone(t *testing.T) {
+	en := newEnv(t, nil)
+	c, err := en.e.SubmitAdhoc(t.Context(), bot, &action.Submission{Title: "x", Reason: "r", Parts: []action.Part{part("a", action.Safe, "exit 0")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := en.approve(c.Run.ID, ApprovalInput{}); err != nil {
+		t.Fatal(err)
+	}
+	if got := en.wait(c.Run.ID); got.State != store.StateSucceeded {
+		t.Fatalf("ad-hoc: run %s %q", got.State, got.Message)
 	}
 }
 
