@@ -512,11 +512,12 @@ func (s *Store) StartDryRun(ctx context.Context, id string) (bool, error) {
 }
 
 // FailPendingDryRuns ends the dry runs of all runs that wait for their
-// approval as failed, with result. It is for the start of the service, when no
-// dry run can be running; the runs keep their state.
-func (s *Store) FailPendingDryRuns(ctx context.Context, result string) error {
-	_, err := s.db.ExecContext(ctx, `UPDATE runs SET dry_run_state = 'failed', dry_run_result = ? WHERE state = ? AND dry_run_state = 'running'`,
-		result, StatePendingApproval)
+// approval as failed, with result, and lets their work directories be removed
+// at cleanup. It is for the start of the service, when no dry run can be
+// running; the runs keep their state.
+func (s *Store) FailPendingDryRuns(ctx context.Context, result string, cleanup time.Time) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE runs SET dry_run_state = 'failed', dry_run_result = ?, workdir_cleanup_at = ? WHERE state = ? AND dry_run_state = 'running'`,
+		result, ts(cleanup), StatePendingApproval)
 	return err
 }
 
@@ -527,8 +528,12 @@ func (s *Store) SetWorkdirCleanup(ctx context.Context, id string, at time.Time) 
 }
 
 // RunsWithWorkdirDue returns runs whose kept work directory is due for removal.
+// Runs that are working (also a dry run) are left out: they may have an older
+// cleanup time, which applies once they are idle.
 func (s *Store) RunsWithWorkdirDue(ctx context.Context, at time.Time) ([]*Run, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+runCols+` FROM runs WHERE workdir_cleanup_at != '' AND workdir_cleanup_at <= ?`, ts(at))
+	rows, err := s.db.QueryContext(ctx, `SELECT `+runCols+` FROM runs WHERE workdir_cleanup_at != '' AND workdir_cleanup_at <= ?
+		AND state NOT IN (?, ?, ?, ?) AND dry_run_state != 'running'`,
+		ts(at), StateDryRun, StateRunning, StateReverting, StateRestarting)
 	if err != nil {
 		return nil, err
 	}

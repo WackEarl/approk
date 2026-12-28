@@ -411,12 +411,14 @@ func (e *Engine) Start(ctx context.Context) error {
 			e.goExecute(r.ID)
 			continue
 		}
+		// Before afterDryRun, which may start the run: its end sets its own time.
+		e.logStoreErr("store work directory cleanup time", r.ID, e.store.SetWorkdirCleanup(ctx, r.ID, cleanup))
 		e.logStoreErr("store dry run result", r.ID, e.store.SetDryRun(ctx, r.ID, "failed", dryRunInterruptedMsg))
 		e.afterDryRun(ctx, r.ID)
 	}
 	// A dry run that a person started leaves its run in pending_approval. It
 	// does not start again by itself, but the request can be decided again.
-	if err := e.store.FailPendingDryRuns(ctx, dryRunInterruptedMsg); err != nil {
+	if err := e.store.FailPendingDryRuns(ctx, dryRunInterruptedMsg, cleanup); err != nil {
 		return err
 	}
 	e.staleApprovals(ctx, "")

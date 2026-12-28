@@ -266,3 +266,59 @@ func TestInterruptedWorkdirIsRemovedAfterRetention(t *testing.T) {
 		t.Fatalf("removed work directories %v", got)
 	}
 }
+
+// Both kinds of dry run that a restart interrupts get a cleanup time.
+func TestInterruptedWorkdirOfDryRuns(t *testing.T) {
+	for name, leave := range map[string]func(*env, string){
+		"run in dry_run": func(en *env, id string) { en.forceState(id, store.StateDryRun) },
+		"waiting run":    func(*env, string) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			en := newRetentionEnv(t)
+			r := en.request("act", nil)
+			if err := en.st.SetDryRun(t.Context(), r.ID, "running", ""); err != nil {
+				t.Fatal(err)
+			}
+			leave(en, r.ID)
+			en.reopen()
+			en.e.Wait()
+			if got := requireCleanupInRetention(t, en, r.ID); got.State != store.StatePendingApproval || got.DryRunState != "failed" {
+				t.Errorf("run %s, dry run %s", got.State, got.DryRunState)
+			}
+		})
+	}
+}
+
+// The janitor leaves a working run alone, also when its cleanup time (from an
+// earlier interrupted dry run) has passed. It removes the directory later.
+func TestInterruptedWorkdirJanitorSkipsWorkingRuns(t *testing.T) {
+	for _, state := range []string{store.StateDryRun, store.StateRunning, store.StateReverting, store.StateRestarting, "manual dry run"} {
+		t.Run(state, func(t *testing.T) {
+			en := newRetentionEnv(t)
+			r := en.request("act", nil)
+			if state == "manual dry run" {
+				if err := en.st.SetDryRun(t.Context(), r.ID, "running", ""); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				en.forceState(r.ID, state)
+			}
+			setRunTimes(t, en, r.ID, time.Time{}, time.Now().Add(-time.Minute))
+			en.e.Janitor(t.Context())
+			if got := en.fake.Removed(); len(got) != 0 {
+				t.Fatalf("removed work directories of a working run: %v", got)
+			}
+			if state == "manual dry run" {
+				if err := en.st.SetDryRun(t.Context(), r.ID, "done", ""); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				en.forceState(r.ID, store.StatePendingApproval)
+			}
+			en.e.Janitor(t.Context())
+			if got := en.fake.Removed(); len(got) != 2 {
+				t.Fatalf("removed work directories %v, want those of the idle run", got)
+			}
+		})
+	}
+}

@@ -72,7 +72,7 @@ func TestFailPendingDryRuns(t *testing.T) {
 	for _, tc := range cases {
 		createDryRun(t, s, tc.id, tc.state, tc.dryRun)
 	}
-	if err := s.FailPendingDryRuns(t.Context(), "interrupted"); err != nil {
+	if err := s.FailPendingDryRuns(t.Context(), "interrupted", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range cases {

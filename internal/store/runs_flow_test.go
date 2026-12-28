@@ -134,9 +134,18 @@ func TestRunStateAndBookkeeping(t *testing.T) {
 	if none, _ := s.RunsWithWorkdirDue(ctx, time.Now()); len(none) != 0 {
 		t.Errorf("RunsWithWorkdirDue(now) = %d, want none before the time", len(none))
 	}
+	if busy, _ := s.RunsWithWorkdirDue(ctx, due.Add(time.Minute)); len(busy) != 0 {
+		t.Errorf("RunsWithWorkdirDue(running) = %d, want none while the run works", len(busy))
+	}
+	if ok, err := s.SetRunState(ctx, "r1", []string{StateRunning}, StateHalted, ""); err != nil || !ok {
+		t.Fatalf("SetRunState(running to halted) = %v, %v", ok, err)
+	}
 	dueRuns, err := s.RunsWithWorkdirDue(ctx, due.Add(time.Minute))
 	if err != nil || len(dueRuns) != 1 || dueRuns[0].ID != "r1" {
 		t.Fatalf("RunsWithWorkdirDue(after) = %v, %v; want r1", dueRuns, err)
+	}
+	if ok, err := s.SetRunState(ctx, "r1", []string{StateHalted}, StateRunning, "go"); err != nil || !ok {
+		t.Fatalf("SetRunState(halted to running) = %v, %v", ok, err)
 	}
 
 	code, passed := 3, true
