@@ -43,7 +43,7 @@ func TestRestartingRunKeepsStartAndLocks(t *testing.T) {
 		t.Errorf("CountRunsInStates(restarting) = %d", n)
 	}
 	// MarkInterrupted leaves a waiting run alone.
-	if ids, err := s.MarkInterrupted(ctx); err != nil || len(ids) != 0 {
+	if ids, err := s.MarkInterrupted(ctx, time.Now()); err != nil || len(ids) != 0 {
 		t.Errorf("MarkInterrupted() = %v, %v; want nothing", ids, err)
 	}
 
@@ -89,7 +89,7 @@ func TestMarkRestartingOnlyTakesRunsWithARestartingPart(t *testing.T) {
 	if r, _ := s.GetRun(ctx, "plain"); r.State != StateRunning {
 		t.Errorf("plain is %q, want it untouched", r.State)
 	}
-	if ids, _ := s.MarkInterrupted(ctx); !slices.Equal(ids, []string{"plain"}) {
+	if ids, _ := s.MarkInterrupted(ctx, time.Now()); !slices.Equal(ids, []string{"plain"}) {
 		t.Errorf("MarkInterrupted() = %v, want [plain]", ids)
 	}
 }

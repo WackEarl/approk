@@ -3,6 +3,7 @@ package store
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -133,9 +134,18 @@ func TestRunStateAndBookkeeping(t *testing.T) {
 	if none, _ := s.RunsWithWorkdirDue(ctx, time.Now()); len(none) != 0 {
 		t.Errorf("RunsWithWorkdirDue(now) = %d, want none before the time", len(none))
 	}
+	if busy, _ := s.RunsWithWorkdirDue(ctx, due.Add(time.Minute)); len(busy) != 0 {
+		t.Errorf("RunsWithWorkdirDue(running) = %d, want none while the run works", len(busy))
+	}
+	if ok, err := s.SetRunState(ctx, "r1", []string{StateRunning}, StateHalted, ""); err != nil || !ok {
+		t.Fatalf("SetRunState(running to halted) = %v, %v", ok, err)
+	}
 	dueRuns, err := s.RunsWithWorkdirDue(ctx, due.Add(time.Minute))
 	if err != nil || len(dueRuns) != 1 || dueRuns[0].ID != "r1" {
 		t.Fatalf("RunsWithWorkdirDue(after) = %v, %v; want r1", dueRuns, err)
+	}
+	if ok, err := s.SetRunState(ctx, "r1", []string{StateHalted}, StateRunning, "go"); err != nil || !ok {
+		t.Fatalf("SetRunState(halted to running) = %v, %v", ok, err)
 	}
 
 	code, passed := 3, true
@@ -247,7 +257,7 @@ func TestMarkInterruptedKeepsTheLocks(t *testing.T) {
 	if _, err := s.TryLock(ctx, "r1", []string{"host"}); err != nil {
 		t.Fatal(err)
 	}
-	ids, err := s.MarkInterrupted(ctx)
+	ids, err := s.MarkInterrupted(ctx, time.Now())
 	if err != nil || !slices.Equal(ids, []string{"r1"}) {
 		t.Fatalf("MarkInterrupted() = %v, %v; want only r1", ids, err)
 	}
@@ -263,5 +273,37 @@ func TestMarkInterruptedKeepsTheLocks(t *testing.T) {
 	}
 	if r2, _ := s.GetRun(ctx, "r2"); r2.State != StateSucceeded {
 		t.Errorf("a finished run was touched: %q", r2.State)
+	}
+}
+
+// A failure while the parts are written leaves the run as it was, and the
+// caller learns of it. So does one while the cleanup time is written.
+func TestMarkInterruptedAtomic(t *testing.T) {
+	for name, trigger := range map[string]string{
+		"parts":        "BEFORE UPDATE ON run_parts",
+		"cleanup time": "BEFORE UPDATE OF workdir_cleanup_at ON runs",
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := open(t)
+			ctx := t.Context()
+			r := twoPartRun("r1", StateRunning)
+			r.Parts[0].State = "running"
+			if err := s.CreateRun(ctx, r, nil); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.db.ExecContext(ctx, `CREATE TRIGGER fail `+trigger+` BEGIN SELECT RAISE(ABORT, 'injected'); END`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.MarkInterrupted(ctx, time.Now()); err == nil || !strings.Contains(err.Error(), "injected") {
+				t.Fatalf("MarkInterrupted() = %v, want the injected error", err)
+			}
+			got, err := s.GetRun(ctx, "r1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.State != StateRunning || !got.FinishedAt.IsZero() || !got.WorkdirCleanupAt.IsZero() || got.Parts[0].Message != "" {
+				t.Errorf("run changed: state %q, finished %v, cleanup %v, part %q", got.State, got.FinishedAt, got.WorkdirCleanupAt, got.Parts[0].Message)
+			}
+		})
 	}
 }
