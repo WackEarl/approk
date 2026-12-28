@@ -265,7 +265,7 @@ A decision is a **question of a client to a person** with 2 to 6 options: A or B
 - **Asking.** `POST /decisions` (MCP: `approk_ask_decision`) with
   - `question` (required): 1 to 300 characters, one line, no control characters. **The question is shown in the push notification** ("Decision needed"), so it is on the lock screen like the name of an action: put no secrets in it.
   - `options` (required): 2 to 6 entries `{key, label, recommended}`. `key` matches `^[a-z0-9][a-z0-9_-]{0,31}$` and is unique, `label` has 1 to 80 characters, at most one option is `recommended`.
-  - `context` (Markdown) **or** `document_id`, not both: the context of a decision is always a [document](#documents). `context` is stored as a Markdown document of the client with the question as its title (cut at 200 characters); `document_id` names a document the client shared before (text, Markdown or image; a document of another client is refused like a missing one). The document follows `documents.retention`; the decision stays.
+  - `context` (Markdown) **or** `document_id`, not both: the context of a decision is always a [document](#documents). `context` is stored as a Markdown document of the client with the question as its title (zero-width joiners left out, cut at 200 characters); `document_id` names a document the client shared before (text, Markdown or image; a document of another client is refused like a missing one). The document follows `documents.retention`; the decision stays.
   - `attachments` (optional): the images of `context`, in the form of a shared document ([Images in documents](#images-in-documents): `data` or `path`, alt text required). Only with `context` (with `document_id` or without `context` it is `400`), and it needs the right **`share_document`** as well: without it the call is `403` with `attachments need the right share_document`. A decision without `attachments` needs `ask_decision` only. The document is audited as `document_shared`.
   - `ticket_url` (optional): an absolute `https://` URL of at most 500 characters, without user info and without a fragment.
   - `ttl` (optional, a duration such as `2h`): default `decisions.default_ttl` (24h), at least 1 minute, at most `decisions.max_ttl` (168h); a value outside is `400`.
@@ -304,6 +304,11 @@ It answers `403` for a client or a viewer, `404` for an unknown run, `409` when 
 - `format: text` – shown as plain text.
 - `format: image` – `content` is base64, `mime` the image type.
 
+The `title` is one line of at most 200 characters. A title or the `alt` of an
+attachment with an invisible character (the set named at `POST /runs`, so the
+zero-width joiners of emoji sequences too) is refused with `400` that names the
+field and `U+XXXX`.
+
 The answer is `{document_id, view_url}` (HTTP 201). The text of a document
 larger than `documents.max_bytes` (default 1 MiB) and an image larger than
 `documents.max_image_bytes` are refused with HTTP 413. A request body over 4 MiB
@@ -327,7 +332,8 @@ that come as `attachments`, each
   right `share_document` like any document. Only that client's own directory is
   readable: `..`, absolute paths, links that leave the directory, directories
   and other files that are not regular files are refused (`400`, `path
-  "...": not found or not allowed`, the same text for every case), and so is a
+  "...": not found or not allowed`, the same text for every case; so is a path with
+  a line break, a tab or an invisible character), and so is a
   file larger than `documents.max_image_bytes`. approk never writes, moves or
   removes anything there.
 - Exactly one of `data` and `path`. `name` is the file name the Markdown uses

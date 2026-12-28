@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The title of a shared document and the `alt` of an attachment refuse invisible characters (`400` with the field and `U+XXXX`; this includes the zero-width joiners of emoji sequences), and an import `path` with a line break, a tab or an invisible character is refused. Titles stored before are shown with such a character written out. The title of the document of a decision leaves them out (Vikunja 677).
 - An open approval of a YAML action whose file was deleted or became invalid no longer starts that action: it is closed as `stale` when it is opened or decided on and at the start of approk, and an approved run that waits halts (Vikunja 563).
 - The work directories of runs and dry runs that a restart interrupted are removed after `retention.workdir`; they stayed for good. The cleanup leaves working runs alone, and a restart stores the interruption of a run in one step (Vikunja 563).
 - Attempts to confirm or turn off TOTP are counted before the password or code is checked. Requests that check nothing are not counted.

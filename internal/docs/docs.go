@@ -16,6 +16,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/store"
 	"github.com/WackEarl/approk/internal/ulid"
 )
@@ -117,6 +118,9 @@ func (s *Store) CreateAs(ctx context.Context, clientID, clientName string, in In
 	in.Title = strings.TrimSpace(in.Title)
 	if in.Title == "" || utf8.RuneCountInString(in.Title) > 200 || strings.ContainsAny(in.Title, "\r\n") {
 		return nil, invalid("title is required (one line, at most 200 characters)")
+	}
+	if err := action.CheckVisible("title", in.Title); err != nil {
+		return nil, invalid("%s", err)
 	}
 	var main []byte
 	files := map[string][]byte{}
@@ -224,6 +228,9 @@ func (s *Store) attachment(clientName string, a Attachment) (store.DocFile, []by
 	}
 	if utf8.RuneCountInString(a.Alt) > MaxAltRunes {
 		return store.DocFile{}, nil, invalid("attachment %s: alt text is longer than %d characters", name, MaxAltRunes)
+	}
+	if err := action.CheckVisible("attachment "+name+": alt text", a.Alt); err != nil {
+		return store.DocFile{}, nil, invalid("%s", err)
 	}
 	var b []byte
 	var err error
