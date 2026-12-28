@@ -422,9 +422,11 @@ func (s *Store) SetRunState(ctx context.Context, id string, from []string, to, m
 
 // FinishRun is SetRunState for the end of a run: it stores the final state
 // and releases the locks of the run in one transaction, so a run never ends
-// with its locks held, nor loses them before its end is stored. When the run
-// was not in an expected state, nothing changes and it returns false.
-func (s *Store) FinishRun(ctx context.Context, id string, from []string, to, message string) (bool, error) {
+// with its locks held, nor loses them before its end is stored. Locks that are
+// marked as kept (KeepLocks) stay, and those of the targets in keep are marked
+// in the same transaction. When the run was not in an expected state, nothing
+// changes and it returns false.
+func (s *Store) FinishRun(ctx context.Context, id string, from []string, to, message string, keep ...string) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -433,7 +435,7 @@ func (s *Store) FinishRun(ctx context.Context, id string, from []string, to, mes
 	if ok, err := setRunState(ctx, tx, id, from, to, message); err != nil || !ok {
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM locks WHERE run_id = ?`, id); err != nil {
+	if err := releaseLocks(ctx, tx, id, keep); err != nil {
 		return false, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -886,13 +888,63 @@ func (s *Store) TryLock(ctx context.Context, runID string, targets []string) (ho
 	return "", tx.Commit()
 }
 
-// Unlock releases every lock of a run.
-func (s *Store) Unlock(ctx context.Context, runID string) error {
-	_, err := s.db.ExecContext(ctx, `DELETE FROM locks WHERE run_id = ?`, runID)
+// KeepLocks marks the locks of a run on targets as kept: a command may still
+// run there, so only a person releases them (UnlockTargets). The mark stays
+// when the same run takes its locks again (TryLock).
+func (s *Store) KeepLocks(ctx context.Context, runID string, targets []string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := keepLocks(ctx, tx, runID, targets); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func keepLocks(ctx context.Context, db execer, runID string, targets []string) error {
+	for _, t := range targets {
+		if _, err := db.ExecContext(ctx, `UPDATE locks SET kept = 1 WHERE run_id = ? AND target = ?`, runID, t); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// releaseLocks marks the locks on the targets in keep as kept and releases
+// those of the run that are not marked.
+func releaseLocks(ctx context.Context, db execer, runID string, keep []string) error {
+	if err := keepLocks(ctx, db, runID, keep); err != nil {
+		return err
+	}
+	_, err := db.ExecContext(ctx, `DELETE FROM locks WHERE run_id = ? AND kept = 0`, runID)
 	return err
 }
 
-// UnlockTargets releases every lock of a run like Unlock and returns the
+// Unlock releases the locks of a run, except for those that are marked as kept
+// and those of the targets in keep, which it marks.
+func (s *Store) Unlock(ctx context.Context, runID string, keep ...string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := releaseLocks(ctx, tx, runID, keep); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// HasKeptLocks reports whether a run holds a lock that is marked as kept.
+func (s *Store) HasKeptLocks(ctx context.Context, runID string) (bool, error) {
+	var kept bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM locks WHERE run_id = ? AND kept = 1)`, runID).Scan(&kept)
+	return kept, err
+}
+
+// UnlockTargets releases every lock of a run, also those that are marked as
+// kept: it is for a person who has looked at the targets. It returns the
 // targets that were locked, sorted. The list is empty when the run held none.
 func (s *Store) UnlockTargets(ctx context.Context, runID string) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `DELETE FROM locks WHERE run_id = ? RETURNING target`, runID)
@@ -961,14 +1013,27 @@ func (s *Store) MarkInterrupted(ctx context.Context) ([]string, error) {
 
 // SetRestarting moves a running run to the state "restarting". The run waits
 // until deadline for approk to come back.
-func (s *Store) SetRestarting(ctx context.Context, id string, deadline time.Time, message string) (bool, error) {
-	res, err := s.db.ExecContext(ctx, `UPDATE runs SET state = ?, message = ?, restart_deadline = ? WHERE id = ? AND state = ?`,
+func (s *Store) SetRestarting(ctx context.Context, id string, deadline time.Time, message string, keep ...string) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if err := keepLocks(ctx, tx, id, keep); err != nil {
+		return false, err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE runs SET state = ?, message = ?, restart_deadline = ? WHERE id = ? AND state = ?`,
 		StateRestarting, message, ts(deadline), id, StateRunning)
 	if err != nil {
 		return false, err
 	}
-	n, _ := res.RowsAffected()
-	return n == 1, nil
+	if n, _ := res.RowsAffected(); n != 1 {
+		return false, nil
+	}
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // ResumeRun moves a restarting run back to running. Unlike SetRunState it
