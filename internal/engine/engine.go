@@ -211,18 +211,22 @@ type Engine struct {
 	ctx     context.Context
 	stop    context.CancelFunc
 	wg      sync.WaitGroup // runs and dry runs
-	bg      sync.WaitGroup // background loop
+	bg      sync.WaitGroup // background loop and the janitor it starts
 	mu      sync.Mutex
 	active  map[string]*activeWork // running work by run ID, guarded by mu
 	closing bool                   // Shutdown has begun, guarded by mu
-	dirSig  string                 // guarded by catMu
-	started atomic.Bool            // Start finished and Shutdown has not begun
-	yaml    []action.Loaded        // last YAML load, before merging saved actions
-	listen  []func(Event)
-	lmu     sync.RWMutex
-	catMu   sync.Mutex
-	probes  *probes
-	docs    *docs.Store // the context of decisions
+	// resuming counts the runs that continue after a restart and have no slot
+	// yet; resumed is closed when there is none left, nil then. Guarded by mu.
+	resuming int
+	resumed  chan struct{}
+	dirSig   string          // guarded by catMu
+	started  atomic.Bool     // Start finished and Shutdown has not begun
+	yaml     []action.Loaded // last YAML load, before merging saved actions
+	listen   []func(Event)
+	lmu      sync.RWMutex
+	catMu    sync.Mutex
+	probes   *probes
+	docs     *docs.Store // the context of decisions
 
 	// beforeSubmitInsert is a hook for tests: submitParsed calls it after its
 	// early checks and before it records the version, the moment at which a
@@ -390,6 +394,10 @@ func (e *Engine) Start(ctx context.Context) error {
 		e.audit(ctx, "system", "interrupted", id, "", "approk restarted while the run was active; locks kept until released")
 		e.emit(Event{Name: EventRunFinished, RunID: id})
 	}
+	// Before the queued runs: those wait until each of these has its slot.
+	if err := e.resumeRestarting(ctx); err != nil {
+		return err
+	}
 	// Runs that were waiting for a dry run or for locks continue.
 	open, err := e.store.ListRuns(ctx, store.RunFilter{States: []string{store.StateDryRun, store.StateQueued}, Limit: 1000})
 	if err != nil {
@@ -406,9 +414,6 @@ func (e *Engine) Start(ctx context.Context) error {
 	// A dry run that a person started leaves its run in pending_approval. It
 	// does not start again by itself, but the request can be decided again.
 	if err := e.store.FailPendingDryRuns(ctx, dryRunInterruptedMsg); err != nil {
-		return err
-	}
-	if err := e.resumeRestarting(ctx); err != nil {
 		return err
 	}
 	e.staleApprovals(ctx, "")
@@ -433,8 +438,9 @@ var ErrShutdown = executor.ErrShutdown
 // Shutdown stops background jobs, dry runs and runs that wait for a slot
 // or locks, and stops the runs that are executing: their scripts get the
 // termination signal, and the runs are recorded as interrupted with their
-// locks kept. It waits up to timeout for all of that; what is still active
-// afterwards is marked interrupted on the next start.
+// locks kept. It waits up to timeout for all of that together. A run that is
+// still active afterwards is marked interrupted on the next start; a janitor
+// that still hangs on a target is left behind, the next start repeats its work.
 func (e *Engine) Shutdown(timeout time.Duration) {
 	e.started.Store(false)
 	e.stop()
@@ -444,14 +450,31 @@ func (e *Engine) Shutdown(timeout time.Duration) {
 		w.cancel(ErrShutdown)
 	}
 	e.mu.Unlock()
-	e.bg.Wait()
-	done := make(chan struct{})
-	go func() { e.wg.Wait(); close(done) }()
-	select {
-	case <-done:
-	case <-time.After(timeout):
-		e.log.Warn("shutdown: runs still active, they will be marked interrupted on the next start")
+	jobs, runs := waitChan(&e.bg), waitChan(&e.wg)
+	over := time.After(timeout)
+	for jobs != nil || runs != nil {
+		select {
+		case <-jobs:
+			jobs = nil
+		case <-runs:
+			runs = nil
+		case <-over:
+			if jobs != nil {
+				e.log.Warn("shutdown: background jobs still active (a cleanup may hang on a target), not waiting for them")
+			}
+			if runs != nil {
+				e.log.Warn("shutdown: runs still active, they will be marked interrupted on the next start")
+			}
+			return
+		}
 	}
+}
+
+// waitChan returns a channel that is closed when wg is done.
+func waitChan(wg *sync.WaitGroup) <-chan struct{} {
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	return done
 }
 
 // workPhase says what a cancel can still do to active work.
@@ -593,30 +616,102 @@ func (e *Engine) leave(ctx context.Context, w *activeWork) error {
 // errWaitedTooLong ends the wait for a slot when its time is over.
 var errWaitedTooLong = errors.New("waited too long for a slot")
 
-// waitSlot waits until fewer than limits.max_parallel_runs runs are active.
-// The caller frees the slot with the returned function. Otherwise the error
-// is errWaitedTooLong (tooLate fired) or the one of stopCause, which counts
-// first: select picks any of the channels that are ready.
-func (e *Engine) waitSlot(ctx context.Context, tooLate <-chan time.Time) (func(), error) {
-	var free func()
-	err := errWaitedTooLong
-	select {
-	case e.sem <- struct{}{}:
-		free, err = func() { <-e.sem }, nil
-	case <-tooLate:
-	case <-ctx.Done():
-	case <-e.ctx.Done():
+// slot is the claim of a goroutine on one of the limits.max_parallel_runs
+// slots. It belongs to that goroutine.
+type slot struct {
+	e        *Engine
+	notAfter time.Time // a wait ends then with errWaitedTooLong; zero: never
+	resuming bool      // counted in Engine.resuming until it leaves that queue
+	held     bool
+}
+
+// take waits until fewer than limits.max_parallel_runs runs are active and,
+// unless it is for a run that continues after a restart, until all of those
+// have their slot. The error is the one of stopCause or errWaitedTooLong, in
+// this order and also when a slot was free: select picks any of the channels
+// that are ready.
+func (s *slot) take(ctx context.Context) error {
+	e := s.e
+	var late <-chan time.Time
+	if !s.notAfter.IsZero() {
+		t := time.NewTimer(time.Until(s.notAfter))
+		defer t.Stop()
+		late = t.C
 	}
-	if cause := e.stopCause(ctx); cause != nil {
-		err = cause
+	sem := e.sem
+	var resumed <-chan struct{}
+	if !s.resuming {
+		if resumed = e.resumedRuns(); resumed != nil {
+			sem = nil
+		}
+	}
+	for waiting := true; waiting && !s.held; {
+		select {
+		case <-resumed:
+			resumed, sem = nil, e.sem
+		case sem <- struct{}{}:
+			s.held = true
+		case <-late:
+			waiting = false
+		case <-ctx.Done():
+			waiting = false
+		case <-e.ctx.Done():
+			waiting = false
+		}
+	}
+	err := e.stopCause(ctx)
+	if err == nil && !s.notAfter.IsZero() && !time.Now().Before(s.notAfter) {
+		err = errWaitedTooLong
 	}
 	if err != nil {
-		if free != nil {
-			free()
-		}
-		return nil, err
+		s.free()
+		return err
 	}
-	return free, nil
+	s.leaveQueue()
+	return nil
+}
+
+// free gives the slot back, if it is held.
+func (s *slot) free() {
+	if s.held {
+		s.held = false
+		<-s.e.sem
+	}
+}
+
+// queueResuming announces n runs that continue after a restart. Until each of
+// them has left the queue (slot.leaveQueue) no other run gets a slot: they
+// hold locks, and limits.restart_wait runs for them.
+func (e *Engine) queueResuming(n int) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if n > 0 {
+		e.resuming, e.resumed = n, make(chan struct{})
+	}
+}
+
+// resumedRuns is closed when no run that continues after a restart waits for
+// its slot any more. It is nil when that is so already.
+func (e *Engine) resumedRuns() <-chan struct{} {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.resumed
+}
+
+// leaveQueue lets the other runs go on without waiting for this one: it has
+// its slot, or it does not need one. Only the first call counts.
+func (s *slot) leaveQueue() {
+	if !s.resuming {
+		return
+	}
+	s.resuming = false
+	e := s.e
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.resuming--; e.resuming == 0 {
+		close(e.resumed)
+		e.resumed = nil
+	}
 }
 
 // errRunEnded is the cancellation cause of a dry run whose run was
@@ -645,14 +740,16 @@ func (e *Engine) Wait() { e.wg.Wait() }
 
 // background runs the periodic jobs until ctx, the engine's lifetime
 // context, is cancelled. The jobs use ctx too: a shutdown may abort them,
-// they are idempotent and the next start repeats them.
+// they are idempotent and the next start repeats them. The janitor asks
+// targets, which may not answer, so it runs beside the loop, one at a time.
 func (e *Engine) background(ctx context.Context) {
 	defer e.bg.Done()
 	sweep := time.NewTicker(e.SweepInterval)
 	reload := time.NewTicker(e.ReloadPoll)
 	defer sweep.Stop()
 	defer reload.Stop()
-	lastJanitor := time.Time{}
+	lastJanitor := time.Time{} // when it ended
+	cleaning, cleaned := false, make(chan struct{}, 1)
 	for {
 		select {
 		case <-ctx.Done():
@@ -661,10 +758,15 @@ func (e *Engine) background(ctx context.Context) {
 			e.ExpireApprovals(ctx)
 			e.ExpireDecisions(ctx)
 			e.releaseHolds(ctx)
-			if time.Since(lastJanitor) > time.Hour {
-				e.Janitor(ctx)
-				lastJanitor = time.Now()
+			if !cleaning && time.Since(lastJanitor) > time.Hour {
+				cleaning = true
+				e.bg.Go(func() {
+					e.Janitor(ctx)
+					cleaned <- struct{}{}
+				})
 			}
+		case <-cleaned:
+			cleaning, lastJanitor = false, time.Now()
 		case <-reload.C:
 			switch changed, err := e.reloadIfChanged(ctx); {
 			case err != nil:

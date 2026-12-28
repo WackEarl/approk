@@ -639,17 +639,16 @@ func TestCancelBeforeShutdown(t *testing.T) {
 			t.Fatalf("requestCancel() = %v, %v", ok, err)
 		}
 		en.e.Shutdown(time.Second)
-		tooLate := make(chan time.Time)
-		close(tooLate)
+		sl := &slot{e: en.e, notAfter: time.Now().Add(-time.Second)}
 		for range 50 {
-			if free, err := en.e.waitSlot(ctx, tooLate); free != nil || err == nil || err.Error() != "cancelled by user:alice" {
-				t.Fatalf("waitSlot() = slot %v, %v; want the cancel", free != nil, err)
+			if err := sl.take(ctx); sl.held || err == nil || err.Error() != "cancelled by user:alice" {
+				t.Fatalf("take() = slot %v, %v; want the cancel", sl.held, err)
 			}
 		}
 		if len(en.e.sem) != 0 {
 			t.Errorf("%d slots are still taken", len(en.e.sem))
 		}
-		if state, msg, quit := en.e.lockAll(ctx, "r", []string{testTarget}); state != store.StateCancelled || quit || !strings.Contains(msg, "user:alice") {
+		if state, msg, quit := en.e.lockAll(ctx, sl, "r", []string{testTarget}); state != store.StateCancelled || quit || !strings.Contains(msg, "user:alice") {
 			t.Errorf("lockAll() = %q, %q, %v; want the cancel", state, msg, quit)
 		}
 		if err := en.e.beginRevert(ctx, w); err == nil || errors.Is(err, ErrShutdown) {

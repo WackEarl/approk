@@ -221,12 +221,12 @@ func (e *Engine) walkBackRemaining(ctx context.Context, w *activeWork, earlier s
 		}
 		e.finishRun(bk, end, store.StateHalted, msg)
 	}
-	free, err := e.waitSlot(ctx, nil)
-	if err != nil {
+	sl := &slot{e: e}
+	defer sl.free()
+	if err := sl.take(ctx); err != nil {
 		stopped(err)
 		return
 	}
-	defer free()
 	rc, err := e.prepareRun(bk, r, false)
 	if err != nil {
 		e.finishRun(bk, end, store.StateHalted, "remaining revert could not start: "+err.Error())
@@ -238,7 +238,7 @@ func (e *Engine) walkBackRemaining(ctx context.Context, w *activeWork, earlier s
 		e.finishRun(bk, end, store.StateHalted, "remaining revert refused, the configuration changed since the run: "+err.Error())
 		return
 	}
-	if state, msg, quit := e.lockAll(ctx, runID, rc.locks); quit {
+	if state, msg, quit := e.lockAll(ctx, sl, runID, rc.locks); quit {
 		stopped(ErrShutdown)
 		return
 	} else if state != "" {
