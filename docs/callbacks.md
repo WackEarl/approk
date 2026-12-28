@@ -7,8 +7,11 @@ JSON body when one of the client's runs or storage reviews changes:
 `action_submission_approved`, `action_submission_denied`,
 `action_submission_expired`.
 
-Set the URL in the admin page, with `PUT /api/v1/admin/clients/{id}/callback`
-or with `approk client callback <client> <url>`. Each time a URL is set, a
+Set the URL in the admin page ("Edit callback"), with
+`PUT /api/v1/admin/clients/{id}/callback` or with
+`approk client callback <client> <url>`. The page and the API ask for the
+password of the admin and, with TOTP, a code
+([confirming admin actions](api.md#confirming-admin-actions)). Each time a URL is set, a
 new signing secret is generated and shown once.
 `approk client list` shows the callback URL of each client in its last
 column, or `-` when the client has none.
