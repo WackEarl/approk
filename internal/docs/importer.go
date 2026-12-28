@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"syscall"
+
+	"github.com/WackEarl/approk/internal/action"
 )
 
 // clientDirName is what a client name must look like to be a directory name.
@@ -22,7 +24,7 @@ func (s *Store) readImport(client, rel string, limit int) ([]byte, error) {
 		return nil, invalid("path attachments are not enabled (documents.import_dir is not set)")
 	}
 	notFound := invalid("path %q: not found or not allowed", rel)
-	if !clientDirName.MatchString(client) || rel == "" || strings.ContainsRune(rel, 0) {
+	if !clientDirName.MatchString(client) || rel == "" || strings.ContainsFunc(rel, unwantedInPath) {
 		return nil, notFound
 	}
 	base, err := os.OpenRoot(s.importDir)
@@ -54,6 +56,12 @@ func (s *Store) readImport(client, rel string, limit int) ([]byte, error) {
 		return nil, invalid("path %q: the file is larger than %d bytes", rel, limit)
 	}
 	return b, nil
+}
+
+// unwantedInPath reports a character no import path may hold: it would not
+// read as written in the audit entry. NUL is one of the hidden characters.
+func unwantedInPath(r rune) bool {
+	return r == '\n' || r == '\t' || action.IsHiddenControl(r)
 }
 
 // baseName is the file name of a relative path, used as the attachment name

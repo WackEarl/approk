@@ -63,6 +63,23 @@ func plainLine(s string) bool {
 	})
 }
 
+// documentTitle is the question as the title of its context document. A
+// document title takes no hidden character, a question may hold the zero-width
+// joiners (plainLine), so they are left out of the title only.
+func documentTitle(question string) string {
+	title := strings.TrimSpace(strings.Map(func(r rune) rune {
+		if action.IsHiddenControl(r) {
+			return -1
+		}
+		return r
+	}, question))
+	if title == "" {
+		// A question of joiners only is still accepted.
+		return "Decision"
+	}
+	return title
+}
+
 func (e *Engine) decisionTTL(s string) (time.Duration, error) {
 	if s == "" {
 		return e.cfg.Decisions.DefaultTTL.D(), nil
@@ -172,7 +189,7 @@ func (e *Engine) AskDecision(ctx context.Context, c *store.Client, in DecisionRe
 	}
 	var made *store.Document
 	if in.Context != "" {
-		title := in.Question
+		title := documentTitle(in.Question)
 		if r := []rune(title); len(r) > decisionTitleRunes {
 			title = string(r[:decisionTitleRunes])
 		}
