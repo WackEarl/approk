@@ -356,8 +356,11 @@ func (x *execFake) failMarkOnce(t *testing.T) {
 // The mark is in the database: it is still there after approk restarted itself
 // in a later part of the run.
 func TestExecMayStillRunRestart(t *testing.T) {
-	for name, markFails := range map[string]bool{"marked at once": false, "marked when approk stops": true} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name              string
+		markFails, killed bool
+	}{{"marked at once", false, false}, {"marked when approk stops", true, false}, {"approk is killed", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
 			x := newExecFake(t, nil)
 			x.on = func(cmd string, n int) dockerfake.Result {
 				if cmd == "check" && n == 1 {
@@ -371,12 +374,19 @@ func TestExecMayStillRunRestart(t *testing.T) {
 			r := part("r", action.Reversible, "restart")
 			r.RestartsApprok, r.Targets = true, []string{fileTarget}
 			x.add(a, r)
-			if markFails {
+			if tc.markFails {
 				x.failMarkOnce(t)
 			}
-			run := x.startedRestarting("act")
-			if s := x.state(run.ID); s != store.StateRestarting {
-				t.Fatalf("run is %q, want restarting", s)
+			var run *store.Run
+			if tc.killed {
+				run = x.started("act")
+				x.waitPart(run.ID, "r", PartAwaitingRestart)
+				x.e.stop()
+			} else {
+				run = x.startedRestarting("act")
+				if s := x.state(run.ID); s != store.StateRestarting {
+					t.Fatalf("run is %q, want restarting", s)
+				}
 			}
 			x.reopen()
 			got := x.waitFinal(run.ID)
