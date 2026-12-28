@@ -2,6 +2,7 @@ package server
 
 import (
 	"database/sql"
+	"html"
 	"path/filepath"
 
 	"math"
@@ -474,6 +475,73 @@ func TestPartCardShowsSandbox(t *testing.T) {
 		for id, p := range parts {
 			if !strings.Contains(p.body, `<p class="muted sandbox">Sandbox: `) {
 				t.Errorf("%s: part %s has no sandbox line", page, id)
+			}
+		}
+	}
+}
+
+// Before a part has run, the line above the code says only what this host
+// enforces; the configured isolation moves into the details of the card.
+func TestApprovalSandboxLineIsShort(t *testing.T) {
+	en := newEnv(t, mixedAction())
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	var rr runResponse
+	bot.do("POST", "/api/v1/actions/mixed/runs", map[string]any{"reason": "x"}, &rr)
+	apID := approvalID(t, rr.ApprovalURL)
+	alice := webLogin(t, en, "alice")
+	pages := []string{"/approvals/" + apID, "/runs/" + rr.RunID}
+
+	run, err := en.st.GetRun(t.Context(), rr.RunID)
+	if err != nil || len(run.Parts) != 3 {
+		t.Fatalf("run with 3 parts: %v", err)
+	}
+	rows := run.Parts
+	for _, page := range pages {
+		_, body := alice.page(page)
+		parts := partsOf(t, body)
+		for _, rp := range rows {
+			p := parts[rp.PartID].body
+			loc := sandboxLineRe.FindStringSubmatchIndex(p)
+			code := strings.Index(p, `<details class="code"`)
+			if loc == nil || code < 0 || loc[1] > code {
+				t.Fatalf("%s: part %s: no sandbox line before the code", page, rp.PartID)
+			}
+			line := p[loc[2]:loc[3]]
+			if !strings.HasPrefix(line, "enforced on this host: ") {
+				t.Errorf("%s: part %s: sandbox line %q", page, rp.PartID, line)
+			}
+			for _, not := range []string{"configured", "landlock required", "read paths", "limits:"} {
+				if strings.Contains(line, not) {
+					t.Errorf("%s: part %s: sandbox line contains %q: %q", page, rp.PartID, not, line)
+				}
+			}
+			if rp.Isolation == "" {
+				t.Fatalf("part %s: no stored isolation", rp.PartID)
+			}
+			want := "<dt>Configured sandbox</dt><dd>" + html.EscapeString(rp.Isolation) + ", not started yet</dd>"
+			if info := infoRe.FindString(p); !strings.Contains(info, want) {
+				t.Errorf("%s: part %s: details lack %q: %s", page, rp.PartID, want, info)
+			}
+		}
+	}
+
+	if st, _, _ := alice.form("/approvals/"+apID+"/approve", url.Values{"confirm": {"irreversible"}}); st != 303 {
+		t.Fatalf("approve: %d", st)
+	}
+	rows = en.waitRun(rr.RunID).Parts
+	for _, page := range pages {
+		_, body := alice.page(page)
+		parts := partsOf(t, body)
+		for _, rp := range rows {
+			p := parts[rp.PartID].body
+			if rp.Sandbox == "" {
+				t.Fatalf("part %s did not run", rp.PartID)
+			}
+			if m := sandboxLineRe.FindStringSubmatch(p); m == nil || m[1] != html.EscapeString(rp.Sandbox) {
+				t.Errorf("%s: part %s: sandbox line %q, want %q", page, rp.PartID, m, rp.Sandbox)
+			}
+			if strings.Contains(p, "Configured sandbox") {
+				t.Errorf("%s: part %s ran and still shows the configured sandbox", page, rp.PartID)
 			}
 		}
 	}

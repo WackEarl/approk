@@ -105,8 +105,8 @@ func TestSandboxLineShowsEnforcedIsolationBeforeRun(t *testing.T) {
 				if m == nil {
 					t.Fatalf("%s: no sandbox line", page)
 				}
-				if !strings.Contains(m[1], "not started yet; enforced on this host: ") || !strings.Contains(m[1], tc.want) {
-					t.Errorf("%s: sandbox line %q, want the configured isolation and %q", page, m[1], tc.want)
+				if !strings.HasPrefix(m[1], "enforced on this host: ") || !strings.Contains(m[1], tc.want) {
+					t.Errorf("%s: sandbox line %q, want only what the host enforces, with %q", page, m[1], tc.want)
 				}
 			}
 		})

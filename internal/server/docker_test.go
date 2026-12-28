@@ -49,6 +49,14 @@ func TestApprovalShowsDockerPlan(t *testing.T) {
 			t.Errorf("approval page lacks %q", want)
 		}
 	}
+	// Docker cannot tell in advance what it enforces: the line keeps the
+	// configured isolation, and the details do not repeat it.
+	if m := sandboxLineRe.FindStringSubmatch(page); m == nil || !strings.HasPrefix(m[1], "configured docker API at tcp://") {
+		t.Errorf("sandbox line %q, want the configured docker isolation", m)
+	}
+	if strings.Contains(page, "Configured sandbox") {
+		t.Error("approval page repeats the configured isolation in the details")
+	}
 	if len(f.Requests()) != 0 {
 		t.Fatalf("showing the approval talked to Docker: %q", f.Requests())
 	}
