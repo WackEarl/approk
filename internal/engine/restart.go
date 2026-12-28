@@ -69,14 +69,20 @@ func (e *Engine) recoverRestarts(ctx context.Context) error {
 	return nil
 }
 
-// resumeRestarting takes up the runs that wait for approk to come back.
+// resumeRestarting takes up the runs that wait for approk to come back. They
+// get their slots before all other runs (see queueResuming).
 func (e *Engine) resumeRestarting(ctx context.Context) error {
 	runs, err := e.store.ListRuns(ctx, store.RunFilter{States: []string{store.StateRestarting}, Limit: 1000})
 	if err != nil {
 		return err
 	}
+	e.queueResuming(len(runs))
 	for _, r := range runs {
-		e.wg.Go(func() { e.resumeRun(r.ID) })
+		e.wg.Go(func() {
+			sl := &slot{e: e, resuming: true}
+			defer sl.leaveQueue() // when it ends without a slot
+			e.resumeRun(r.ID, sl)
+		})
 	}
 	return nil
 }
@@ -112,9 +118,9 @@ func (e *Engine) abandonRestart(bk context.Context, r *store.Run, why string) (b
 	return true, nil
 }
 
-// resumeRun takes up a restarting run. When it does not come to continue it,
+// resumeRun takes up a restarting run, with sl as its slot. When it does not come to continue it,
 // the run stays restarting for the next start, unless it was cancelled.
-func (e *Engine) resumeRun(runID string) {
+func (e *Engine) resumeRun(runID string, sl *slot) {
 	bk := e.detached()
 	ctx, cancel := context.WithCancelCause(bk)
 	defer cancel(nil)
@@ -128,7 +134,7 @@ func (e *Engine) resumeRun(runID string) {
 	if err != nil || r.State != store.StateRestarting {
 		return
 	}
-	if e.continueRestarting(ctx, w, r) {
+	if e.continueRestarting(ctx, w, r, sl) {
 		return
 	}
 	if cause := e.leave(ctx, w); cause != nil {
@@ -137,8 +143,9 @@ func (e *Engine) resumeRun(runID string) {
 }
 
 // continueRestarting waits for a slot and runs the rest of a restarting run.
-// It reports false when it left the run as it was.
-func (e *Engine) continueRestarting(ctx context.Context, w *activeWork, r *store.Run) bool {
+// The run holds its locks already. It reports false when it left the run as it
+// was.
+func (e *Engine) continueRestarting(ctx context.Context, w *activeWork, r *store.Run, sl *slot) bool {
 	bk, runID := e.detached(), r.ID
 	abandon := func(why string) bool {
 		e.setPhase(w, phaseFinishing)
@@ -160,11 +167,10 @@ func (e *Engine) continueRestarting(ctx context.Context, w *activeWork, r *store
 	if time.Now().After(deadline) {
 		return abandon("approk was not back within limits.restart_wait")
 	}
-	free, err := e.waitSlot(ctx, nil)
-	if err != nil {
+	defer sl.free()
+	if sl.take(ctx) != nil {
 		return false
 	}
-	defer free()
 	rc, err := e.prepareRun(bk, r, false)
 	if err != nil {
 		return abandon("the run could not be taken up again: " + err.Error())

@@ -554,28 +554,19 @@ func (e *Engine) execute(runID string) {
 	// wants it requests it again (a new decision).
 	maxAge := e.cfg.Limits.QueuedMaxAge.D()
 	age := time.Since(e.queuedSince(bk, r))
-	tooOld := func() {
-		e.finishRun(bk, end, store.StateQueuedTimeout, "queued for longer than limits.queued_max_age ("+maxAge.String()+")")
-	}
-	if age >= maxAge {
-		tooOld()
-		return
-	}
-	ageTimer := time.NewTimer(maxAge - age)
-	defer ageTimer.Stop()
-
-	free, err := e.waitSlot(ctx, ageTimer.C)
+	sl := &slot{e: e, notAfter: time.Now().Add(maxAge - age)}
+	defer sl.free()
+	err = sl.take(ctx)
 	switch {
 	case errors.Is(err, ErrShutdown):
 		return
 	case errors.Is(err, errWaitedTooLong):
-		tooOld()
+		e.finishRun(bk, end, store.StateQueuedTimeout, e.queuedTooLong())
 		return
 	case err != nil:
 		e.finishRun(bk, end, store.StateCancelled, err.Error()+" while queued")
 		return
 	}
-	defer free()
 	rc, err := e.prepareRun(bk, r, false)
 	if err != nil {
 		e.finishRun(bk, end, store.StateHalted, "could not start: "+err.Error())
@@ -591,8 +582,9 @@ func (e *Engine) execute(runID string) {
 		}
 	}
 
-	// Take all locks in sorted order, waiting up to locks.wait_timeout.
-	if state, msg, quit := e.lockAll(ctx, runID, rc.locks); quit {
+	// Take all locks in sorted order, waiting up to locks.wait_timeout. The
+	// slot is free during that wait and held again afterwards.
+	if state, msg, quit := e.lockAll(ctx, sl, runID, rc.locks); quit {
 		return
 	} else if state != "" {
 		e.finishRun(bk, end, state, msg)
@@ -647,6 +639,11 @@ func (e *Engine) execute(runID string) {
 	e.conclude(bk, rc, end, state, msg)
 }
 
+// queuedTooLong is the message of a run that reached limits.queued_max_age.
+func (e *Engine) queuedTooLong() string {
+	return "queued for longer than limits.queued_max_age (" + e.cfg.Limits.QueuedMaxAge.D().String() + ")"
+}
+
 // queuedSince is when the run began to wait: its creation, or the decision
 // when that is later (a request can wait for its approval for a day). A run
 // without an approval counts from its creation, and so does a run whose
@@ -690,36 +687,49 @@ func (e *Engine) conclude(bk context.Context, rc *runCtx, end runEnd, state, msg
 	e.finishRun(bk, end, state, msg)
 }
 
-// lockAll takes the locks of a run, waiting up to locks.wait_timeout. It
-// returns an empty state when the locks are held. Otherwise state and msg
-// are the final state of the run, or quit is set when the service is
-// shutting down and the run must stay as it is.
-func (e *Engine) lockAll(ctx context.Context, runID string, all []string) (state, msg string, quit bool) {
-	waitUntil := time.Now().Add(e.cfg.Locks.WaitTimeout.D())
+// lockAll takes the locks of a run that holds the slot sl. A run that waits
+// for one of the two does not hold the other: while a target is locked, the
+// slot is free for other runs, and the locks are only taken with a slot. So
+// every attempt waits for a slot again. Only the waits for a lock count for
+// locks.wait_timeout.
+//
+// It returns an empty state when the run has its locks and its slot. Otherwise
+// it has neither (an error of the store leaves the slot to the caller), and
+// state and msg are the final state of the run, or quit is set when the
+// service is shutting down and the run must stay as it is.
+func (e *Engine) lockAll(ctx context.Context, sl *slot, runID string, all []string) (state, msg string, quit bool) {
+	var waited time.Duration
+	err := e.stopCause(ctx)
 	for {
-		// Checked before every attempt, so also after every wait below.
-		if err := e.stopCause(ctx); errors.Is(err, ErrShutdown) {
+		switch {
+		case errors.Is(err, ErrShutdown):
 			return "", "", true
-		} else if err != nil {
+		case errors.Is(err, errWaitedTooLong):
+			return store.StateQueuedTimeout, e.queuedTooLong(), false
+		case err != nil:
 			return store.StateCancelled, err.Error() + " while waiting for locks", false
 		}
 		// ctx is the run's context; a cancel is reported by the check above,
 		// not as a lock error.
-		holder, err := e.store.TryLock(context.WithoutCancel(ctx), runID, all)
-		if err != nil {
-			return store.StateHalted, "lock error: " + err.Error(), false
+		holder, lerr := e.store.TryLock(context.WithoutCancel(ctx), runID, all)
+		if lerr != nil {
+			return store.StateHalted, "lock error: " + lerr.Error(), false
 		}
 		if holder == "" {
 			return "", "", false
 		}
-		if time.Now().After(waitUntil) {
+		sl.free()
+		if waited >= e.cfg.Locks.WaitTimeout.D() {
 			return store.StateQueuedTimeout, "lock held by run " + holder, false
 		}
+		began := time.Now()
 		select {
 		case <-ctx.Done():
 		case <-e.ctx.Done():
 		case <-time.After(e.LockPoll):
 		}
+		waited += time.Since(began)
+		err = sl.take(ctx) // looks for a stop first
 	}
 }
 

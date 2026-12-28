@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
@@ -138,5 +139,20 @@ func TestQueuedAgeCountsFromTheDecision(t *testing.T) {
 	en.reopen()
 	if got := en.wait(r2.ID); got.State != store.StateSucceeded {
 		t.Fatalf("run %s %q, want succeeded", got.State, got.Message)
+	}
+}
+
+// A run that is too old does not start, also when a slot is free: select would
+// pick the slot half of the time.
+func TestQueuedAgeWinsOverFreeSlot(t *testing.T) {
+	en := newEnv(t, nil)
+	for range 50 {
+		sl := &slot{e: en.e, notAfter: time.Now().Add(-time.Second)}
+		if err := sl.take(t.Context()); !errors.Is(err, errWaitedTooLong) || sl.held {
+			t.Fatalf("take() = slot %v, %v; want %v", sl.held, err, errWaitedTooLong)
+		}
+	}
+	if n := len(en.e.sem); n != 0 {
+		t.Errorf("%d slots are still taken", n)
 	}
 }

@@ -780,7 +780,10 @@ back when a part restarts approk itself; see
 `limits.queued_max_age` (default 3h, 1m to 720h, no "off") is how long a run may
 stay `queued`, waiting for a slot or for the start after a restart of approk; a
 run that waited longer ends as `queued_timeout` and has to be requested again
-(the age counts from the decision, not from the request). Raise it when runs
+(the age counts from the decision, not from the request). A run whose target is
+locked holds no slot while it waits, so the limit also applies whenever it needs
+a slot for its next attempt; `locks.wait_timeout` counts only the time it waits
+for the lock. Raise it when runs
 hold the slots for longer than 3h (`limits.run_timeout_max` is 3h by default).
 `limits.diff_max_lines` (default 200, 10 to 5000) and `limits.diff_max_bytes`
 (default 16384, 1024 to 1048576) bound the diff in the hint about similar earlier
