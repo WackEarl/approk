@@ -64,8 +64,10 @@ func supervise(args []string, report func(Status)) int {
 	// can kill the supervisor and leave processes behind. sandbox.required
 	// refuses that; otherwise approk doctor warns and approk fails the run
 	// if the supervisor ends without reporting.
-	if abi := ABI(); spec.Required && spec.Profile != None && !spec.RunAs.Set && abi > 0 && abi < 6 {
-		return fail(fmt.Errorf("sandbox.required: the script would share its user with the sandbox supervisor and Landlock ABI %d cannot scope signals (needs ABI 6); run approk as root with a separate script user (sandbox.run_as)", abi))
+	// Only the signal reason is refused here; the second stage refuses the
+	// others and reports its full status with them.
+	if err := Refusal(spec, ABI()); errors.Is(err, ErrSignalsUnscoped) {
+		return fail(err)
 	}
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)

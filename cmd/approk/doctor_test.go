@@ -1,7 +1,9 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -284,5 +286,49 @@ func TestSandboxWarnsThatNetworkDenyIsTCPOnlyBelowABI10(t *testing.T) {
 		if w := strings.Join(sandboxWarnings(c, sep, abi), "\n"); strings.Contains(w, "blocks TCP only") {
 			t.Errorf("ABI %d: unexpected TCP-only warning:\n%s", abi, w)
 		}
+	}
+}
+
+// The warnings are compared as a whole: texts and order must not change when
+// the refusal conditions move.
+func TestSandboxWarningsTextsAreStable(t *testing.T) {
+	user := sandbox.RunAs{UID: 10001, GID: 10001, Set: true}
+	sameUser := func(risk string) string {
+		return fmt.Sprintf("scripts run as the approk user itself (uid %d): %s; run approk as root with sandbox.run_as auto or UID:GID (see docs/deployment.md)", os.Geteuid(), risk)
+	}
+	const (
+		open     = "they can read approk's data directory, keys and process environment"
+		landlock = "only Landlock keeps them away from approk's data directory, keys and process environment"
+
+		noLandlock = "executor local: Landlock is not available in this kernel and sandbox.required is on: script parts are refused"
+		network    = "executor local: network deny cannot be enforced (Landlock ABI 3 < 4) and sandbox.required is on: script parts are refused"
+		signals    = "executor local: scripts run as the supervisor's user and Landlock ABI 3 cannot scope signals (needs 6) and sandbox.required is on: script parts are refused; run approk as root with sandbox.run_as"
+		noneSigs   = "executor local: scripts run as the supervisor's user and nothing scopes signals (profile none, Landlock ABI 6, needs 6): a script can kill the supervisor and leave processes behind; run approk as root with sandbox.run_as"
+		nothing    = "executor local: no Landlock in this kernel and no separate script user: nothing would confine scripts, so script parts are refused; run approk as root with sandbox.run_as, or set sandbox.allow_unconfined: true if the container or host around approk is the isolation"
+		unscoped0  = "executor local: scripts run as the supervisor's user and nothing scopes signals (profile workdir, Landlock ABI 0, needs 6): a script can kill the supervisor and leave processes behind; run approk as root with sandbox.run_as"
+	)
+	for _, tc := range []struct {
+		name     string
+		executor string
+		so       executor.SandboxOptions
+		abi      int
+		want     []string
+	}{
+		{"no Landlock", "", executor.SandboxOptions{Required: true}, 0, []string{sameUser(open), noLandlock}},
+		{"network", ", network: deny", executor.SandboxOptions{Required: true, RunAs: user}, 3, []string{network}},
+		{"signals", "", executor.SandboxOptions{Required: true}, 3, []string{sameUser(landlock), signals}},
+		{"signals and network", ", network: deny", executor.SandboxOptions{Required: true}, 3, []string{sameUser(landlock), signals, network}},
+		{"none without a user", ", sandbox: none", executor.SandboxOptions{}, 6, []string{sameUser(landlock), noneSigs, noneUnconfinedWarning("local")}},
+		{"no Landlock, not required", "", executor.SandboxOptions{}, 0, []string{sameUser(open), unscoped0, nothing}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := config.Parse([]byte("executors:\n  local: { type: script" + tc.executor + " }\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := sandboxWarnings(c, tc.so, tc.abi); !slices.Equal(got, tc.want) {
+				t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(tc.want, "\n"))
+			}
+		})
 	}
 }

@@ -122,6 +122,12 @@ func noneUnconfinedWarning(alias string) string {
 	return fmt.Sprintf("executor %s: sandbox none without a separate script user leaves scripts unconfined, so script parts are refused; run approk as root with sandbox.run_as, or set sandbox.allow_unconfined: true if the container or host around approk is the isolation", alias)
 }
 
+// scriptSpec is what sandbox.Refusals needs to know about a script executor.
+func scriptSpec(e config.Executor, so executor.SandboxOptions) sandbox.Spec {
+	return sandbox.Spec{Profile: sandbox.Profile(e.Sandbox), Network: sandbox.Network(e.Network),
+		Required: so.Required, AllowUnconfined: so.AllowUnconfined, RunAs: so.RunAs}
+}
+
 // sandboxWarnings lists what is not enforced for script executors. It never
 // fails: a kernel without Landlock must not stop the service unless
 // sandbox.required asks for it, and then the script executor refuses parts.
@@ -145,24 +151,27 @@ func sandboxWarnings(cfg *config.Config, so executor.SandboxOptions, abi int) []
 		// Without a separate user the script is the supervisor's user and
 		// only Landlock ABI 6 keeps it from killing the supervisor, which
 		// would leave detached processes behind.
-		refused := so.Required && e.Sandbox != string(sandbox.None) && abi > 0
+		refusals := sandbox.Refusals(scriptSpec(e, so), abi)
+		refused := func(kind error) bool {
+			return slices.ContainsFunc(refusals, func(err error) bool { return errors.Is(err, kind) })
+		}
 		switch {
 		case so.RunAs.Set || (e.Sandbox != string(sandbox.None) && abi >= 6):
-		case refused:
+		case refused(sandbox.ErrSignalsUnscoped):
 			w = append(w, fmt.Sprintf("executor %s: scripts run as the supervisor's user and Landlock ABI %d cannot scope signals (needs 6) and sandbox.required is on: script parts are refused; run approk as root with sandbox.run_as", alias, abi))
 		case e.Sandbox == string(sandbox.None) || abi > 0 || !so.Required:
 			w = append(w, fmt.Sprintf("executor %s: scripts run as the supervisor's user and nothing scopes signals (profile %s, Landlock ABI %d, needs 6): a script can kill the supervisor and leave processes behind; run approk as root with sandbox.run_as", alias, e.Sandbox, abi))
 		}
 		if e.Sandbox == string(sandbox.None) {
-			if !so.RunAs.Set && !so.AllowUnconfined {
+			if refused(sandbox.ErrNoneUnconfined) {
 				w = append(w, noneUnconfinedWarning(alias))
 			}
 			continue
 		}
 		switch {
-		case abi == 0 && !so.Required && !so.RunAs.Set && !so.AllowUnconfined:
+		case refused(sandbox.ErrUnconfined):
 			w = append(w, fmt.Sprintf("executor %s: no Landlock in this kernel and no separate script user: nothing would confine scripts, so script parts are refused; run approk as root with sandbox.run_as, or set sandbox.allow_unconfined: true if the container or host around approk is the isolation", alias))
-		case abi == 0 && so.Required:
+		case refused(sandbox.ErrUnavailable):
 			w = append(w, fmt.Sprintf("executor %s: Landlock is not available in this kernel and sandbox.required is on: script parts are refused", alias))
 		case abi == 0:
 			guard := "nothing protects approk's files from scripts"
@@ -170,7 +179,7 @@ func sandboxWarnings(cfg *config.Config, so executor.SandboxOptions, abi int) []
 				guard = "only the separate user protects approk's files"
 			}
 			w = append(w, fmt.Sprintf("executor %s: Landlock is not available in this kernel: profile %s is NOT enforced (%s)", alias, e.Sandbox, guard))
-		case e.Network == string(sandbox.NetDeny) && abi < 4 && so.Required:
+		case refused(sandbox.ErrNetworkUnenforced):
 			w = append(w, fmt.Sprintf("executor %s: network deny cannot be enforced (Landlock ABI %d < 4) and sandbox.required is on: script parts are refused", alias, abi))
 		case e.Network == string(sandbox.NetDeny) && abi < 4:
 			w = append(w, fmt.Sprintf("executor %s: network deny is NOT enforced (Landlock ABI %d < 4)", alias, abi))
