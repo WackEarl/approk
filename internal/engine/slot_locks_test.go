@@ -168,3 +168,25 @@ func TestQueuedAgeWhileWaitingForLocks(t *testing.T) {
 		})
 	}
 }
+
+// The wait for a slot between two attempts to take the locks does not count for
+// locks.wait_timeout, although the target is still locked afterwards.
+func TestSlotWaitBetweenLockAttempts(t *testing.T) {
+	const lockWait = time.Second
+	en := newEnv(t, func(c *config.Config) { c.Locks.WaitTimeout = action.Duration(lockWait) })
+	en.addTargetAction("on-a", testTarget, "exit 0")
+	release := en.holdTarget()
+	r := en.started("on-a")
+	en.waitPrepared(r)
+	free := fillSlots(en.e)
+	time.Sleep(lockWait + 300*time.Millisecond)
+	free()
+	time.Sleep(100 * time.Millisecond) // several attempts find the target locked
+	if s := en.state(r.ID); s != store.StateQueued {
+		t.Errorf("the run is %q while the target is locked, want queued", s)
+	}
+	release()
+	if got := en.waitFinal(r.ID); got.State != store.StateSucceeded {
+		t.Errorf("run ended %q (%s), want succeeded", got.State, got.Message)
+	}
+}
