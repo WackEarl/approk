@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A step no longer waits without a limit for a target that accepts the connection but does not answer while a session is prepared or files are uploaded.
 - The approval page, the storage review and the action page show the complete definition of an action (#674).
 - **Cancel of a run in `restarting`:** the run ends as `interrupted` and keeps its locks. Before, it stayed `restarting` and went on after the next start, or the cancel was refused (#597).
 - **End of a run:** the final state and the release of the locks are stored together, and a failure is logged and retried. Before, the state could be lost without a trace while the locks were already free (#597).

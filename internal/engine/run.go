@@ -143,7 +143,9 @@ func (rc *runCtx) session(ctx context.Context, alias string) (executor.Session, 
 		if rc.dryRun {
 			wid += dryRunWorkdirSuffix
 		}
-		s, err := ex.Prepare(ctx, wid)
+		pctx, cancel := sessionRequest(ctx)
+		s, err := ex.Prepare(pctx, wid)
+		cancel()
 		if err != nil {
 			return nil, err
 		}
@@ -158,7 +160,7 @@ func (rc *runCtx) session(ctx context.Context, alias string) (executor.Session, 
 		if err != nil {
 			return nil, fmt.Errorf("file %s: %w", f.Name, err)
 		}
-		if err := o.Put(ctx, "files/"+f.Name, data); err != nil {
+		if err := put(ctx, o, "files/"+f.Name, data); err != nil {
 			return nil, err
 		}
 	}
@@ -209,12 +211,27 @@ func (rc *runCtx) withInputs(ctx context.Context, s executor.Session, env map[st
 		if !ok {
 			continue
 		}
-		if err := s.Put(ctx, "in/"+n, v); err != nil {
+		if err := put(ctx, s, "in/"+n, v); err != nil {
 			return nil, err
 		}
 		out["APPROK_IN_"+strings.ToUpper(n)] = s.Workdir() + "/in/" + n
 	}
 	return out, nil
+}
+
+// sessionRequestMax bounds each request that prepares a session or uploads to
+// it: the context of a run ends late or not at all, and a target can accept the
+// connection without answering (tests shorten it).
+var sessionRequestMax = 30 * time.Second
+
+func sessionRequest(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeoutCause(ctx, sessionRequestMax, fmt.Errorf("the target did not answer within %s", sessionRequestMax))
+}
+
+func put(ctx context.Context, s executor.Session, name string, data []byte) error {
+	ctx, cancel := sessionRequest(ctx)
+	defer cancel()
+	return s.Put(ctx, name, data)
 }
 
 // outputsAfterEnd bounds reading the outputs of a part whose run was cancelled
@@ -225,7 +242,8 @@ var outputsAfterEnd = 10 * time.Second
 // cancelled or timed out still needs them, for the revert, so they are read
 // with a deadline of their own then; an output whose reading the end of the
 // run cut off is read again. There is no revert, and so no reading, while
-// approk shuts down or in a dry run.
+// approk shuts down or in a dry run. Without a session none of the remaining
+// outputs can be read, so it is not tried once for each of them.
 func (rc *runCtx) collectOutputs(ctx context.Context, p action.Part, lw *logWriter) {
 	ended := false
 	for i := 0; i < len(p.Outputs); i++ {
@@ -239,11 +257,22 @@ func (rc *runCtx) collectOutputs(ctx context.Context, p action.Part, lw *logWrit
 			defer cancel()
 		}
 		n := p.Outputs[i]
-		v, err := rc.readOutput(ctx, p.Executor, n)
+		var v []byte
+		s, err := rc.session(ctx, p.Executor)
+		opened := err == nil
+		if opened {
+			v, err = s.Get(ctx, "out/"+n, rc.e.cfg.Limits.MaxValueBytes)
+		}
 		if err != nil {
 			if ctx.Err() != nil && !ended {
 				i-- // again, with the own deadline
 				continue
+			}
+			if !opened {
+				for _, n := range p.Outputs[i:] {
+					lw.Note("output %s not available: %v", n, err)
+				}
+				return
 			}
 			lw.Note("output %s not available: %v", n, err)
 			continue
