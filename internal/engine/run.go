@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -111,6 +112,12 @@ type runCtx struct {
 	resume *resumeInfo
 	// work is the entry of the run in Engine.active (nil in a dry run).
 	work *activeWork
+	// mayRunIn lists the containers in which a command may still run
+	// (ExecResult.ExecMayRunIn).
+	mayRunIn []string
+	// unmarked lists the targets whose locks have to be kept for that, but
+	// could not be marked in the store yet: the end of the run does it.
+	unmarked []string
 }
 
 func (rc *runCtx) partDir(i int) string { return partDir(rc.run.ArchivePath, i, rc.act.Parts[i]) }
@@ -301,6 +308,9 @@ func (rc *runCtx) exec(ctx context.Context, s executor.Session, p action.Part, m
 		req.Mask = rc.masker.Replace
 	}
 	res, err := s.Exec(ctx, req, lw)
+	if res.ExecMayRunIn != "" && !rc.dryRun {
+		rc.keepLocks(p, res.ExecMayRunIn)
+	}
 	if res.Sandbox != "" {
 		lw.Note("%s sandbox: %s", step, res.Sandbox)
 		rc.sandbox[p.ID] = res.Sandbox
@@ -325,6 +335,34 @@ func (rc *runCtx) exec(ctx context.Context, s executor.Session, p action.Part, m
 		lw.Note("%s exited with %d", step, res.ExitCode)
 	}
 	return res
+}
+
+// keepLocks makes the run keep the locks of part p, whatever happens to it
+// from here on, until a person releases them: a command of the part may still
+// run in container.
+func (rc *runCtx) keepLocks(p action.Part, container string) {
+	e, bk := rc.e, rc.e.detached()
+	if !slices.Contains(rc.mayRunIn, container) {
+		rc.mayRunIn = append(rc.mayRunIn, container)
+	}
+	for _, t := range rc.targets[p.ID] {
+		if !slices.Contains(rc.unmarked, t) {
+			rc.unmarked = append(rc.unmarked, t)
+		}
+	}
+	if err := e.store.KeepLocks(bk, rc.run.ID, rc.unmarked); err != nil {
+		e.log.Error("mark locks as kept failed, the end of the run repeats it", "run", rc.run.ID, "error", err)
+	} else {
+		rc.unmarked = nil
+	}
+	e.audit(bk, "system", "exec_may_still_run", rc.run.ID, rc.run.ActionID, "part "+p.ID+": "+mayRunNote([]string{container}))
+}
+
+// locksKept ends the message of a run whose locks a person has to release.
+const locksKept = "locks kept until released"
+
+func mayRunNote(containers []string) string {
+	return "the command may still run in container " + strings.Join(containers, ", ") + "; " + locksKept
 }
 
 // stopNote is added to the message of a stopped script when the target did not
@@ -658,16 +696,18 @@ func (e *Engine) queuedSince(ctx context.Context, r *store.Run) time.Time {
 
 // conclude records how a run that holds its locks ended: it closes the
 // sessions, keeps or removes the work directories and finishes the run
-// (finishRun, which releases the locks). A run that waits for approk to come
+// (finishRun, which releases the locks, except for those that are kept because
+// a command may still run on their target). A run that waits for approk to come
 // back (store.StateRestarting) is none of that: it keeps its sessions' work
 // directories and its locks and is not finished.
 func (e *Engine) conclude(bk context.Context, rc *runCtx, end runEnd, state, msg string) {
 	r, runID := end.run, end.run.ID
 	e.setPhase(rc.work, phaseFinishing)
+	end.rc = rc
 	if state == store.StateRestarting {
 		deadline := time.Now().Add(e.cfg.Limits.RestartWait.D())
 		wait := fmt.Sprintf("approk is restarting; the run continues with the test of the part after the restart (waits until %s)", deadline.UTC().Format("15:04:05 UTC"))
-		ok, err := e.store.SetRestarting(bk, runID, deadline, wait)
+		ok, err := e.store.SetRestarting(bk, runID, deadline, wait, rc.unmarked...)
 		e.logStoreErr("store restarting run", runID, err)
 		if ok {
 			rc.closeSessions(false)

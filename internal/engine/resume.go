@@ -262,7 +262,7 @@ func (e *Engine) walkBackRemaining(ctx context.Context, w *activeWork, earlier s
 	}
 	state, msg := rc.revertRemaining()
 	rc.closeSessions(false)
-	end.earlier = haltedBefore(earlier, true)
+	end.earlier, end.rc = haltedBefore(earlier, true), rc
 	e.finishRun(bk, end, state, msg)
 }
 

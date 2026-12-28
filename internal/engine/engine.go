@@ -860,14 +860,15 @@ func (e *Engine) logStoreErr(op, runID string, err error) {
 }
 
 // releaseRunLocks frees the locks of a run that ends without a new state of
-// its own (finishRun releases them together with the state). A failure (e.g. a
+// its own (finishRun releases them together with the state). Locks that are
+// marked as kept stay, and so do those of the targets in keep. A failure (e.g. a
 // busy database) is retried; locks that stay held are logged and audited,
 // so an operator can release them by hand instead of later runs on the same
 // targets timing out without a visible cause.
-func (e *Engine) releaseRunLocks(ctx context.Context, runID, actionID string) {
+func (e *Engine) releaseRunLocks(ctx context.Context, runID, actionID string, keep ...string) {
 	var err error
 	for i := 0; ; i++ {
-		if err = e.store.Unlock(ctx, runID); err == nil {
+		if err = e.store.Unlock(ctx, runID, keep...); err == nil {
 			return
 		}
 		if i == len(e.UnlockPauses) {
@@ -896,15 +897,38 @@ type runEnd struct {
 	// message keeps of the one from when the run halted (haltedBefore).
 	remaining bool
 	earlier   string
+	rc        *runCtx // nil when no script of the run can have run
+}
+
+// keptNote is what the final message msg has to add about locks that the run
+// keeps because a command may still run on their targets.
+func (e *Engine) keptNote(ctx context.Context, end runEnd, msg string) string {
+	if end.rc != nil && len(end.rc.mayRunIn) > 0 {
+		return "; " + mayRunNote(end.rc.mayRunIn)
+	}
+	// The command can be from before a restart of approk or, for a remaining
+	// revert, from before the run halted.
+	kept, err := e.store.HasKeptLocks(ctx, end.run.ID)
+	e.logStoreErr("look for kept locks", end.run.ID, err)
+	if !kept || strings.Contains(msg+end.earlier, locksKept) {
+		return ""
+	}
+	return "; an earlier command may still run; " + locksKept
 }
 
 // finishRun ends a run: it stores the final state and releases the locks
-// (not those of an interrupted run), and only when that is done it writes the
+// (not those of an interrupted run, nor those that are kept because a command
+// may still run on their target), and only when that is done it writes the
 // audit entries and run.json and tells the listeners. It is the one place
 // where a run that was worked on ends, except for abandonRestart.
 func (e *Engine) finishRun(bk context.Context, end runEnd, state, msg string) {
 	e.setPhase(end.work, phaseFinishing)
 	r, detail := end.run, ""
+	msg += e.keptNote(bk, end, msg)
+	var keep []string
+	if end.rc != nil {
+		keep = end.rc.unmarked
+	}
 	if end.remaining {
 		detail = remainingDetail
 		if end.earlier != "" {
@@ -912,7 +936,7 @@ func (e *Engine) finishRun(bk context.Context, end runEnd, state, msg string) {
 		}
 		e.logStoreErr("store work directory cleanup time", r.ID, e.store.SetWorkdirCleanup(bk, r.ID, time.Now().Add(e.cfg.Retention.Workdir.D())))
 	}
-	ok, err := e.storeEnd(bk, r, end.from, state, msg)
+	ok, err := e.storeEnd(bk, r, end.from, state, msg, keep...)
 	if err != nil {
 		return // logged; the next start marks the run interrupted
 	}
@@ -930,20 +954,21 @@ func (e *Engine) finishRun(bk context.Context, end runEnd, state, msg string) {
 
 // storeEnd stores the final state of a run together with the release of its
 // locks; an interrupted run keeps them, because it is unclear whether its
-// processes on the target are gone. A failure is retried. It reports whether
+// processes on the target are gone, and every run keeps those that are marked as
+// kept and those of the targets in keep, which it marks. A failure is retried. It reports whether
 // it changed the state (false without an error: someone else ended the run),
 // and returns an error, which it has logged, when the state is not stored.
-func (e *Engine) storeEnd(ctx context.Context, r *store.Run, from []string, state, msg string) (bool, error) {
-	write := e.store.FinishRun
+func (e *Engine) storeEnd(ctx context.Context, r *store.Run, from []string, state, msg string, keep ...string) (bool, error) {
+	write := func() (bool, error) { return e.store.FinishRun(ctx, r.ID, from, state, msg, keep...) }
 	if state == store.StateInterrupted {
-		write = e.store.SetRunState
+		write = func() (bool, error) { return e.store.SetRunState(ctx, r.ID, from, state, msg) }
 	}
 	var ok bool
 	var err error
 	for i := 0; ; i++ {
-		if ok, err = write(ctx, r.ID, from, state, msg); err == nil {
+		if ok, err = write(); err == nil {
 			if !ok && state != store.StateInterrupted {
-				e.releaseRunLocks(ctx, r.ID, r.ActionID)
+				e.releaseRunLocks(ctx, r.ID, r.ActionID, keep...)
 			}
 			return ok, nil
 		}
@@ -961,6 +986,9 @@ func (e *Engine) storeEnd(ctx context.Context, r *store.Run, from []string, stat
 		return false, serr
 	}
 	if state != store.StateInterrupted {
+		// All locks are still there. Those to keep need their mark all the same:
+		// a remaining revert would release them otherwise.
+		e.logStoreErr("mark locks as kept", r.ID, e.store.KeepLocks(ctx, r.ID, keep))
 		e.locksStillHeld(ctx, r.ID, r.ActionID, err)
 	}
 	return ok, nil
