@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Creating a client checks the list of actions like changing its rights does: an empty or repeated entry is refused, and spaces around an entry are removed.
+
+### Fixed
+
+- Attempts to confirm or turn off TOTP are counted before the password or code is checked. Requests that check nothing are not counted.
+- A database error during sign-in answers `500` and is logged; it no longer counts as a failed login.
+- A password longer than 1024 bytes is refused as invalid input when a user is created or a password is reset (before: creating such a user answered `500`).
+
 ## [1.2.1] - 2026-12-28
 
 Bug fix release after 1.2.0. It is the code of 1.2.1-rc1: only the version number and this changelog changed. It fixes cancelling and the end of a run (Vikunja 597), timeouts and reverts of the `ssh` executor (Vikunja 596, 743), remaining reverts (Vikunja 598), dry runs (Vikunja 599), the masking of secrets (Vikunja 602, 729), and what the pages show of an action (Vikunja 674, 675). There is no new database migration and no new configuration key.
