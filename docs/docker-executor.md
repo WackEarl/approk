@@ -226,8 +226,8 @@ alias configuration.
 
 ## Dry run
 
-In a dry run, `start`, `stop`, `restart` and `exec` only look the container
-up and print what they would do and the current state; an `exec` on a
+Only a part with `dry_run: true` takes part in a dry run. In a dry run,
+`start`, `stop`, `restart` and `exec` only look the container up and print what they would do and the current state; an `exec` on a
 container that does not run fails, as it would in the real run. The checks
 (`status`, `running`, `healthy`) and the reading operations (`logs`,
 `inspect`) run as usual; they change nothing.

@@ -734,6 +734,14 @@ Runs that were active when the backup was taken are marked `interrupted` when th
 
 Database migrations are embedded in the binary, numbered and run automatically at start, inside the server process. They only go forward. A database written by a newer version is refused by an older binary ("database schema version … is newer than this binary"), so **downgrading means restoring the backup from before the upgrade**. See [stability.md](stability.md).
 
+### Dry runs are opt-in from 1.3.0 on
+
+A part takes part in a dry run only with `dry_run: true`. Before 1.3.0 a part without the key did too. After the upgrade such actions show no plan any more: the request goes on without a dry run and carries a warning.
+
+- **To keep the dry run**, add `dry_run: true` to each part whose `code` reads `APPROK_DRY_RUN` (or that uses the `docker`, `http` or `mcp` executor). Submit a saved action again as a new version; approk does not change stored definitions.
+- `approk validate` warns about a script part with `dry_run: true` that never reads `APPROK_DRY_RUN`.
+- Approved runs, runs that continue after the restart and open remaining reverts are not affected: their binding hash stays the same. A request that was open during the upgrade can be approved as before, but a new dry run of it needs a part with `dry_run: true`.
+
 ## Retention
 
 A cleanup job removes old data. The periods are in the `retention` and `documents` sections of the configuration (defaults in [`examples/config.yaml`](../examples/config.yaml)):

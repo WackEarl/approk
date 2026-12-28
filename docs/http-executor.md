@@ -204,7 +204,8 @@ part names `base_url` and a short hash of the alias configuration.
 
 ## Dry run
 
-In a dry run, only requests with `read_only: true` are sent (and checked).
+Only a part with `dry_run: true` takes part in a dry run. In a dry run, only
+requests with `read_only: true` are sent (and checked).
 Every other request is built, so missing or refused parameters still fail,
 and the log says what would be sent.
 

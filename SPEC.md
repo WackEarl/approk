@@ -42,7 +42,7 @@ Non-goals: no workflow system with branches and loops, no replacement for Ansibl
 | **Executor** | Plugin that runs the code of a part on a target (local, SSH, Docker, HTTP, MCP). |
 | **Target** | A named reference to something changeable (container, file, host), used for locking. |
 | **Working directory** | Directory per run through which parts pass values on. |
-| **Dry run** | Trial run: parts show their plan and change nothing. |
+| **Dry run** | Trial run: the parts with `dry_run: true` show their plan and should change nothing. |
 
 ## 3. Modes of operation
 
@@ -182,7 +182,7 @@ All times are UTC in the database and shown in the user's time zone. IDs are ULI
 | `revert` | `run` plus `test`. Required for `reversible`, otherwise forbidden |
 | `backup` | `run` plus `test`. Optional for `irreversible`, otherwise forbidden |
 | `timeout` | time limit for `code` (default and maximum in the server configuration) |
-| `dry_run` | `true` (default): in dry-run mode the part runs with `APPROK_DRY_RUN=1` and should only print its plan. `false`: the part is not run in a dry run, only mentioned in the plan |
+| `dry_run` | `true`: in a dry run the part runs with `APPROK_DRY_RUN=1` and should only print its plan. `false` or no key (the default): the part is not run in a dry run, only mentioned in the plan (9.2) |
 
 `revert` and `backup` do not count against the `parts.max_count` limit, but they run the same way (executor, time limit, log) and are checked the same way (their own `test`). The same character limit as for parts applies to their length.
 
@@ -233,7 +233,7 @@ Otherwise validation refuses `approval: none`, when a YAML action is loaded and 
 There are two hashes.
 
 - `code_hash` = SHA-256 over the canonical form of the submitted code of all parts (code, `precheck`, `test`, `revert`, `backup`, plus `files:` from 6.3). It is immutable from the moment the run is created.
-- `binding_hash` = SHA-256 over `code_hash`, action ID, the **`action_version`** (the version hash of the whole definition, `version` in the API; so a change to the definition that leaves the code alone, such as `approval_until`, is a new binding), executor, targets and time limits of the parts, the parameter values, the **confirmed categories**, the **backup choice**, the `dry_run` setting, **`restarts_approk`** of each part (only when it is `true`, so the hash of a part that does not restart approk is the same as before the field existed) and the **configured isolation** of each part's executor (sandbox profile, network rule, script user, `sandbox.required`, `sandbox.allow_unconfined`, `sandbox.read_paths`, `sandbox.write_paths` and `sandbox.limits`; 10.4; for the `docker` executor the alias configuration that decides what an operation does: endpoint, `api_version`, TLS on or off, `stop_timeout`, `containers` and `commands`; 10.3). It is computed **at approval**, because the human may change categories and turn off the backup in the approval.
+- `binding_hash` = SHA-256 over `code_hash`, action ID, the **`action_version`** (the version hash of the whole definition, `version` in the API; so a change to the definition that leaves the code alone, such as `approval_until`, is a new binding), executor, targets and time limits of the parts, the parameter values, the **confirmed categories**, the **backup choice**, the `dry_run` setting (a missing key counts as `true` here, as it did before a dry run became opt-in, so hashes from before stay valid; `action_version` tells the two apart), **`restarts_approk`** of each part (only when it is `true`, so the hash of a part that does not restart approk is the same as before the field existed) and the **configured isolation** of each part's executor (sandbox profile, network rule, script user, `sandbox.required`, `sandbox.allow_unconfined`, `sandbox.read_paths`, `sandbox.write_paths` and `sandbox.limits`; 10.4; for the `docker` executor the alias configuration that decides what an operation does: endpoint, `api_version`, TLS on or off, `stop_timeout`, `containers` and `commands`; 10.3). It is computed **at approval**, because the human may change categories and turn off the backup in the approval.
 
 The server only runs the code that it copied into the archive directory when the run was created. Before every part it checks `code_hash` against the archived copy and `binding_hash` against the approved decisions. If anything changed, the approval is invalid and the run ends without starting the part. Weakening the sandbox configuration after an approval therefore stops the run before the next part. The configured isolation of each part is also stored when the run is created and shown on the approval page. If it differs from the current configuration while the approval is still open, the approval is closed as `stale` (checked at startup, when the approval is viewed and before someone approves or starts a manual dry run), so nobody approves an isolation other than the one shown; the client requests the run again.
 
@@ -277,10 +277,15 @@ parts:
     targets: ["file:${CONFIG_FILE}"]
     outputs: [old_log_level]
     timeout: 30s
+    dry_run: true                      # opt-in: the code reads APPROK_DRY_RUN
     code: |
       # --- Remember the old value ---
       grep -m1 '^log_level=' "$CONFIG_FILE" | cut -d= -f2 > "$APPROK_OUT/old_log_level"
       # --- Set the new value ---
+      if [ "$APPROK_DRY_RUN" = 1 ]; then
+        echo "would set log_level=${APPROK_PARAM_LOG_LEVEL} in $CONFIG_FILE"
+        exit 0
+      fi
       sed -i "s/^log_level=.*/log_level=${APPROK_PARAM_LOG_LEVEL}/" "$CONFIG_FILE"
     precheck: |
       grep -qx "log_level=${APPROK_PARAM_LOG_LEVEL}" "$CONFIG_FILE"
@@ -489,11 +494,17 @@ Rules:
 
 ### 9.2 Dry run
 
-The dry run is a separate mode: every part with `dry_run: true` runs with `APPROK_DRY_RUN=1` and prints its plan, but changes nothing. The result appears in the approval view. It runs **before the approval**.
+The dry run is a separate mode: every part with `dry_run: true` runs with `APPROK_DRY_RUN=1` and should print its plan without changing anything. The result appears in the approval view. It runs **before the approval**.
+
+**Opt-in per part:** a part without the key, or with `dry_run: false`, does not run in a dry run; the plan names it with the reason. This holds for YAML actions, saved actions and ad-hoc parts and for every executor. There is no global switch.
+
+- The `dry_run` of a **request** (REST, MCP, "Dry run first") only asks for a dry run before the request goes on as usual; with `approval: none` the action then runs for real. When no part of a fixed action has `dry_run: true`, no dry run runs, and the run and the answer carry the warning `dry run requested, but no part of this action has dry_run: true: no dry run was run`.
+- The button "Start dry run" and `POST /runs/{id}/dry-run` need at least one part with `dry_run: true` in the archived run. Otherwise there is no button and the call answers `409`.
+- **Validation** warns about a script part with `dry_run: true` whose `code` does not contain `APPROK_DRY_RUN`: a dry run would run it for real. The declarative executors (`docker`, `http`, `mcp`) get no such warning, approk itself keeps their dry run from changing anything.
 
 The plan is **reported by the script**: approk does not verify that a dry run changes nothing, and the approval view and the run log say so. The sandbox (10.4) applies to dry runs as to every other script.
 
-**Risk:** In a dry run, code runs that nobody has approved yet, and a part may ignore `APPROK_DRY_RUN`. A dry run before approval runs automatically only for fixed actions maintained by the admin. For ad-hoc scripts **no** automatic dry run runs before approval, not even with the permission `dry_run_adhoc`. There is only the button "Start dry run" after a human has looked at the code. The dry run never uses backup, revert or test.
+**Risk:** In a dry run, code runs that nobody has approved yet, and a part may ignore `APPROK_DRY_RUN`. A dry run before approval runs automatically only for fixed actions, only on request and only for parts with `dry_run: true`. For ad-hoc scripts **no** automatic dry run runs before approval, not even with the permission `dry_run_adhoc`. There is only the button "Start dry run" after a human has looked at the code. The dry run never uses backup, revert or test.
 
 **One at a time:** a request has at most one dry run at any moment, and it never runs next to the run itself. While a dry run is running, another start and every approval (also a vote that is not the last one) are refused with `409`; both checks are part of the write in the database, so two requests at the same moment cannot both pass. Whatever closes the request (denied, expired, cancelled, `stale`) stops the script of the dry run, or keeps it from starting, and its plan is not stored. A dry run that was interrupted by a restart of approk ends as `failed` with the result `dry run interrupted by a restart`. It does not start again by itself; the request can be approved, and a person can start a new dry run.
 
@@ -773,7 +784,7 @@ JSON, bearer token or session cookie. Errors as JSON `{error, code, details}`.
 | `GET /runs`, `GET /runs/{id}` | list runs, details |
 | `GET /runs/{id}/logs?part=` | log; `GET /runs/{id}/stream` as SSE |
 | `POST /runs/{id}/cancel` | cancel |
-| `POST /runs/{id}/dry-run` | start a dry run afterwards (9.2) |
+| `POST /runs/{id}/dry-run` | start a dry run afterwards (9.2); `409` without a part that has `dry_run: true` |
 | `POST /runs/{id}/request-again` | request a `stale` run again as a new request under the current configuration; it needs a new approval (user session of an approver or admin, 12.2) |
 | `POST /runs/{id}/reviews` | ask a client for a review `{reviewer}` of a run that waits for approval (approver or admin; 9.5) |
 | `GET /reviews`, `GET /reviews/{id}` | reviews asked of the calling client, and one with run and archived action (client with `review`; 9.5) |
@@ -998,7 +1009,7 @@ A callback failure never changes the result of the run. Retries with backoff (`c
 - **`approval: none` without an end** is a permanent standing approval. `approval_until` and the revocation (4.1) limit it; there is no maximum for the window (an approver can approve a window of years). Countermeasures: the end is part of the reviewed version, shown on the review page and the action page.
 - **`approval: none`:** runs of fixed and saved actions with `approval: none` run without a human, even with `irreversible` parts. For YAML actions only whoever maintains the file sees the code; for saved actions the human reviews it once in the storage review. Countermeasures: `none` only with restricted parameters (fixed list of values or a strict, anchored pattern, 4.6), check of the pinned `code_hash` before every run, marking in the UI, an audit entry for every run without approval, rate limit and cooldown per action (checked in the transaction that records the run, so parallel requests cannot get past them together, 9.4). Whether a pattern can let a shell metacharacter through (a newline, a carriage return, `;`, a backtick, `$`, `|`, `&`, `<`, `>`) is read from the syntax tree of the pattern, not tried with sample values, so it does not depend on where in a value the character would stand. Limit: the list is the list; a negated class that excludes all nine characters passes and still lets every other character through (quotes, a leading `-`, glob characters), so an allowlist is the safer pattern. The anchors are not a heuristic: a pattern that starts with `^` and ends with `$` is always matched against the whole value (4.6).
 - **Document view:** shared documents are not executable but may contain harmful HTML. Countermeasures: HTML sanitizing when rendering, strict Content Security Policy, signed-in users only (3.2).
-- **Dry run before approval** runs unreviewed code (9.2); its plan is labelled as reported by the script: for ad-hoc scripts therefore only through the button after review (9.2).
+- **Dry run before approval** runs unreviewed code, but only of parts with `dry_run: true` (9.2); its plan is labelled as reported by the script: for ad-hoc scripts therefore only through the button after review (9.2).
 - **Denial of service:** rate limits, limit of open approvals per client, upper limits for code size, number of parts and logs (`limits.max_log_bytes`, default 1 MiB per part log; a longer log is truncated with a note).
 - **Retention:** archived code and logs may contain sensitive content. Access only for users and for clients with read permission.
 
