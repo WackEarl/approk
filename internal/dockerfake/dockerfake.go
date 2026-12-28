@@ -69,6 +69,8 @@ type Server struct {
 	// InspectStatus, if set, is called for every container inspect with its
 	// 1-based number and returns a status to force (0 answers normally).
 	InspectStatus func(n int) int
+	// StartStatus, if set, refuses every exec start with this status.
+	StartStatus int
 
 	inspects int
 
@@ -352,7 +354,12 @@ func (s *Server) execRoute(w http.ResponseWriter, r *http.Request, id, verb stri
 		res := map[string]any{"Running": inst.exit < 0, "ExitCode": inst.exit}
 		writeJSON(w, 200, res)
 	case "POST start":
+		refuse := s.StartStatus
 		s.mu.Unlock()
+		if refuse != 0 {
+			msg(w, refuse, "start refused")
+			return
+		}
 		res := Result{}
 		if run != nil {
 			res = run(inst.cmd)

@@ -423,6 +423,10 @@ func (s *dockerSession) Exec(ctx context.Context, req ExecRequest, log io.Writer
 			res.Canceled, res.Detached, res.ExitCode = true, true, -1
 			return res, nil
 		}
+		if _, unknown := errors.AsType[*execEndUnknownError](err); unknown {
+			res.ExecMayRunIn = s.d.commands[st.name].Container
+			fmt.Fprintln(log, "approk stopped waiting; the Docker API cannot stop an exec, so the command may still run in the container")
+		}
 		switch {
 		case ctx.Err() != nil:
 			res.Canceled, res.ExitCode = true, -1
@@ -433,17 +437,43 @@ func (s *dockerSession) Exec(ctx context.Context, req ExecRequest, log io.Writer
 		default:
 			res.ExitCode = code
 		}
-		if res.Canceled || res.TimedOut {
-			if st.verb == "exec" {
-				fmt.Fprintln(log, "approk stopped waiting; the Docker API cannot stop an exec, so the command may still run in the container")
-			}
-			return res, nil
-		}
-		if code != 0 {
+		if res.Canceled || res.TimedOut || code != 0 {
 			return res, nil
 		}
 	}
 	return res, nil
+}
+
+// execEndUnknownError is the error of an exec whose start was sent to the
+// Docker API and whose end is not known: the command may still run.
+type execEndUnknownError struct{ err error }
+
+func (e *execEndUnknownError) Error() string { return e.err.Error() }
+func (e *execEndUnknownError) Unwrap() error { return e.err }
+
+// execCommand runs a configured command in the container with the full ID id
+// and returns its exit code. Once the start was sent, every failure but an
+// error answer to it is an execEndUnknownError.
+func (s *dockerSession) execCommand(ctx context.Context, id string, cmd config.DockerCommand, log io.Writer) (int, error) {
+	api := s.d.api
+	execID, err := api.execCreate(ctx, id, cmd)
+	if err != nil {
+		return -1, err
+	}
+	if err := ctx.Err(); err != nil {
+		return -1, err // not started
+	}
+	if err := api.execStart(ctx, execID, log); err != nil {
+		if _, refused := errors.AsType[*apiError](err); refused {
+			return -1, err
+		}
+		return -1, &execEndUnknownError{err}
+	}
+	code, err := api.execResult(ctx, execID)
+	if err != nil {
+		return -1, &execEndUnknownError{err}
+	}
+	return code, nil
 }
 
 // step runs one operation and returns its exit code (0 or 1 for checks,
@@ -499,18 +529,7 @@ func (s *dockerSession) step(ctx context.Context, st dockerStep, dry bool, log i
 		return 0, nil
 	case "exec":
 		fmt.Fprintln(log, desc)
-		id, err := api.execCreate(ctx, c.ID, s.d.commands[st.name])
-		if err != nil {
-			return -1, err
-		}
-		if err := api.execStart(ctx, id, log); err != nil {
-			return -1, err
-		}
-		code, err := api.execResult(ctx, id)
-		if err != nil {
-			return -1, err
-		}
-		return code, nil
+		return s.execCommand(ctx, c.ID, s.d.commands[st.name], log)
 	}
 	fmt.Fprintln(log, desc)
 	changed, err := api.containerAction(ctx, st.verb, c.ID, container, s.d.stopTimeout)

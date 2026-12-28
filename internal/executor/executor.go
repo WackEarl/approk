@@ -82,6 +82,12 @@ type ExecResult struct {
 	// EndUnconfirmed is set when the script was to be stopped (timeout or
 	// cancel) but the target did not confirm that it ended: it may still run.
 	EndUnconfirmed bool
+	// ExecMayRunIn names the container in which a command may still run: its
+	// start was sent to the Docker API, and how it ended is not known (timeout,
+	// cancel, broken connection). Docker cannot stop an exec. Empty when
+	// nothing was started or its end is known, and with Detached. It can be
+	// set when Exec returns an error.
+	ExecMayRunIn string
 	// Err is set when the executor could not run the script or the result
 	// cannot be trusted, for example when the sandbox supervisor ended
 	// unexpectedly. ExitCode is -1 then.
