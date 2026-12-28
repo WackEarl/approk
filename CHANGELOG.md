@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+> **Upgrading:** take a backup first (`approk backup <file>`). Migration `0022` adds a column to `locks` and runs at the start; existing locks behave as before. **Downgrading:** an older binary refuses a migrated database, so the way back is the backup taken before the update.
+
 ### Changed
 
+- A docker `exec` that approk stopped waiting for (timeout, cancel, broken connection) may still run in its container. The run now keeps the locks of that part until a person releases them; it released them before, and the next run could work next to the command. The message of the run and the audit entry `exec_may_still_run` name the container (Vikunja 566).
 - Creating a client checks the list of actions like changing its rights does: an empty or repeated entry is refused, and spaces around an entry are removed.
 - `locks.wait_timeout` counts only the time a run waits for a lock, not the time it waits for a slot, and `limits.queued_max_age` applies to every wait for a slot, also between two attempts to take the locks (Vikunja 564).
 

@@ -257,6 +257,26 @@ ends as timed out or cancelled. The Docker API has no way to stop a running
 `exec`, so the command may go on inside the container: bound long commands
 yourself, for example with `timeout` in the argv.
 
+The same is true when the connection to the Docker API breaks while a command
+runs. Whenever approk has sent the start of an `exec` and does not know how it
+ended, the run keeps the locks of all `targets` of that part, so that no other
+run works on the container next to the command:
+
+- The run goes on and ends as usual, including its revert, and its message says
+  `the command may still run in container <name>; locks kept until released`.
+  The locks of other parts are released.
+- The audit log has an entry `exec_may_still_run` with the part and the
+  container.
+- Later runs on these targets wait, and end as `queued_timeout` after
+  `locks.wait_timeout`. That includes a run that reverts this one. The
+  remaining revert of the run itself can run; the locks stay after it.
+- Look into the container, then release the locks: "Release locks" on the run
+  page or `POST /api/v1/runs/{id}/release-locks`.
+
+A command that exits, with any exit code, or whose start the Docker API refuses
+with an error keeps nothing. Neither does an `exec` that restarts approk in a
+part with `restarts_approk`: the test after the restart decides.
+
 ## Approval binding
 
 The alias configuration that changes what an operation does (endpoint,
