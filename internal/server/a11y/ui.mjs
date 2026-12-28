@@ -811,12 +811,34 @@ async function reviewStatusSuite() {
           return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, w: r.width, h: r.height };
         };
         const button = (name) => box([...document.querySelectorAll(".actionbar button")].find((b) => b.textContent.trim() === name));
+        // Room between the edges of a line and its first and last text. Text
+        // that the comment cuts off does not count.
+        const room = (el) => {
+          if (!el) return null;
+          const outer = el.getBoundingClientRect();
+          let top = Infinity;
+          let bottom = -Infinity;
+          const texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          while (texts.nextNode()) {
+            if (!texts.currentNode.data.trim()) continue;
+            const cut = texts.currentNode.parentElement.closest(".reviewcomment")?.getBoundingClientRect().bottom ?? Infinity;
+            const range = document.createRange();
+            range.selectNodeContents(texts.currentNode);
+            for (const r of range.getClientRects()) {
+              top = Math.min(top, r.top);
+              bottom = Math.max(bottom, Math.min(r.bottom, cut));
+            }
+          }
+          return { top: top - outer.top, bottom: outer.bottom - bottom };
+        };
         const comment = document.querySelector(".reviewcomment");
         return {
           upper: box(document.querySelector(".summary .reviewbox")),
           upperClass: document.querySelector(".summary .reviewbox")?.className,
           upperLink: box(document.querySelector(".summary .reviewlink")),
           lower: box(document.querySelector(".actionbar .reviewlink")),
+          upperRoom: room(document.querySelector(".summary .reviewbox")),
+          lowerRoom: room(document.querySelector(".actionbar .reviewlink")),
           comment: comment && { h: comment.clientHeight, line: parseFloat(getComputedStyle(comment).lineHeight) },
           deny: button("Deny"),
           approve: button("Approve"),
@@ -828,6 +850,9 @@ async function reviewStatusSuite() {
       const inView = (b) => !!b && b.top >= 0 && b.bottom <= m.height && b.left >= 0 && b.right <= m.inner;
       check(inView(m.upper) && m.upperClass === `reviewbox ${state}`, `${tag} the line under the title is in view (${JSON.stringify(m.upper)}, ${m.upperClass})`);
       check(!!m.upperLink && m.upperLink.h >= 44, `${tag} its link is at least 44 px high (${m.upperLink?.h})`);
+      const roomy = (r) => !!r && r.top >= 4 && r.bottom >= 4;
+      check(roomy(m.upperRoom), `${tag} the text under the title is at least 4 px from the edges (${JSON.stringify(m.upperRoom)})`);
+      if (state !== "succeeded") check(roomy(m.lowerRoom), `${tag} the text at the buttons is at least 4 px from the edges (${JSON.stringify(m.lowerRoom)})`);
       if (state === "succeeded") {
         check(m.lower === null, `${tag} no line at the buttons`);
       } else {

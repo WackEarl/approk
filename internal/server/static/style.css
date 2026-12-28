@@ -307,12 +307,12 @@ h2.section { font-size: 1.05rem; margin: 1.4rem 0 .2rem; color: var(--muted); te
 .riskline > * { white-space: nowrap; }
 /* What the reviews say, under the title and above the buttons: the whole line
    is a link to the reviews, in the tint of its state. */
-.reviewbox { margin: .5rem 0; padding: 0 .7rem; border-left: 4px solid; border-radius: var(--radius); }
+.reviewbox { display: flow-root; margin: .5rem 0; padding: 0 .7rem; border-left: 4px solid; border-radius: var(--radius); }
 .reviewbox.failed { background: var(--cat-irreversible-bg); border-color: var(--cat-irreversible); }
 .reviewbox.queued { background: var(--info-bg); border-color: var(--info); }
 .reviewbox.stale { background: var(--cat-reversible-bg); border-color: var(--cat-reversible); }
 .reviewbox.succeeded { background: var(--cat-safe-bg); border-color: var(--cat-safe); }
-.reviewlink { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .6rem; min-height: 2.75rem; color: var(--fg); text-decoration: none; }
+.reviewlink { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .6rem; min-height: 2.75rem; padding-top: .35rem; padding-bottom: .35rem; color: var(--fg); text-decoration: none; }
 .reviewlink .state { padding-left: 0; padding-right: 0; font-size: .95rem; }
 .reviewlink .muted { min-width: 0; overflow-wrap: anywhere; }
 .reviewlink .go { margin-left: auto; text-decoration: underline; }
