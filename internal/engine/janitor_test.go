@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/config"
 	"github.com/WackEarl/approk/internal/executor"
 	"github.com/WackEarl/approk/internal/store"
 )
@@ -214,5 +215,54 @@ func TestDryRunUnremovedWorkdirIsScheduledForCleanup(t *testing.T) {
 	stored, _ := en.st.GetRun(t.Context(), r.ID)
 	if stored.WorkdirCleanupAt.IsZero() {
 		t.Fatal("no cleanup time after a dry run whose work directory could not be removed")
+	}
+}
+
+// requireCleanupInRetention checks that the cleanup time of a run is about one
+// retention.workdir (an hour in these tests) from now.
+func requireCleanupInRetention(t *testing.T, en *env, runID string) *store.Run {
+	t.Helper()
+	r, err := en.st.GetRun(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Until(r.WorkdirCleanupAt); d < 59*time.Minute || d > time.Hour {
+		t.Errorf("cleanup time %v, want about an hour from now", r.WorkdirCleanupAt)
+	}
+	return r
+}
+
+func newRetentionEnv(t *testing.T) *env {
+	t.Helper()
+	en := newEnv(t, func(c *config.Config) { c.Retention.Workdir = action.Duration(time.Hour) })
+	en.addAction(action.Action{ID: "act", Title: "t", Parts: []action.Part{part("a", action.Safe, "exit 0")}})
+	return en
+}
+
+// A run that was active when approk died gets a cleanup time: its work
+// directory is removed when that has passed, and not before.
+func TestInterruptedWorkdirIsRemovedAfterRetention(t *testing.T) {
+	en := newRetentionEnv(t)
+	r := en.request("act", nil)
+	en.forceState(r.ID, store.StateRunning)
+	if _, err := en.st.TryLock(t.Context(), r.ID, []string{"host"}); err != nil {
+		t.Fatal(err)
+	}
+	en.reopen()
+
+	if got := requireCleanupInRetention(t, en, r.ID); got.State != store.StateInterrupted {
+		t.Fatalf("state %s", got.State)
+	}
+	if locks, _ := en.st.LocksOf(t.Context(), r.ID); !slices.Equal(locks, []string{"host"}) {
+		t.Errorf("locks %v, want them kept", locks)
+	}
+	en.e.Janitor(t.Context())
+	if got := en.fake.Removed(); len(got) != 0 {
+		t.Fatalf("removed before the time: %v", got)
+	}
+	setRunTimes(t, en, r.ID, time.Now(), time.Now().Add(-time.Minute))
+	en.e.Janitor(t.Context())
+	if got := en.fake.Removed(); !slices.Equal(got, []string{"/fake/" + r.ID, "/fake/" + r.ID + "-dryrun"}) {
+		t.Fatalf("removed work directories %v", got)
 	}
 }

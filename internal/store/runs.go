@@ -986,8 +986,9 @@ func (s *Store) LocksOf(ctx context.Context, runID string) ([]string, error) {
 }
 
 // MarkInterrupted marks runs that were running or reverting when the
-// service stopped. Their locks are kept until a human releases them.
-func (s *Store) MarkInterrupted(ctx context.Context) ([]string, error) {
+// service stopped. Their locks are kept until a human releases them, and their
+// work directories may be removed at cleanup.
+func (s *Store) MarkInterrupted(ctx context.Context, cleanup time.Time) ([]string, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT id FROM runs WHERE state IN (?, ?)`, StateRunning, StateReverting)
 	if err != nil {
 		return nil, err
@@ -1002,13 +1003,35 @@ func (s *Store) MarkInterrupted(ctx context.Context) ([]string, error) {
 		ids = append(ids, id)
 	}
 	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
 	for _, id := range ids {
-		if _, err := s.SetRunState(ctx, id, []string{StateRunning, StateReverting}, StateInterrupted, "approk restarted while the run was active"); err != nil {
-			return nil, err
+		if err := s.markInterrupted(ctx, id, cleanup); err != nil {
+			return nil, fmt.Errorf("mark run %s interrupted: %w", id, err)
 		}
-		_, _ = s.db.ExecContext(ctx, `UPDATE run_parts SET message = 'interrupted', finished_at = ? WHERE run_id = ? AND state IN ('backup','running','testing','reverting')`, ts(now()), id)
 	}
 	return ids, nil
+}
+
+// markInterrupted stores state, parts and cleanup time of one run together: a
+// failure leaves the run as it was, and the next start takes it up again.
+func (s *Store) markInterrupted(ctx context.Context, id string, cleanup time.Time) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := setRunState(ctx, tx, id, []string{StateRunning, StateReverting}, StateInterrupted, "approk restarted while the run was active"); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE run_parts SET message = 'interrupted', finished_at = ? WHERE run_id = ? AND state IN ('backup','running','testing','reverting')`, ts(now()), id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE runs SET workdir_cleanup_at = ? WHERE id = ?`, ts(cleanup), id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }
 
 // SetRestarting moves a running run to the state "restarting". The run waits

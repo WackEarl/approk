@@ -154,7 +154,7 @@ func TestRunsApprovalsAndDedup(t *testing.T) {
 	if ok {
 		t.Fatal("state guard ignored")
 	}
-	ids, _ := s.MarkInterrupted(t.Context())
+	ids, _ := s.MarkInterrupted(t.Context(), time.Now())
 	if len(ids) != 1 || ids[0] != "r1" {
 		t.Fatalf("interrupted %v", ids)
 	}

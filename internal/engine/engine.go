@@ -386,7 +386,10 @@ func (e *Engine) Start(ctx context.Context) error {
 	}
 	e.warnReviewers(ctx)
 	e.warnApprovers(ctx)
-	ids, err := e.store.MarkInterrupted(ctx)
+	// The work directories of what was interrupted are kept as long as those of
+	// a run that failed; the janitor removes them then.
+	cleanup := time.Now().Add(e.cfg.Retention.Workdir.D())
+	ids, err := e.store.MarkInterrupted(ctx, cleanup)
 	if err != nil {
 		return err
 	}
