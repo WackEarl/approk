@@ -219,7 +219,8 @@ func TestTestABIOverride(t *testing.T) {
 // is refused instead of only noted.
 func TestRequiredRefusesNetworkDenyBelowABI4(t *testing.T) {
 	for _, abi := range []int{1, 2, 3} {
-		spec := Spec{Profile: Workdir, Network: NetDeny, Required: true, Workdir: "/w"}
+		spec := Spec{Profile: Workdir, Network: NetDeny, Required: true, Workdir: "/w",
+			RunAs: RunAs{UID: 10001, GID: 10001, Set: true}}
 		st, err := enforce(spec, abi)
 		if err == nil || !strings.Contains(err.Error(), "network") || st.FS {
 			t.Fatalf("abi %d: %+v %v", abi, st, err)

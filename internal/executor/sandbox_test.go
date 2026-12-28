@@ -2,6 +2,7 @@ package executor
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net"
 	"os"
@@ -473,5 +474,53 @@ func TestAllowUnconfinedIsPartOfTheIsolation(t *testing.T) {
 	}
 	if a, b := iso(SandboxOptions{}), iso(SandboxOptions{AllowUnconfined: true}); a == b || !strings.Contains(b, "allow unconfined true") {
 		t.Fatalf("isolation does not change with allow_unconfined:\n%s\n%s", a, b)
+	}
+}
+
+// What the preview says before a run is the reason the run gives, and the
+// script does not start.
+func TestPreviewNamesTheRefusalOfTheRun(t *testing.T) {
+	for _, c := range []struct {
+		name, abi, network string
+		want               error
+	}{
+		{"no Landlock", "0", "allow", sandbox.ErrUnavailable},
+		{"signals", "3", "allow", sandbox.ErrSignalsUnscoped},
+		{"signals and network", "3", "deny", sandbox.ErrSignalsUnscoped},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			abi, err := strconv.Atoi(c.abi)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The variable can only lower the ABI of the host.
+			if abi > 0 {
+				needLandlock(t, abi)
+			}
+			t.Setenv(sandbox.TestABIEnv, c.abi)
+			cfg := config.Executor{Type: "script", Sandbox: "workdir", Network: c.network}
+			so := SandboxOptions{Required: true, Helper: copyHelper(t)}
+			ex, err := New("local", cfg, Options{DataDir: t.TempDir(), Sandbox: so})
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, reason, ok := strings.Cut(EnforcedIsolation(ex), ", refused: ")
+			if !ok {
+				t.Fatalf("the preview names no refusal: %q", EnforcedIsolation(ex))
+			}
+			refusal := sandbox.Refusal(sandbox.Spec{Profile: sandbox.Workdir, Network: sandbox.Network(c.network), Required: true}, abi)
+			if !errors.Is(refusal, c.want) || reason != refusal.Error() {
+				t.Fatalf("preview reason %q, want %v", reason, c.want)
+			}
+			b := newSbox(t, cfg, so)
+			marker := filepath.Join(b.root, "marker")
+			_, _, err = b.run(`touch "$MARKER"`, map[string]string{"MARKER": marker})
+			if err == nil || err.Error() != "sandbox refused to run the script: "+reason {
+				t.Fatalf("run: %v, preview: %q", err, reason)
+			}
+			if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("the script ran although the sandbox refused: %v", err)
+			}
+		})
 	}
 }

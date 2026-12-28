@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/WackEarl/approk/internal/config"
+	"github.com/WackEarl/approk/internal/executor"
 	"github.com/WackEarl/approk/internal/sandbox"
 	"github.com/WackEarl/approk/internal/store"
 )
@@ -129,5 +131,57 @@ func TestLogoLinkIsTouchTargetOnNarrowScreens(t *testing.T) {
 	}
 	if body, ok := cssRule(css, ".brand .logo"); !ok || !strings.Contains(body, "height: 2rem") {
 		t.Error("style.css: the logo itself must stay 2rem high")
+	}
+}
+
+// A refusal of the sandbox stands in the sandbox line before the approval, on
+// the approval and on the run page.
+func TestApprovalShowsSandboxRefusal(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		abi     int
+		network string
+		so      executor.SandboxOptions
+		want    string // "": not refused
+	}{
+		{"no Landlock", 0, "allow", executor.SandboxOptions{Required: true}, "landlock is not available in this kernel"},
+		{"network", 3, "deny", executor.SandboxOptions{Required: true, RunAs: sandbox.RunAs{UID: 10001, GID: 10001, Set: true}}, "network: deny cannot be enforced, Landlock ABI 3"},
+		{"signals", 3, "allow", executor.SandboxOptions{Required: true}, "Landlock ABI 3 cannot scope signals"},
+		{"allowed unconfined", 0, "allow", executor.SandboxOptions{AllowUnconfined: true}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.abi > 0 {
+				sandbox.RequireLandlockABI(t, tc.abi)
+			}
+			t.Setenv(sandbox.TestABIEnv, strconv.Itoa(tc.abi))
+			extraExecutors = func(t *testing.T, cfg *config.Config) map[string]executor.Executor {
+				t.Helper()
+				c := cfg.Executors["local"]
+				c.Network = tc.network
+				cfg.Executors["local"] = c
+				ex, err := executor.New("local", c, executor.Options{DataDir: cfg.Paths.Data, Sandbox: tc.so})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return map[string]executor.Executor{"local": ex}
+			}
+			t.Cleanup(func() { extraExecutors = nil })
+			en := newEnv(t, hello())
+			bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+			var rr runResponse
+			bot.do("POST", "/api/v1/actions/hello/runs", map[string]any{}, &rr)
+			alice := webLogin(t, en, "alice")
+			for _, page := range []string{"/approvals/" + approvalID(t, rr.ApprovalURL), "/runs/" + rr.RunID} {
+				_, body := alice.page(page)
+				m := sandboxLineRe.FindStringSubmatch(body)
+				if m == nil {
+					t.Fatalf("%s: no sandbox line", page)
+				}
+				_, reason, refused := strings.Cut(m[1], "refused: ")
+				if refused != (tc.want != "") || !strings.Contains(reason, tc.want) {
+					t.Errorf("%s: sandbox line %q, want refusal %q", page, m[1], tc.want)
+				}
+			}
+		})
 	}
 }

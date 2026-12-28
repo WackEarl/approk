@@ -52,10 +52,67 @@ var ErrUnconfined = errors.New("nothing would confine the script: this kernel ha
 // own user with no confinement at all.
 var ErrNoneUnconfined = errors.New("sandbox none without a separate script user leaves the script unconfined: it runs as approk's user and can read approk's database, keys and environment (run approk as root with sandbox.run_as, or set sandbox.allow_unconfined: true if the container or host around approk is the isolation)")
 
-// unconfined reports whether a script with this spec would run with no
-// confinement at all on a kernel with this Landlock ABI.
-func unconfined(spec Spec, abi int) bool {
-	return spec.Profile != None && abi == 0 && !spec.RunAs.Set && !spec.AllowUnconfined
+// ErrSignalsUnscoped means sandbox.required refuses a script that shares its
+// user with the supervisor on a kernel that cannot scope signals. Errors of
+// this kind name the ABI; test for them with errors.Is.
+var ErrSignalsUnscoped = errors.New("signals cannot be scoped")
+
+// ErrNetworkUnenforced means sandbox.required refuses network: deny on a
+// kernel without Landlock network rules. Errors of this kind name the ABI;
+// test for them with errors.Is.
+var ErrNetworkUnenforced = errors.New("network deny cannot be enforced")
+
+// refusal is a reason with its own text that errors.Is matches by its kind.
+type refusal struct {
+	kind error
+	msg  string
+}
+
+func (r refusal) Error() string { return r.msg }
+func (r refusal) Unwrap() error { return r.kind }
+
+// Refusals returns every reason why a script with this spec must not start on
+// a kernel with this Landlock ABI: signals before network. It is the only
+// place that decides this, and it reads neither the kernel nor the
+// environment nor any file.
+func Refusals(spec Spec, abi int) []error {
+	// Neither a separate user nor the operator's consent.
+	alone := !spec.RunAs.Set && !spec.AllowUnconfined
+	switch {
+	case spec.Profile == None:
+		// Without Landlock and without a separate user nothing keeps the
+		// script away from approk's files, database and environment.
+		if alone {
+			return []error{ErrNoneUnconfined}
+		}
+		return nil
+	case abi == 0:
+		if spec.Required {
+			return []error{ErrUnavailable}
+		}
+		if alone {
+			return []error{ErrUnconfined}
+		}
+		return nil
+	case !spec.Required:
+		return nil
+	}
+	var r []error
+	if !spec.RunAs.Set && abi < 6 {
+		r = append(r, refusal{ErrSignalsUnscoped, fmt.Sprintf("sandbox.required: the script would share its user with the sandbox supervisor and Landlock ABI %d cannot scope signals (needs ABI 6); run approk as root with a separate script user (sandbox.run_as)", abi)})
+	}
+	if spec.Network == NetDeny && abi < 4 {
+		r = append(r, refusal{ErrNetworkUnenforced, fmt.Sprintf("sandbox.required: network: deny cannot be enforced, Landlock ABI %d has no network rules (needs ABI 4)", abi)})
+	}
+	return r
+}
+
+// Refusal returns the first of Refusals, or nil if the script may start.
+func Refusal(spec Spec, abi int) error {
+	if r := Refusals(spec, abi); len(r) > 0 {
+		return r[0]
+	}
+	return nil
 }
 
 // Enforce applies spec to the calling process and all its future children.
@@ -68,28 +125,21 @@ func enforce(spec Spec, abi int) (Status, error) {
 	if spec.Network == NetDeny {
 		st.Net = "NOT enforced"
 	}
-	if spec.Profile == None {
-		// Without Landlock and without a separate user nothing keeps the
-		// script away from approk's files, database and environment.
-		if !spec.RunAs.Set && !spec.AllowUnconfined {
-			return st, ErrNoneUnconfined
+	if spec.Profile != None {
+		st.ABI = abi
+		if abi == 0 {
+			st.Landlock = "unavailable"
 		}
-		return st, nil
 	}
-	st.ABI = abi
-	if abi == 0 {
-		st.Landlock = "unavailable"
-		if spec.Required {
-			return st, ErrUnavailable
+	// Before any rule is applied.
+	if err := Refusal(spec, abi); err != nil {
+		if spec.Profile != None {
+			st.Landlock = "unavailable"
 		}
-		if unconfined(spec, abi) {
-			return st, ErrUnconfined
-		}
-		return st, nil
+		return st, err
 	}
-	if spec.Network == NetDeny && abi < 4 && spec.Required {
-		st.Landlock = "unavailable"
-		return st, fmt.Errorf("sandbox.required: network: deny cannot be enforced, Landlock ABI %d has no network rules (needs ABI 4)", abi)
+	if spec.Profile == None || abi == 0 {
+		return st, nil
 	}
 	cfg := versions[min(abi, len(versions)-1)]
 	rules := []landlock.Rule{
@@ -137,31 +187,27 @@ func enforce(spec Spec, abi int) (Status, error) {
 }
 
 // Expected describes the confinement a script gets on this kernel without
-// applying any rules and without starting the helper. It follows the same
-// decisions as enforce (profile none: Landlock off; no ABI: unavailable;
-// network deny below ABI 4: not enforced), so the approval view can show
-// before a run what will be enforced. Rules that fail only at run time (for
-// example a limit that cannot be set) are not predicted.
-func Expected(spec Spec) Status {
-	abi := ABI()
+// applying any rules and without starting the helper. It asks Refusal like the
+// helper does and names that reason in Error, so the approval view shows
+// before a run what will be enforced or why the run will be refused. Failures
+// that happen only at run time (for example a limit that cannot be set) are not
+// predicted.
+func Expected(spec Spec) Status { return expected(spec, ABI()) }
+
+func expected(spec Spec, abi int) Status {
 	st := Status{Profile: spec.Profile, Network: spec.Network, Net: "allowed", Landlock: "off"}
 	if spec.Network == NetDeny {
 		st.Net = "NOT enforced"
 	}
-	if spec.Profile == None && !spec.RunAs.Set && !spec.AllowUnconfined {
-		st.Error = ErrNoneUnconfined.Error()
+	err := Refusal(spec, abi)
+	if err != nil {
+		st.Error = err.Error()
 	}
 	if spec.Profile != None {
 		st.ABI = abi
-		switch {
-		case abi == 0:
+		if abi == 0 || err != nil {
 			st.Landlock = "unavailable"
-			if unconfined(spec, abi) {
-				st.Error = ErrUnconfined.Error()
-			}
-		case spec.Network == NetDeny && abi < 4 && spec.Required:
-			st.Landlock = "unavailable"
-		default:
+		} else {
 			st.Landlock, st.FS = "enforced", true
 			st.UnixSockets = abi >= 9
 			st.Scoped = abi >= 6
