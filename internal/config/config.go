@@ -17,6 +17,7 @@ import (
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/sandbox"
+	"github.com/WackEarl/approk/internal/ticket"
 	"github.com/WackEarl/approk/internal/yamlerr"
 	"gopkg.in/yaml.v3"
 )
@@ -104,6 +105,12 @@ type Config struct {
 		// Config.UndoWindow) from 0, which sends every answer at once.
 		UndoWindow *Duration `yaml:"undo_window"`
 	} `yaml:"decisions"`
+	// Tickets is the tracker that the tickets of runs and decisions are in.
+	Tickets struct {
+		// BaseURL is what a ticket ID is appended to for its link; after Parse
+		// it ends with a slash. Empty: an ID is shown without a link.
+		BaseURL string `yaml:"base_url"`
+	} `yaml:"tickets"`
 	// Review asks API clients (bots) for a second opinion about a run before
 	// a person decides. The opinion is a hint; it never approves or blocks.
 	Review struct {
@@ -752,6 +759,11 @@ func (c *Config) check() error {
 		problems = append(problems, fmt.Sprintf("approvals.min_approvals must be between 1 and %d", MaxMinApprovals))
 	}
 	problems = append(problems, c.checkDecisions()...)
+	if base, err := ticket.Base(c.Tickets.BaseURL); err != nil {
+		problems = append(problems, "tickets.base_url "+err.Error())
+	} else {
+		c.Tickets.BaseURL = base
+	}
 	problems = append(problems, c.checkDocuments()...)
 	if c.Templates.MinSimilar < 1 || c.Templates.MinSimilar > 1000 {
 		problems = append(problems, "templates.min_similar must be between 1 and 1000")
