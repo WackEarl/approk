@@ -6,6 +6,7 @@
   {{with .Description}}<p>{{vis .}}</p>{{end}}
   <dl class="kv">
     <dt>Approval</dt><dd>{{$s.Approval}}{{if $s.NoApproval}} <span class="chip irreversible">{{template "icon" "irreversible"}}no approval{{with $s.ApprovalUntil}} until {{when .}}{{end}}</span>{{end}}{{if eq $s.Standing "expired"}} <span class="chip">approval required again: the window ended {{when $s.ApprovalUntil}}</span>{{end}}{{if eq $s.Standing "revoked"}} <span class="chip">approval required again: revoked by {{$s.RevokedBy}}, {{when $s.RevokedAt}}</span>{{end}}{{if $s.IrreversibleRun}} <span class="chip irreversible">{{template "icon" "irreversible"}}irreversible, runs without confirmation</span>{{end}}</dd>
+    {{template "runlimits" .}}
     {{if ne $s.State "active"}}<dt>State</dt><dd><span class="chip">{{$s.State}}</span></dd>{{end}}
     {{if and $.Approve (or (eq $s.Standing "active") (eq $s.Standing "revoked"))}}<dt>Standing approval</dt><dd>
       <form method="post" action="/actions/{{.ID}}/standing" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}">
