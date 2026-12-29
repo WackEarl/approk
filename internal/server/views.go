@@ -174,6 +174,16 @@ func (s *Server) requesterName(ctx context.Context, clientID, userID string) str
 	return ""
 }
 
+// runRequester is who asked for a run, as the pages show it: with the name that
+// the client gave ("homey (via mcportal)") when the display of the run has one.
+// The API has requesterName: a name that approk did not check is only shown.
+func (s *Server) runRequester(ctx context.Context, r *store.Run) string {
+	if r.Display != nil && r.Display.RequestedBy != "" {
+		return r.Display.Requester
+	}
+	return s.requesterName(ctx, r.ClientID, r.UserID)
+}
+
 // inbox lists open run approvals and storage reviews, oldest first. An
 // approval that is held for its reviews is not listed (the API, the page and
 // the counter all use this list).

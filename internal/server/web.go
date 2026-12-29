@@ -80,7 +80,14 @@ var funcs = template.FuncMap{
 	},
 	"str": func(v any) string { return fmt.Sprint(v) },
 	// paramview prepares the parameters of a run (argview.go).
-	"paramview": paramView,
+	"paramview": runParamView,
+	// clip60 cuts a text for the inbox.
+	"clip60": func(s string) string {
+		if r := []rune(s); len(r) > 60 {
+			return string(r[:60]) + "…"
+		}
+		return s
+	},
 	// fileview and paramdefault prepare the definition of an action
 	// (definition.go).
 	"fileview":     newFileView,
@@ -735,7 +742,7 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 	}
 	s.render(w, r, p, 200, "approval", "Approval", map[string]any{
 		"Document": docView, "DocumentGone": docGone, "Voted": voted, "Own": own, "Reviews": d.Reviews, "ReviewStatus": newReviewStatus(d.Reviews), "Reviewers": reviewers, "Similar": sim,
-		"D": d, "Parts": parts, "Risk": overallRisk(parts, string(d.Action.Category())), "Requester": s.requesterName(r.Context(), d.Run.ClientID, d.Run.UserID),
+		"D": d, "Parts": parts, "Risk": overallRisk(parts, string(d.Action.Category())), "Requester": s.runRequester(r.Context(), d.Run),
 		"HasBackup": hasBackup(d.Action), "DryRunLog": dryLog, "DryRunnable": d.Action.AnyDryRun(), "CodeHash": d.Run.CodeHash,
 		"Pending": d.Approval.State == "pending", "Blocked": d.Blocked,
 	})
@@ -977,7 +984,7 @@ func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) er
 		return err
 	}
 	a, aerr := engine.LoadArchivedAction(run)
-	data := map[string]any{"R": run, "Risk": run.Category, "Requester": s.requesterName(r.Context(), run.ClientID, run.UserID)}
+	data := map[string]any{"R": run, "Risk": run.Category, "Requester": s.runRequester(r.Context(), run)}
 	if aerr != nil {
 		data["ArchiveError"] = aerr.Error()
 	} else {

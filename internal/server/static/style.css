@@ -539,3 +539,9 @@ form.row-actions button { min-height: 2.75rem; min-width: 2.75rem; padding: .5re
 .summary.decision ~ p > a.button { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; min-width: 2.75rem; }
 /* Auto jump (#585): the checkbox row of the answer form is a 44 px touch target. */
 form.answer-form label.check { display: flex; gap: .5rem; align-items: center; min-height: 2.75rem; }
+/* The display block of an action (#622): highlighted parameters in the inbox, the note about folded ones, and the raw values. */
+.item-facts { display: flex; flex-wrap: wrap; gap: .1rem .9rem; margin-top: .3rem; font-size: .92rem; min-width: 0; }
+.item-facts > span { min-width: 0; overflow-wrap: anywhere; }
+.chips:empty { display: none; }
+.folded { margin: .5rem 0; font-size: .9rem; overflow-wrap: anywhere; }
+details.info h3 { margin: .8rem 0 .3rem; font-size: .95rem; }
