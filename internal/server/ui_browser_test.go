@@ -209,6 +209,35 @@ func TestDecisionMultipleBrowser(t *testing.T) {
 	})
 }
 
+// TestDecisionOtherBrowser: a decision with allow_other has one text field
+// above its options and the button "None of these" below them; without a text or
+// with ticks the button stores nothing and the page says why, in view (390 px
+// and 1280 px, light and dark, keyboard, without JavaScript, axe).
+func TestDecisionOtherBrowser(t *testing.T) {
+	uiBrowserWith(t, "other", func(en *env) []string {
+		en.cfg.Decisions.MaxOpenPerClient = 0
+		bot := en.bearer(en.client("asker", store.Permissions{AskDecision: true}))
+		long := func(multiple bool) func(map[string]any) {
+			return withOther(func(m map[string]any) {
+				if m["options"] = longOptions(); multiple {
+					m["multiple"], m["max_choices"] = true, 3
+				}
+				m["context"] = strings.Repeat("A paragraph of the long background.\n\n", 80)
+			})
+		}
+		paths := []string{webDecision(t, bot, func(m map[string]any) { m["allow_comment"] = false })}
+		// For each of the four sizes one to answer with an option and one of
+		// each kind to answer in own words, then two without JavaScript.
+		for range 5 {
+			paths = append(paths, webDecision(t, bot, long(false)), webDecision(t, bot, long(false)), webDecision(t, bot, long(true)))
+		}
+		for i := range paths {
+			paths[i] = "/decisions/" + paths[i]
+		}
+		return paths
+	})
+}
+
 // TestInboxBrowser: the inbox with approvals, decisions and new documents has
 // no sideways scrolling at 1280 px and 390 px (light and dark), every meta line
 // is one line and "Mark all as read" is a 44 px target.

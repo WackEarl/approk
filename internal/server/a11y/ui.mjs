@@ -4,7 +4,7 @@
 // and the closed "Save as template…" box of the run page.
 // Called by TestThemeToggleBrowser, TestUsersTableMobile,
 // TestArgumentsViewBrowser, TestStatusPageBrowser and TestSaveAsTemplateBrowser:
-//   node ui.mjs <base url> <theme|users|args|status|template|decision|review-form|review-status|display|multiple> [path]
+//   node ui.mjs <base url> <theme|users|args|status|template|decision|review-form|review-status|display|multiple|other> [path]
 // Needs APPROK_UI_USER and APPROK_UI_PASSWORD: an admin to sign in as.
 // Exit code 1 when a check fails. Screenshots go to APPROK_UI_SHOTS when set.
 import { chromium } from "playwright";
@@ -14,8 +14,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { newContext } from "./signin.mjs";
 
 const [base, suite, suitePath, nestedPath, decidedPath] = process.argv.slice(2);
-if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status", "display", "multiple"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status" || suite === "display" || suite === "multiple") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
-  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]|review-status [approval paths]|display [paths]|multiple [single, open, answered, one more open path]>");
+if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status", "display", "multiple", "other"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status" || suite === "display" || suite === "multiple" || suite === "other") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
+  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]|review-status [approval paths]|display [paths]|multiple [single, open, answered, one more open path]|other [path without a text field, then three per size: single, single, multiple]>");
   process.exit(2);
 }
 if (!process.env.APPROK_UI_USER) {
@@ -1164,6 +1164,103 @@ async function multipleSuite() {
   await ctx.close();
 }
 
+// A decision with allow_other. Paths: one with allow_comment false, then for
+// each size and for the run without JavaScript two with one answer and one with
+// several, all with the longest labels under a long document.
+async function otherSuite() {
+  const [silent, ...rest] = process.argv.slice(4);
+  const url = (p) => new URL(p, base).href;
+  const fields = (page) => page.locator('form.answer-form [name="comment"], form.answer-form textarea, form.answer-form input[type="text"]').count();
+  const kept = (page) => page.evaluate(() => ({
+    comment: document.querySelector('[name="comment"]').value, next: document.querySelector('[name="auto_next"]').checked,
+    ticked: document.querySelectorAll('input[name="key"]:checked').length,
+  }));
+  const none = (page) => page.getByRole("button", { name: "None of these" });
+  const missing = "Write what should happen instead.";
+  const sizes = [["light", 1280, 800, true], ["dark", 1280, 800, true], ["light", 390, 844, true], ["dark", 390, 600, true], ["light", 390, 844, false]];
+  for (const [i, [scheme, width, height, js]] of sizes.entries()) {
+    const tag = `[${scheme}, ${width}x${height}${js ? "" : ", no JavaScript"}]`;
+    const [option, own, multi] = rest.slice(3 * i, 3 * i + 3);
+    const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width, height }, javaScriptEnabled: js });
+    const page = await ctx.newPage();
+    await page.goto(url(silent), { waitUntil: "load" });
+    check((await fields(page)) === 0 && (await none(page).count()) === 0, `${tag} without comments there is no text field and no "None of these"`);
+
+    // One answer.
+    await page.goto(url(own), { waitUntil: "load" });
+    check((await fields(page)) === 1 && await commentIsFirst(page), `${tag} one text field, before the first option`);
+    const box = await none(page).boundingBox();
+    const last = await page.locator("button.choice").last().boundingBox();
+    check(box.height >= 56 && box.y >= last.y + last.height, `${tag} "None of these" is below the options and at least 56 px high (${JSON.stringify(box)})`);
+    check(await none(page).evaluate((el) => !el.classList.contains("primary") && !el.classList.contains("recommended")), `${tag} "None of these" is neutral`);
+    check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${tag} no sideways scrolling`);
+    if (js) await axeChecks(page, `${tag} one answer:`);
+    // Keyboard: Enter makes a line in the text and does nothing on the checkbox.
+    const posts = [];
+    page.on("request", (rq) => { if (rq.method() !== "GET") posts.push(rq.url()); });
+    await page.locator('[name="auto_next"]').focus();
+    await page.keyboard.press("Space");
+    await page.keyboard.press("Enter");
+    await page.locator("textarea").focus();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(400);
+    check(posts.length === 0 && (await kept(page)).comment === "\n", `${tag} Enter sends nothing (${posts})`);
+    await shot(page, `other-one-${scheme}-${width}${js ? "" : "-nojs"}`);
+    await none(page).focus();
+    await page.keyboard.press("Enter");
+    await page.waitForSelector(".field-error");
+    await refusedChecks(page, `${tag} no text:`, missing, "comment");
+    check((await kept(page)).next, `${tag} the checkbox is kept`);
+    if (js) await axeChecks(page, `${tag} no text:`);
+    await shot(page, `other-one-refused-${scheme}-${width}${js ? "" : "-nojs"}`);
+    // The focus is in the field: write, and send with the button.
+    await page.locator('[name="auto_next"]').uncheck();
+    await page.locator("textarea").focus();
+    await page.keyboard.type("Neither,");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("wait until Monday");
+    await none(page).click();
+    await page.waitForSelector(".answer-text");
+    const lines = await page.locator(".comment-text").evaluate((el) => ({ text: el.innerText, name: el.previousElementSibling.textContent }));
+    check((await page.locator(".answer-text").innerText()) === "Answered: None of these" && lines.name === "Own answer" && lines.text === "Neither,\nwait until Monday", `${tag} the answer is shown with its lines (${JSON.stringify(lines)})`);
+    if (js) await axeChecks(page, `${tag} answered:`);
+    await shot(page, `other-answered-${scheme}-${width}${js ? "" : "-nojs"}`);
+
+    // A tap on an option sends the text as its comment.
+    await page.goto(url(option), { waitUntil: "load" });
+    await page.locator("textarea").fill("but later");
+    await page.locator("button.choice").nth(1).click();
+    await page.waitForSelector(".answer-text");
+    const c = await page.locator(".comment-text").evaluate((el) => `${el.previousElementSibling.textContent}: ${el.innerText}`);
+    check(c === "Comment: but later" && !(await page.locator(".answer-text").innerText()).includes("None"), `${tag} an option with a text is an option with a comment (${c})`);
+
+    // Several answers: ticks and "None of these" do not go together.
+    await page.goto(url(multi), { waitUntil: "load" });
+    check((await fields(page)) === 1 && await commentIsFirst(page), `${tag} several: one text field, before the first option`);
+    const send = await page.getByRole("button", { name: "Send answer" }).boundingBox();
+    const beside = await none(page).boundingBox();
+    check(beside.height >= 56 && (width < 500 ? beside.y >= send.y + send.height : beside.y === send.y && beside.x >= send.x + send.width), `${tag} several: "None of these" is ${width < 500 ? "below" : "beside"} "Send answer" (${JSON.stringify([send, beside])})`);
+    if (js) await axeChecks(page, `${tag} several:`);
+    await shot(page, `other-several-${scheme}-${width}${js ? "" : "-nojs"}`);
+    await none(page).click();
+    await page.waitForSelector("#text-error");
+    await refusedChecks(page, `${tag} several, no text:`, missing, "comment");
+    await page.locator("textarea").fill("line 1\nline 2");
+    await page.locator("label.choice").nth(0).click();
+    await page.locator("label.choice").nth(3).click();
+    await none(page).click();
+    await page.waitForSelector("#choice-error");
+    await refusedChecks(page, `${tag} several, ticks:`, "Untick the options, or send them with your comment.", "key");
+    const k = await kept(page);
+    check(k.comment === "line 1\nline 2" && k.ticked === 2 && !k.next, `${tag} several: the text and the ticks are kept (${JSON.stringify(k)})`);
+    if (js) await axeChecks(page, `${tag} several, ticks:`);
+    await shot(page, `other-several-refused-${scheme}-${width}${js ? "" : "-nojs"}`);
+    await page.goto(url(multi), { waitUntil: "load" });
+    check((await page.locator(".answer-form").count()) === 1, `${tag} several: nothing was stored`);
+    await ctx.close();
+  }
+}
+
 if (suite === "theme") await themeSuite();
 else if (suite === "inbox") await inboxSuite();
 else if (suite === "next") await nextSuite();
@@ -1171,6 +1268,7 @@ else if (suite === "review-form") await reviewFormSuite();
 else if (suite === "review-status") await reviewStatusSuite();
 else if (suite === "display") await displaySuite();
 else if (suite === "multiple") await multipleSuite();
+else if (suite === "other") await otherSuite();
 else if (suite === "status") await statusSuite();
 else if (suite === "template") await templateSuite();
 else if (suite === "decision") {

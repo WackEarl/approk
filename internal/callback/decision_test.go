@@ -132,6 +132,34 @@ func TestDecisionAnswersInCallback(t *testing.T) {
 	}
 }
 
+// An answer that is none of the options has other and the text, and no answer;
+// another one has no other.
+func TestDecisionOtherInCallback(t *testing.T) {
+	asker := newReceiver(t)
+	en := newEnvWith(t, true, nil)
+	en.client(t, asker.srv.URL+"/hook")
+	en.d.Start(t.Context())
+	for i, key := range []string{"", "a"} {
+		d := &store.Decision{ID: "d-" + key, ClientID: "c1", Question: "Which?", ExpiresAt: time.Now().Add(time.Hour), AllowOther: true,
+			Options: []store.DecisionOption{{Key: "a", Label: "A"}, {Key: "b", Label: "B"}}}
+		if err := en.st.CreateDecision(t.Context(), d, 0); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := en.st.AnswerDecision(t.Context(), d.ID, key, "wait until Monday", "alice"); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		en.d.Notify(engine.Event{Name: engine.EventDecisionAnswered, DecisionID: d.ID})
+		got := asker.wait(t, i+1)[i]
+		_, answer := got.payload["answer"]
+		_, answers := got.payload["answers"]
+		other, has := got.payload["other"]
+		own := key == ""
+		if answer == own || answers == own || has != own || (own && other != true) || got.payload["comment"] != "wait until Monday" || got.payload["state"] != "answered" {
+			t.Errorf("key %q: payload = %s", key, got.body)
+		}
+	}
+}
+
 func TestDecisionExpiredCallback(t *testing.T) {
 	asker := newReceiver(t)
 	en := newEnvWith(t, true, nil)

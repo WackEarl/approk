@@ -38,15 +38,25 @@ type Decision struct {
 	Multiple   bool
 	MinChoices int
 	MaxChoices int
+	// AllowOther says that the person can reject all options and write what
+	// should happen instead (see AnsweredOther).
+	AllowOther bool
 	State      string
 	// AnswerKey is the key of the picked option; of several the keys in the
-	// order of Options, separated by commas (see AnswerKeys).
+	// order of Options, separated by commas (see AnswerKeys). It is empty
+	// when none was picked (see AnsweredOther).
 	AnswerKey  string
 	AnswerNote string // the comment of the answer
 	AnsweredBy string
 	AnsweredAt time.Time
 	CreatedAt  time.Time
 	ExpiresAt  time.Time
+}
+
+// AnsweredOther reports whether the answer is none of the options:
+// AnswerNote is the answer then, not a comment.
+func (d *Decision) AnsweredOther() bool {
+	return d.State == DecisionAnswered && d.AnswerKey == ""
 }
 
 // AnswerKeys lists the keys of the picked options. It is empty, never nil,
@@ -73,13 +83,13 @@ func (d *Decision) AnswerLabels() []string {
 	return out
 }
 
-const decisionCols = `id, client_id, question, options, document_id, ticket_url, allow_comment, multiple, min_choices, max_choices, state, answer_key, answer_comment, answered_by, answered_at, created_at, expires_at`
+const decisionCols = `id, client_id, question, options, document_id, ticket_url, allow_comment, multiple, min_choices, max_choices, allow_other, state, answer_key, answer_comment, answered_by, answered_at, created_at, expires_at`
 
 func scanDecision(r interface{ Scan(...any) error }) (*Decision, error) {
 	var d Decision
 	var opts, answered, created, expires string
 	if err := r.Scan(&d.ID, &d.ClientID, &d.Question, &opts, &d.DocumentID, &d.TicketURL, &d.AllowComment,
-		&d.Multiple, &d.MinChoices, &d.MaxChoices, &d.State,
+		&d.Multiple, &d.MinChoices, &d.MaxChoices, &d.AllowOther, &d.State,
 		&d.AnswerKey, &d.AnswerNote, &d.AnsweredBy, &answered, &created, &expires); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -126,8 +136,8 @@ func (s *Store) CreateDecision(ctx context.Context, d *Decision, maxOpen int) er
 	if !d.Multiple {
 		d.MinChoices, d.MaxChoices = 1, 1
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO decisions (id, client_id, question, options, document_id, ticket_url, allow_comment, multiple, min_choices, max_choices, state, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.ID, d.ClientID, d.Question, string(opts), d.DocumentID, d.TicketURL, d.AllowComment, d.Multiple, d.MinChoices, d.MaxChoices, d.State, ts(d.CreatedAt), ts(d.ExpiresAt)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO decisions (id, client_id, question, options, document_id, ticket_url, allow_comment, multiple, min_choices, max_choices, allow_other, state, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ID, d.ClientID, d.Question, string(opts), d.DocumentID, d.TicketURL, d.AllowComment, d.Multiple, d.MinChoices, d.MaxChoices, d.AllowOther, d.State, ts(d.CreatedAt), ts(d.ExpiresAt)); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -238,10 +248,10 @@ func (s *Store) queryDecisions(ctx context.Context, q string, args ...any) ([]*D
 }
 
 // AnswerDecision records the answer of a person; key is the value of
-// Decision.AnswerKey. It is one UPDATE that only
-// matches an open decision that has not expired, so of two answers at once
-// exactly one wins. It returns false when none matched (answered, expired or
-// no such decision).
+// Decision.AnswerKey, empty for an answer that is none of the options. It is
+// one UPDATE that only matches an open decision that has not expired, so of
+// two answers at once exactly one wins. It returns false when none matched
+// (answered, expired or no such decision).
 func (s *Store) AnswerDecision(ctx context.Context, id, key, comment, by string) (bool, error) {
 	t := now()
 	res, err := s.db.ExecContext(ctx, `UPDATE decisions SET state = ?, answer_key = ?, answer_comment = ?, answered_by = ?, answered_at = ? WHERE id = ? AND state = ? AND expires_at > ?`,

@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/WackEarl/approk/internal/store"
 )
 
@@ -56,6 +58,25 @@ func TestDecisionMultipleAskRules(t *testing.T) {
 	}
 }
 
+// newestDecision reads the newest decision in the four ways a client has: one
+// and as a list, over REST and MCP.
+func newestDecision(t *testing.T, bot *caller, cs *mcp.ClientSession, id string) []map[string]any {
+	t.Helper()
+	var rest map[string]any
+	var list struct {
+		Decisions []map[string]any `json:"decisions"`
+	}
+	bot.do("GET", "/api/v1/decisions/"+id, nil, &rest)
+	bot.do("GET", "/api/v1/decisions?limit=1", nil, &list)
+	one, _, _ := call(t, cs, "approk_get_decision", map[string]any{"decision_id": id})
+	many, _, text := call(t, cs, "approk_list_decisions", map[string]any{"limit": 1})
+	ds, _ := many["decisions"].([]any)
+	if len(list.Decisions) != 1 || len(ds) != 1 {
+		t.Fatalf("lists: %v, %s", list, text)
+	}
+	return []map[string]any{rest, list.Decisions[0], one, ds[0].(map[string]any)}
+}
+
 // The four ways to read a decision and the answer of the POST have the same
 // fields.
 func TestDecisionMultipleReadAndAnswer(t *testing.T) {
@@ -68,22 +89,7 @@ func TestDecisionMultipleReadAndAnswer(t *testing.T) {
 		t.Fatal(text)
 	}
 	id := out["decision_id"].(string)
-	readAll := func(id string) []map[string]any {
-		t.Helper()
-		var rest map[string]any
-		var list struct {
-			Decisions []map[string]any `json:"decisions"`
-		}
-		bot.do("GET", "/api/v1/decisions/"+id, nil, &rest)
-		bot.do("GET", "/api/v1/decisions?limit=1", nil, &list)
-		one, _, _ := call(t, cs, "approk_get_decision", map[string]any{"decision_id": id})
-		many, _, text := call(t, cs, "approk_list_decisions", map[string]any{"limit": 1})
-		ds, _ := many["decisions"].([]any)
-		if len(list.Decisions) != 1 || len(ds) != 1 {
-			t.Fatalf("lists: %v, %s", list, text)
-		}
-		return []map[string]any{rest, list.Decisions[0], one, ds[0].(map[string]any)}
-	}
+	readAll := func(id string) []map[string]any { t.Helper(); return newestDecision(t, bot, cs, id) }
 	limits := func(d map[string]any, multiple bool, lo, hi float64) bool {
 		return d["multiple"] == multiple && d["min_choices"] == lo && d["max_choices"] == hi
 	}
@@ -155,6 +161,7 @@ func TestOpenAPIDecisionAnswers(t *testing.T) {
 	}{
 		{nil, map[string]any{"key": "a"}},
 		{multipleOf(1, 3), map[string]any{"keys": []string{"a", "b"}}},
+		{func(m map[string]any) { m["allow_other"] = true }, map[string]any{"other": true, "comment": "neither"}},
 	} {
 		id := map[string]string{"id": field(t, asMap(t, k.do(bot, "askDecision", nil, "", decisionBody(tt.tweak), 201)), "decision_id")}
 		k.do(bot, "getDecision", id, "", nil, 200)
@@ -166,7 +173,7 @@ func TestOpenAPIDecisionAnswers(t *testing.T) {
 	k.do(bot, "listDecisions", nil, "", nil, 200)
 	schemas := loadSpec(t).Components.Schemas
 	for name, fields := range map[string][]string{
-		"DecisionInput": {"multiple", "min_choices", "max_choices"}, "Decision": {"multiple", "min_choices", "max_choices"}, "DecisionAnswer": {"keys", "labels"},
+		"DecisionInput": {"multiple", "min_choices", "max_choices", "allow_other"}, "Decision": {"multiple", "min_choices", "max_choices", "allow_other"}, "DecisionAnswer": {"keys", "labels", "other"},
 	} {
 		for _, f := range fields {
 			if schemas[name].Value.Properties[f] == nil {

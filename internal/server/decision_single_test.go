@@ -61,6 +61,7 @@ func TestDecisionSingleUnchanged(t *testing.T) {
 		"Write the comment first: the tap on an answer sends it.",
 		`<button type="submit" name="key" value="a" class="choice primary recommended"><span class="choice-label">Variant A</span><span class="sr-only"> (recommended)</span></button>`,
 		`<button type="submit" name="key" value="b" class="choice"><span class="choice-label">Variant B</span></button>`)
+	lacks(t, body, "None of these", "<textarea", `name="other"`)
 	if c, k := strings.Index(body, `name="comment"`), strings.Index(body, `name="key"`); c > k {
 		t.Errorf("the comment field (%d) is below the first option (%d)", c, k)
 	}
@@ -73,10 +74,16 @@ func TestDecisionSingleUnchanged(t *testing.T) {
 	if ans, _ := done["answer"].(map[string]any); ans["answered_by"] != "alice" {
 		t.Errorf("the user does not see who answered: %v", done)
 	}
+	if ans, _ := done["answer"].(map[string]any); ans["other"] != nil {
+		t.Errorf("an answer with a key has other: %v", done)
+	}
 	checkAnswer := func(id, key, label, comment string) {
 		t.Helper()
 		for i, d := range read(id) {
 			ans, _ := d["answer"].(map[string]any)
+			if _, ok := ans["other"]; ok {
+				t.Errorf("answered, way %d: has other: %v", i, ans)
+			}
 			if at, _ := ans["answered_at"].(string); d["state"] != "answered" || ans["key"] != key || ans["label"] != label || ans["comment"] != comment || at == "" || ans["answered_by"] != nil {
 				t.Errorf("answered, way %d: %v", i, d)
 			}

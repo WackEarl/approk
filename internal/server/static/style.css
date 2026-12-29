@@ -481,6 +481,8 @@ table.clients .rights-list .chip { white-space: normal; max-width: 100%; overflo
 .choices button.choice { display: flex; align-items: center; justify-content: space-between; gap: .75rem; width: 100%; min-height: 3.5rem; padding: .75rem 1rem; font-size: 1.05rem; text-align: left; }
 .choices .choice-label { overflow-wrap: anywhere; }
 .answer-form label { display: block; max-width: 32rem; }
+.answer-form textarea { display: block; width: 100%; min-height: 5.5rem; padding: .5rem .7rem; border: 1px solid var(--control); border-radius: var(--radius); background: var(--card); color: var(--fg); font: inherit; margin-top: .2rem; resize: vertical; }
+.answer-form textarea:hover { border-color: var(--muted); }
 /* Several answers: one row per option, all of it is the target of its checkbox. The focus ring is around the row. */
 .choice-hint { margin: 1rem 0 0; font-weight: 600; }
 .choice-hint + .choices { margin-top: .5rem; }

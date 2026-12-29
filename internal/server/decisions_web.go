@@ -183,8 +183,9 @@ type answerForm struct {
 	Comment  string
 	Picked   map[string]bool
 	AutoNext bool
-	// ChoiceError is the message at the options.
-	ChoiceError string
+	// ChoiceError is the message at the options, TextError the one at the
+	// text field.
+	ChoiceError, TextError string
 }
 
 // refusedForm is the form after an answer with wrong input. notice is a
@@ -197,6 +198,12 @@ func refusedForm(r *http.Request, d *store.Decision, bad *engine.AnswerError) (f
 	switch {
 	case bad.Problem == engine.AnswerComment:
 		return form, "This decision takes no comment. Your answer was not recorded."
+	case bad.Problem == engine.AnswerTextMissing:
+		form.TextError = "Write what should happen instead."
+	case bad.Problem == engine.AnswerTextLong:
+		form.TextError = fmt.Sprintf("Your answer is too long. Write at most %d characters.", engine.MaxCommentLength)
+	case bad.Problem == engine.AnswerOtherPicked && d.Multiple:
+		form.ChoiceError = "Untick the options, or send them with your comment."
 	case d.Multiple:
 		form.ChoiceError = choiceHint(d)
 	default:
@@ -245,14 +252,14 @@ func (s *Server) renderDecision(w http.ResponseWriter, r *http.Request, p *princ
 	return nil
 }
 
-// webAnswerDecision answers with the key of the tapped button or, with
-// multiple, the keys of the ticked boxes. A decision that is answered or
+// webAnswerDecision answers with the key of the tapped button, with multiple
+// with the keys of the ticked boxes, or with the text (other). A decision that is answered or
 // expired is shown again with a note, and wrong input on an open one with the
 // form as it was sent, not as an error page.
 func (s *Server) webAnswerDecision(w http.ResponseWriter, r *http.Request, p *principal) error {
 	id := r.PathValue("id")
 	comment := r.PostFormValue("comment") // parses the form
-	_, err := s.e.AnswerDecision(r.Context(), id, engine.DecisionAnswer{Keys: r.PostForm["key"], Comment: comment}, p.user.Username)
+	_, err := s.e.AnswerDecision(r.Context(), id, engine.DecisionAnswer{Keys: r.PostForm["key"], Other: r.PostForm.Get("other") == "1", Comment: comment}, p.user.Username)
 	bad, refused := errors.AsType[*engine.AnswerError](err)
 	if refused || errors.Is(err, engine.ErrConflict) {
 		d, derr := s.e.Decision(r.Context(), id, "")

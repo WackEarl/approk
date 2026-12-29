@@ -13,13 +13,13 @@
 {{if .Data.Answered}}
 <section class="card answer" aria-labelledby="answer-h">
   <h2 id="answer-h" class="section">Answer</h2>
-  {{if $d.Multiple}}<div role="status" aria-live="polite" class="answer-text">Answered:
+  {{if $d.AnsweredOther}}<p role="status" aria-live="polite" class="answer-text">Answered: <strong>None of these</strong></p>{{else if $d.Multiple}}<div role="status" aria-live="polite" class="answer-text">Answered:
     <ul class="answers">{{range $d.AnswerLabels}}<li><strong>{{.}}</strong></li>{{end}}</ul>
   </div>{{else}}<p role="status" aria-live="polite" class="answer-text">Answered: <strong>{{.Data.Label}}</strong></p>{{end}}
   <dl class="kv">
     <dt>When</dt><dd>{{when $d.AnsweredAt}}</dd>
     {{with $d.AnsweredBy}}<dt>By</dt><dd>{{.}}</dd>{{end}}
-    {{with $d.AnswerNote}}<dt>Comment</dt><dd class="comment-text">{{.}}</dd>{{end}}
+    {{with $d.AnswerNote}}<dt>{{if $d.AnsweredOther}}Own answer{{else}}Comment{{end}}</dt><dd class="comment-text">{{.}}</dd>{{end}}
   </dl>
 </section>
 {{else if eq $d.State "expired"}}
@@ -30,10 +30,14 @@
   <button type="submit" class="sr-only" disabled hidden tabindex="-1" aria-hidden="true"></button>
   {{/* Enter on a checkbox: Chromium skips the disabled button above and presses the next one. A submit with the method dialog
        outside of a dialog does nothing, so this one takes it, also without JavaScript. */}}
-  {{if $d.Multiple}}<button type="submit" formmethod="dialog" class="sr-only" hidden tabindex="-1" aria-hidden="true"></button>{{end}}
+  {{if or $d.Multiple $d.AllowOther}}<button type="submit" formmethod="dialog" class="sr-only" hidden tabindex="-1" aria-hidden="true"></button>{{end}}
   <input type="hidden" name="csrf" value="{{.CSRF}}">
-  {{if $d.AllowComment}}<label>Comment (optional) <input name="comment" maxlength="2000" autocomplete="off"{{with $f.Comment}} value="{{.}}"{{end}}></label>
-  {{if not $d.Multiple}}<p class="muted">Write the comment first: the tap on an answer sends it.</p>{{end}}{{end}}
+  {{if $d.AllowOther}}<label>Comment (required for None of these)
+  <textarea name="comment" maxlength="2000" rows="3" autocomplete="off"{{if $f.TextError}} aria-invalid="true" aria-describedby="text-error" autofocus{{end}}>
+{{$f.Comment}}</textarea></label>
+  {{with $f.TextError}}<p class="field-error" id="text-error" role="alert">{{.}}</p>{{end}}
+  {{else if $d.AllowComment}}<label>Comment (optional) <input name="comment" maxlength="2000" autocomplete="off"{{with $f.Comment}} value="{{.}}"{{end}}></label>{{end}}
+  {{if and $d.AllowComment (not $d.Multiple)}}<p class="muted">Write the comment first: the tap on an answer sends it.</p>{{end}}
   {{if $d.Multiple}}
   <p class="choice-hint" id="choice-hint">{{.Data.Hint}}</p>
   <div class="choices" role="group" aria-labelledby="options-h" aria-describedby="choice-hint">
@@ -43,12 +47,14 @@
   {{with $f.ChoiceError}}<p class="field-error" id="choice-error" role="alert">{{.}}</p>{{end}}
   {{end}}
   <label class="check"><input type="checkbox" name="auto_next" value="1"{{if $f.AutoNext}} checked{{end}}> After answering, go to the next open decision</label>
-  {{if $d.Multiple}}<div class="send"><button type="submit" class="primary">Send answer</button></div>
+  {{if $d.Multiple}}<div class="send"><button type="submit" class="primary">Send answer</button>{{if $d.AllowOther}}
+    <button type="submit" name="other" value="1">None of these</button>{{end}}</div>
   {{else}}{{with $f.ChoiceError}}<p class="field-error" id="choice-error" role="alert">{{.}}</p>{{end}}
   <div class="choices">
   {{range $i, $o := .Data.Options}}<button type="submit" name="key" value="{{.Key}}" class="choice{{if .Recommended}} primary recommended{{end}}"{{if and $f.ChoiceError (eq $i 0)}} aria-describedby="choice-error" autofocus{{end}}><span class="choice-label">{{.Label}}</span>{{if .Recommended}}<span class="sr-only"> (recommended)</span>{{end}}</button>
   {{end}}
-  </div>{{end}}
+  </div>
+  {{if $d.AllowOther}}<div class="send"><button type="submit" name="other" value="1">None of these</button></div>{{end}}{{end}}
 </form>
 {{else}}
 <h2 class="section">Options</h2>

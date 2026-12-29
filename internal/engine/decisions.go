@@ -60,13 +60,19 @@ type DecisionRequest struct {
 	Multiple   bool `json:"multiple"`
 	MinChoices *int `json:"min_choices"`
 	MaxChoices *int `json:"max_choices"`
+	// AllowOther lets the person reject all options and write what should
+	// happen instead (default false). It needs the comment field.
+	AllowOther bool `json:"allow_other"`
 }
 
 // DecisionAnswer is the answer of a person (AnswerDecision).
 type DecisionAnswer struct {
 	// Keys are the picked options, in any order.
 	Keys []string
-	// Comment is an optional note, cut like the comment of an approval.
+	// Other says that the answer is none of the options but Comment.
+	Other bool
+	// Comment is an optional note, cut like the comment of an approval. With
+	// Other it is the answer: required, and refused when it is too long.
 	Comment string
 }
 
@@ -79,6 +85,12 @@ const (
 	AnswerChoice AnswerProblem = iota + 1
 	// AnswerComment: a comment although the decision takes none.
 	AnswerComment
+	// AnswerOtherPicked: Other together with keys.
+	AnswerOtherPicked
+	// AnswerTextMissing: Other without a text.
+	AnswerTextMissing
+	// AnswerTextLong: Other with a text over MaxCommentLength.
+	AnswerTextLong
 )
 
 // AnswerError is an answer that AnswerDecision refuses because of its input;
@@ -231,6 +243,9 @@ func validateDecision(in *DecisionRequest) (opts []store.DecisionOption, lo, hi 
 	if len(in.Attachments) > 0 && in.Context == "" {
 		return nil, 0, 0, decisionInvalid("attachments need a context (the Markdown that shows them), not document_id")
 	}
+	if in.AllowOther && in.AllowComment != nil && !*in.AllowComment {
+		return nil, 0, 0, decisionInvalid("allow_other needs the comment field (allow_comment must not be false)")
+	}
 	return opts, lo, hi, checkTicketURL(in.TicketURL)
 }
 
@@ -288,7 +303,7 @@ func (e *Engine) AskDecision(ctx context.Context, c *store.Client, in DecisionRe
 	d := &store.Decision{
 		ID: ulid.New(), ClientID: c.ID, Question: in.Question, Options: opts, DocumentID: docID,
 		TicketURL: in.TicketURL, AllowComment: allow, ExpiresAt: time.Now().UTC().Add(ttl),
-		Multiple: in.Multiple, MinChoices: lo, MaxChoices: hi,
+		Multiple: in.Multiple, MinChoices: lo, MaxChoices: hi, AllowOther: in.AllowOther,
 	}
 	if err := e.store.CreateDecision(ctx, d, e.cfg.Decisions.MaxOpenPerClient); err != nil {
 		if made != nil {
@@ -308,6 +323,9 @@ func (e *Engine) AskDecision(ctx context.Context, c *store.Client, in DecisionRe
 	details := fmt.Sprintf("decision=%s options=%d document=%s", d.ID, len(opts), doc)
 	if d.Multiple {
 		details += " multiple=true"
+	}
+	if d.AllowOther {
+		details += " other=true"
 	}
 	e.audit(ctx, "client:"+c.Name, "decision_asked", "", "", details)
 	e.emit(Event{Name: EventDecisionRequested, DecisionID: d.ID})
@@ -342,6 +360,45 @@ func pickedKeys(d *store.Decision, keys []string) ([]string, error) {
 	return out, nil
 }
 
+// otherText checks an answer that is none of the options and returns its
+// cleaned text. Unlike a comment it is never cut: the text is the answer.
+func otherText(d *store.Decision, in DecisionAnswer) (string, error) {
+	if !d.AllowOther {
+		return "", answerInvalid(AnswerChoice, "this decision takes one of the options only (allow_other is false)")
+	}
+	if len(in.Keys) > 0 {
+		return "", answerInvalid(AnswerOtherPicked, "send other or a key, not both")
+	}
+	text := cleanComment(in.Comment)
+	if !strings.ContainsFunc(text, visible) {
+		return "", answerInvalid(AnswerTextMissing, "other needs a comment that says what should happen instead")
+	}
+	if n := utf8.RuneCountInString(text); n > MaxCommentLength {
+		return "", answerInvalid(AnswerTextLong, "the comment of other has at most %d characters, got %d", MaxCommentLength, n)
+	}
+	return text, nil
+}
+
+// visible reports whether r shows something: a text of joiners or variation
+// selectors, which cleanComment keeps, is empty for the reader.
+func visible(r rune) bool {
+	return unicode.IsGraphic(r) && !unicode.IsSpace(r) && !action.IsHiddenControl(r) && !unicode.Is(unicode.Variation_Selector, r)
+}
+
+// optionAnswer checks an answer with options and returns the value of
+// Decision.AnswerKey and the cut comment.
+func optionAnswer(d *store.Decision, in DecisionAnswer) (key, comment string, err error) {
+	keys, err := pickedKeys(d, in.Keys)
+	if err != nil {
+		return "", "", err
+	}
+	comment = clipComment(in.Comment)
+	if comment != "" && !d.AllowComment {
+		return "", "", answerInvalid(AnswerComment, "this decision takes no comment (allow_comment is false)")
+	}
+	return strings.Join(keys, ","), comment, nil
+}
+
 // AnswerDecision records the answer of a person. An answer with wrong input is
 // refused with an *AnswerError. The decision can be answered once and only
 // before it expires, else the error is ErrConflict.
@@ -352,13 +409,14 @@ func (e *Engine) AnswerDecision(ctx context.Context, id string, in DecisionAnswe
 	} else if err != nil {
 		return nil, err
 	}
-	keys, err := pickedKeys(d, in.Keys)
+	var key, comment string
+	if in.Other {
+		comment, err = otherText(d, in)
+	} else {
+		key, comment, err = optionAnswer(d, in)
+	}
 	if err != nil {
 		return nil, err
-	}
-	key, comment := strings.Join(keys, ","), clipComment(in.Comment)
-	if comment != "" && !d.AllowComment {
-		return nil, answerInvalid(AnswerComment, "this decision takes no comment (allow_comment is false)")
 	}
 	ok, err := e.store.AnswerDecision(ctx, id, key, comment, user)
 	if err != nil {
@@ -367,7 +425,11 @@ func (e *Engine) AnswerDecision(ctx context.Context, id string, in DecisionAnswe
 	if !ok {
 		return nil, fmt.Errorf("%w: the decision is answered or expired", ErrConflict)
 	}
-	e.audit(ctx, "user:"+user, "decision_answered", "", "", fmt.Sprintf("decision=%s key=%s comment_chars=%d", id, key, utf8.RuneCountInString(comment)))
+	picked := "key=" + key
+	if in.Other {
+		picked = "other=true"
+	}
+	e.audit(ctx, "user:"+user, "decision_answered", "", "", fmt.Sprintf("decision=%s %s comment_chars=%d", id, picked, utf8.RuneCountInString(comment)))
 	d, err = e.store.DecisionByID(ctx, id)
 	if err != nil {
 		return nil, err

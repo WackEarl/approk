@@ -33,7 +33,7 @@ func decisionView(d *store.Decision, forUser bool) obj {
 	out := obj{
 		"id": d.ID, "state": d.State, "question": d.Question, "options": d.Options,
 		"context_document_id": d.DocumentID, "ticket_url": d.TicketURL, "allow_comment": d.AllowComment,
-		"multiple": d.Multiple, "min_choices": d.MinChoices, "max_choices": d.MaxChoices,
+		"multiple": d.Multiple, "min_choices": d.MinChoices, "max_choices": d.MaxChoices, "allow_other": d.AllowOther,
 		"created_at": d.CreatedAt, "expires_at": d.ExpiresAt,
 	}
 	if d.State == store.DecisionAnswered {
@@ -41,6 +41,9 @@ func decisionView(d *store.Decision, forUser bool) obj {
 		// exact form, because a label can hold a comma.
 		labels := d.AnswerLabels()
 		ans := obj{"key": d.AnswerKey, "label": strings.Join(labels, ", "), "keys": d.AnswerKeys(), "labels": labels, "comment": d.AnswerNote, "answered_at": d.AnsweredAt}
+		if d.AnsweredOther() {
+			ans["other"] = true // none of the options: the comment is the answer
+		}
 		if forUser {
 			ans["answered_by"] = d.AnsweredBy
 		}
@@ -199,13 +202,16 @@ func (s *Server) apiAnswerDecision(w http.ResponseWriter, r *http.Request, p *pr
 	var in struct {
 		Key     *string   `json:"key"`
 		Keys    *[]string `json:"keys"`
+		Other   bool      `json:"other"`
 		Comment string    `json:"comment"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	ans := engine.DecisionAnswer{Comment: in.Comment}
+	ans := engine.DecisionAnswer{Other: in.Other, Comment: in.Comment}
 	switch {
+	case in.Other && (in.Key != nil || in.Keys != nil): // also an empty one
+		return errf(http.StatusBadRequest, "validation_failed", "send other or a key, not both")
 	case in.Key != nil && in.Keys != nil:
 		return errf(http.StatusBadRequest, "validation_failed", "send key or keys, not both")
 	case in.Key != nil:
