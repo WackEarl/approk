@@ -503,6 +503,18 @@ table.clients .rights-list .chip { white-space: normal; max-width: 100%; overflo
 .field-error { max-width: 32rem; margin: .5rem 0; color: var(--danger); font-weight: 600; }
 .answers { margin: .3rem 0 0; padding-left: 1.4rem; }
 .answers li, .answer-keys { overflow-wrap: anywhere; }
+/* Answers that can be taken back (layout.html): the last box of the page. It sticks to the bottom of the window, and at the end of
+   the page it is below the last control, however many rows it has. On a short page the body fills the window. A row that is over
+   keeps its place, so nothing moves. Above the update banner (20): this is there for seconds only. */
+body.has-undo { display: flex; flex-direction: column; min-height: 100vh; min-height: 100dvh; }
+body.has-undo main { width: 100%; }
+html:has(.undo-bar) { scroll-padding-bottom: 40vh; }
+.undo-bar { position: sticky; bottom: 0; z-index: 25; flex: none; align-self: center; width: 100%; max-width: 40rem; max-height: 40vh; margin-top: auto; overflow-y: auto; display: flex; flex-direction: column; gap: .4rem; padding: .5rem .75rem calc(.5rem + env(safe-area-inset-bottom)); pointer-events: none; }
+.undo-row { flex: none; display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .5rem .6rem .5rem .8rem; background: var(--card); color: var(--fg); border: 1px solid var(--control); border-left: 4px solid var(--accent); border-radius: var(--radius-lg); box-shadow: var(--shadow); pointer-events: auto; }
+.undo-row.is-over { visibility: hidden; }
+.undo-row p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.undo-question { display: block; font-size: .85rem; line-height: 1.35; color: var(--muted); }
+.undo-row button { flex: none; min-width: 2.75rem; min-height: 2.75rem; padding: .5rem 1rem; }
 table.decisions td.decision-q { overflow-wrap: anywhere; }
 .answer-text { font-size: 1.1rem; }
 @media (max-width: 40rem) {

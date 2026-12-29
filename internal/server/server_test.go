@@ -75,6 +75,7 @@ executors:
 		t.Fatal(err)
 	}
 	cfg.Paths.Data, cfg.Paths.Actions, cfg.Paths.Archive = dir+"/data", dir+"/actions", dir+"/archive"
+	cfg.Decisions.UndoWindow = new(config.Duration) // an answer is final at once; the tests of the undo set it
 	if configure != nil {
 		configure(cfg)
 	}

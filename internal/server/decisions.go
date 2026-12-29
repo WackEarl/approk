@@ -20,6 +20,8 @@ func (s *Server) routesDecisions() {
 	m.HandleFunc("GET /api/v1/decisions", s.api(anyCaller, s.apiDecisions))
 	m.HandleFunc("GET /api/v1/decisions/{id}", s.api(anyCaller, s.apiDecision))
 	m.HandleFunc("POST /api/v1/decisions/{id}/answer", s.api(approverReq, s.apiAnswerDecision))
+	m.HandleFunc("POST /api/v1/decisions/{id}/undo", s.api(approverReq, s.apiUndoDecision))
+	m.HandleFunc("POST /api/v1/decisions/{id}/cancel", s.api(anyCaller, s.apiCancelDecision))
 }
 
 // decisionURL is the page of a decision (it comes with the web interface).
@@ -27,8 +29,9 @@ func (s *Server) decisionURL(id string) string {
 	return strings.TrimRight(s.cfg.Server.BaseURL, "/") + "/decisions/" + id
 }
 
-// decisionView is a decision as the API shows it. The user who answered is
-// only shown to a user (forUser).
+// decisionView is a decision as the API shows it. The user who answered, and
+// until when the answer can be taken back, are only shown to a user (forUser).
+// Whether a provisional answer is in d at all is decided by the engine.
 func decisionView(d *store.Decision, forUser bool) obj {
 	out := obj{
 		"id": d.ID, "state": d.State, "question": d.Question, "options": d.Options,
@@ -48,6 +51,9 @@ func decisionView(d *store.Decision, forUser bool) obj {
 			ans["answered_by"] = d.AnsweredBy
 		}
 		out["answer"] = ans
+		if forUser && !d.AnswerFinalAt.IsZero() {
+			out["undo_until"] = d.AnswerFinalAt
+		}
 	}
 	return out
 }
@@ -59,6 +65,19 @@ func (s *Server) askDecision(ctx context.Context, c *store.Client, in engine.Dec
 		return nil, err
 	}
 	return obj{"decision_id": d.ID, "state": d.State, "expires_at": d.ExpiresAt, "view_url": s.decisionURL(d.ID)}, nil
+}
+
+// cancelDecision is the one path of REST and MCP for withdrawing a decision:
+// only the client that asked can do it.
+func (s *Server) cancelDecision(ctx context.Context, p *principal, id string) (obj, error) {
+	if p.client == nil {
+		return nil, errf(http.StatusForbidden, "forbidden", "a decision is withdrawn by the API client that asked it")
+	}
+	d, err := s.e.CancelDecision(ctx, p.client, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.decisionFor(p, d, s.clientNames(ctx)), nil
 }
 
 // decisionFor is a decision as the caller p sees it in a list or on its own:
@@ -97,7 +116,7 @@ func (s *Server) listDecisions(ctx context.Context, p *principal, in engine.Deci
 		}
 		clientID = p.client.ID
 	}
-	in.ClientID = clientID
+	in.ClientID, in.User = clientID, p.client == nil
 	ds, more, err := s.e.ListDecisions(ctx, in)
 	if err != nil {
 		return nil, err
@@ -112,7 +131,12 @@ func (s *Server) readDecision(ctx context.Context, p *principal, id string) (obj
 	if err != nil {
 		return nil, err
 	}
-	d, err := s.e.Decision(ctx, id, clientID)
+	var d *store.Decision
+	if p.client == nil {
+		d, err = s.e.UserDecision(ctx, id)
+	} else {
+		d, err = s.e.Decision(ctx, id, clientID)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -121,7 +145,9 @@ func (s *Server) readDecision(ctx context.Context, p *principal, id string) (obj
 
 // decisionReader decides for REST and MCP which decisions the caller reads.
 // It returns the client ID to filter by; empty means the decisions of all
-// clients, for a user and for a client with read_all_decisions. A client with
+// clients, for a user and for a client with read_all_decisions. The empty ID
+// does not say which of the two reads: only a user (p.client == nil) may see a
+// provisional answer. A client with
 // ask_decision reads its own, one without either right is refused. A refusal
 // never comes with the empty ID, so that a lost error cannot open the list.
 func (s *Server) decisionReader(p *principal) (string, error) {
@@ -166,7 +192,13 @@ func (s *Server) apiDecisions(w http.ResponseWriter, r *http.Request, p *princip
 	in := engine.DecisionSearch{State: q.Get("state"), Query: q.Get("q"), Ticket: q.Get("ticket"), Before: q.Get("before"), Limit: engine.MaxDecisionList}
 	mine, limit := q.Get("mine"), q.Get("limit")
 	if in.Query == "" && in.Ticket == "" && in.Before == "" && mine == "" && limit == "" {
-		ds, more, err := s.e.DecisionsMore(r.Context(), clientID, in.State)
+		var ds []*store.Decision
+		var more bool
+		if p.client == nil {
+			ds, more, err = s.e.UserDecisionsMore(r.Context(), in.State)
+		} else {
+			ds, more, err = s.e.DecisionsMore(r.Context(), clientID, in.State)
+		}
 		if err != nil {
 			return err
 		}
@@ -191,6 +223,29 @@ func (s *Server) apiDecisions(w http.ResponseWriter, r *http.Request, p *princip
 
 func (s *Server) apiDecision(w http.ResponseWriter, r *http.Request, p *principal) error {
 	out, err := s.readDecision(r.Context(), p, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func (s *Server) apiCancelDecision(w http.ResponseWriter, r *http.Request, p *principal) error {
+	out, err := s.cancelDecision(r.Context(), p, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, out)
+	return nil
+}
+
+// apiUndoDecision takes back an answer and shows the decision, open again.
+func (s *Server) apiUndoDecision(w http.ResponseWriter, r *http.Request, p *principal) error {
+	id := r.PathValue("id")
+	if _, err := s.e.UndoDecision(r.Context(), id, p.user.Username); err != nil {
+		return err
+	}
+	out, err := s.readDecision(r.Context(), p, id)
 	if err != nil {
 		return err
 	}

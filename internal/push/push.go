@@ -218,7 +218,7 @@ func (s *Service) Notify(ev engine.Event) {
 	case engine.EventApprovalRequested, engine.EventSubmissionRequested, engine.EventRunFinished,
 		engine.EventApprovalVoted, engine.EventSubmissionVoted, engine.EventApproved, engine.EventDenied, engine.EventExpired,
 		engine.EventSubmissionApproved, engine.EventSubmissionDenied, engine.EventSubmissionExpired,
-		engine.EventDecisionRequested, engine.EventDecisionAnswered, engine.EventDecisionExpired:
+		engine.EventDecisionRequested, engine.EventDecisionAnswered, engine.EventDecisionExpired, engine.EventDecisionCancelled:
 	default:
 		return
 	}
@@ -303,13 +303,14 @@ func (s *Service) reviewPending(id string) func(context.Context) bool {
 }
 
 // decisionOpen is approvalPending for a decision: it is open until it is
-// answered or its time has passed.
+// answered (also while the answer can still be taken back) or withdrawn or its
+// time has passed.
 func (s *Service) decisionOpen(id string) func(context.Context) bool {
 	return func(ctx context.Context) bool {
 		d, err := s.st.DecisionByID(ctx, id)
 		switch {
 		case err == nil:
-			return d.State == store.DecisionOpen && s.Now().Before(d.ExpiresAt)
+			return d.State == store.DecisionOpen && !d.Provisional() && s.Now().Before(d.ExpiresAt)
 		case errors.Is(err, store.ErrNotFound):
 			return false
 		}
@@ -375,7 +376,7 @@ func (s *Service) message(ctx context.Context, ev engine.Event) *outgoing {
 		return &outgoing{msg: m, ttl: s.o.ApprovalTTL, urgency: webpush.UrgencyHigh, topic: topicFor(m.Tag), current: s.approvalPending(ap.ID)}
 	case engine.EventDecisionRequested:
 		d, err := s.st.DecisionByID(ctx, ev.DecisionID)
-		if err != nil || d.State != store.DecisionOpen {
+		if err != nil || d.State != store.DecisionOpen || d.Provisional() {
 			return nil
 		}
 		// The question is the content of the notification and shows on the
@@ -447,7 +448,7 @@ func (s *Service) closing(ctx context.Context, ev engine.Event) *outgoing {
 		}
 		m = &Message{Title: "Action review closed", Body: clip(v.ActionID), URL: "/submissions/" + v.ID,
 			Tag: KindReview + ":" + v.ID, Kind: KindReview, TS: ts, Close: true}
-	case engine.EventDecisionAnswered, engine.EventDecisionExpired:
+	case engine.EventDecisionAnswered, engine.EventDecisionExpired, engine.EventDecisionCancelled:
 		d, err := s.st.DecisionByID(ctx, ev.DecisionID)
 		if err != nil || d.State == store.DecisionOpen {
 			return nil

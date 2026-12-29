@@ -7,7 +7,7 @@ import (
 	"github.com/WackEarl/approk/internal/store"
 )
 
-var decisionTools = []string{"approk_ask_decision", "approk_get_decision", "approk_list_decisions"}
+var decisionTools = []string{"approk_ask_decision", "approk_cancel_decision", "approk_get_decision", "approk_list_decisions"}
 
 func TestMCPDecisionToolsFollowTheRight(t *testing.T) {
 	en := newEnv(t)

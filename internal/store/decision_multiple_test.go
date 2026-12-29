@@ -14,7 +14,7 @@ func TestDecisionMultipleRoundTrip(t *testing.T) {
 	d := newDecision("c1", time.Hour)
 	d.Options = append(d.Options, DecisionOption{Key: "c", Label: "C, with a comma"})
 	d.Multiple, d.MinChoices, d.MaxChoices = true, 2, 3
-	if err := s.CreateDecision(t.Context(), d, 0); err != nil {
+	if err := s.CreateDecision(t.Context(), d, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.DecisionByID(t.Context(), d.ID)
@@ -41,7 +41,7 @@ func TestDecisionMultipleOffStoresOne(t *testing.T) {
 	s := open(t)
 	d := newDecision("c1", time.Hour)
 	d.MaxChoices = 5
-	if err := s.CreateDecision(t.Context(), d, 0); err != nil {
+	if err := s.CreateDecision(t.Context(), d, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := s.DecisionByID(t.Context(), d.ID); err != nil || got.Multiple || got.MinChoices != 1 || got.MaxChoices != 1 {
@@ -53,7 +53,7 @@ func TestDecisionMultipleRacesToOneWinner(t *testing.T) {
 	s := open(t)
 	d := newDecision("c1", time.Hour)
 	d.Multiple, d.MinChoices, d.MaxChoices = true, 1, 2
-	if err := s.CreateDecision(t.Context(), d, 0); err != nil {
+	if err := s.CreateDecision(t.Context(), d, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup

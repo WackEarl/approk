@@ -95,6 +95,14 @@ type Config struct {
 		MaxTTL     Duration `yaml:"max_ttl"`
 		// MaxOpenPerClient is how many open decisions one client can have.
 		MaxOpenPerClient int `yaml:"max_open_per_client"`
+		// MaxPerClientPerHour is how many decisions one client can ask in an
+		// hour. A withdrawn decision frees its place among the open ones, so
+		// without it asking and withdrawing had no end.
+		MaxPerClientPerHour int `yaml:"max_per_client_per_hour"`
+		// UndoWindow is how long a person can take back an answer; until then
+		// nobody is told about it. A pointer tells an unset value (see
+		// Config.UndoWindow) from 0, which sends every answer at once.
+		UndoWindow *Duration `yaml:"undo_window"`
 	} `yaml:"decisions"`
 	// Review asks API clients (bots) for a second opinion about a run before
 	// a person decides. The opinion is a hint; it never approves or blocks.
@@ -583,6 +591,7 @@ func (c *Config) defaults() {
 	dflt(&c.Decisions.DefaultTTL, Duration(24*time.Hour))
 	dflt(&c.Decisions.MaxTTL, Duration(168*time.Hour))
 	dflt(&c.Decisions.MaxOpenPerClient, 10)
+	dflt(&c.Decisions.MaxPerClientPerHour, 60)
 	dflt(&c.Review.HoldTimeout, Duration(10*time.Minute))
 	dflt(&c.Templates.MinSimilar, 3)
 	dflt(&c.Templates.MaxDistance, 8)
@@ -967,6 +976,22 @@ func (c *Config) checkDocuments() []string {
 // MinDecisionTTL is the shortest time to live of a decision.
 const MinDecisionTTL = time.Minute
 
+// The time to take back the answer to a decision when decisions.undo_window is
+// not set, and the longest one.
+const (
+	DefaultUndoWindow = 10 * time.Second
+	MaxUndoWindow     = time.Minute
+)
+
+// UndoWindow is how long a person can take back the answer to a decision; 0
+// is not at all.
+func (c *Config) UndoWindow() time.Duration {
+	if c.Decisions.UndoWindow == nil {
+		return DefaultUndoWindow
+	}
+	return c.Decisions.UndoWindow.D()
+}
+
 // checkDecisions checks the decisions block.
 func (c *Config) checkDecisions() []string {
 	d := c.Decisions
@@ -979,6 +1004,12 @@ func (c *Config) checkDecisions() []string {
 	}
 	if d.MaxOpenPerClient < 1 || d.MaxOpenPerClient > 1000 {
 		out = append(out, "decisions.max_open_per_client must be between 1 and 1000")
+	}
+	if d.MaxPerClientPerHour < 1 || d.MaxPerClientPerHour > 10000 {
+		out = append(out, "decisions.max_per_client_per_hour must be between 1 and 10000")
+	}
+	if w := c.UndoWindow(); w < 0 || w > MaxUndoWindow {
+		out = append(out, fmt.Sprintf("decisions.undo_window must be between 0 and %s", MaxUndoWindow))
 	}
 	return out
 }

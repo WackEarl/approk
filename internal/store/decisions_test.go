@@ -24,7 +24,7 @@ func TestCreateDecisionRoundTrip(t *testing.T) {
 	defer s.Close()
 	d := newDecision("c1", time.Hour)
 	d.DocumentID, d.TicketURL, d.AllowComment = "doc1", "https://t.example/1", false
-	if err := s.CreateDecision(t.Context(), d, 10); err != nil {
+	if err := s.CreateDecision(t.Context(), d, 10, 0); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.DecisionByID(t.Context(), d.ID)
@@ -46,16 +46,16 @@ func TestDecisionLimitRefusesTheEleventhOpen(t *testing.T) {
 	for i := range 10 {
 		d := newDecision("c1", time.Hour)
 		d.ID += strconv.Itoa(i)
-		if err := s.CreateDecision(t.Context(), d, 10); err != nil {
+		if err := s.CreateDecision(t.Context(), d, 10, 0); err != nil {
 			t.Fatalf("decision %d: %v", i, err)
 		}
 	}
 	var le *LimitError
-	if err := s.CreateDecision(t.Context(), newDecision("c1", time.Hour), 10); !errors.As(err, &le) || le.Count != 10 {
+	if err := s.CreateDecision(t.Context(), newDecision("c1", time.Hour), 10, 0); !errors.As(err, &le) || le.Count != 10 {
 		t.Fatalf("11th decision: %v", err)
 	}
 	// The limit is per client.
-	if err := s.CreateDecision(t.Context(), newDecision("c2", time.Hour), 10); err != nil {
+	if err := s.CreateDecision(t.Context(), newDecision("c2", time.Hour), 10, 0); err != nil {
 		t.Fatalf("other client: %v", err)
 	}
 	// An answered decision no longer counts.
@@ -63,7 +63,7 @@ func TestDecisionLimitRefusesTheEleventhOpen(t *testing.T) {
 	if ok, err := s.AnswerDecision(t.Context(), ds[0].ID, "a", "", "alice"); err != nil || !ok {
 		t.Fatal(ok, err)
 	}
-	if err := s.CreateDecision(t.Context(), newDecision("c1", time.Hour), 10); err != nil {
+	if err := s.CreateDecision(t.Context(), newDecision("c1", time.Hour), 10, 0); err != nil {
 		t.Fatalf("after an answer: %v", err)
 	}
 }
@@ -72,10 +72,10 @@ func TestDecisionLimitIgnoresExpiredButUnswept(t *testing.T) {
 	s, _ := Open(t.Context(), ":memory:")
 	defer s.Close()
 	old := newDecision("c1", -time.Minute) // open in state, past its time
-	if err := s.CreateDecision(t.Context(), old, 1); err != nil {
+	if err := s.CreateDecision(t.Context(), old, 1, 0); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.CreateDecision(t.Context(), newDecision("c1", time.Hour), 1); err != nil {
+	if err := s.CreateDecision(t.Context(), newDecision("c1", time.Hour), 1, 0); err != nil {
 		t.Fatalf("expired decision counted: %v", err)
 	}
 }
@@ -90,7 +90,7 @@ func TestDecisionLimitIsAtomicWithParallelCalls(t *testing.T) {
 		wg.Go(func() {
 			d := newDecision("c1", time.Hour)
 			d.ID += "-" + strconv.Itoa(i)
-			err := s.CreateDecision(t.Context(), d, 10)
+			err := s.CreateDecision(t.Context(), d, 10, 0)
 			var le *LimitError
 			mu.Lock()
 			defer mu.Unlock()
@@ -114,7 +114,7 @@ func TestAnswerDecisionOnce(t *testing.T) {
 	s, _ := Open(t.Context(), ":memory:")
 	defer s.Close()
 	d := newDecision("c1", time.Hour)
-	if err := s.CreateDecision(t.Context(), d, 10); err != nil {
+	if err := s.CreateDecision(t.Context(), d, 10, 0); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := s.AnswerDecision(t.Context(), d.ID, "b", "because", "alice"); err != nil || !ok {
@@ -136,7 +136,7 @@ func TestAnswerDecisionRacesToOneWinner(t *testing.T) {
 	s, _ := Open(t.Context(), ":memory:")
 	defer s.Close()
 	d := newDecision("c1", time.Hour)
-	if err := s.CreateDecision(t.Context(), d, 10); err != nil {
+	if err := s.CreateDecision(t.Context(), d, 10, 0); err != nil {
 		t.Fatal(err)
 	}
 	var wg sync.WaitGroup
@@ -167,7 +167,7 @@ func TestExpireDecisions(t *testing.T) {
 	late, fresh, done := newDecision("c1", -time.Minute), newDecision("c1", time.Hour), newDecision("c1", -time.Minute)
 	late.ID, fresh.ID, done.ID = "late", "fresh", "done"
 	for _, d := range []*Decision{late, fresh, done} {
-		if err := s.CreateDecision(t.Context(), d, 0); err != nil {
+		if err := s.CreateDecision(t.Context(), d, 0, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -200,7 +200,7 @@ func TestListDecisions(t *testing.T) {
 	for i, c := range []string{"c1", "c2", "c1"} {
 		d := newDecision(c, time.Hour)
 		d.ID = "d" + strconv.Itoa(i)
-		if err := s.CreateDecision(t.Context(), d, 0); err != nil {
+		if err := s.CreateDecision(t.Context(), d, 0, 0); err != nil {
 			t.Fatal(err)
 		}
 		time.Sleep(2 * time.Millisecond)

@@ -100,7 +100,7 @@ func TestDecisionAnswerAfterExpiryIsConflict(t *testing.T) {
 	en := newEnv(t, nil)
 	c := en.decisionClient("c1", true)
 	old := &store.Decision{ID: "old", ClientID: c.ID, Question: "q", Options: abOptions(), AllowComment: true, ExpiresAt: time.Now().Add(-time.Minute)}
-	if err := en.st.CreateDecision(context.Background(), old, 0); err != nil {
+	if err := en.st.CreateDecision(context.Background(), old, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	// Not swept yet: it reads as expired and cannot be answered.
@@ -121,7 +121,7 @@ func TestDecisionExpireSweep(t *testing.T) {
 	log := en.events()
 	for id, ttl := range map[string]time.Duration{"late": -time.Minute, "fresh": time.Hour} {
 		d := &store.Decision{ID: id, ClientID: c.ID, Question: "q", Options: abOptions(), AllowComment: true, ExpiresAt: time.Now().Add(ttl)}
-		if err := en.st.CreateDecision(context.Background(), d, 0); err != nil {
+		if err := en.st.CreateDecision(context.Background(), d, 0, 0); err != nil {
 			t.Fatal(err)
 		}
 	}

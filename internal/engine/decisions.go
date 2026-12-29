@@ -305,14 +305,18 @@ func (e *Engine) AskDecision(ctx context.Context, c *store.Client, in DecisionRe
 		TicketURL: in.TicketURL, AllowComment: allow, ExpiresAt: time.Now().UTC().Add(ttl),
 		Multiple: in.Multiple, MinChoices: lo, MaxChoices: hi, AllowOther: in.AllowOther,
 	}
-	if err := e.store.CreateDecision(ctx, d, e.cfg.Decisions.MaxOpenPerClient); err != nil {
+	if err := e.store.CreateDecision(ctx, d, e.cfg.Decisions.MaxOpenPerClient, e.cfg.Decisions.MaxPerClientPerHour); err != nil {
 		if made != nil {
 			// The decision was not recorded: do not leave its document.
 			_ = e.docs.Remove(context.WithoutCancel(ctx), made)
 		}
 		if le, ok := errors.AsType[*store.LimitError](err); ok {
-			e.audit(ctx, "client:"+c.Name, "rate_limited", "", "", "too many open decisions")
-			return nil, fmt.Errorf("%w: too many open decisions (%d)", ErrRateLimited, le.Count)
+			what := "too many open decisions"
+			if le.Index == store.DecisionLimitHour {
+				what = "too many decisions in the last hour"
+			}
+			e.audit(ctx, "client:"+c.Name, "rate_limited", "", "", what)
+			return nil, fmt.Errorf("%w: %s (%d)", ErrRateLimited, what, le.Count)
 		}
 		return nil, err
 	}
@@ -401,7 +405,10 @@ func optionAnswer(d *store.Decision, in DecisionAnswer) (key, comment string, er
 
 // AnswerDecision records the answer of a person. An answer with wrong input is
 // refused with an *AnswerError. The decision can be answered once and only
-// before it expires, else the error is ErrConflict.
+// before it expires, else the error is ErrConflict. For
+// decisions.undo_window the answer is provisional: UndoDecision takes it back,
+// and nobody but the users learns of it before finishAnswers. The decision is
+// returned as a user sees it.
 func (e *Engine) AnswerDecision(ctx context.Context, id string, in DecisionAnswer, user string) (*store.Decision, error) {
 	d, err := e.store.DecisionByID(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
@@ -418,53 +425,219 @@ func (e *Engine) AnswerDecision(ctx context.Context, id string, in DecisionAnswe
 	if err != nil {
 		return nil, err
 	}
-	ok, err := e.store.AnswerDecision(ctx, id, key, comment, user)
+	var ok bool
+	window := e.cfg.UndoWindow()
+	if window > 0 {
+		ok, err = e.store.HoldAnswer(ctx, id, key, comment, user, window)
+	} else {
+		ok, err = e.store.AnswerDecision(ctx, id, key, comment, user)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if !ok {
-		return nil, fmt.Errorf("%w: the decision is answered or expired", ErrConflict)
+		return nil, fmt.Errorf("%w: the decision is answered, expired or withdrawn", ErrConflict)
 	}
-	picked := "key=" + key
-	if in.Other {
-		picked = "other=true"
-	}
-	e.audit(ctx, "user:"+user, "decision_answered", "", "", fmt.Sprintf("decision=%s %s comment_chars=%d", id, picked, utf8.RuneCountInString(comment)))
-	d, err = e.store.DecisionByID(ctx, id)
+	// The answer is recorded: the rest happens also when the request ends.
+	bk := context.WithoutCancel(ctx)
+	d, err = e.store.DecisionByID(bk, id)
 	if err != nil {
 		return nil, err
 	}
-	e.emit(Event{Name: EventDecisionAnswered, DecisionID: id})
+	if window == 0 {
+		e.answered(bk, d)
+	} else if d.Provisional() {
+		e.finishAnswerAt(d.AnswerFinalAt)
+	}
+	showDecisions(true, d)
 	return d, nil
+}
+
+// answered tells about an answer that is final. It is called once, by who
+// stored the state answered.
+func (e *Engine) answered(ctx context.Context, d *store.Decision) {
+	picked := "key=" + d.AnswerKey
+	if d.AnsweredOther() {
+		picked = "other=true"
+	}
+	e.audit(ctx, "user:"+d.AnsweredBy, "decision_answered", "", "", fmt.Sprintf("decision=%s %s comment_chars=%d", d.ID, picked, utf8.RuneCountInString(d.AnswerNote)))
+	e.emit(Event{Name: EventDecisionAnswered, DecisionID: d.ID})
+}
+
+// finishAnswerAt calls finishAnswers at t. A shutdown does not wait for it:
+// the next start goes on. An answer that was taken back until then, or given
+// anew, is not due when the timer of the first one ends.
+func (e *Engine) finishAnswerAt(t time.Time) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stopping() {
+		return
+	}
+	e.bg.Go(func() {
+		// Again when the clock was slowed down in between: the store compares
+		// with the clock, not with the time that passed.
+		for left := time.Until(t); left > 0; left = time.Until(t) {
+			select {
+			case <-e.ctx.Done():
+				return
+			case <-time.After(left):
+			}
+		}
+		e.finishAnswers()
+	})
+}
+
+// finishAnswers makes the answers final that can not be taken back any more
+// and tells about them. The timers, the start and the sweep call it; the store
+// gives each answer to one of them only. It is not cancelled between storing
+// an answer and telling about it.
+func (e *Engine) finishAnswers() {
+	ctx := e.detached()
+	ds, err := e.store.FinishAnswers(ctx)
+	if err != nil {
+		e.log.Error("finish answers of decisions", "error", err)
+	}
+	for _, d := range ds {
+		e.answered(ctx, d)
+	}
+}
+
+// resumeAnswers is for the start: answers that became final while approk was
+// down are finished, the others get their timer again.
+func (e *Engine) resumeAnswers(ctx context.Context) error {
+	e.finishAnswers()
+	ds, err := e.store.ProvisionalDecisions(ctx, "")
+	if err != nil {
+		return err
+	}
+	for _, d := range ds {
+		e.finishAnswerAt(d.AnswerFinalAt)
+	}
+	return nil
+}
+
+// The refusals of UndoDecision. The texts are shown to the person.
+var (
+	ErrUndoLate    = fmt.Errorf("%w: Too late. The answer has been sent.", ErrConflict) //nolint:revive,staticcheck // a sentence for the person, as the page has it
+	ErrUndoNothing = fmt.Errorf("%w: There is no answer to undo.", ErrConflict)         //nolint:revive,staticcheck // the same
+)
+
+// UndoDecision takes back the answer of a person while it is provisional: the
+// decision is open again, and nothing was sent. It returns the decision with
+// the answer that it had. The error is ErrForbidden for the answer of another
+// person, ErrUndoLate for a final one and ErrUndoNothing when there is none.
+func (e *Engine) UndoDecision(ctx context.Context, id, user string) (*store.Decision, error) {
+	d, ok, err := e.store.UndoAnswer(ctx, id, user)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, ErrNotFound
+	case err != nil:
+		return nil, err
+	case ok:
+		e.audit(context.WithoutCancel(ctx), "user:"+user, "decision_answer_undone", "", "", "decision="+id)
+		showDecisions(true, d)
+		return d, nil
+	case d.State == store.DecisionAnswered:
+		return nil, ErrUndoLate
+	case !d.Provisional():
+		return nil, ErrUndoNothing
+	case d.AnsweredBy != user:
+		return nil, fmt.Errorf("%w: only the person who answered can undo it", ErrForbidden)
+	}
+	return nil, ErrUndoLate
+}
+
+// UndoableDecisions lists the decisions whose answer the user can take back
+// now, the newest answer first, as a user sees them.
+func (e *Engine) UndoableDecisions(ctx context.Context, user string) ([]*store.Decision, error) {
+	ds, err := e.store.ProvisionalDecisions(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	ds = slices.DeleteFunc(ds, func(d *store.Decision) bool { return !d.AnswerFinalAt.After(time.Now()) })
+	showDecisions(true, ds...)
+	return ds, nil
+}
+
+// CancelDecision withdraws an open decision of the client c. One that does not
+// exist and one of another client are the same ErrNotFound, also for a client
+// that may read all decisions. A decision that is withdrawn already is
+// returned as it is; one that is answered or expired is ErrConflict.
+func (e *Engine) CancelDecision(ctx context.Context, c *store.Client, id string) (*store.Decision, error) {
+	if !c.Permissions.AskDecision {
+		return nil, fmt.Errorf("%w: client lacks the ask_decision right", ErrForbidden)
+	}
+	if _, err := e.Decision(ctx, id, c.ID); err != nil {
+		return nil, err
+	}
+	ok, err := e.store.CancelDecision(ctx, id, c.ID)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		bk := context.WithoutCancel(ctx)
+		e.audit(bk, "client:"+c.Name, "decision_cancelled", "", "", "decision="+id)
+		e.emit(Event{Name: EventDecisionCancelled, DecisionID: id})
+	}
+	d, err := e.store.DecisionByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	// The client learns that there is an answer, not which one: it can still be
+	// taken back, and then withdrawing works again.
+	if d.Provisional() {
+		return nil, fmt.Errorf("%w: a person has just answered", ErrConflict)
+	}
+	showDecisions(false, d)
+	switch d.State {
+	case store.DecisionCancelled:
+		return d, nil
+	case store.DecisionOpen: // the answer was taken back a moment ago
+		return nil, fmt.Errorf("%w: a person has just answered and taken it back, try again", ErrConflict)
+	}
+	return nil, fmt.Errorf("%w: the decision is %s and cannot be withdrawn", ErrConflict, d.State)
 }
 
 // Decision returns a decision. A client (clientID not empty) sees only its
 // own, another one is ErrNotFound. An open decision past its time reads as
-// expired before the sweep has recorded it.
+// expired before the sweep has recorded it. It is what a client sees: a
+// provisional answer is not in it, also with an empty clientID (a client with
+// read_all_decisions). For a user there is UserDecision.
 func (e *Engine) Decision(ctx context.Context, id, clientID string) (*store.Decision, error) {
+	return e.decision(ctx, id, clientID, false)
+}
+
+// UserDecision is Decision for a user, who sees a provisional answer as
+// answered, with the time until which it can be taken back.
+func (e *Engine) UserDecision(ctx context.Context, id string) (*store.Decision, error) {
+	return e.decision(ctx, id, "", true)
+}
+
+func (e *Engine) decision(ctx context.Context, id, clientID string, user bool) (*store.Decision, error) {
 	d, err := e.store.DecisionByID(ctx, id)
 	if errors.Is(err, store.ErrNotFound) || (err == nil && clientID != "" && d.ClientID != clientID) {
 		return nil, ErrNotFound
 	} else if err != nil {
 		return nil, err
 	}
-	showExpired(d)
+	showDecisions(user, d)
 	return d, nil
 }
 
 // checkDecisionState refuses a filter that is no state; empty is no filter.
 func checkDecisionState(state string) error {
 	switch state {
-	case "", store.DecisionOpen, store.DecisionAnswered, store.DecisionExpired:
+	case "", store.DecisionOpen, store.DecisionAnswered, store.DecisionExpired, store.DecisionCancelled:
 		return nil
 	}
-	return decisionInvalid("state must be open, answered or expired")
+	return decisionInvalid("state must be open, answered, expired or cancelled")
 }
 
 // Decisions lists decisions, the newest first, at most 200; clientID and
-// state (open, answered, expired) filter when not empty. Of more than 200
+// state (see checkDecisionState) filter when not empty. Of more than 200
 // open ones it lists the 200 oldest: they expire first, and newer questions
-// must not push them out. An open decision past its time reads as expired.
+// must not push them out. An open decision past its time reads as expired. Like
+// Decision it is what a client sees.
 func (e *Engine) Decisions(ctx context.Context, clientID, state string) ([]*store.Decision, error) {
 	ds, _, err := e.DecisionsMore(ctx, clientID, state)
 	return ds, err
@@ -472,10 +645,29 @@ func (e *Engine) Decisions(ctx context.Context, clientID, state string) ([]*stor
 
 // DecisionsMore is Decisions and whether there are more than it lists.
 func (e *Engine) DecisionsMore(ctx context.Context, clientID, state string) (ds []*store.Decision, more bool, err error) {
+	return e.decisionsMore(ctx, clientID, state, false)
+}
+
+// UserDecisions is Decisions of all clients for a user (see UserDecision).
+func (e *Engine) UserDecisions(ctx context.Context, state string) ([]*store.Decision, error) {
+	ds, _, err := e.UserDecisionsMore(ctx, state)
+	return ds, err
+}
+
+// UserDecisionsMore is UserDecisions and whether there are more than it lists.
+func (e *Engine) UserDecisionsMore(ctx context.Context, state string) (ds []*store.Decision, more bool, err error) {
+	return e.decisionsMore(ctx, "", state, true)
+}
+
+func (e *Engine) decisionsMore(ctx context.Context, clientID, state string, user bool) (ds []*store.Decision, more bool, err error) {
 	if err := checkDecisionState(state); err != nil {
 		return nil, false, err
 	}
-	ds, err = e.store.Decisions(ctx, clientID, state, MaxDecisionList+1)
+	if user {
+		ds, err = e.store.UserDecisions(ctx, state, MaxDecisionList+1)
+	} else {
+		ds, err = e.store.Decisions(ctx, clientID, state, MaxDecisionList+1)
+	}
 	if err != nil {
 		return nil, false, err
 	}
@@ -486,9 +678,7 @@ func (e *Engine) DecisionsMore(ctx context.Context, clientID, state string) (ds 
 			ds = ds[:MaxDecisionList]
 		}
 	}
-	if state != store.DecisionOpen {
-		showExpired(ds...)
-	}
+	showDecisions(user, ds...)
 	return ds, more, nil
 }
 
@@ -498,11 +688,13 @@ type DecisionSearch struct {
 	// ClientID limits the list to the decisions of one client. Empty means
 	// the decisions of all clients: only for a caller that may see them.
 	ClientID string
-	State    string
-	Query    string // a part of the question
-	Ticket   string // the exact ticket_url
-	Before   string // the ID of the last decision of the page before
-	Limit    int    // 1 to MaxDecisionList
+	// User says that a user reads, not a client (see UserDecision).
+	User   bool
+	State  string
+	Query  string // a part of the question
+	Ticket string // the exact ticket_url
+	Before string // the ID of the last decision of the page before
+	Limit  int    // 1 to MaxDecisionList
 }
 
 // ListDecisions lists the decisions of a search strictly newest first, and
@@ -520,7 +712,7 @@ func (e *Engine) ListDecisions(ctx context.Context, in DecisionSearch) ([]*store
 	if utf8.RuneCountInString(in.Query) > MaxDecisionSearch {
 		return nil, false, decisionInvalid("q must have 1 to %d characters", MaxDecisionSearch)
 	}
-	f := store.DecisionFilter{ClientID: in.ClientID, State: in.State, Query: in.Query, TicketURL: in.Ticket, Limit: in.Limit + 1}
+	f := store.DecisionFilter{ClientID: in.ClientID, State: in.State, User: in.User, Query: in.Query, TicketURL: in.Ticket, Limit: in.Limit + 1}
 	if in.Before != "" {
 		d, err := e.Decision(ctx, in.Before, in.ClientID)
 		if errors.Is(err, ErrNotFound) {
@@ -538,15 +730,24 @@ func (e *Engine) ListDecisions(ctx context.Context, in DecisionSearch) ([]*store
 	if more {
 		ds = ds[:in.Limit]
 	}
-	if in.State != store.DecisionOpen {
-		showExpired(ds...)
-	}
+	showDecisions(in.User, ds...)
 	return ds, more, nil
 }
 
-func showExpired(ds ...*store.Decision) {
+// showDecisions turns decisions as they are stored into what a user or a
+// client sees. It is the one place that decides who sees a provisional answer:
+// a user sees it as answered, a client an open decision without a trace of it,
+// also when its time is over in the meantime. An open decision past its time
+// reads as expired.
+func showDecisions(user bool, ds ...*store.Decision) {
 	for _, d := range ds {
-		if d.State == store.DecisionOpen && time.Now().After(d.ExpiresAt) {
+		switch {
+		case d.Provisional() && user:
+			d.State = store.DecisionAnswered
+		case d.Provisional():
+			d.AnswerKey, d.AnswerNote, d.AnsweredBy = "", "", ""
+			d.AnsweredAt, d.AnswerFinalAt = time.Time{}, time.Time{}
+		case d.State == store.DecisionOpen && time.Now().After(d.ExpiresAt):
 			d.State = store.DecisionExpired
 		}
 	}

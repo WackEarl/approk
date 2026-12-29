@@ -67,6 +67,7 @@ executors:
 	cfg.Paths.Data, cfg.Paths.Actions, cfg.Paths.Archive = dir+"/data", dir+"/actions", dir+"/archive"
 	cfg.Locks.WaitTimeout = action.Duration(300 * time.Millisecond)
 	cfg.Limits.KillGrace = action.Duration(100 * time.Millisecond)
+	cfg.Decisions.UndoWindow = new(config.Duration) // an answer is final at once; the tests of the undo set it
 	if tweak != nil {
 		tweak(cfg)
 	}

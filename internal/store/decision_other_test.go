@@ -11,7 +11,7 @@ func TestDecisionOtherRoundTrip(t *testing.T) {
 	for _, allow := range []bool{false, true} {
 		d := newDecision("c1", time.Hour)
 		d.AllowOther = allow
-		if err := s.CreateDecision(t.Context(), d, 0); err != nil {
+		if err := s.CreateDecision(t.Context(), d, 0, 0); err != nil {
 			t.Fatal(err)
 		}
 		got, err := s.DecisionByID(t.Context(), d.ID)

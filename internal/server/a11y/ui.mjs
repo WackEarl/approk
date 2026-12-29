@@ -4,7 +4,7 @@
 // and the closed "Save as template…" box of the run page.
 // Called by TestThemeToggleBrowser, TestUsersTableMobile,
 // TestArgumentsViewBrowser, TestStatusPageBrowser and TestSaveAsTemplateBrowser:
-//   node ui.mjs <base url> <theme|users|args|status|template|decision|review-form|review-status|display|multiple|other> [path]
+//   node ui.mjs <base url> <theme|users|args|status|template|decision|review-form|review-status|display|multiple|other|undo> [path]
 // Needs APPROK_UI_USER and APPROK_UI_PASSWORD: an admin to sign in as.
 // Exit code 1 when a check fails. Screenshots go to APPROK_UI_SHOTS when set.
 import { chromium } from "playwright";
@@ -14,8 +14,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { newContext } from "./signin.mjs";
 
 const [base, suite, suitePath, nestedPath, decidedPath] = process.argv.slice(2);
-if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status", "display", "multiple", "other"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status" || suite === "display" || suite === "multiple" || suite === "other") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
-  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]|review-status [approval paths]|display [paths]|multiple [single, open, answered, one more open path]|other [path without a text field, then three per size: single, single, multiple]>");
+if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status", "display", "multiple", "other", "undo"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status" || suite === "display" || suite === "multiple" || suite === "other" || suite === "undo") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
+  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]|review-status [approval paths]|display [paths]|multiple [single, open, answered, one more open path]|other [path without a text field, then three per size: single, single, multiple]|undo [open path, then 13 to answer]>");
   process.exit(2);
 }
 if (!process.env.APPROK_UI_USER) {
@@ -1289,6 +1289,118 @@ async function otherSuite() {
   }
 }
 
+// The notice with the answers that can be taken back, at 390 px. Paths: an
+// open decision with a long page, then the decisions to answer: 5 and 1 with
+// JavaScript, 1 to take back, 5 and 1 without JavaScript.
+async function undoSuite() {
+  const [open, ...rest] = process.argv.slice(4);
+  const url = (p) => new URL(p, base).href;
+  // The place of every control of the page, and of the notice.
+  const measure = (page) => page.evaluate(() => {
+    const box = (el) => { const r = el.getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, width: r.width, height: r.height }; };
+    const seen = (el) => { const r = el.getBoundingClientRect(); return r.width > 1 && r.height > 1 && getComputedStyle(el).visibility !== "hidden"; };
+    const controls = [...document.querySelectorAll("header :is(a, button), main :is(a, button, input, textarea, summary)")].filter(seen);
+    const bar = document.querySelector(".undo-bar");
+    return {
+      controls: controls.map((el) => ({ what: `${el.tagName} ${el.name || ""} ${(el.textContent || "").trim().slice(0, 20)}`, ...box(el) })),
+      bar: bar && box(bar), rows: [...document.querySelectorAll(".undo-row")].map((el) => ({ over: getComputedStyle(el).visibility === "hidden", left: el.querySelector(".undo-left").textContent, ...box(el) })),
+      buttons: [...document.querySelectorAll(".undo-row button")].map(box),
+      inner: window.innerHeight, y: window.scrollY, end: window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 1,
+      wide: document.documentElement.scrollWidth > window.innerWidth, long: document.documentElement.scrollHeight > window.innerHeight,
+    };
+  });
+  const toEnd = (page) => page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  const toTop = (page) => page.evaluate(() => window.scrollTo(0, 0));
+  // The update banner of pwa.js, at the same place of the window.
+  const banner = (page, on) => page.evaluate((show) => {
+    document.getElementById("update-banner")?.remove();
+    if (!show) return;
+    const bar = document.createElement("div");
+    bar.id = "update-banner";
+    bar.className = "update-banner";
+    bar.innerHTML = "<span>A new version of approk is available.</span><button type=button>Reload</button>";
+    document.body.append(bar);
+  }, on);
+  // Whether a tap on the middle of every Undo button hits it, each scrolled
+  // into view inside of the notice.
+  const reachable = (page) => page.evaluate(() => [...document.querySelectorAll(".undo-row button")].every((b) => {
+    b.scrollIntoView({ block: "nearest" });
+    const r = b.getBoundingClientRect();
+    return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+  }));
+  const same = (a, b) => a.controls.length === b.controls.length && a.controls.every((c, i) => ["top", "bottom", "left", "width"].every((k) => Math.abs(c[k] - b.controls[i][k]) < 0.5));
+  const answer = async (page, path) => {
+    await page.goto(url(path), { waitUntil: "load" });
+    await page.click("button.choice");
+    await page.waitForLoadState("load");
+  };
+
+  for (const [scheme, height, js, offset] of [["light", 844, true, 0], ["dark", 600, false, 7]]) {
+    const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width: 390, height }, javaScriptEnabled: js });
+    const page = await ctx.newPage();
+    for (const [n, paths] of [[1, rest.slice(offset, offset + 1)], [5, rest.slice(offset + 1, offset + 6)]]) {
+      const tag = `[${scheme}, 390x${height}${js ? "" : ", no JavaScript"}, ${n} answered]`;
+      for (const p of paths) await answer(page, p);
+      const own = await measure(page);
+      check(own.rows.length === n, `${tag} the page after the answer has the notice (${own.rows.length} rows)`);
+      await page.goto(url(open), { waitUntil: "load" });
+      const top = await measure(page);
+      check(top.long && Math.abs(top.bar.bottom - top.inner) < 1, `${tag} the notice is at the bottom of the window while the page goes on below`);
+      check(top.bar.height <= top.inner * 0.4 + 1, `${tag} it takes at most 40% of the window (${Math.round(top.bar.height)} of ${top.inner} px)`);
+      check(top.buttons.every((b) => b.width >= 44 && b.height >= 44), `${tag} Undo is at least 44x44 px (${top.buttons.map((b) => `${Math.round(b.width)}x${Math.round(b.height)}`).join(", ")})`);
+      check(!top.wide, `${tag} the page does not scroll sideways`);
+      if (js) await axeChecks(page, tag); // axe needs scripts
+      await toTop(page);
+      await banner(page, true);
+      check(await reachable(page), `${tag} every Undo can be tapped, also with the update banner`);
+      await toEnd(page);
+      check(await reachable(page), `${tag} the same at the end of the page`);
+      await banner(page, false);
+      await toEnd(page);
+      const end = await measure(page);
+      const last = end.controls.reduce((a, b) => (b.bottom > a.bottom ? b : a));
+      check(end.end && last.bottom <= end.bar.top && last.top >= 0, `${tag} at the end of the page the last control (${last.what}) is above the notice (${Math.round(last.bottom)} <= ${Math.round(end.bar.top)})`);
+      await shot(page, `undo-${scheme}-${n}-${js ? "js" : "plain"}`);
+      // A page that is shorter than the window.
+      const list = await ctx.newPage();
+      await list.goto(url("/decisions"), { waitUntil: "load" });
+      await list.evaluate(() => { document.querySelector("main").replaceChildren(document.querySelector("h1")); });
+      const short = await measure(list);
+      check(!short.long && Math.abs(short.bar.bottom - short.inner) < 1, `${tag} on a short page the notice is at the bottom of the window`);
+      await list.close();
+
+      if (js) {
+        check(end.rows.every((r) => !r.over && Number(r.left) >= 1 && Number(r.left) <= 20), `${tag} the rows count down (${end.rows.map((r) => r.left).join(", ")} s)`);
+        await page.waitForFunction(() => [...document.querySelectorAll(".undo-row")].every((r) => getComputedStyle(r).visibility === "hidden"), null, { timeout: 30000 });
+        const over = await measure(page);
+        check(over.y === end.y && same(over, end), `${tag} at the end of the page nothing moves when the rows are over`);
+        await toTop(page);
+        const overTop = await measure(page);
+        check(same(overTop, top), `${tag} nor at its top`);
+        await banner(page, true);
+        check(await page.evaluate(() => { const b = document.querySelector("#update-banner button"); const r = b.getBoundingClientRect(); return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)); }), `${tag} the update banner can be tapped when the rows are over`);
+      } else {
+        await page.waitForTimeout(21000);
+        const over = await measure(page);
+        check(over.rows.length === n && over.rows.every((r) => !r.over) && same(over, end), `${tag} the rows stay, nothing moves`);
+        const [resp] = await Promise.all([page.waitForNavigation(), page.locator(".undo-row button").first().click()]);
+        check(resp.status() === 409 && (await page.textContent("main")).includes("Too late. The answer has been sent."), `${tag} a late Undo says that it is too late (${resp.status()})`);
+      }
+    }
+    if (js) {
+      const tag = `[${scheme}, 390x${height}, taken back]`;
+      await answer(page, rest[6]);
+      await Promise.all([page.waitForNavigation(), page.click(".undo-row button")]);
+      const text = await page.textContent("main");
+      check(text.includes("Undone. Nothing was sent. Your answer was: "), `${tag} the page says so`);
+      check((await page.locator("button.choice").count()) === 2 && (await page.locator(".undo-row").count()) === 0, `${tag} the decision can be answered again and the notice is gone`);
+      await shot(page, `undo-${scheme}-done`);
+      await axeChecks(page, tag);
+    }
+    await ctx.close();
+  }
+}
+
 if (suite === "theme") await themeSuite();
 else if (suite === "inbox") await inboxSuite();
 else if (suite === "next") await nextSuite();
@@ -1297,6 +1409,7 @@ else if (suite === "review-status") await reviewStatusSuite();
 else if (suite === "display") await displaySuite();
 else if (suite === "multiple") await multipleSuite();
 else if (suite === "other") await otherSuite();
+else if (suite === "undo") await undoSuite();
 else if (suite === "status") await statusSuite();
 else if (suite === "template") await templateSuite();
 else if (suite === "decision") {

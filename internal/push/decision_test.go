@@ -16,7 +16,7 @@ func (en *env) decision(t *testing.T, id, question, doc string, ttl time.Duratio
 	t.Helper()
 	d := &store.Decision{ID: id, ClientID: "c1", Question: question, DocumentID: doc, AllowComment: true, ExpiresAt: time.Now().Add(ttl),
 		Options: []store.DecisionOption{{Key: "a", Label: "A"}, {Key: "b", Label: "B"}}}
-	if err := en.st.CreateDecision(t.Context(), d, 0); err != nil {
+	if err := en.st.CreateDecision(t.Context(), d, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -68,7 +68,7 @@ func TestDecisionNotificationGoesToApproversOnly(t *testing.T) {
 }
 
 func TestDecisionAnsweredOrExpiredWithdrawsItsNotification(t *testing.T) {
-	for _, how := range []string{"answered", "expired"} {
+	for _, how := range []string{"answered", "withdrawn", "expired"} {
 		t.Run(how, func(t *testing.T) {
 			en := newEnv(t)
 			en.subscribe(t, "ua", "/push/p")
@@ -77,12 +77,16 @@ func TestDecisionAnsweredOrExpiredWithdrawsItsNotification(t *testing.T) {
 			shown := wait(t, en.fake)
 
 			ev := engine.Event{DecisionID: "d1"}
-			if how == "answered" {
+			switch how {
+			case "answered":
 				ev.Name = engine.EventDecisionAnswered
 				if ok, err := en.st.AnswerDecision(t.Context(), "d1", "a", "", "alice"); err != nil || !ok {
 					t.Fatal(ok, err)
 				}
-			} else {
+			case "withdrawn":
+				ev.Name = engine.EventDecisionCancelled
+				en.withdraw(t, "d1")
+			default:
 				ev.Name = engine.EventDecisionExpired
 				en.decision(t, "old", "q", "", -time.Minute)
 				if _, err := en.st.ExpireDecisionsBefore(t.Context(), time.Now()); err != nil {
@@ -108,24 +112,39 @@ func TestDecisionAnsweredOrExpiredWithdrawsItsNotification(t *testing.T) {
 	}
 }
 
+// withdraw takes a decision back as the client that asked it.
+func (en *env) withdraw(t *testing.T, id string) {
+	t.Helper()
+	d, err := en.st.DecisionByID(t.Context(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := en.st.CancelDecision(t.Context(), id, d.ClientID); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+}
+
 func TestDecisionStillOpenIsNotWithdrawn(t *testing.T) {
 	en := newEnv(t)
 	en.subscribe(t, "ua", "/push/p")
 	en.decision(t, "d1", "q", "", time.Hour)
 	en.svc.Notify(engine.Event{Name: engine.EventDecisionAnswered, DecisionID: "d1"})
 	en.svc.Notify(engine.Event{Name: engine.EventDecisionExpired, DecisionID: "d1"})
+	en.svc.Notify(engine.Event{Name: engine.EventDecisionCancelled, DecisionID: "d1"})
 	en.settle(t)
 	en.fake.ExpectNone(t)
 }
 
-// An unknown, answered or expired decision is not announced.
+// An unknown, answered, withdrawn or expired decision is not announced.
 func TestDecisionNotOpenIsNotAnnounced(t *testing.T) {
 	en := newEnv(t)
 	en.subscribe(t, "ua", "/push/p")
 	en.decision(t, "answered", "q", "", time.Hour)
 	en.st.AnswerDecision(t.Context(), "answered", "a", "", "alice")
 	en.decision(t, "late", "q", "", -time.Minute)
-	for _, id := range []string{"answered", "late", "unknown"} {
+	en.decision(t, "withdrawn", "q", "", time.Hour)
+	en.withdraw(t, "withdrawn")
+	for _, id := range []string{"answered", "withdrawn", "late", "unknown"} {
 		en.svc.Notify(engine.Event{Name: engine.EventDecisionRequested, DecisionID: id})
 	}
 	en.settle(t)
@@ -147,6 +166,22 @@ func TestDecisionAnsweredBeforeTheFirstAttemptIsDropped(t *testing.T) {
 	en.settle(t)
 	if got := en.fake.Hits.Load(); got != 0 {
 		t.Fatalf("%d requests for an answered decision", got)
+	}
+}
+
+func TestDecisionWithdrawnBeforeTheFirstAttemptIsDropped(t *testing.T) {
+	en := newEnv(t)
+	_, sub := en.subscribe(t, "ua", "/push/p")
+	en.decision(t, "d1", "q", "", time.Hour)
+	o := en.svc.message(t.Context(), engine.Event{Name: engine.EventDecisionRequested, DecisionID: "d1"})
+	if o == nil {
+		t.Fatal("no message for an open decision")
+	}
+	en.withdraw(t, "d1")
+	en.svc.dispatch(sub, o)
+	en.settle(t)
+	if got := en.fake.Hits.Load(); got != 0 {
+		t.Fatalf("%d requests for a withdrawn decision", got)
 	}
 }
 
@@ -178,5 +213,35 @@ func TestDecisionRetryAfterTheAnswerSendsNothing(t *testing.T) {
 	en.settle(t)
 	if got := en.fake.Hits.Load(); got != 1 {
 		t.Fatalf("%d requests: the retry after the answer must not be sent", got)
+	}
+}
+
+// While an answer can be taken back nothing is closed and nothing is
+// announced; the notification is closed when the answer is final.
+func TestDecisionProvisionalAnswerIsQuiet(t *testing.T) {
+	en := newEnv(t)
+	_, sub := en.subscribe(t, "ua", "/push/p")
+	en.decision(t, "d1", "q", "", time.Hour)
+	o := en.svc.message(t.Context(), engine.Event{Name: engine.EventDecisionRequested, DecisionID: "d1"})
+	if o == nil {
+		t.Fatal("no message for an open decision")
+	}
+	if ok, err := en.st.HoldAnswer(t.Context(), "d1", "a", "", "alice", 200*time.Millisecond); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	en.svc.dispatch(sub, o) // it was not delivered before the answer
+	en.svc.Notify(engine.Event{Name: engine.EventDecisionRequested, DecisionID: "d1"})
+	en.svc.Notify(engine.Event{Name: engine.EventDecisionAnswered, DecisionID: "d1"})
+	en.settle(t)
+	if got := en.fake.Hits.Load(); got != 0 {
+		t.Fatalf("%d requests while the answer can be taken back", got)
+	}
+	time.Sleep(250 * time.Millisecond)
+	if ds, err := en.st.FinishAnswers(t.Context()); err != nil || len(ds) != 1 {
+		t.Fatal(ds, err)
+	}
+	en.svc.Notify(engine.Event{Name: engine.EventDecisionAnswered, DecisionID: "d1"})
+	if got := wait(t, en.fake); !got.msg.Close || got.msg.Tag != "decision:d1" {
+		t.Errorf("close message %+v", got.msg)
 	}
 }

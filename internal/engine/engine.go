@@ -428,6 +428,9 @@ func (e *Engine) Start(ctx context.Context) error {
 	// A hold that ended while approk was down (or whose reviews were answered)
 	// is released now, not at the first sweep.
 	e.releaseHolds(ctx)
+	if err := e.resumeAnswers(ctx); err != nil {
+		return err
+	}
 	e.bg.Add(1)
 	go e.background(e.ctx)
 	e.started.Store(true)
@@ -774,6 +777,7 @@ func (e *Engine) background(ctx context.Context) {
 			return
 		case <-sweep.C:
 			e.ExpireApprovals(ctx)
+			e.finishAnswers() // what a timer missed, for example after the clock was set back
 			e.ExpireDecisions(ctx)
 			e.releaseHolds(ctx)
 			if !cleaning && time.Since(lastJanitor) > time.Hour {
@@ -816,11 +820,13 @@ const (
 	// EventReviewRequested asks a client for a review of a run. The callback
 	// goes to the reviewer client, not to the client that requested the run.
 	EventReviewRequested = "review_requested"
-	// EventDecisionRequested is for local listeners (push) only; it is not
-	// sent as a callback. The other two go to the client that asked.
+	// EventDecisionRequested and EventDecisionCancelled (the client that asked
+	// withdrew it) are for local listeners (push) only; they are not sent as
+	// a callback. The other two go to the client that asked.
 	EventDecisionRequested = "decision_requested"
 	EventDecisionAnswered  = "decision_answered"
 	EventDecisionExpired   = "decision_expired"
+	EventDecisionCancelled = "decision_cancelled"
 	// EventSubmissionRequested is for local listeners (push) only; it is
 	// not sent as a callback.
 	EventSubmissionRequested = "action_submission_requested"
@@ -837,7 +843,7 @@ type Event struct {
 	RunID        string
 	SubmissionID string
 	ReviewID     string // review_requested
-	DecisionID   string // decision_requested, decision_answered, decision_expired
+	DecisionID   string // decision_requested, decision_answered, decision_expired, decision_cancelled
 	// Review is the result of the reviews for an approval_requested that was
 	// held until they were answered (review.hold_until_answered): HoldOK,
 	// HoldFailed or HoldTimeout. Empty when the approval was not held or
