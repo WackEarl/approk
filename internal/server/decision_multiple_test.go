@@ -195,7 +195,10 @@ func TestDecisionMultiplePage(t *testing.T) {
 	_, body := alice.page(path)
 	inOrder(t, body, "Your answer</h2>", `<button type="submit" class="sr-only" disabled hidden`, `name="comment"`, "Choose 1 to 2", `value="c"`, `value="a"`, `value="b"`, `name="auto_next"`, "Send answer</button>")
 	lacks(t, body, "checked", `role="alert"`, "autofocus", "aria-invalid", "the tap on an answer sends it", `<button type="submit" name="key"`)
-	contains(t, body, `<label class="choice recommended"><input type="checkbox" name="key" value="c"><span class="choice-label">Back up</span><span class="sr-only"> (recommended)</span></label>`)
+	contains(t, body, `<label class="choice recommended"><input type="checkbox" name="key" value="c"><span class="choice-label">Back up</span> <span class="chip">Recommended</span></label>`)
+	if n := strings.Count(strings.ToLower(body), "recommended<"); n != 1 {
+		t.Errorf("the page shows Recommended %d times, want once", n)
+	}
 
 	// Without the right to answer: the options and how many count.
 	_, viewer := victor.page(path)

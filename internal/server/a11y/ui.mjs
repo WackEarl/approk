@@ -1070,6 +1070,8 @@ const commentIsFirst = (page) => page.evaluate(() => {
   return !!c && !!k && !!(c.compareDocumentPosition(k) & Node.DOCUMENT_POSITION_FOLLOWING);
 });
 
+const rowColors = (page) => page.evaluate(() => [...document.querySelectorAll(".choices label.choice")].map((r) => getComputedStyle(r).backgroundColor));
+
 // A decision that takes several answers: checkboxes in rows of at least 56 px
 // that are tappable as a whole, the comment above the options as with one
 // answer, nothing sent by Enter, and wrong input comes back filled in with the
@@ -1091,16 +1093,29 @@ async function multipleSuite() {
       const rects = rows.map((r) => r.getBoundingClientRect());
       return {
         n: rows.length, heights: rects.map((r) => Math.round(r.height)), widths: rects.map((r) => Math.round(r.width)),
-        checked: document.querySelectorAll('[name="key"]:checked').length, first: rows[0].classList.contains("recommended"),
+        checked: document.querySelectorAll('[name="key"]:checked').length, chips: rows.map((r) => !!r.querySelector(".chip")),
         main: Math.round(document.getElementById("main").getBoundingClientRect().width),
         wide: document.documentElement.scrollWidth > window.innerWidth, sent: Math.round(document.querySelector(".send button").getBoundingClientRect().height),
       };
     });
-    check(m.n === 6 && m.checked === 0 && m.first, `${tag} six options, the recommended one first, none ticked (${JSON.stringify(m)})`);
+    check(m.n === 6 && m.checked === 0 && JSON.stringify(m.chips) === "[true,true,false,false,false,false]", `${tag} six options, the two recommended ones first, none ticked (${JSON.stringify(m)})`);
     check(m.heights.every((h) => h >= 56) && m.sent >= 56, `${tag} every row and the button are at least 56 px high (${m.heights}, ${m.sent})`);
     if (width < 500) check(m.widths.every((w) => w >= m.main - 40), `${tag} the rows use the full width (${m.widths} of ${m.main})`);
     check(!m.wide, `${tag} no sideways scrolling`);
     await axeChecks(page, `${tag} open:`);
+
+    // A filled row is a ticked one, whether it is recommended (0 and 1) or not.
+    await page.mouse.move(0, 0);
+    const plainRows = await rowColors(page);
+    check(plainRows.every((c) => c === plainRows[0]), `${tag} nothing ticked: a recommended row has the background of the others (${plainRows})`);
+    for (const i of [0, 2]) await page.locator(".choices input").nth(i).check();
+    await page.mouse.move(0, 0);
+    const rowsNow = await rowColors(page);
+    check(rowsNow[0] === rowsNow[2] && rowsNow[0] !== plainRows[0] && [1, 3, 4, 5].every((i) => rowsNow[i] === plainRows[0]), `${tag} only the two ticked rows are filled, both alike (${rowsNow})`);
+    check((await page.locator(".choices .chip:visible").count()) === 2 && (await page.getByRole("checkbox", { name: /[^ ] Recommended$/ }).count()) === 2, `${tag} "Recommended" is visible and read once, ticked or not`);
+    await axeChecks(page, `${tag} ticked:`);
+    await shot(page, `multiple-ticked-${scheme}-${width}`);
+    for (const i of [0, 2]) await page.locator(".choices input").nth(i).uncheck();
 
     // A tap at the far end of a row ticks it.
     const row = page.locator(".choices label.choice").nth(1);
@@ -1158,6 +1173,9 @@ async function multipleSuite() {
   const rows = page.locator(".choices label.choice");
   await rows.nth(0).click();
   await rows.nth(2).click();
+  await page.mouse.move(0, 0);
+  const colors = await rowColors(page);
+  check(colors[0] === colors[2] && colors[0] !== colors[1] && colors[1] === colors[3], `${tag} only the ticked rows are filled (${colors})`);
   await page.getByRole("button", { name: "Send answer" }).click();
   await page.waitForSelector(".answers");
   check((await page.locator(".answers li").count()) === 2 && (await page.locator(".comment-text").textContent()) === "kept text", `${tag} the answer has both options and the comment`);

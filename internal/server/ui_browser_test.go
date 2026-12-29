@@ -186,14 +186,16 @@ func longOptions() []map[string]any {
 
 // TestDecisionMultipleBrowser: a decision that takes several answers has the
 // comment above its options like every decision, checkboxes in rows of at least
-// 56 px, sends nothing on Enter, and shows wrong input again with the message
+// 56 px of which only the ticked ones are filled, sends nothing on Enter, and shows wrong input again with the message
 // in view (390 px and 1280 px, light and dark, without JavaScript, axe).
 func TestDecisionMultipleBrowser(t *testing.T) {
 	uiBrowserWith(t, "multiple", func(en *env) []string {
 		bot := en.bearer(en.client("asker", store.Permissions{AskDecision: true}))
 		long := func(lo, hi int) string {
 			return webDecision(t, bot, func(m map[string]any) {
-				m["options"], m["multiple"], m["min_choices"], m["max_choices"] = longOptions(), true, lo, hi
+				opts := longOptions()
+				opts[4]["recommended"] = true // two of them, to compare a ticked one with one that is not
+				m["options"], m["multiple"], m["min_choices"], m["max_choices"] = opts, true, lo, hi
 				m["context"] = strings.Repeat("A paragraph of the long background.\n\n", 80)
 			})
 		}

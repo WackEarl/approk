@@ -41,7 +41,7 @@
   {{if $d.Multiple}}
   <p class="choice-hint" id="choice-hint">{{.Data.Hint}}</p>
   <div class="choices" role="group" aria-labelledby="options-h" aria-describedby="choice-hint">
-  {{range $i, $o := .Data.Options}}<label class="choice{{if .Recommended}} recommended{{end}}"><input type="checkbox" name="key" value="{{.Key}}"{{if index $f.Picked .Key}} checked{{end}}{{if $f.ChoiceError}} aria-invalid="true" aria-describedby="choice-error"{{if eq $i $.Data.Last}} autofocus{{end}}{{end}}><span class="choice-label">{{.Label}}</span>{{if .Recommended}}<span class="sr-only"> (recommended)</span>{{end}}</label>
+  {{range $i, $o := .Data.Options}}<label class="choice{{if .Recommended}} recommended{{end}}"><input type="checkbox" name="key" value="{{.Key}}"{{if index $f.Picked .Key}} checked{{end}}{{if $f.ChoiceError}} aria-invalid="true" aria-describedby="choice-error"{{if eq $i $.Data.Last}} autofocus{{end}}{{end}}><span class="choice-label">{{.Label}}</span>{{if .Recommended}} <span class="chip">Recommended</span>{{end}}</label>
   {{end}}
   </div>
   {{with $f.ChoiceError}}<p class="field-error" id="choice-error" role="alert">{{.}}</p>{{end}}
