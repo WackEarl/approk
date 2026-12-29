@@ -466,7 +466,12 @@ func TestDeadSubscriptionsAreRemoved(t *testing.T) {
 			if got := en.fake.Hits.Load(); got != 2 {
 				t.Fatalf("%d requests, a dead device must not be retried", got)
 			}
+			// The audit entry is written after the device is deleted.
 			es, _ := en.st.SearchAudit(t.Context(), store.AuditFilter{Event: "push_device_removed", Limit: 5})
+			for deadline := time.Now().Add(5 * time.Second); len(es) == 0 && time.Now().Before(deadline); {
+				time.Sleep(10 * time.Millisecond)
+				es, _ = en.st.SearchAudit(t.Context(), store.AuditFilter{Event: "push_device_removed", Limit: 5})
+			}
 			if len(es) != 1 || !strings.Contains(es[0].Details, "device="+dead.ID) || !strings.Contains(es[0].Details, fmt.Sprintf("HTTP %d", code)) ||
 				strings.Contains(es[0].Details, "/push/dead") {
 				t.Fatalf("audit: %+v", es)
