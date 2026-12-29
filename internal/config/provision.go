@@ -80,8 +80,9 @@ func (c *Config) checkProvision() []string {
 		}
 		seen := map[string]bool{}
 		for _, a := range cl.Actions {
+			a = strings.TrimSpace(a) // as admin.CheckActions
 			switch {
-			case strings.TrimSpace(a) == "":
+			case a == "":
 				out = append(out, label+".actions: contains an empty entry")
 			case seen[a]:
 				out = append(out, fmt.Sprintf("%s.actions: %q is listed twice", label, a))

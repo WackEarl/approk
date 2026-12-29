@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/WackEarl/approk/internal/admin"
+	"github.com/WackEarl/approk/internal/auth"
 	"github.com/WackEarl/approk/internal/store"
 )
 
@@ -163,5 +164,81 @@ func TestProvisionReconcileReadAllDecisions(t *testing.T) {
 	es := e.rightsEntries()
 	if len(es) != 2 || es[1].Details != "client=bot +read_all_decisions" || es[0].Details != "client=bot -read_all_decisions" {
 		t.Errorf("audit %+v", es)
+	}
+}
+
+func spaced() store.Permissions { return store.Permissions{Actions: []string{"a "}} }
+
+func TestProvisionTrimReconcile(t *testing.T) {
+	e := newEnv(t)
+	p := spaced()
+	for start := 1; start <= 2; start++ {
+		if err := e.run(e.clientOpts(tokenA, p, true)); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.rightsOf("bot").Actions; !reflect.DeepEqual(got, []string{"a"}) {
+			t.Errorf("start %d: actions %q", start, got)
+		}
+		if es := e.rightsEntries(); len(es) != 0 {
+			t.Errorf("start %d: audit %+v", start, es)
+		}
+	}
+	if p.Actions[0] != "a " {
+		t.Errorf("the list of the caller changed: %q", p.Actions)
+	}
+}
+
+func TestProvisionTrimReconcileOff(t *testing.T) {
+	e := newEnv(t)
+	if err := e.run(e.clientOpts(tokenA, spaced(), false)); err != nil {
+		t.Fatal(err)
+	}
+	e.log.Reset()
+	if err := e.run(e.clientOpts(tokenA, spaced(), false)); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(e.log.String(), "rights differ") {
+		t.Errorf("second start:\n%s", e.log.String())
+	}
+}
+
+// A repeated action is refused before anything is created.
+func TestProvisionTrimDuplicate(t *testing.T) {
+	e := newEnv(t)
+	opts := e.clientOpts(tokenA, store.Permissions{Actions: []string{"a", "a "}}, false)
+	opts.Users = []User{{Name: "tester", Role: "approver", SecretFile: e.file("tester", "correct-horse-battery\n")}}
+	err := e.run(opts)
+	if err == nil || !strings.Contains(err.Error(), "provision.clients.bot: ") || !strings.Contains(err.Error(), "listed twice") {
+		t.Fatalf("err = %v", err)
+	}
+	if us := e.users(); len(us) != 0 {
+		t.Errorf("users created: %v", us)
+	}
+	if cs, err := e.st.Clients(t.Context()); err != nil || len(cs) != 0 {
+		t.Errorf("clients created: %d, %v", len(cs), err)
+	}
+}
+
+// A client stored with the spaces is corrected once.
+func TestProvisionTrimStored(t *testing.T) {
+	e := newEnv(t)
+	prefix, hash, err := auth.ParseToken(tokenA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := &store.Client{ID: "01OLD", Name: "bot", TokenPrefix: prefix, TokenHash: hash, Permissions: spaced()}
+	if err := e.st.CreateClient(t.Context(), old); err != nil {
+		t.Fatal(err)
+	}
+	for start := 1; start <= 2; start++ {
+		if err := e.run(e.clientOpts(tokenA, spaced(), true)); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.rightsOf("bot").Actions; !reflect.DeepEqual(got, []string{"a"}) {
+			t.Errorf("start %d: actions %q", start, got)
+		}
+		if es := e.rightsEntries(); len(es) != 1 {
+			t.Errorf("start %d: %d audit entries, want 1", start, len(es))
+		}
 	}
 }

@@ -795,3 +795,14 @@ func TestDiffLimitsDefaultsAndValidation(t *testing.T) {
 		}
 	}
 }
+
+// Spaces around an action do not make it another one.
+func TestProvisionTrimActions(t *testing.T) {
+	_, err := Parse([]byte("provision: { clients: { a: { token_file: /t, actions: [a, 'a '] } } }"))
+	if err == nil || !strings.Contains(err.Error(), "provision.clients.a.actions") || !strings.Contains(err.Error(), "listed twice") {
+		t.Errorf("a and 'a ': err = %v", err)
+	}
+	if _, err := Parse([]byte("provision: { clients: { a: { token_file: /t, actions: ['a '] } } }")); err != nil {
+		t.Errorf("'a ' alone: %v", err)
+	}
+}
