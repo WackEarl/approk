@@ -679,6 +679,16 @@ async function decisionSuite() {
     }));
     check(posts.length === 0, `${tag} Enter in the comment field sends nothing (${posts.join(", ")})`);
     check(after.n === 3 && !after.text.includes("Answered:") && after.comment === "only a comment", `${tag} Enter in the comment field does not answer: still three buttons, no "Answered:" (${after.n})`);
+    // Enter on the checkbox must not answer either.
+    posts.length = 0;
+    page.on("request", onRequest);
+    await page.locator('[name="auto_next"]').focus();
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(600);
+    page.off("request", onRequest);
+    const boxed = await page.evaluate(() => ({ n: document.querySelectorAll(".choices button").length, text: document.body.innerText }));
+    check(posts.length === 0, `${tag} Enter on the checkbox sends nothing (${posts.join(", ")})`);
+    check(boxed.n === 3 && !boxed.text.includes("Answered:"), `${tag} Enter on the checkbox does not answer: still three buttons, no "Answered:" (${boxed.n})`);
     check(/^<button type="submit" class="sr-only" disabled="" hidden="" tabindex="-1" aria-hidden="true"><\/button>$/.test(after.first), `${tag} the first child of the form is the inert default button (${after.first})`);
     // The dummy must not be visible (a button rule once overrode [hidden]).
     const dummy = await page.evaluate(() => {

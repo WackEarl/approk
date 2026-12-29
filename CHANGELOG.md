@@ -42,6 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A run or a remaining revert that waits for a locked target no longer keeps a slot of `limits.max_parallel_runs`. A few runs on one locked target could stop the runs on all other targets for up to `locks.wait_timeout` (Vikunja 564).
 - A target that does not answer while the hourly cleanup removes old work directories no longer holds up the expiry of approvals, the release of held approvals and the reload of actions. Shutdown no longer waits for that cleanup without a limit (Vikunja 564).
 - After a restart, runs that continue after they restarted approk get their slots before the runs that were queued. They could wait behind those, with their locks held, until `limits.restart_wait` was over (Vikunja 564).
+- Enter on the checkbox "After answering, go to the next open decision" no longer answers the decision with its first option (Vikunja 799).
 
 ## [1.2.1] - 2026-12-28
 
