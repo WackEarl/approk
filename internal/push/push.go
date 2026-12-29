@@ -2,8 +2,9 @@
 // (RFC 8292) and encrypted payloads (RFC 8291) to the browsers of
 // approvers, so that a pending approval does not wait for someone to open
 // the page. The payload is a title, the action name and a path to open; it
-// never contains parameters, code or secrets, and approving always happens
-// on the approval page behind the login.
+// never contains code or secrets, and of the parameters only what the author
+// of the action put into the title and the requester of its display block.
+// Approving always happens on the approval page behind the login.
 //
 // A notification about an open approval or review is withdrawn once it is
 // decided: the service sends a close message with the same tag and the same
@@ -70,7 +71,7 @@ const (
 // content of a notification.
 type Message struct {
 	Title string `json:"title"`
-	Body  string `json:"body"`            // the action name
+	Body  string `json:"body"`            // the action name, or title and requester of a run with a display (see runName)
 	URL   string `json:"url"`             // local path, opened on click
 	Doc   string `json:"doc,omitempty"`   // local path of the document attached to the request, offered as a second action
 	Tag   string `json:"tag"`             // a newer notification with the same tag replaces the older one
@@ -233,6 +234,16 @@ func clip(s string) string {
 	return string([]rune(s)[:maxActionRunes-1]) + "…"
 }
 
+// runName names a run in a notification: its action, or for an action with a
+// display block the title of the run and who asked for it. Nothing else of the
+// display goes into a notification.
+func runName(r *store.Run) string {
+	if r.Display == nil {
+		return clip(r.ActionID)
+	}
+	return clip(r.Title + " · " + r.Display.Requester)
+}
+
 // outgoing is a message with the way it is delivered.
 type outgoing struct {
 	msg     *Message
@@ -353,7 +364,7 @@ func (s *Service) message(ctx context.Context, ev engine.Event) *outgoing {
 		if ev.Name == engine.EventApprovalVoted {
 			title = "Another approval needed"
 		}
-		m := &Message{Title: title, Body: clip(r.ActionID), URL: "/approvals/" + ap.ID,
+		m := &Message{Title: title, Body: runName(r), URL: "/approvals/" + ap.ID,
 			Tag: KindApproval + ":" + ap.ID, Kind: KindApproval, TS: ts}
 		if note := reviewNote(ev.Review); note != "" {
 			m.Body += "\n" + note
@@ -395,7 +406,7 @@ func (s *Service) message(ctx context.Context, ev engine.Event) *outgoing {
 		default:
 			return nil
 		}
-		m := &Message{Title: title, Body: clip(r.ActionID), URL: "/runs/" + r.ID,
+		m := &Message{Title: title, Body: runName(r), URL: "/runs/" + r.ID,
 			Tag: kind + ":" + r.ID, Kind: kind, TS: ts}
 		return &outgoing{msg: m, ttl: runEventTTL, urgency: webpush.UrgencyHigh, topic: topicFor(m.Tag)}
 	}
@@ -427,7 +438,7 @@ func (s *Service) closing(ctx context.Context, ev engine.Event) *outgoing {
 		if ev.Name == engine.EventRunFinished && ap.State != store.StateDenied && ap.State != store.ApprovalCancelled && ap.State != store.StateStale {
 			return nil
 		}
-		m = &Message{Title: "Approval closed", Body: clip(r.ActionID), URL: "/approvals/" + ap.ID,
+		m = &Message{Title: "Approval closed", Body: runName(r), URL: "/approvals/" + ap.ID,
 			Tag: KindApproval + ":" + ap.ID, Kind: KindApproval, TS: ts, Close: true}
 	case engine.EventSubmissionApproved, engine.EventSubmissionDenied, engine.EventSubmissionExpired:
 		v, err := s.st.SavedVersionByID(ctx, ev.SubmissionID)

@@ -245,3 +245,15 @@ if (live && window.EventSource) {
     part.close.focus();
   });
 })();
+
+// The reason on the run page: "Show more" is only there while something is cut. The page already leaves it out for a short
+// text; a longer one can still fit into four lines on a wide screen.
+(() => {
+  const more = document.querySelector("details.reason-more");
+  const text = document.querySelector(".reason.fold .reason-text");
+  if (!more || !text) return;
+  const check = () => { if (!more.open) more.hidden = text.scrollHeight <= text.clientHeight + 1; };
+  check();
+  window.addEventListener("resize", check);
+  if (document.fonts) document.fonts.ready.then(check);
+})();

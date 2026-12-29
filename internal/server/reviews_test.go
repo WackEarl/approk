@@ -443,7 +443,7 @@ func TestReviewStatusOnApprovalPage(t *testing.T) {
 			putReview(t, en, rr.RunID, "second", c.state, "<b>bad</b> \u202eidea", c.valid)
 			line := `<a class="reviewlink" href="#reviews"><span class="state ` + c.class + `">` + c.head + `</span> <span class="muted">` + c.extra + `</span> <span class="go">` + c.link + `</span></a>`
 			_, page = alice.page("/approvals/" + apID)
-			inOrder(t, page, `<h1>`, `class="riskline"`, upper+c.class+`"`, line, `<dt>Requested by</dt>`, `<h2 class="section">Parts</h2>`, `<h2 class="section" id="reviews">`)
+			inOrder(t, page, `<h1>`, upper+c.class+`"`, line, `<dt>Requested by</dt>`, `<h2 class="section">Parts</h2>`, `<h2 class="section" id="reviews">`)
 			if c.atButtons {
 				contains(t, bar(t, page), lower+c.class+`" href="#reviews"><span class="state `+c.class+`">`+c.head+`</span> <span class="go">`+c.link+`</span></a>`)
 			} else {

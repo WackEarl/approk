@@ -157,6 +157,8 @@ type approvalItem struct {
 	// (approvals.min_approvals).
 	Given    int `json:"approvals_given"`
 	Required int `json:"approvals_required"`
+	// Display is the display of the run, see store.Run.
+	Display *action.RunDisplay `json:"display,omitempty"`
 }
 
 func (s *Server) requesterName(ctx context.Context, clientID, userID string) string {
@@ -170,6 +172,16 @@ func (s *Server) requesterName(ctx context.Context, clientID, userID string) str
 		return "user:" + u.Username
 	}
 	return ""
+}
+
+// runRequester is who asked for a run, as the pages show it: with the name that
+// the client gave ("homey (via mcportal)") when the display of the run has one.
+// The API has requesterName: a name that approk did not check is only shown.
+func (s *Server) runRequester(ctx context.Context, r *store.Run) string {
+	if r.Display != nil && r.Display.RequestedBy != "" {
+		return r.Display.Requester
+	}
+	return s.requesterName(ctx, r.ClientID, r.UserID)
 }
 
 // inbox lists open run approvals and storage reviews, oldest first. An
@@ -200,7 +212,7 @@ func (s *Server) inbox(ctx context.Context) ([]approvalItem, error) {
 		sort.Strings(list)
 		out = append(out, approvalItem{Type: "run", ID: ap.ID, RunID: r.ID, ActionID: r.ActionID, Title: r.Title, Kind: r.Kind,
 			Categories: list, Requester: s.requesterName(ctx, r.ClientID, r.UserID), CreatedAt: ap.CreatedAt, ExpiresAt: ap.ExpiresAt, DryRun: r.DryRunState,
-			Given: ap.Given, Required: s.e.RequiredApprovals()})
+			Given: ap.Given, Required: s.e.RequiredApprovals(), Display: r.Display})
 	}
 	subs, err := s.st.PendingSavedVersions(ctx)
 	if err != nil {

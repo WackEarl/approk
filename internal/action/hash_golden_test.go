@@ -106,6 +106,22 @@ parts:
         run: test -f /tmp/app.conf.bak
 `
 
+// goldenDisplay is goldenMinimal with a display block: the block counts for
+// Version (and with it for BindingHash), not for CodeHash.
+const goldenDisplay = goldenMinimal + `
+params:
+  - {name: server, type: string}
+  - {name: bot, type: string}
+  - {name: minutes, type: int}
+  - {name: request, type: string}
+display:
+  title: "Unlock ${server}"
+  requested_by: bot
+  highlight:
+    - {param: minutes, label: Access, values: {"0": one call}, suffix: " min"}
+  details: [request]
+`
+
 func goldenAction(t *testing.T, src string) *Action {
 	t.Helper()
 	a, err := ParseYAML([]byte(src), t.TempDir())
@@ -133,6 +149,10 @@ func TestHashesAreStable(t *testing.T) {
 			"e2d2d8a9d99babd18dce29d2d032bf3a9d6dfe064cc59031b7097702575055c8",
 			"0a12f29e4b3f7203ec7a9e224d81f1b02b3084226fbd8567f09e30b861431ab3",
 			"cec0b66a12fbba9e6e9814406eb4e03baf1dff92eaf6af0261bfb623531eed82"},
+		{"display", goldenDisplay,
+			"156dddb095dc256e0a390d9f3e92b46cf2f8b72b13f2ed129162e9ec021e1f15",
+			"921d7384ac492290568382ed8ab79e28a1218fc641709632d43b2ff671bbd77b",
+			"bcb5f6ea5b38e0be920ac976b52223010efb4a2f2623668818dca927be8a2f5f"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := goldenAction(t, tc.src)

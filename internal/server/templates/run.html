@@ -1,11 +1,11 @@
 {{define "content"}}{{$r := .Data.R}}
 <section class="summary{{with .Data.Risk}} cat-{{.}}{{end}}">
   <h1>{{vis $r.Title}}</h1>
-  {{if .Data.Parts}}{{template "riskline" (dict "Risk" (str .Data.Risk) "Parts" (len .Data.Parts))}}{{end}}
+  {{if .Data.Parts}}{{template "riskline" (dict "Risk" (str .Data.Risk) "Parts" (len .Data.Parts) "Quiet" true)}}{{end}}
   <dl class="kv">
-    <dt>State</dt><dd><span class="state {{$r.State}}" id="run-state">{{$r.State}}</span>{{with $r.Message}} – {{.}}{{end}}</dd>
-    <dt>Requested by</dt><dd>{{.Data.Requester}}</dd>
-    {{with $r.Reason}}<dt>Reason</dt><dd>{{vis .}}</dd>{{end}}
+    <dt>State</dt><dd><span class="state {{$r.State}}" id="run-state">{{$r.State}}</span>{{if and $r.Message (not (and (eq $r.State "succeeded") (eq $r.Message "all parts ok")))}} – {{$r.Message}}{{end}}</dd>
+    <dt>Requested by</dt><dd>{{vis .Data.Requester}}</dd>
+    {{template "highlights" $r}}
     {{with $r.Ticket}}<dt>Ticket</dt><dd>{{vis .}}</dd>{{end}}
     {{with .Data.Approval}}<dt>Approval</dt><dd><a href="/approvals/{{.ID}}">{{.State}}</a>{{if .Held}} <span class="muted">(held until the reviews are answered, at the latest {{when .HoldUntil}})</span>{{end}}{{with .DecidedBy}} by {{people .}}{{end}}{{if ne .State "cancelled"}}{{with .Comment}}<br><span class="comment-text muted">{{.}}</span>{{end}}{{end}}</dd>{{end}}
     {{with $r.DocumentID}}<dt>Document</dt><dd><a href="/documents/{{.}}">{{.}}</a></dd>{{end}}
@@ -15,6 +15,7 @@
     {{range .Reverts}}<dt>Revert</dt><dd><a href="/runs/{{.ID}}">run {{.ID}}</a> <span class="state {{.State}}">{{.State}}</span> <span class="muted">{{when .CreatedAt}}</span></dd>{{end}}
     {{end}}
   </dl>
+  {{$by := ""}}{{$via := ""}}{{with $r.Display}}{{$by = .RequestedBy}}{{$via = .Via}}{{end}}{{template "reason" (dict "Text" $r.Reason "By" $by "Via" $via "Fold" true)}}
   <details class="info">
     <summary>{{template "infoicon"}} Details</summary>
     <dl class="kv">
@@ -26,16 +27,18 @@
       <dt>Code hash</dt><dd><code>{{$r.CodeHash}}</code></dd>
       {{with $r.BindingHash}}<dt>Binding hash</dt><dd><code>{{.}}</code></dd>{{end}}
     </dl>
+    {{template "rawparams" $r}}
   </details>
 </section>
-{{template "params" $r.Params}}
+{{template "params" $r}}
 {{if eq $r.State "interrupted"}}<p class="warn" id="interrupted-hint">approk stopped while this run was active (a restart or a shutdown). What the run started may still be running or half done, and approk did not revert it as a whole; if it was reverting, part of the revert may already be done. An approver can check the targets{{if .Data.Locks}} and, when it is safe to touch them again, release the locks of this run{{end}}.</p>{{end}}
 {{if and (eq $r.State "stale") .Approve}}{{template "again" (dict "ID" $r.ID "CSRF" .CSRF)}}{{end}}
 {{with .Data.ArchiveError}}<p class="error">{{.}}</p>{{end}}
-{{if and .Approve (or (not (final $r.State)) (eq $r.State "restarting"))}}
-<div class="row">
-  {{if and (not (final $r.State)) (ne $r.State "restarting")}}<form method="post" action="/runs/{{$r.ID}}/cancel" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="danger" data-confirm="Cancel this run?">Cancel</button></form>{{end}}
-  {{if eq $r.State "restarting"}}<span class="muted">The run waits for approk to restart; it can be cancelled after it has continued.</span>{{end}}
+{{if and .Approve (not (final $r.State))}}
+<div class="row cancel-row">
+  {{if .Data.RevertRuns}}<span class="muted">The revert is running and goes to its end; it cannot be cancelled.</span>
+  {{else}}<form method="post" action="/runs/{{$r.ID}}/cancel" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="danger" data-confirm="Cancel this run?">Cancel</button></form>{{end}}
+  {{if eq $r.State "restarting"}}<span class="muted">The run waits for approk to restart. Cancel ends it as interrupted and keeps its locks until a person releases them.</span>{{end}}
 </div>
 {{end}}
 {{with .Data.Revert}}{{if .Offered}}

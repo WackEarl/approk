@@ -573,6 +573,16 @@ func (e *Engine) requestCancel(runID, actor string) (bool, error) {
 	return true, nil
 }
 
+// RevertWaits reports whether the remaining revert of a run still waits for its
+// slot or its locks. A run in reverting can only be cancelled then (see
+// requestCancel); without active work it is false.
+func (e *Engine) RevertWaits(runID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	w := e.active[runID]
+	return w != nil && !w.dryRun && w.phase == phaseCancellable
+}
+
 // stopCause says why work that waits must not go on: the cause of its cancel,
 // ErrShutdown when approk is being stopped, or nil. A cancel wins over a
 // shutdown that came after it. ctx is the context of the work.
@@ -1349,6 +1359,13 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 		Params: action.MaskParams(params, secret), ParamsSealed: sealed, ParamsHash: ph,
 		Reason: reason, Ticket: ticket, CodeHash: codeHash, ArchivePath: dir, Warnings: warnings, DocumentID: req.DocumentID,
 	}
+	if a.Kind == action.KindFixed && a.Display != nil {
+		client := ""
+		if req.ClientID != "" {
+			client = strings.TrimPrefix(req.Actor, "client:")
+		}
+		r.Title, r.Display = a.Display.Resolve(a, params, client, req.Actor)
+	}
 	hasBackup := false
 	for i, p := range a.Parts {
 		r.Parts = append(r.Parts, &store.RunPart{Idx: i, PartID: p.ID, Category: string(p.Category), Executor: p.Executor, State: "pending",
@@ -1382,7 +1399,11 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 		os.RemoveAll(dir)
 		return e.refused(ctx, req, a, guard, err)
 	}
-	e.audit(ctx, req.Actor, "requested", runID, a.ID, fmt.Sprintf("kind=%s category=%s state=%s", a.Kind, r.Category, r.State))
+	details := fmt.Sprintf("kind=%s category=%s state=%s", a.Kind, r.Category, r.State)
+	if r.Display != nil && r.Display.RequestedBy != "" {
+		details += " requested_by=" + r.Display.RequestedBy
+	}
+	e.audit(ctx, req.Actor, "requested", runID, a.ID, details)
 	for _, p := range res.PathHits {
 		e.audit(ctx, req.Actor, "warn_path", runID, a.ID, "mentions protected path "+p)
 	}

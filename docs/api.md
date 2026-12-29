@@ -84,7 +84,7 @@ fails the tests.
 | `GET /action-submissions/{id}` | submitter, user | state of a storage review |
 | `POST /action-submissions/{id}/approve`, `/deny` | approver | decide a storage review (`{reason}` for deny) |
 | `POST /runs` | client with `submit_adhoc`, approver | submit an ad-hoc script (see `examples/adhoc.json`); text with an invisible character (format characters (Cf), control characters (Cc) except the line break and the tab, all other default ignorable code points (also unassigned ones), variation selectors except U+FE0E and U+FE0F, and U+2028, U+2029 and U+2800; so also a carriage return; see SPEC 16) in a title, purpose, target, script, `reason` or `ticket` is refused with `400` that names the field and `U+XXXX` |
-| `GET /runs`, `GET /runs/{id}` | any | runs (clients: own runs unless `read_all_runs`) |
+| `GET /runs`, `GET /runs/{id}` | any | runs (clients: own runs unless `read_all_runs`). A run of an action with a [`display` block](actions.md#display) has the finished `title` and `display` (`requester`, `requested_by`, `via`, `highlight`, `details`); `params` stay as requested |
 | `GET /runs/{id}/logs?part=&max_lines=&dry_run=` | any | run or part log |
 | `GET /runs/{id}/stream` | any | live run log as Server-Sent Events (see below) |
 | `POST /runs/{id}/cancel` | client with `cancel` (own runs), approver | cancel |
@@ -99,7 +99,7 @@ fails the tests.
 | `POST /reviews/{id}` | client with `review` | answer a review `{result, comment, code_hash, params_hash}` |
 | `GET /runs/{id}/similar` | approver | earlier approvals of the same client that resemble an ad-hoc run, with a diff ([Ad-hoc scripts as templates](#ad-hoc-scripts-as-templates)) |
 | `POST /runs/{id}/template` | approver | save an approved ad-hoc run as a template (creates a storage review) |
-| `GET /approvals`, `GET /approvals/{id}` | user | open approvals (runs and storage reviews) |
+| `GET /approvals`, `GET /approvals/{id}` | user | open approvals (runs and storage reviews); `display` as for a run, `requester` stays the client or user |
 | `POST /approvals/{id}/approve` | approver | `{categories: {part: category}, backup, double_confirm, confirm_failed_review}` |
 | `POST /approvals/{id}/deny` | approver | `{reason}` |
 | `GET /audit?q=&actor=&event=&action=&run=&from=&to=` | user, client with `read_audit` | search the audit log |

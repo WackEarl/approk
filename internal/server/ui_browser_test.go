@@ -53,7 +53,7 @@ func uiBrowserWith(t *testing.T, suite string, setup func(en *env) []string) {
 	if _, err := os.Stat(filepath.Join(dir, "node_modules", "playwright")); err != nil {
 		skip("run `npm ci` in internal/server/a11y first")
 	}
-	en := newEnv(t, mixedAction(), hello(), argsAction())
+	en := newEnv(t, mixedAction(), hello(), argsAction(), unlockAction())
 	// newEnv already has the users admin, alice and victor.
 	if _, err := admin.CreateUser(t.Context(), en.st, "test", "carol", password, auth.RoleAdmin); err != nil {
 		t.Fatal(err)
@@ -262,5 +262,23 @@ func TestReviewStatusBrowser(t *testing.T) {
 			paths = append(paths, "/approvals/"+approvalID(t, rr.ApprovalURL)+"?state="+c.name)
 		}
 		return paths
+	})
+}
+
+// TestDisplayBrowser: the pages of a run with a display block and the longest
+// values there are do not scroll sideways (390 px and 1280 px, light and dark).
+// The reason is as wide as the content of its card; on the run page it takes at
+// most four lines until "Show more" is used, also without JavaScript, and the
+// button is only there while something is cut. Cancel is a 44 px target.
+func TestDisplayBrowser(t *testing.T) {
+	uiBrowserWith(t, "display", func(en *env) []string {
+		bot := portal(en)
+		var paths []string
+		for _, reason := range []string{strings.Repeat("The monitor points to the old address. ", 50), "Short.", strings.Repeat("It fits on a wide screen. ", 9)} {
+			rr := requestUnlock(t, bot, reason, map[string]any{"server": strings.Repeat("longname", 8), "bot": strings.Repeat("b", 64), "tool": strings.Repeat("t", 200),
+				"arguments": callArguments(longScript(60), strings.Repeat("x", 400)), "note": reason})
+			paths = append(paths, "/approvals/"+approvalID(t, rr.ApprovalURL), "/runs/"+rr.RunID)
+		}
+		return append(paths, "/", "/runs")
 	})
 }

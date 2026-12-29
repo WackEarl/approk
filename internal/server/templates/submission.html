@@ -28,6 +28,7 @@
   </details>
 </section>
 {{template "warnings" $v.Warnings}}
+{{template "displaydef" $a.Display}}
 {{with $a.Params}}<h2 class="section">Parameter definitions</h2>{{template "paramdefs" .}}{{end}}
 <h2 class="section">Parts</h2>
 {{range $i, $p := $a.Parts}}

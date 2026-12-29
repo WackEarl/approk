@@ -307,6 +307,9 @@ func TestCancelReverting(t *testing.T) {
 			t.Fatal(err)
 		}
 		eventually(t, "the revert runs", func() bool { return slices.Contains(en.fake.Calls(), "a.revert") })
+		if en.e.RevertWaits(r.ID) {
+			t.Error("RevertWaits is true for a revert that runs")
+		}
 		wantConflict(t, en.e.Cancel(t.Context(), r.ID, "user:alice"), refused)
 		if got := en.wait(r.ID); got.State != store.StateReverted || !slices.Contains(en.fake.Calls(), "a.revert-test") {
 			t.Errorf("run is %q (%s), calls %v; want the revert to end", got.State, got.Message, en.fake.Calls())
@@ -323,6 +326,9 @@ func TestCancelReverting(t *testing.T) {
 			t.Fatal(err)
 		}
 		eventually(t, "the revert runs", func() bool { return slices.Contains(en.fake.Calls(), "a.revert") })
+		if en.e.RevertWaits(r.ID) {
+			t.Error("RevertWaits is true for a revert that runs")
+		}
 		wantConflict(t, en.e.Cancel(t.Context(), r.ID, "user:alice"), refused)
 		if got := en.wait(r.ID); got.State != store.StateHaltedReverted {
 			t.Errorf("run is %q (%s), want the revert to end", got.State, got.Message)
@@ -353,10 +359,16 @@ func TestCancelReverting(t *testing.T) {
 			t.Fatal(err)
 		}
 		en.waitActive(r.ID)
+		if !en.e.RevertWaits(r.ID) {
+			t.Error("RevertWaits is false for a revert that waits for a slot")
+		}
 		if err := en.e.Cancel(t.Context(), r.ID, "user:alice"); err != nil {
 			t.Fatal(err)
 		}
 		checkNotStarted(t, en, r.ID)
+		if en.wait(r.ID); en.e.RevertWaits(r.ID) {
+			t.Error("RevertWaits is true without active work")
+		}
 	})
 	t.Run("remaining revert waits for a lock", func(t *testing.T) {
 		en := newEnv(t, longLockWait)

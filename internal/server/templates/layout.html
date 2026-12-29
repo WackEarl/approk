@@ -89,7 +89,25 @@
 {{range .}}<tr><td><code>{{vis .Name}}</code>{{if .Required}} *{{end}}{{if .Secret}} <span class="chip">secret</span>{{end}}{{with .Description}}<br><small class="muted">{{vis .}}</small>{{end}}</td><td>{{.Type}}</td>
 <td>{{range .Values}}<code>{{vis .}}</code> {{end}}{{with .Pattern}}<code>{{vis .}}</code>{{end}}{{with deref .Min}} min {{.}}{{end}}{{with deref .Max}} max {{.}}{{end}}{{with deref .MinLen}} min length {{.}}{{end}}{{with deref .MaxLen}} max length {{.}}{{end}}{{with paramdefault .}}<div>default: {{if .Hidden}}<span class="muted">set, not shown (secret)</span>{{else if .Text}}<code>{{vis .Text}}</code>{{else}}<span class="muted">empty text</span>{{end}}</div>{{end}}</td></tr>{{end}}
 </table>{{end}}
-{{define "params"}}{{with paramview .}}<h2 class="section">Parameters</h2>{{with .Rows}}<dl class="kv params">{{range .}}<dt>{{.Key}}</dt><dd><code class="param-value">{{.Value}}</code></dd>{{end}}</dl>{{end}}{{with .Args}}{{template "argview" .}}{{end}}{{end}}{{end}}
+{{/* The parameters of a run that are not highlighted (data: the run). With a display block the note names what stands only under Details; see runParamView. */}}
+{{define "params"}}{{with paramview .}}{{if or .Rows .Args}}<h2 class="section">Parameters</h2>{{end}}{{with .Rows}}<dl class="kv params">{{range .}}<dt>{{.Key}}</dt><dd><code class="param-value">{{.Value}}</code></dd>{{end}}</dl>{{end}}{{with .Args}}{{template "argview" .}}{{end}}{{if or .Folded .Empty}}<p class="muted folded">Only under Details:{{with .Folded}} {{if eq (len .) 1}}the parameter{{else}}the parameters{{end}} {{range $i, $n := .}}{{if $i}}, {{end}}<code>{{$n}}</code>{{end}}{{end}}{{if and .Folded .Empty}};{{end}}{{with .Empty}} without a value {{range $i, $n := .}}{{if $i}}, {{end}}<code>{{$n}}</code>{{end}}{{end}}.</p>{{end}}{{end}}{{end}}
+{{/* Every parameter of a run with its raw value, for the Details of a run with a display block (data: the run). */}}
+{{define "rawparams"}}{{if .Display}}{{with paramview .}}{{with .Raw}}<h3>All parameters, raw values</h3>
+<dl class="kv params">{{range .}}<dt>{{.Key}}</dt><dd>{{if .Value}}<code class="param-value">{{.Value}}</code>{{else}}<span class="muted">empty</span>{{end}}</dd>{{end}}</dl>{{end}}{{end}}{{end}}{{end}}
+{{/* The highlighted parameters of a run, as rows of the list at the top (data: the run). */}}
+{{define "highlights"}}{{with .Display}}{{range .Highlight}}<dt>{{vis .Label}}</dt><dd><strong>{{vis .Value}}</strong></dd>
+    {{end}}{{end}}{{end}}
+{{/* The display block of a definition, complete: what the author chose to show first and what to fold (data: action.Display). */}}
+{{define "displaydef"}}{{with .}}<h2 class="section">Display</h2>
+<div class="card displaydef">
+  <p class="muted">What the pages, the inbox and the push messages show first for a run. It does not change what runs.</p>
+  <dl class="kv">
+    <dt>Title</dt><dd><code>{{vis .Title}}</code></dd>
+    <dt>Requested by</dt><dd>{{with .RequestedBy}}parameter <code>{{vis .}}</code>, not checked by approk{{else}}<span class="muted">not set</span>{{end}}</dd>
+    {{range .Highlight}}<dt>{{vis .Label}}</dt><dd>parameter <code>{{vis .Param}}</code>{{range $from, $to := .Values}}<br><code>{{vis $from}}</code> is shown as &ldquo;{{vis $to}}&rdquo;{{end}}{{with .Suffix}}<br>followed by &ldquo;{{vis .}}&rdquo;{{end}}</dd>
+    {{end}}<dt>Only under Details</dt><dd>{{range $i, $n := .Details}}{{if $i}}, {{end}}<code>{{vis $n}}</code>{{else}}<span class="muted">none</span>{{end}}</dd>
+  </dl>
+</div>{{end}}{{end}}
 {{/* The "arguments" parameter as a structure: summary, values, "Show raw". See argview.go. */}}
 {{define "argview"}}<section class="args" aria-labelledby="args-title">
 <h3 id="args-title">Arguments</h3>
@@ -142,8 +160,16 @@
   </div>
 </section>
 {{end}}
-{{define "riskline"}}<p class="riskline">{{template "chip" .Risk}} <span>Overall risk: <strong>{{.Risk}}</strong></span> <span class="muted">{{.Parts}} {{if eq .Parts 1}}part{{else}}parts{{end}}</span></p>{{if eq .Risk "irreversible"}}<p class="muted riskhint">Some parts cannot be undone.{{if .Confirm}} Approving asks for a second confirmation.{{end}}</p>{{end}}{{end}}
+{{/* The strictest category of all parts. Data: Risk, Parts (their number), Confirm, and Quiet: nothing at all for a single safe part. */}}
+{{define "riskline"}}{{if not (and .Quiet (eq .Risk "safe") (eq .Parts 1))}}<p class="riskline"><span class="sr-only">Risk:</span> {{template "chip" .Risk}} <span class="muted">{{.Parts}} {{if eq .Parts 1}}part{{else}}parts{{end}}</span></p>{{end}}{{if eq .Risk "irreversible"}}<p class="muted riskhint">Some parts cannot be undone.{{if .Confirm}} Approving asks for a second confirmation.{{end}}</p>{{end}}{{end}}
 
+{{/* Why the run was requested, in the full width. Data: Text, By and Via (who said so, for a run with a valid name in its display), and Fold: more than four lines are folded. The whole text is always in the page; the fold is CSS on an empty details element, so it works without JavaScript and a screen reader gets all of it. */}}
+{{define "reason"}}{{if .Text}}{{$fold := and .Fold (longreason .Text)}}<div class="reason{{if $fold}} fold{{end}}">
+  <h2 class="{{if .By}}sr-only{{else}}reason-title{{end}}">Reason</h2>
+  {{if .By}}<blockquote><p class="reason-text">{{vis .Text}}</p></blockquote>{{else}}<p class="reason-text">{{vis .Text}}</p>{{end}}
+  {{if $fold}}<details class="reason-more"><summary><span class="more-closed">Show more</span><span class="more-open">Show less</span></summary></details>{{end}}
+  {{if .By}}<p class="muted reason-source">{{vis .By}}, via {{vis .Via}}, not checked by approk</p>{{end}}
+</div>{{end}}{{end}}
 {{define "attached"}}{{if .ID}}
 <section class="attached" aria-labelledby="attached-h">
   <h2 id="attached-h" class="section">Document</h2>

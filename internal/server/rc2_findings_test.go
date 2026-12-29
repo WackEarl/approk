@@ -45,7 +45,7 @@ func TestDecidedPagesShowConfirmedCategory(t *testing.T) {
 		if m := summaryRe.FindStringSubmatch(body); m == nil || m[1] != "irreversible" {
 			t.Errorf("%s: summary class %v, want irreversible", page, m)
 		}
-		if !strings.Contains(body, "Overall risk: <strong>irreversible</strong>") {
+		if !strings.Contains(body, "Risk:</span> <span class=\"chip irreversible\"") {
 			t.Errorf("%s: overall risk is not the confirmed irreversible", page)
 		}
 		p := partsOf(t, body)["greet"]

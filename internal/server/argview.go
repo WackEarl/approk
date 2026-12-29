@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/store"
 )
 
 // The "arguments" parameter of a run is a JSON document: the call that a
@@ -76,6 +79,49 @@ type paramRow struct{ Key, Value string }
 type paramsView struct {
 	Rows []paramRow
 	Args *argView
+	// Folded and Empty name the parameters that are not in Rows because the
+	// display block of the action lists them under details, or because they
+	// have no value. Raw has every parameter with its raw value. All three are
+	// only set for a run with a display block, and the page shows Raw under
+	// Details.
+	Folded, Empty []string
+	Raw           []paramRow
+}
+
+// runParamView is paramView for a run. With a display block the highlighted
+// parameters stand at the top of the page and not in Rows; everything else that
+// has a value stays in Rows, except what the block lists under details.
+func runParamView(r *store.Run) *paramsView {
+	d := r.Display
+	if d == nil {
+		return paramView(r.Params)
+	}
+	open := map[string]string{}
+	v := &paramsView{}
+	highlighted := map[string]bool{}
+	for _, h := range d.Highlight {
+		highlighted[h.Param] = true
+	}
+	for _, k := range slices.Sorted(maps.Keys(r.Params)) {
+		name, value := visibleControls(k), r.Params[k]
+		v.Raw = append(v.Raw, paramRow{Key: name, Value: visibleControls(value)})
+		switch {
+		case highlighted[k]:
+		case value == "":
+			v.Empty = append(v.Empty, name)
+		case slices.Contains(d.Details, k):
+			v.Folded = append(v.Folded, name)
+		default:
+			open[k] = value
+		}
+	}
+	if p := paramView(open); p != nil {
+		v.Rows = p.Rows
+		if p.Args != nil {
+			v.Args = newArgView(r.Params) // its summary has the server and the tool
+		}
+	}
+	return v
 }
 
 // paramView prepares the parameters of a run for the page. A parameter

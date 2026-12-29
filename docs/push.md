@@ -11,8 +11,8 @@ A notification says that something needs attention and where to look. The payloa
 ```
 
 - **Title:** what happened (`Approval needed`, `Action review needed`, `Decision needed`, `Run halted`, `Run failed`, `Test notification`).
-- **Body:** the action name (cut at 100 characters); for `Decision needed` the question of the decision (cut at 100 characters).
-- **URL:** a path on this server, for the click. Never parameters, code, reasons, tickets, logs or secrets. The one text a client writes that does reach the notification is the question of a decision: it is on the lock screen like the action name, so a client must not put secrets in a question (see [Decisions](api.md#decisions)).
+- **Body:** the action name (cut at 100 characters); for a run of an action with a [`display` block](actions.md#display) the title of the run and who asked for it instead, for example `Unlock uptime-kuma · homey (via mcportal)` (together cut at 100 characters); for `Decision needed` the question of the decision (cut at 100 characters).
+- **URL:** a path on this server, for the click. Never parameters, code, reasons, tickets, logs or secrets, with one exception: the values that the author of an action put into `title` and `requested_by` of its `display` block. They are **on the lock screen** of the device, so name only parameters there that anyone who sees the phone may read. The highlighted values and the parameters under `details` never reach a notification. The other text of a client that does is the question of a decision: it is on the lock screen like the action name, so a client must not put secrets in a question (see [Decisions](api.md#decisions)).
 - **Doc:** `"doc": "/documents/<id>"` on a new approval, or a decision, whose request named a document (see [A document with the request](api.md#a-document-with-the-request)): the path only, never its content.
 - **Close:** `"close": true` marks a message that withdraws the notification with the same tag instead of announcing something (see [Withdrawing a notification](#withdrawing-a-notification)).
 

@@ -67,6 +67,7 @@
   <button class="primary big">{{if $s.NoApproval}}Run now{{else}}Request run{{end}}</button>
 </form>
 {{end}}
+{{template "displaydef" .Display}}
 {{with .Params}}<h2 class="section">Parameter definitions</h2>{{template "paramdefs" .}}{{end}}
 <h2 class="section">Parts</h2>
 {{$all := .Parts}}{{range $i, $p := $all}}

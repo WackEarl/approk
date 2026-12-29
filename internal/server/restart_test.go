@@ -60,10 +60,11 @@ func TestApprovalShowsThatAPartRestartsApprok(t *testing.T) {
 	}
 }
 
-// A run that waits for approk to restart cannot be cancelled yet (there is
-// nothing running to cancel), so its page offers no Cancel button; once it
-// runs again the button is back.
-func TestRunPageHidesCancelWhileRestarting(t *testing.T) {
+const restartNote = "The run waits for approk to restart. Cancel ends it as interrupted and keeps its locks until a person releases them."
+
+// A run that waits for approk to restart can be cancelled like a running one;
+// its page says what that does.
+func TestRunPageCancelWhileRestarting(t *testing.T) {
 	en := newEnv(t, action.Action{ID: "plain", Title: "t", Parts: []action.Part{{ID: "p", Title: "p", Purpose: "p", Category: action.Safe, Executor: "local",
 		Language: "bash", Code: "true", Timeout: action.Duration(time.Minute)}}})
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
@@ -84,11 +85,15 @@ func TestRunPageHidesCancelWhileRestarting(t *testing.T) {
 		t.Fatal(ok, err)
 	}
 	_, page = alice.page("/runs/" + rr.RunID)
-	if strings.Contains(page, "/cancel") {
-		t.Errorf("a restarting run offers Cancel")
+	if !strings.Contains(page, `action="/runs/`+rr.RunID+`/cancel"`) {
+		t.Errorf("a restarting run has no Cancel button")
 	}
-	if !strings.Contains(page, "can be cancelled after it has continued") {
-		t.Errorf("the page does not say why there is no Cancel button")
+	if !strings.Contains(page, restartNote) {
+		t.Errorf("the page does not say what Cancel does to a restarting run")
+	}
+	_, page = webLogin(t, en, "victor").page("/runs/" + rr.RunID)
+	if strings.Contains(page, "/cancel") || strings.Contains(page, restartNote) {
+		t.Errorf("a viewer is offered Cancel")
 	}
 	if ok, err := en.st.ResumeRun(ctx, rr.RunID); !ok || err != nil {
 		t.Fatal(ok, err)

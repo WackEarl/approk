@@ -7,10 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-> **Upgrading:** take a backup first (`approk backup <file>`). Migration `0022` adds a column to `locks` and runs at the start; existing locks behave as before. **Downgrading:** an older binary refuses a migrated database, so the way back is the backup taken before the update.
+> **Upgrading:** take a backup first (`approk backup <file>`). The migrations `0022` (a column in `locks`) and `0023` (a column in `runs`) run at the start; existing locks and runs behave as before. **Update approk first, then add `display` to action files:** an older approk does not know the key and does not load such a file. **Downgrading:** an older binary refuses a migrated database, so the way back is the backup taken before the update.
+
+### Added
+
+- An action can say what stands at the top of its runs with the optional block `display`: a title with parameters ("Unlock uptime-kuma"), the bot for which a client asks ("homey (via mcportal)"), up to 6 key values, and parameters that stand only under Details. The pages, the inbox and push notifications use it. The name of the bot is what the client says and counts for nothing else; the audit log adds it as `requested_by=`. Before the approval every value stays visible or is named. Runs and approvals have a new field `display` in the API, and the finished title is also the `title` in callbacks. Actions without the block do not change, their hashes neither (Vikunja 622).
 
 ### Changed
 
+- The reason has its own block in the full width of the approval and run page. The approval page shows all of it; the run page folds more than four lines behind "Show more" (Vikunja 622).
+- The risk line no longer repeats the category as "Overall risk: …", and a run or approval with a single safe part has none. A run that succeeded no longer says "all parts ok" on its page; the API and callbacks still do (Vikunja 622).
+- The run page offers Cancel for a run that waits for approk to restart, which was only possible over the API. While a revert runs it shows a note instead of a button that is refused; a remaining revert that still waits keeps the button (Vikunja 622).
 - What the reviews of a run say is visible without scrolling: as a line under the title of the approval page (with the start of the comment of a failed review), again above Deny and Approve while not everything is ok, and as a badge on the card in the inbox. The lines link to the reviews. Nothing is blocked and the API is unchanged (Vikunja 588).
 - On the approval and run page, the sandbox line of a script part that has not run yet says only what this host will enforce. The configured isolation moved into the details of the part; other executors keep it in the line (Vikunja 558).
 - **Breaking:** admin actions that create or change access need the password of the signed-in admin and, with TOTP, a code: creating and deleting a user, creating, rotating and revoking a client, changing its rights, and setting or removing its callback URL. A stolen session cookie is no longer enough. **Scripts that use the admin API with a session** must send `confirm_password` and `confirm_code` in the JSON body (also with `DELETE` and `rotate`), otherwise the answer is `403` with `bad_login` or `bad_totp`. A code works once, so two actions need two codes. 5 wrong attempts lock these actions and the TOTP changes of that user for 15 minutes (`429`). `approk client` and `approk user` on the console are unchanged. On the admin page Rotate, Revoke and the callback URL have their own pages (Vikunja 561).

@@ -539,3 +539,28 @@ form.row-actions button { min-height: 2.75rem; min-width: 2.75rem; padding: .5re
 .summary.decision ~ p > a.button { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; min-width: 2.75rem; }
 /* Auto jump (#585): the checkbox row of the answer form is a 44 px touch target. */
 form.answer-form label.check { display: flex; gap: .5rem; align-items: center; min-height: 2.75rem; }
+/* The display block of an action (#622): highlighted parameters in the inbox, the note about folded ones, and the raw values. */
+.item-facts { display: flex; flex-wrap: wrap; gap: .1rem .9rem; margin-top: .3rem; font-size: .92rem; min-width: 0; }
+.item-facts > span { min-width: 0; overflow-wrap: anywhere; }
+.chips:empty { display: none; }
+.folded { margin: .5rem 0; font-size: .9rem; overflow-wrap: anywhere; }
+details.info h3 { margin: .8rem 0 .3rem; font-size: .95rem; }
+/* Why a run was requested (#622): the full width of the card, line breaks kept. On the run page a long text shows four lines while
+   its (empty) details element is closed. */
+.reason { margin: .7rem 0; }
+.reason h2.reason-title { margin: 0 0 .1rem; font: inherit; font-size: .9rem; color: var(--muted); }
+.reason p { margin: 0; }
+.reason blockquote { margin: 0; padding: .1rem 0 .1rem .9rem; border-left: 3px solid var(--control); }
+.reason-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.reason.fold:has(> details.reason-more:not([open])) .reason-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; line-clamp: 4; overflow: hidden; }
+.reason .reason-source { margin-top: .3rem; font-size: .9rem; overflow-wrap: anywhere; }
+details.reason-more { margin: 0; }
+details.reason-more[hidden] { display: none; }
+details.reason-more > summary { display: inline-flex; align-items: center; min-height: 2.75rem; color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: .2em; list-style: none; cursor: pointer; }
+details.reason-more > summary::-webkit-details-marker { display: none; }
+details.reason-more > summary .more-open, details.reason-more[open] > summary .more-closed { display: none; }
+details.reason-more[open] > summary .more-open { display: inline; }
+/* The button that cancels a run is a 44 px touch target. */
+.cancel-row button { min-height: 2.75rem; }
+/* A title without a space to break at, such as a long server name, does not widen the list of runs. */
+.card.item > .row > strong { min-width: 0; overflow-wrap: anywhere; }

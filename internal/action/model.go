@@ -222,6 +222,9 @@ type Action struct {
 	// "alias/probe" of the executor configuration. Only YAML actions have
 	// them; they are not part of the approved code and not of Version.
 	Status []string `yaml:"status,omitempty" json:"status,omitempty"`
+	// Display says what the pages and push messages show first for a run. It
+	// is part of the definition and of Version.
+	Display *Display `yaml:"display,omitempty" json:"display,omitempty"`
 	// Version is a hash over the canonical definition (set by Validate).
 	Version string `yaml:"-" json:"version,omitempty"`
 	// Source is "yaml" or "saved" for fixed actions; VersionNo is the

@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/WackEarl/approk/internal/action"
 )
 
 // Run states.
@@ -92,6 +94,9 @@ type Run struct {
 	// DocumentID names a shared document that the requester attached for the
 	// approver. It is a pointer to read, not part of any hash.
 	DocumentID string `json:"document_id,omitempty"`
+	// Display is what the display block of the action gave when the run was
+	// created; nil for an action without one. It is only shown.
+	Display *action.RunDisplay `json:"display,omitempty"`
 }
 
 // RunPart is the state of one part of a run.
@@ -157,16 +162,16 @@ type Approval struct {
 
 const runCols = `id, action_id, kind, action_version, title, category, client_id, user_id, params, params_sealed, params_hash,
 reason, ticket, state, message, dry_run_state, dry_run_result, code_hash, binding_hash, backup_enabled, warnings,
-archive_path, created_at, started_at, finished_at, workdir_cleanup_at, revert_of, document_id`
+archive_path, created_at, started_at, finished_at, workdir_cleanup_at, revert_of, document_id, display`
 
 func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 	var x Run
-	var params, warnings, created, started, finished, cleanup string
+	var params, warnings, created, started, finished, cleanup, display string
 	var backup int
 	err := r.Scan(&x.ID, &x.ActionID, &x.Kind, &x.ActionVersion, &x.Title, &x.Category, &x.ClientID, &x.UserID,
 		&params, &x.ParamsSealed, &x.ParamsHash, &x.Reason, &x.Ticket, &x.State, &x.Message, &x.DryRunState,
 		&x.DryRunResult, &x.CodeHash, &x.BindingHash, &backup, &warnings, &x.ArchivePath, &created, &started,
-		&finished, &cleanup, &x.RevertOf, &x.DocumentID)
+		&finished, &cleanup, &x.RevertOf, &x.DocumentID, &display)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	} else if err != nil {
@@ -174,6 +179,9 @@ func scanRun(r interface{ Scan(...any) error }) (*Run, error) {
 	}
 	_ = json.Unmarshal([]byte(params), &x.Params)
 	_ = json.Unmarshal([]byte(warnings), &x.Warnings)
+	if display != "" {
+		_ = json.Unmarshal([]byte(display), &x.Display)
+	}
 	x.BackupEnabled = backup == 1
 	x.CreatedAt, x.StartedAt, x.FinishedAt, x.WorkdirCleanupAt = pt(created), pt(started), pt(finished), pt(cleanup)
 	return &x, nil
@@ -216,11 +224,15 @@ func (s *Store) createRun(ctx context.Context, r *Run, a *Approval, g *CreateGua
 			return ErrRevertOpen
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+	display := ""
+	if r.Display != nil {
+		display = jsonText(r.Display)
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO runs (`+runCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		r.ID, r.ActionID, r.Kind, r.ActionVersion, r.Title, r.Category, r.ClientID, r.UserID, jsonText(r.Params),
 		r.ParamsSealed, r.ParamsHash, r.Reason, r.Ticket, r.State, r.Message, r.DryRunState, r.DryRunResult,
 		r.CodeHash, r.BindingHash, b2i(r.BackupEnabled), jsonText(r.Warnings), r.ArchivePath, ts(r.CreatedAt),
-		ts(r.StartedAt), ts(r.FinishedAt), ts(r.WorkdirCleanupAt), r.RevertOf, r.DocumentID)
+		ts(r.StartedAt), ts(r.FinishedAt), ts(r.WorkdirCleanupAt), r.RevertOf, r.DocumentID, display)
 	if err != nil {
 		return err
 	}
