@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Enter on the checkbox "After answering, go to the next open decision" no longer answers the decision with its first option (Vikunja 799).
 - `approk backup` no longer migrates the database. Called with a new version before the upgrade, it raised the schema, and the old version could not start any more. Now it changes nothing in the data directory, and the copy keeps the schema of the database. Without a database it reports an error and exits with 1; it created an empty database before (Vikunja 600).
 - `approk user` and `approk client` no longer migrate the database of an older version as a side effect. They stop with exit code 1 before they change anything, name both schema versions and ask to start the service with this version first. A missing database is still created (Vikunja 600).
+- `approk validate` no longer deletes the `-wal` and `-shm` files of the database. It could remove those of a service that started at the same moment. It reads the database of a stopped service without creating them (Vikunja 600).
 
 ## [1.2.1] - 2026-12-28
 
