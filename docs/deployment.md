@@ -787,6 +787,14 @@ a run or a storage review (the four-eyes principle, see
 only when at least two users can approve (role `approver` or `admin`); approk
 warns at start when fewer can. It counts accounts: give each person their own.
 `review.hold_until_answered` (default true) holds a request that asked for reviews back from the inbox and the push notification until they are answered, at most `review.hold_timeout` (default 10m, 10s to 1h); `false` announces it at once. Without `review.required_for` and `review.reviewers` it does nothing (see [Reviews](api.md#reviews)).
+`tickets.base_url` (default empty) is the address of your tracker to which a
+ticket ID is appended, for example `https://tracker.example.com/tasks/`. A client
+then sends only the ID as `ticket`, and the pages of approvals, runs and decisions
+link it (see [Tickets](api.md#tickets)). It must be an absolute `https://` URL
+without user info, query and fragment; a missing slash at the end is added. Links
+are built when a page is shown, so after a move of the tracker the old IDs lead to
+the new address. Remove the block before you go back to an approk older than
+1.3.0, which does not know the key.
 `limits.restart_wait` (default 5m) sets how long a run waits for approk to come
 back when a part restarts approk itself; see
 [A part that restarts approk](actions.md#a-part-that-restarts-approk).

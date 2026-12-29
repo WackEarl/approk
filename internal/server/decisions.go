@@ -8,6 +8,7 @@ import (
 
 	"github.com/WackEarl/approk/internal/engine"
 	"github.com/WackEarl/approk/internal/store"
+	"github.com/WackEarl/approk/internal/ticket"
 )
 
 // A decision is a question of an API client to a person with a few options
@@ -32,10 +33,11 @@ func (s *Server) decisionURL(id string) string {
 // decisionView is a decision as the API shows it. The user who answered, and
 // until when the answer can be taken back, are only shown to a user (forUser).
 // Whether a provisional answer is in d at all is decided by the engine.
-func decisionView(d *store.Decision, forUser bool) obj {
+// ticket is the ticket as it is stored, ticket_url its link, if it has one.
+func (s *Server) decisionView(d *store.Decision, forUser bool) obj {
 	out := obj{
 		"id": d.ID, "state": d.State, "question": d.Question, "options": d.Options,
-		"context_document_id": d.DocumentID, "ticket_url": d.TicketURL, "allow_comment": d.AllowComment,
+		"context_document_id": d.DocumentID, "ticket": d.TicketURL, "ticket_url": ticket.Link(s.cfg.Tickets.BaseURL, d.TicketURL), "allow_comment": d.AllowComment,
 		"multiple": d.Multiple, "min_choices": d.MinChoices, "max_choices": d.MaxChoices, "allow_other": d.AllowOther,
 		"created_at": d.CreatedAt, "expires_at": d.ExpiresAt,
 	}
@@ -84,7 +86,7 @@ func (s *Server) cancelDecision(ctx context.Context, p *principal, id string) (o
 // decisionView with the client that asked, the page, and for a client whether
 // the decision is its own.
 func (s *Server) decisionFor(p *principal, d *store.Decision, names map[string]string) obj {
-	out := decisionView(d, p.user != nil)
+	out := s.decisionView(d, p.user != nil)
 	out["client"], out["view_url"] = names[d.ClientID], s.decisionURL(d.ID)
 	if p.client != nil {
 		out["own"] = d.ClientID == p.client.ID
@@ -278,6 +280,6 @@ func (s *Server) apiAnswerDecision(w http.ResponseWriter, r *http.Request, p *pr
 	if err != nil {
 		return err
 	}
-	writeJSON(w, http.StatusOK, decisionView(d, true))
+	writeJSON(w, http.StatusOK, s.decisionView(d, true))
 	return nil
 }

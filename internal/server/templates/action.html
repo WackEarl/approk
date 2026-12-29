@@ -62,7 +62,7 @@
   </label>
   {{end}}
   <label>Reason <input name="reason" maxlength="2000"></label>
-  <label>Ticket <input name="ticket" maxlength="2000"></label>
+  <label>Ticket{{if $.Data.TicketIDs}} <small class="muted">ID or https:// URL</small>{{end}} <input name="ticket" maxlength="2000"></label>
   {{if $.Data.DryRunnable}}<label class="check"><input type="checkbox" name="dry_run"> Dry run first</label>{{end}}
   <button class="primary big">{{if $s.NoApproval}}Run now{{else}}Request run{{end}}</button>
 </form>

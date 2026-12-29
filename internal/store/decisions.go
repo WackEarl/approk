@@ -27,11 +27,13 @@ type DecisionOption struct {
 
 // Decision is a question of a client with options (see migration 0018).
 type Decision struct {
-	ID           string
-	ClientID     string
-	Question     string
-	Options      []DecisionOption
-	DocumentID   string
+	ID         string
+	ClientID   string
+	Question   string
+	Options    []DecisionOption
+	DocumentID string
+	// TicketURL is the ticket as it was sent (package ticket): a URL, an ID or
+	// other text. The column is older than the last two.
 	TicketURL    string
 	AllowComment bool
 	// Multiple says that several options can be picked at once, from
@@ -240,8 +242,8 @@ type DecisionFilter struct {
 	// Query is a part of the question, taken literally. Only the letters A to
 	// Z match in both cases.
 	Query string
-	// TicketURL is the exact ticket_url.
-	TicketURL string
+	// Tickets are the exact values of ticket_url to look for, any of them.
+	Tickets []string
 	// Before lists only what comes after this decision in the list.
 	Before *Decision
 	Limit  int
@@ -264,9 +266,11 @@ func (s *Store) ListDecisions(ctx context.Context, f DecisionFilter) ([]*Decisio
 		q += ` AND question LIKE ? ESCAPE '\'`
 		args = append(args, "%"+likeLiteral.Replace(f.Query)+"%")
 	}
-	if f.TicketURL != "" {
-		q += ` AND ticket_url = ?`
-		args = append(args, f.TicketURL)
+	if len(f.Tickets) > 0 {
+		q += ` AND ticket_url IN (?` + strings.Repeat(`, ?`, len(f.Tickets)-1) + `)`
+		for _, t := range f.Tickets {
+			args = append(args, t)
+		}
 	}
 	if f.Before != nil {
 		at := ts(f.Before.CreatedAt)

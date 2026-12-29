@@ -512,6 +512,7 @@ paths:
                   type: string
                 ticket:
                   type: string
+                  description: "Optional: a ticket ID, for example `888` (the page links it when `tickets.base_url` is set), or an absolute `https://` URL; other text is shown without a link. Spaces around it and a `#` in front of an ID are removed. At most 2000 characters."
                 dry_run:
                   type: boolean
                   description: |
@@ -1276,7 +1277,7 @@ paths:
                   description: Shown to the approver. The text "revert of run <id>" is added.
                 ticket:
                   type: string
-                  description: Defaults to the ticket of the reverted run.
+                  description: "Optional: a ticket ID, for example `888` (the page links it when `tickets.base_url` is set), or an absolute `https://` URL; other text is shown without a link. Spaces around it and a `#` in front of an ID are removed. At most 2000 characters. Empty or not sent, it is the ticket of the reverted run, unchanged."
       responses:
         "200":
           description: A revert request for this run is already open.
@@ -2403,7 +2404,7 @@ paths:
             maxLength: 100
         - name: ticket
           in: query
-          description: The exact `ticket_url`.
+          description: "The exact ticket, as it was sent: an ID, a URL or other text (spaces around it and a `#` in front of an ID do not matter). With `tickets.base_url` an ID also finds the decisions with the URL of that ticket (base URL and ID), and that URL the ones with the ID."
           schema:
             type: string
         - name: mine
@@ -3783,6 +3784,7 @@ components:
           type: string
         ticket:
           type: string
+          description: "Optional: a ticket ID, for example `888` (the page links it when `tickets.base_url` is set), or an absolute `https://` URL; other text is shown without a link. Spaces around it and a `#` in front of an ID are removed. At most 2000 characters."
         params:
           type: object
           additionalProperties:
@@ -4116,6 +4118,7 @@ components:
           type: string
         ticket:
           type: string
+          description: "The ticket as it is stored: an ID, a URL or other text."
         state:
           $ref: "#/components/schemas/RunState"
         message:
@@ -4325,10 +4328,13 @@ components:
         document_id:
           type: string
           description: A document the client shared before. Not together with `context`.
+        ticket:
+          type: string
+          description: "Optional: a ticket ID, for example `888` (the page links it when `tickets.base_url` is set), or an absolute `https://` URL; other text is shown without a link. Spaces around it and a `#` in front of an ID are removed. At most 2000 characters. Not together with `ticket_url`."
         ticket_url:
           type: string
           maxLength: 500
-          description: An absolute `https://` URL without user info and without fragment.
+          description: The older form of `ticket`, only an absolute `https://` URL without user info and without fragment.
         ttl:
           type: string
           description: How long the decision stays open, a Go duration such as `2h`. At least 1m, at most `decisions.max_ttl`; default `decisions.default_ttl`.
@@ -4384,7 +4390,7 @@ components:
           format: date-time
     Decision:
       type: object
-      required: [id, state, question, options, context_document_id, ticket_url, allow_comment, multiple, min_choices, max_choices, allow_other, created_at, expires_at]
+      required: [id, state, question, options, context_document_id, ticket, ticket_url, allow_comment, multiple, min_choices, max_choices, allow_other, created_at, expires_at]
       properties:
         id:
           type: string
@@ -4400,8 +4406,12 @@ components:
         context_document_id:
           type: string
           description: The document with the context, empty if there is none.
+        ticket:
+          type: string
+          description: "The ticket as it is stored: an ID, a URL or other text. Empty if there is none."
         ticket_url:
           type: string
+          description: The link of the ticket. Empty without a ticket, for other text, and for an ID without `tickets.base_url`.
         allow_comment:
           type: boolean
         multiple:
@@ -4499,6 +4509,7 @@ components:
               type: string
             ticket:
               type: string
+              description: "The ticket as it is stored: an ID, a URL or other text."
             run_state:
               $ref: "#/components/schemas/RunState"
     ApprovalResult:

@@ -33,7 +33,7 @@ func (s *Server) addDecisionAskTool(srv *mcp.Server, p *principal) {
 			"Before a new question, look with approk_list_decisions whether it was asked or answered already. " +
 			"Answers with decision_id, state, expires_at and view_url. The question is shown in a push notification on the lock screen: " +
 			"put no secrets in it. Give the background as context (Markdown, kept as a document; images go in attachments and need the right share_document) or as document_id of a document you shared before, " +
-			"and a ticket_url if there is one. Read the answer with approk_get_decision, or wait for the callback decision_answered. " +
+			"and the ticket if there is one. Read the answer with approk_get_decision, or wait for the callback decision_answered. " +
 			"A decision is answered once; it expires after ttl. Withdraw a question that is settled with approk_cancel_decision.",
 		InputSchema: schema(obj{
 			"question": obj{"type": "string", "minLength": 1, "maxLength": engine.MaxDecisionQuestion, "description": "one line, shown in the push notification"},
@@ -46,7 +46,8 @@ func (s *Server) addDecisionAskTool(srv *mcp.Server, p *principal) {
 			"context":       str(fmt.Sprintf("Markdown with the background, at most %d bytes; not together with document_id", s.cfg.Documents.MaxBytes)),
 			"document_id":   str("a document you shared before (approk_share_document); not together with context"),
 			"attachments":   s.attachmentsSchema(),
-			"ticket_url":    obj{"type": "string", "maxLength": engine.MaxTicketURL, "description": "absolute https:// URL without user info and fragment"},
+			"ticket":        s.ticketProp(),
+			"ticket_url":    obj{"type": "string", "maxLength": engine.MaxTicketURL, "description": "older form of ticket, only an absolute https:// URL without user info and fragment; not together with ticket"},
 			"ttl":           str(fmt.Sprintf("how long the decision stays open, a duration such as 2h; at least 1m, at most %s, default %s", s.cfg.Decisions.MaxTTL.D(), s.cfg.Decisions.DefaultTTL.D())),
 			"allow_comment": obj{"type": "boolean", "description": "whether the answer may carry a comment (default true)"},
 			"multiple": obj{"type": "boolean", "description": "default false. Set it only when all options can be combined with each other, for example which of these to do; " +
@@ -93,7 +94,7 @@ func (s *Server) addDecisionReadTools(srv *mcp.Server, p *principal) {
 		InputSchema: schema(obj{
 			"state":  obj{"type": "string", "enum": []string{store.DecisionOpen, store.DecisionAnswered, store.DecisionExpired, store.DecisionCancelled}},
 			"q":      obj{"type": "string", "minLength": 1, "maxLength": engine.MaxDecisionSearch, "description": "a part of the question, taken literally; only the letters A to Z match in both cases"},
-			"ticket": obj{"type": "string", "minLength": 1, "description": "the exact ticket_url"},
+			"ticket": obj{"type": "string", "minLength": 1, "description": "the exact ticket, as it was sent: an ID, a URL or other text; when the server links ticket IDs, an ID also finds the URL of that ticket, and the URL the ID"},
 			"mine":   obj{"type": "boolean", "description": "only the decisions of this client, also with the right to read all"},
 			"limit":  obj{"type": "integer", "minimum": 1, "maximum": engine.MaxDecisionList, "default": decisionListDefault},
 			"before": obj{"type": "string", "minLength": 1, "description": "the id of the last decision of the page before"},
