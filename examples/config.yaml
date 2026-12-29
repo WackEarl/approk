@@ -36,6 +36,7 @@ approvals:
 #   default_ttl: 24h          # how long a decision stays open when the client sends no ttl
 #   max_ttl: 168h             # the longest ttl a client can ask for
 #   max_open_per_client: 10   # open decisions of one client; one more is refused
+#   max_per_client_per_hour: 60   # decisions one client can ask in an hour, withdrawn ones count too
 # A second client gives a hint before the approval (docs/api.md, "Reviews").
 # The reviewer needs the right "review" (approk client add second --review).
 # review:

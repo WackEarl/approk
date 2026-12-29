@@ -11,10 +11,10 @@ import (
 	"github.com/WackEarl/approk/internal/store"
 )
 
-// The MCP tools for decisions: ask a person a question with a few options
-// (right ask_decision), and read decisions (ask_decision: its own;
+// The MCP tools for decisions: ask a person a question with a few options and
+// withdraw it again (right ask_decision), and read decisions (ask_decision: its own;
 // read_all_decisions: those of all clients). They use the functions of the
-// REST handlers (askDecision, readDecision, listDecisions), so the validation,
+// REST handlers (askDecision, cancelDecision, readDecision, listDecisions), so the validation,
 // the limits, who sees what and the audit entry are the same on both paths.
 // Nothing here can answer a decision: only a person does that, in a user
 // session.
@@ -34,7 +34,7 @@ func (s *Server) addDecisionAskTool(srv *mcp.Server, p *principal) {
 			"Answers with decision_id, state, expires_at and view_url. The question is shown in a push notification on the lock screen: " +
 			"put no secrets in it. Give the background as context (Markdown, kept as a document; images go in attachments and need the right share_document) or as document_id of a document you shared before, " +
 			"and a ticket_url if there is one. Read the answer with approk_get_decision, or wait for the callback decision_answered. " +
-			"A decision is answered once; it expires after ttl.",
+			"A decision is answered once; it expires after ttl. Withdraw a question that is settled with approk_cancel_decision.",
 		InputSchema: schema(obj{
 			"question": obj{"type": "string", "minLength": 1, "maxLength": engine.MaxDecisionQuestion, "description": "one line, shown in the push notification"},
 			"options": obj{"type": "array", "minItems": engine.MinDecisionOptions, "maxItems": engine.MaxDecisionOptions, "description": "the answers to pick from; at most one is recommended, with multiple at most max_choices",
@@ -64,6 +64,22 @@ func (s *Server) addDecisionAskTool(srv *mcp.Server, p *principal) {
 			}
 			return s.askDecision(ctx, p.client, in)
 		})
+
+	s.add(srv, &mcp.Tool{Name: "approk_cancel_decision",
+		Description: "Withdraw an own decision that is still open, because the question is settled or no longer needed. " +
+			"It leaves the inbox and nobody can answer it any more. Withdrawing it again gives the same result; " +
+			"one that is answered or expired cannot be withdrawn.",
+		InputSchema: schema(obj{"decision_id": str("the decision_id of approk_ask_decision")}, "decision_id"),
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: new(false)}},
+		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
+			var in struct {
+				DecisionID string `json:"decision_id"`
+			}
+			if err := args(req, &in); err != nil {
+				return nil, err
+			}
+			return s.cancelDecision(ctx, p, in.DecisionID)
+		})
 }
 
 func (s *Server) addDecisionReadTools(srv *mcp.Server, p *principal) {
@@ -75,7 +91,7 @@ func (s *Server) addDecisionReadTools(srv *mcp.Server, p *principal) {
 		Description: "List and search " + scope + ", the newest first: has a question been asked or answered before? " +
 			"Each one is as in approk_get_decision. more says that there are further ones: call again with before set to the id of the last one. " + foreignDecisions,
 		InputSchema: schema(obj{
-			"state":  obj{"type": "string", "enum": []string{store.DecisionOpen, store.DecisionAnswered, store.DecisionExpired}},
+			"state":  obj{"type": "string", "enum": []string{store.DecisionOpen, store.DecisionAnswered, store.DecisionExpired, store.DecisionCancelled}},
 			"q":      obj{"type": "string", "minLength": 1, "maxLength": engine.MaxDecisionSearch, "description": "a part of the question, taken literally; only the letters A to Z match in both cases"},
 			"ticket": obj{"type": "string", "minLength": 1, "description": "the exact ticket_url"},
 			"mine":   obj{"type": "boolean", "description": "only the decisions of this client, also with the right to read all"},
@@ -115,7 +131,7 @@ func (s *Server) addDecisionReadTools(srv *mcp.Server, p *principal) {
 		})
 
 	s.add(srv, &mcp.Tool{Name: "approk_get_decision",
-		Description: "Read one of " + scope + ": state (open, answered, expired), the question, the options, client (who asked), own, view_url and, once answered, the answer (keys and labels as lists, key and label as text, comment, answered_at). An answer with other: true is none of the options: key and keys are empty, and comment says what should happen instead. " + foreignDecisions,
+		Description: "Read one of " + scope + ": state (open, answered, expired, cancelled: withdrawn by the client that asked), the question, the options, client (who asked), own, view_url and, once answered, the answer (keys and labels as lists, key and label as text, comment, answered_at). An answer with other: true is none of the options: key and keys are empty, and comment says what should happen instead. " + foreignDecisions,
 		InputSchema: schema(obj{"decision_id": str("the decision_id of approk_ask_decision, or an id of approk_list_decisions")}, "decision_id"),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
 		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {

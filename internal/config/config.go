@@ -95,6 +95,10 @@ type Config struct {
 		MaxTTL     Duration `yaml:"max_ttl"`
 		// MaxOpenPerClient is how many open decisions one client can have.
 		MaxOpenPerClient int `yaml:"max_open_per_client"`
+		// MaxPerClientPerHour is how many decisions one client can ask in an
+		// hour. A withdrawn decision frees its place among the open ones, so
+		// without it asking and withdrawing had no end.
+		MaxPerClientPerHour int `yaml:"max_per_client_per_hour"`
 	} `yaml:"decisions"`
 	// Review asks API clients (bots) for a second opinion about a run before
 	// a person decides. The opinion is a hint; it never approves or blocks.
@@ -583,6 +587,7 @@ func (c *Config) defaults() {
 	dflt(&c.Decisions.DefaultTTL, Duration(24*time.Hour))
 	dflt(&c.Decisions.MaxTTL, Duration(168*time.Hour))
 	dflt(&c.Decisions.MaxOpenPerClient, 10)
+	dflt(&c.Decisions.MaxPerClientPerHour, 60)
 	dflt(&c.Review.HoldTimeout, Duration(10*time.Minute))
 	dflt(&c.Templates.MinSimilar, 3)
 	dflt(&c.Templates.MaxDistance, 8)
@@ -979,6 +984,9 @@ func (c *Config) checkDecisions() []string {
 	}
 	if d.MaxOpenPerClient < 1 || d.MaxOpenPerClient > 1000 {
 		out = append(out, "decisions.max_open_per_client must be between 1 and 1000")
+	}
+	if d.MaxPerClientPerHour < 1 || d.MaxPerClientPerHour > 10000 {
+		out = append(out, "decisions.max_per_client_per_hour must be between 1 and 10000")
 	}
 	return out
 }

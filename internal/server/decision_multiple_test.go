@@ -170,7 +170,13 @@ func TestOpenAPIDecisionAnswers(t *testing.T) {
 		k.do(alice, "answerDecision", id, "", tt.answer, 409)
 		k.do(bot, "getDecision", id, "", nil, 200)
 	}
+	id := map[string]string{"id": field(t, asMap(t, k.do(bot, "askDecision", nil, "", decisionBody(nil), 201)), "decision_id")}
+	k.do(bot, "cancelDecision", id, "", nil, 200)
+	k.do(bot, "getDecision", id, "", nil, 200)
+	k.do(alice, "cancelDecision", id, "", nil, 403)
+	k.do(bot, "cancelDecision", map[string]string{"id": "nope"}, "", nil, 404)
 	k.do(bot, "listDecisions", nil, "", nil, 200)
+	k.do(bot, "listDecisions", nil, "state=cancelled", nil, 200)
 	schemas := loadSpec(t).Components.Schemas
 	for name, fields := range map[string][]string{
 		"DecisionInput": {"multiple", "min_choices", "max_choices", "allow_other"}, "Decision": {"multiple", "min_choices", "max_choices", "allow_other"}, "DecisionAnswer": {"keys", "labels", "other"},

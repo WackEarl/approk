@@ -49,7 +49,7 @@ func storeDecision(t *testing.T, en *env, clientName string, tweak func(*store.D
 	if tweak != nil {
 		tweak(d)
 	}
-	if err := en.st.CreateDecision(t.Context(), d, 0); err != nil {
+	if err := en.st.CreateDecision(t.Context(), d, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 	return d.ID

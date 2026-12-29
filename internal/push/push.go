@@ -218,7 +218,7 @@ func (s *Service) Notify(ev engine.Event) {
 	case engine.EventApprovalRequested, engine.EventSubmissionRequested, engine.EventRunFinished,
 		engine.EventApprovalVoted, engine.EventSubmissionVoted, engine.EventApproved, engine.EventDenied, engine.EventExpired,
 		engine.EventSubmissionApproved, engine.EventSubmissionDenied, engine.EventSubmissionExpired,
-		engine.EventDecisionRequested, engine.EventDecisionAnswered, engine.EventDecisionExpired:
+		engine.EventDecisionRequested, engine.EventDecisionAnswered, engine.EventDecisionExpired, engine.EventDecisionCancelled:
 	default:
 		return
 	}
@@ -303,7 +303,7 @@ func (s *Service) reviewPending(id string) func(context.Context) bool {
 }
 
 // decisionOpen is approvalPending for a decision: it is open until it is
-// answered or its time has passed.
+// answered or withdrawn or its time has passed.
 func (s *Service) decisionOpen(id string) func(context.Context) bool {
 	return func(ctx context.Context) bool {
 		d, err := s.st.DecisionByID(ctx, id)
@@ -447,7 +447,7 @@ func (s *Service) closing(ctx context.Context, ev engine.Event) *outgoing {
 		}
 		m = &Message{Title: "Action review closed", Body: clip(v.ActionID), URL: "/submissions/" + v.ID,
 			Tag: KindReview + ":" + v.ID, Kind: KindReview, TS: ts, Close: true}
-	case engine.EventDecisionAnswered, engine.EventDecisionExpired:
+	case engine.EventDecisionAnswered, engine.EventDecisionExpired, engine.EventDecisionCancelled:
 		d, err := s.st.DecisionByID(ctx, ev.DecisionID)
 		if err != nil || d.State == store.DecisionOpen {
 			return nil

@@ -12,7 +12,7 @@ import (
 func (en *env) storeDecision(id, client string, ttl time.Duration) {
 	en.t.Helper()
 	d := &store.Decision{ID: id, ClientID: client, Question: "A or B?", Options: abOptions(), ExpiresAt: time.Now().Add(ttl)}
-	if err := en.st.CreateDecision(en.t.Context(), d, 0); err != nil {
+	if err := en.st.CreateDecision(en.t.Context(), d, 0, 0); err != nil {
 		en.t.Fatal(err)
 	}
 }

@@ -305,14 +305,18 @@ func (e *Engine) AskDecision(ctx context.Context, c *store.Client, in DecisionRe
 		TicketURL: in.TicketURL, AllowComment: allow, ExpiresAt: time.Now().UTC().Add(ttl),
 		Multiple: in.Multiple, MinChoices: lo, MaxChoices: hi, AllowOther: in.AllowOther,
 	}
-	if err := e.store.CreateDecision(ctx, d, e.cfg.Decisions.MaxOpenPerClient); err != nil {
+	if err := e.store.CreateDecision(ctx, d, e.cfg.Decisions.MaxOpenPerClient, e.cfg.Decisions.MaxPerClientPerHour); err != nil {
 		if made != nil {
 			// The decision was not recorded: do not leave its document.
 			_ = e.docs.Remove(context.WithoutCancel(ctx), made)
 		}
 		if le, ok := errors.AsType[*store.LimitError](err); ok {
-			e.audit(ctx, "client:"+c.Name, "rate_limited", "", "", "too many open decisions")
-			return nil, fmt.Errorf("%w: too many open decisions (%d)", ErrRateLimited, le.Count)
+			what := "too many open decisions"
+			if le.Index == store.DecisionLimitHour {
+				what = "too many decisions in the last hour"
+			}
+			e.audit(ctx, "client:"+c.Name, "rate_limited", "", "", what)
+			return nil, fmt.Errorf("%w: %s (%d)", ErrRateLimited, what, le.Count)
 		}
 		return nil, err
 	}
@@ -423,7 +427,7 @@ func (e *Engine) AnswerDecision(ctx context.Context, id string, in DecisionAnswe
 		return nil, err
 	}
 	if !ok {
-		return nil, fmt.Errorf("%w: the decision is answered or expired", ErrConflict)
+		return nil, fmt.Errorf("%w: the decision is answered, expired or withdrawn", ErrConflict)
 	}
 	picked := "key=" + key
 	if in.Other {
@@ -435,6 +439,35 @@ func (e *Engine) AnswerDecision(ctx context.Context, id string, in DecisionAnswe
 		return nil, err
 	}
 	e.emit(Event{Name: EventDecisionAnswered, DecisionID: id})
+	return d, nil
+}
+
+// CancelDecision withdraws an open decision of the client c. One that does not
+// exist and one of another client are the same ErrNotFound, also for a client
+// that may read all decisions. A decision that is withdrawn already is
+// returned as it is; one that is answered or expired is ErrConflict.
+func (e *Engine) CancelDecision(ctx context.Context, c *store.Client, id string) (*store.Decision, error) {
+	if !c.Permissions.AskDecision {
+		return nil, fmt.Errorf("%w: client lacks the ask_decision right", ErrForbidden)
+	}
+	if _, err := e.Decision(ctx, id, c.ID); err != nil {
+		return nil, err
+	}
+	ok, err := e.store.CancelDecision(ctx, id, c.ID)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
+		e.audit(ctx, "client:"+c.Name, "decision_cancelled", "", "", "decision="+id)
+		e.emit(Event{Name: EventDecisionCancelled, DecisionID: id})
+	}
+	d, err := e.Decision(ctx, id, c.ID)
+	if err != nil {
+		return nil, err
+	}
+	if d.State != store.DecisionCancelled {
+		return nil, fmt.Errorf("%w: the decision is %s and cannot be withdrawn", ErrConflict, d.State)
+	}
 	return d, nil
 }
 
@@ -455,14 +488,14 @@ func (e *Engine) Decision(ctx context.Context, id, clientID string) (*store.Deci
 // checkDecisionState refuses a filter that is no state; empty is no filter.
 func checkDecisionState(state string) error {
 	switch state {
-	case "", store.DecisionOpen, store.DecisionAnswered, store.DecisionExpired:
+	case "", store.DecisionOpen, store.DecisionAnswered, store.DecisionExpired, store.DecisionCancelled:
 		return nil
 	}
-	return decisionInvalid("state must be open, answered or expired")
+	return decisionInvalid("state must be open, answered, expired or cancelled")
 }
 
 // Decisions lists decisions, the newest first, at most 200; clientID and
-// state (open, answered, expired) filter when not empty. Of more than 200
+// state (see checkDecisionState) filter when not empty. Of more than 200
 // open ones it lists the 200 oldest: they expire first, and newer questions
 // must not push them out. An open decision past its time reads as expired.
 func (e *Engine) Decisions(ctx context.Context, clientID, state string) ([]*store.Decision, error) {

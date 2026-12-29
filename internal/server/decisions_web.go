@@ -18,7 +18,7 @@ import (
 // the API: Engine.AnswerDecision.
 
 const (
-	// decisionListDone is how many answered or expired decisions the list shows.
+	// decisionListDone is how many decisions that are not open the list shows.
 	decisionListDone = 50
 	// ticketTextRunes cuts the visible text of a ticket link.
 	ticketTextRunes = 48
@@ -82,7 +82,7 @@ func (s *Server) webDecisions(w http.ResponseWriter, r *http.Request, p *princip
 		open = append(open, decisionRow{Decision: d, Requester: requesterOf(names, d.ClientID)})
 	}
 	for _, d := range all {
-		// One that was answered or expired between the two queries is in both.
+		// One that was closed between the two queries is in both.
 		if d.State != store.DecisionOpen && !shown[d.ID] && len(done) < decisionListDone {
 			done = append(done, decisionRow{Decision: d, Requester: requesterOf(names, d.ClientID)})
 		}
@@ -139,7 +139,7 @@ func optionLabel(d *store.Decision, key string) string {
 
 // nextDecisionID is the target of the "Next decision" button, or "" when
 // there is none. open is the list of open decisions in order. For a decision
-// that is not open (answered, expired) it is the first open one, the oldest.
+// that is not open it is the first open one, the oldest.
 // For an open one it is the one after it, and after the last one again the
 // first; never the decision itself.
 func nextDecisionID(open []*store.Decision, d *store.Decision) string {
@@ -253,8 +253,8 @@ func (s *Server) renderDecision(w http.ResponseWriter, r *http.Request, p *princ
 }
 
 // webAnswerDecision answers with the key of the tapped button, with multiple
-// with the keys of the ticked boxes, or with the text (other). A decision that is answered or
-// expired is shown again with a note, and wrong input on an open one with the
+// with the keys of the ticked boxes, or with the text (other). A decision that
+// is not open any more is shown again with a note, and wrong input on an open one with the
 // form as it was sent, not as an error page.
 func (s *Server) webAnswerDecision(w http.ResponseWriter, r *http.Request, p *principal) error {
 	id := r.PathValue("id")
@@ -271,8 +271,11 @@ func (s *Server) webAnswerDecision(w http.ResponseWriter, r *http.Request, p *pr
 			return s.renderDecision(w, r, p, http.StatusBadRequest, id, notice, form)
 		}
 		note := "Already answered. Your answer was not recorded."
-		if d.State == store.DecisionExpired {
+		switch d.State {
+		case store.DecisionExpired:
 			note = "Expired. Your answer was not recorded."
+		case store.DecisionCancelled:
+			note = "Withdrawn. Your answer was not recorded."
 		}
 		return s.renderDecision(w, r, p, http.StatusConflict, id, note, answerForm{})
 	}

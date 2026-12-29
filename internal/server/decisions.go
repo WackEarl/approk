@@ -20,6 +20,7 @@ func (s *Server) routesDecisions() {
 	m.HandleFunc("GET /api/v1/decisions", s.api(anyCaller, s.apiDecisions))
 	m.HandleFunc("GET /api/v1/decisions/{id}", s.api(anyCaller, s.apiDecision))
 	m.HandleFunc("POST /api/v1/decisions/{id}/answer", s.api(approverReq, s.apiAnswerDecision))
+	m.HandleFunc("POST /api/v1/decisions/{id}/cancel", s.api(anyCaller, s.apiCancelDecision))
 }
 
 // decisionURL is the page of a decision (it comes with the web interface).
@@ -59,6 +60,19 @@ func (s *Server) askDecision(ctx context.Context, c *store.Client, in engine.Dec
 		return nil, err
 	}
 	return obj{"decision_id": d.ID, "state": d.State, "expires_at": d.ExpiresAt, "view_url": s.decisionURL(d.ID)}, nil
+}
+
+// cancelDecision is the one path of REST and MCP for withdrawing a decision:
+// only the client that asked can do it.
+func (s *Server) cancelDecision(ctx context.Context, p *principal, id string) (obj, error) {
+	if p.client == nil {
+		return nil, errf(http.StatusForbidden, "forbidden", "a decision is withdrawn by the API client that asked it")
+	}
+	d, err := s.e.CancelDecision(ctx, p.client, id)
+	if err != nil {
+		return nil, err
+	}
+	return s.decisionFor(p, d, s.clientNames(ctx)), nil
 }
 
 // decisionFor is a decision as the caller p sees it in a list or on its own:
@@ -191,6 +205,15 @@ func (s *Server) apiDecisions(w http.ResponseWriter, r *http.Request, p *princip
 
 func (s *Server) apiDecision(w http.ResponseWriter, r *http.Request, p *principal) error {
 	out, err := s.readDecision(r.Context(), p, r.PathValue("id"))
+	if err != nil {
+		return err
+	}
+	writeJSON(w, http.StatusOK, out)
+	return nil
+}
+
+func (s *Server) apiCancelDecision(w http.ResponseWriter, r *http.Request, p *principal) error {
+	out, err := s.cancelDecision(r.Context(), p, r.PathValue("id"))
 	if err != nil {
 		return err
 	}

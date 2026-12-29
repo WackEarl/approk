@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-> **Upgrading:** take a backup first (`approk backup <file>`). The migrations `0022` (a column in `locks`), `0023` (a column in `runs`) and `0024` (columns in `decisions`) run at the start; existing locks, runs and decisions behave as before. **Update approk first, then add `display` to action files:** an older approk does not know the key and does not load such a file. **Downgrading:** an older binary refuses a migrated database, so the way back is the backup taken before the update.
+> **Upgrading:** take a backup first (`approk backup <file>`). The migrations `0022` (a column in `locks`), `0023` (a column in `runs`), `0024` (columns in `decisions`) and `0025` (the table `decisions` is rebuilt with the new state) run at the start; existing locks, runs and decisions behave as before. **Update approk first, then add `display` to action files:** an older approk does not know the key and does not load such a file. **Downgrading:** an older binary refuses a migrated database, so the way back is the backup taken before the update.
 
 ### Added
 
@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A client can let a person reject all options of a decision and write what should happen instead: `allow_other: true` adds the button "None of these", which needs a text. The answer (and the callback) then has `other: true`, no key, and the text in `comment`. It is off by default, and nothing changes for a question that does not set it (Vikunja 619).
 - An action can say what stands at the top of its runs with the optional block `display`: a title with parameters ("Unlock uptime-kuma"), the bot for which a client asks ("homey (via mcportal)"), up to 6 key values, and parameters that stand only under Details. The pages, the inbox and push notifications use it. The name of the bot is what the client says and counts for nothing else; the audit log adds it as `requested_by=`. Before the approval every value stays visible or is named. Runs and approvals have a new field `display` in the API, and the finished title is also the `title` in callbacks. Actions without the block do not change, their hashes neither (Vikunja 622).
 - A client can list and search its decisions: the MCP tool `approk_list_decisions` and new filters for `GET /decisions` (`q`, `ticket`, `mine`, `limit`, `before`). The new right `read_all_decisions` lets a client read the decisions of all clients, with the comment of the answer. It is **off** for new and existing clients; an admin gives it with `approk client set NAME --read-all-decisions`, on the admin page, over the API or in `provision`. Decisions have the new fields `client`, `view_url` and, for a client, `own`; the list has `more` (Vikunja 764).
+- A client can withdraw its own open decision when the question is settled: `POST /api/v1/decisions/{id}/cancel` or the MCP tool `approk_cancel_decision`. The decision has the new state `cancelled`, leaves the inbox and needs no answer; its push notification is closed, and there is no callback. A client can now ask at most 60 decisions in an hour, withdrawn ones included (new key `decisions.max_per_client_per_hour`), besides the limit of open ones (Vikunja 620).
 
 ### Changed
 

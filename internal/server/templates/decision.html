@@ -24,6 +24,8 @@
 </section>
 {{else if eq $d.State "expired"}}
 <p class="muted" role="status">Expired. This decision can not be answered any more.</p>
+{{else if eq $d.State "cancelled"}}
+<p class="muted" role="status">Withdrawn by {{.Data.Requester}}. No answer needed.</p>
 {{else if .Data.CanAnswer}}
 <h2 class="section" id="options-h">Your answer</h2>
 <form method="post" action="/decisions/{{$d.ID}}/answer" class="answer-form" aria-labelledby="options-h">

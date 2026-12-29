@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -67,7 +68,7 @@ func (en *env) decision(t *testing.T, id, clientID string, ttl time.Duration) {
 	t.Helper()
 	d := &store.Decision{ID: id, ClientID: clientID, Question: "Ship it?", AllowComment: true, ExpiresAt: time.Now().Add(ttl),
 		Options: []store.DecisionOption{{Key: "yes", Label: "Yes"}, {Key: "no", Label: "No"}}, DocumentID: "doc-with-the-context"}
-	if err := en.st.CreateDecision(t.Context(), d, 0); err != nil {
+	if err := en.st.CreateDecision(t.Context(), d, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -118,7 +119,7 @@ func TestDecisionAnswersInCallback(t *testing.T) {
 	}{{"a", []any{"a"}}, {"a,b", []any{"a", "b"}}} {
 		d := &store.Decision{ID: "d-" + tt.key, ClientID: "c1", Question: "Which?", ExpiresAt: time.Now().Add(time.Hour), Multiple: len(tt.list) > 1, MinChoices: 1, MaxChoices: 2,
 			Options: []store.DecisionOption{{Key: "a", Label: "A"}, {Key: "b", Label: "B"}}}
-		if err := en.st.CreateDecision(t.Context(), d, 0); err != nil {
+		if err := en.st.CreateDecision(t.Context(), d, 0, 0); err != nil {
 			t.Fatal(err)
 		}
 		if ok, err := en.st.AnswerDecision(t.Context(), d.ID, tt.key, "", "alice"); err != nil || !ok {
@@ -142,7 +143,7 @@ func TestDecisionOtherInCallback(t *testing.T) {
 	for i, key := range []string{"", "a"} {
 		d := &store.Decision{ID: "d-" + key, ClientID: "c1", Question: "Which?", ExpiresAt: time.Now().Add(time.Hour), AllowOther: true,
 			Options: []store.DecisionOption{{Key: "a", Label: "A"}, {Key: "b", Label: "B"}}}
-		if err := en.st.CreateDecision(t.Context(), d, 0); err != nil {
+		if err := en.st.CreateDecision(t.Context(), d, 0, 0); err != nil {
 			t.Fatal(err)
 		}
 		if ok, err := en.st.AnswerDecision(t.Context(), d.ID, key, "wait until Monday", "alice"); err != nil || !ok {
@@ -190,6 +191,25 @@ func TestDecisionRequestedIsNoCallback(t *testing.T) {
 	time.Sleep(300 * time.Millisecond)
 	if n := asker.count(); n != 0 {
 		t.Errorf("decision_requested sent %d callbacks, want none", n)
+	}
+}
+
+func TestDecisionCancelledIsNoCallback(t *testing.T) {
+	asker := newReceiver(t)
+	en := newEnvWith(t, true, nil)
+	en.client(t, asker.srv.URL+"/hook")
+	en.decision(t, "d1", "c1", time.Hour)
+	if ok, err := en.st.CancelDecision(t.Context(), "d1", "c1"); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	en.d.Start(t.Context())
+	en.d.Notify(engine.Event{Name: engine.EventDecisionCancelled, DecisionID: "d1"})
+	time.Sleep(300 * time.Millisecond)
+	if n := asker.count(); n != 0 {
+		t.Errorf("decision_cancelled sent %d callbacks, want none", n)
+	}
+	if slices.Contains(config.CallbackEvents, engine.EventDecisionCancelled) {
+		t.Error("decision_cancelled is only for local listeners")
 	}
 }
 

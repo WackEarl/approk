@@ -45,7 +45,7 @@ func TestDocumentViewsUnseen(t *testing.T) {
 	}
 	d := newDecision("c1", time.Hour)
 	d.DocumentID = "ctx"
-	if err := s.CreateDecision(ctx, d, 10); err != nil {
+	if err := s.CreateDecision(ctx, d, 10, 0); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO runs (id, action_id, kind, action_version, title, category, params, params_hash, state, code_hash, archive_path, created_at, document_id)

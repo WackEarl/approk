@@ -12,9 +12,10 @@ import (
 
 // Decision states.
 const (
-	DecisionOpen     = "open"
-	DecisionAnswered = "answered"
-	DecisionExpired  = "expired"
+	DecisionOpen      = "open"
+	DecisionAnswered  = "answered"
+	DecisionExpired   = "expired"
+	DecisionCancelled = "cancelled" // withdrawn by the client that asked
 )
 
 // DecisionOption is one answer a person can pick.
@@ -103,12 +104,19 @@ func scanDecision(r interface{ Scan(...any) error }) (*Decision, error) {
 	return &d, nil
 }
 
-// CreateDecision records an open decision. The limit is checked in the same
+// Limits of CreateDecision, the Index of its *LimitError.
+const (
+	DecisionLimitOpen = iota
+	DecisionLimitHour
+)
+
+// CreateDecision records an open decision. The limits are checked in the same
 // transaction as the insert, so of many requests at once the ones after the
 // limit see the rows of the first and are refused (see CreateGuard): with
-// maxOpen open decisions of the client (not yet expired) it returns a
-// *LimitError and records nothing. maxOpen of 0 or less means no limit.
-func (s *Store) CreateDecision(ctx context.Context, d *Decision, maxOpen int) error {
+// maxOpen open decisions of the client (not yet expired), or maxHour that it
+// asked in the last hour, whatever became of them, it returns a *LimitError
+// and records nothing. A limit of 0 or less means no limit.
+func (s *Store) CreateDecision(ctx context.Context, d *Decision, maxOpen, maxHour int) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -122,7 +130,17 @@ func (s *Store) CreateDecision(ctx context.Context, d *Decision, maxOpen int) er
 			return err
 		}
 		if n >= maxOpen {
-			return &LimitError{Count: n}
+			return &LimitError{Index: DecisionLimitOpen, Count: n}
+		}
+	}
+	if maxHour > 0 {
+		var n int
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM decisions WHERE client_id = ? AND created_at > ?`,
+			d.ClientID, ts(t.Add(-time.Hour))).Scan(&n); err != nil {
+			return err
+		}
+		if n >= maxHour {
+			return &LimitError{Index: DecisionLimitHour, Count: n}
 		}
 	}
 	d.State, d.CreatedAt = DecisionOpen, t
@@ -251,11 +269,25 @@ func (s *Store) queryDecisions(ctx context.Context, q string, args ...any) ([]*D
 // Decision.AnswerKey, empty for an answer that is none of the options. It is
 // one UPDATE that only matches an open decision that has not expired, so of
 // two answers at once exactly one wins. It returns false when none matched
-// (answered, expired or no such decision).
+// (answered, expired, withdrawn or no such decision).
 func (s *Store) AnswerDecision(ctx context.Context, id, key, comment, by string) (bool, error) {
 	t := now()
 	res, err := s.db.ExecContext(ctx, `UPDATE decisions SET state = ?, answer_key = ?, answer_comment = ?, answered_by = ?, answered_at = ? WHERE id = ? AND state = ? AND expires_at > ?`,
 		DecisionAnswered, key, comment, by, ts(t), id, DecisionOpen, ts(t))
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	return n == 1, err
+}
+
+// CancelDecision withdraws an open decision of the client clientID. Like
+// AnswerDecision it is one UPDATE that only matches an open decision that has
+// not expired, so of an answer and a withdrawal at once exactly one wins. It
+// returns false when none matched.
+func (s *Store) CancelDecision(ctx context.Context, id, clientID string) (bool, error) {
+	res, err := s.db.ExecContext(ctx, `UPDATE decisions SET state = ? WHERE id = ? AND client_id = ? AND state = ? AND expires_at > ?`,
+		DecisionCancelled, id, clientID, DecisionOpen, ts(now()))
 	if err != nil {
 		return false, err
 	}

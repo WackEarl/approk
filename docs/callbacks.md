@@ -84,7 +84,9 @@ commas: `a,b`), `answers` (the keys as a list, also when it is only one) and `co
 (only with `allow_other`), the callback has `other: true` and the answer in `comment`,
 and `answer` and `answers` are missing. `action` is empty and there is no run field. The
 context of the decision, a document, is not part of the callback. `decision_requested`
-(the question was asked) is for the push notification only and is not sent as a callback.
+(the question was asked) is for the push notification only and is not sent as a callback,
+and neither is the withdrawal of a decision: only the client that asked can do that
+([`POST /decisions/{id}/cancel`](api.md#decisions)), so it knows.
 
 ```json
 {"source": "approk", "event": "decision_answered", "delivery_id": "01J...", "decision_id": "01J...",

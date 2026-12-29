@@ -17,7 +17,7 @@ func addDecision(t *testing.T, s *Store, id, client string, asked time.Time, ttl
 	if tweak != nil {
 		tweak(d)
 	}
-	if err := s.CreateDecision(t.Context(), d, 0); err != nil {
+	if err := s.CreateDecision(t.Context(), d, 0, 0); err != nil {
 		t.Fatal(err)
 	}
 }
