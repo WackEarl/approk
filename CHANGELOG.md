@@ -50,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A target that does not answer while the hourly cleanup removes old work directories no longer holds up the expiry of approvals, the release of held approvals and the reload of actions. Shutdown no longer waits for that cleanup without a limit (Vikunja 564).
 - After a restart, runs that continue after they restarted approk get their slots before the runs that were queued. They could wait behind those, with their locks held, until `limits.restart_wait` was over (Vikunja 564).
 - Enter on the checkbox "After answering, go to the next open decision" no longer answers the decision with its first option (Vikunja 799).
+- `approk backup` no longer migrates the database. Called with a new version before the upgrade, it raised the schema, and the old version could not start any more. Now it changes nothing in the data directory, and the copy keeps the schema of the database. Without a database it reports an error and exits with 1; it created an empty database before (Vikunja 600).
 
 ## [1.2.1] - 2026-12-28
 

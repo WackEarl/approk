@@ -1,0 +1,109 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"github.com/WackEarl/approk/internal/config"
+	"github.com/WackEarl/approk/internal/store"
+)
+
+// databasePath is where the database of a configuration is.
+func databasePath(cfg *config.Config) string { return filepath.Join(cfg.Paths.Data, "approk.db") }
+
+// readAttempts is how often readDatabase starts over when the database of a
+// stopped service changes while it is read.
+const readAttempts = 3
+
+// afterRead is called between reading the database of a stopped service and
+// checking that it is still unchanged. Tests start a service there.
+var afterRead = func() {}
+
+// readDatabase calls read with the database at src opened for reading only,
+// and creates, changes and deletes nothing next to it. A missing database is
+// an error that matches fs.ErrNotExist.
+//
+// A service that is stopped has no -wal and -shm file. An ordinary read-only
+// connection would create them and could not remove them again, and removing
+// them by hand could hit those of a service that has just started. So the
+// database is read as immutable, which needs neither file but takes no locks
+// either: when it changed meanwhile, or one of the files appeared, the result
+// is dropped with discard and the read starts over. When one of the files is
+// there from the beginning, the locks of SQLite do the work.
+func readDatabase(ctx context.Context, src string, read func(*store.Store) error, discard func()) error {
+	for range readAttempts {
+		before, err := os.Stat(src)
+		if err != nil {
+			return err
+		}
+		inUse, err := hasWALFiles(src)
+		if err != nil {
+			return err
+		}
+		if inUse {
+			return readWith(ctx, src, store.OpenReadOnly, read)
+		}
+		readErr := readWith(ctx, src, store.OpenImmutable, read)
+		afterRead()
+		same, err := unchanged(src, before)
+		if err == nil && same {
+			return readErr
+		}
+		if readErr == nil {
+			discard()
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return fmt.Errorf("database %s changed during each of %d attempts to read it; try again", src, readAttempts)
+}
+
+func readWith(ctx context.Context, src string, open func(context.Context, string) (*store.Store, error), read func(*store.Store) error) error {
+	ro, err := open(ctx, src)
+	if err != nil {
+		return fmt.Errorf("open database %s: %w", src, err)
+	}
+	defer ro.Close()
+	return read(ro)
+}
+
+// hasWALFiles reports whether the database at src has a -wal or -shm file.
+func hasWALFiles(src string) (bool, error) {
+	for _, suffix := range []string{"-wal", "-shm"} {
+		if _, err := os.Lstat(src + suffix); err == nil {
+			return true, nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+	}
+	return false, nil
+}
+
+// unchanged reports whether the database at src is still the file described by
+// before and still has no -wal and -shm file.
+func unchanged(src string, before fs.FileInfo) (bool, error) {
+	if inUse, err := hasWALFiles(src); err != nil || inUse {
+		return false, err
+	}
+	now, err := os.Stat(src)
+	if err != nil {
+		return false, err
+	}
+	return os.SameFile(before, now) && now.Size() == before.Size() && now.ModTime().Equal(before.ModTime()), nil
+}
+
+// snapshot writes a consistent copy of the database at src to the new file
+// dst. The copy keeps the schema version of the source.
+func snapshot(ctx context.Context, src, dst string) error {
+	return readDatabase(ctx, src, func(ro *store.Store) error {
+		if err := ro.Backup(ctx, dst); err != nil {
+			return fmt.Errorf("copy database %s: %w", src, err)
+		}
+		return nil
+	}, func() { _ = os.Remove(dst) }) // only after a Backup that succeeded, so dst is ours
+}

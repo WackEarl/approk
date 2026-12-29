@@ -145,7 +145,7 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 		if len(rest) != 2 {
 			err = errUsage
 		} else {
-			err = a.withStore(ctx, func(_ *config.Config, st *store.Store) error { return backupTo(ctx, st, rest[1]) })
+			err = a.backup(ctx, rest[1])
 		}
 	case "doctor":
 		err = a.doctor(rest[1:])
@@ -215,7 +215,7 @@ func openStore(ctx context.Context, cfg *config.Config) (*store.Store, error) {
 	if err := os.MkdirAll(cfg.Paths.Data, 0o700); err != nil {
 		return nil, err
 	}
-	return store.Open(ctx, filepath.Join(cfg.Paths.Data, "approk.db"))
+	return store.Open(ctx, databasePath(cfg))
 }
 
 func (a *app) withStore(ctx context.Context, f func(*config.Config, *store.Store) error) error {
