@@ -1,1 +1,3 @@
-{{define "content"}}<p><a href="/">Back to the inbox</a></p>{{end}}
+{{define "content"}}<h1>{{.Title}}</h1>
+{{with .Error}}<p class="error" role="alert">{{.}}</p>{{end}}
+<p><a href="/">Back to the inbox</a></p>{{end}}

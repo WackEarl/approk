@@ -57,8 +57,7 @@
   </button>
 </header>
 <main id="main" tabindex="-1">
-{{with .Flash}}<p class="flash">{{.}}</p>{{end}}
-{{with .Error}}<p class="error">{{.}}</p>{{end}}
+{{with .Flash}}<p class="flash" role="status">{{.}}</p>{{end}}
 {{template "content" .}}
 </main>
 {{with .Undo}}{{/* Answers that can be taken back, the last thing on the page: it is below everything, so it covers nothing at the end of the

@@ -270,7 +270,8 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, p *principal, st
 		}
 	}
 	if e, ok := data.(error); ok {
-		v.Error, v.Data = e.Error(), nil
+		// Only the error page gets an error as data; its heading names the status.
+		v.Error, v.Data, v.Title = e.Error(), nil, http.StatusText(status)
 	}
 	t := s.pages.t[page]
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -574,7 +575,7 @@ func (s *Server) webLogin(w http.ResponseWriter, r *http.Request) {
 		} else if !errors.Is(err, errBadLogin) && !errors.Is(err, errNeedCode) && !errors.Is(err, errBadCode) {
 			status, err = http.StatusInternalServerError, errors.New("login failed")
 		}
-		s.render(w, r, nil, status, "login", "Sign in", map[string]string{"Next": next, "Error": err.Error()})
+		s.render(w, r, nil, status, "login", "Sign in", map[string]string{"Next": next, "Error": err.Error(), "Username": r.PostFormValue("username")})
 		return
 	}
 	http.Redirect(w, r, next, http.StatusSeeOther) //nolint:gosec // G710: target is a local path (safeNext / fixed paths), never an external URL
