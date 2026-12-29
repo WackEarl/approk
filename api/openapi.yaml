@@ -3468,6 +3468,8 @@ components:
           items:
             type: string
           description: Live status probes, as `alias/probe`. Only YAML actions have them.
+        display:
+          $ref: "#/components/schemas/ActionDisplay"
         version:
           type: string
           readOnly: true
@@ -3480,6 +3482,89 @@ components:
           type: integer
           readOnly: true
           description: The version number of a saved action.
+    ActionDisplay:
+      type: object
+      description: |
+        What the pages, the inbox and the push messages show first for a run of
+        the action. It is part of the definition and of its version. Parameters
+        are named; a secret one is refused.
+      required: [title]
+      properties:
+        title:
+          type: string
+          maxLength: 100
+          description: |
+            The title of the run. `${param}` stands for the value of a
+            parameter. When a value does not fit into a title (allowed are 1 to
+            64 letters, digits and `. _ : / @ -`), the run has the title of the
+            action.
+        requested_by:
+          type: string
+          description: The parameter in which a client names on whose behalf it asks. approk does not check the name.
+        highlight:
+          type: array
+          maxItems: 6
+          items:
+            type: object
+            required: [param, label]
+            properties:
+              param:
+                type: string
+              label:
+                type: string
+                maxLength: 40
+              values:
+                type: object
+                maxProperties: 20
+                additionalProperties:
+                  type: string
+                  maxLength: 40
+                description: Texts that replace a value.
+              suffix:
+                type: string
+                maxLength: 20
+                description: Follows every value that `values` does not replace.
+          description: The parameters that are shown first, in this order.
+        details:
+          type: array
+          items:
+            type: string
+          description: The parameters that are shown only under Details.
+    RunDisplay:
+      type: object
+      description: |
+        What the `display` block of the action gave when the run was created.
+        Missing for an action without the block. It is only for showing a run:
+        `requester`, `client_id` and `params` of the run say what counts.
+      required: [requester]
+      properties:
+        requester:
+          type: string
+          description: "Who asked, as text: `homey (via mcportal)`, or `client:<name>` or `user:<name>` without a valid name."
+        requested_by:
+          type: string
+          description: The name that the client gave, not checked by approk. Missing without a valid name.
+        via:
+          type: string
+          description: The client that gave the name.
+        highlight:
+          type: array
+          items:
+            type: object
+            required: [param, label, value]
+            properties:
+              param:
+                type: string
+              label:
+                type: string
+              value:
+                type: string
+                description: The text that is shown, not the raw value.
+        details:
+          type: array
+          items:
+            type: string
+          description: Names of the parameters that are shown only under Details.
     ActionSummary:
       type: object
       required: [id, title, source, version, approval, categories, state, no_approval, irreversible_without_confirmation]
@@ -3876,6 +3961,8 @@ components:
         document_id:
           type: string
           description: The shared document that the requester attached for the approver, if any.
+        display:
+          $ref: "#/components/schemas/RunDisplay"
         client_id:
           type: string
           description: The client that requested the run, if it was a client.
@@ -4267,6 +4354,8 @@ components:
         approvals_required:
           type: integer
           description: "`approvals.min_approvals`."
+        display:
+          $ref: "#/components/schemas/RunDisplay"
     AuditEntry:
       type: object
       required: [id, at, actor, event]

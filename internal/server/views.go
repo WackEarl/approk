@@ -157,6 +157,8 @@ type approvalItem struct {
 	// (approvals.min_approvals).
 	Given    int `json:"approvals_given"`
 	Required int `json:"approvals_required"`
+	// Display is the display of the run, see store.Run.
+	Display *action.RunDisplay `json:"display,omitempty"`
 }
 
 func (s *Server) requesterName(ctx context.Context, clientID, userID string) string {
@@ -200,7 +202,7 @@ func (s *Server) inbox(ctx context.Context) ([]approvalItem, error) {
 		sort.Strings(list)
 		out = append(out, approvalItem{Type: "run", ID: ap.ID, RunID: r.ID, ActionID: r.ActionID, Title: r.Title, Kind: r.Kind,
 			Categories: list, Requester: s.requesterName(ctx, r.ClientID, r.UserID), CreatedAt: ap.CreatedAt, ExpiresAt: ap.ExpiresAt, DryRun: r.DryRunState,
-			Given: ap.Given, Required: s.e.RequiredApprovals()})
+			Given: ap.Given, Required: s.e.RequiredApprovals(), Display: r.Display})
 	}
 	subs, err := s.st.PendingSavedVersions(ctx)
 	if err != nil {
