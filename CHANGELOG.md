@@ -51,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - After a restart, runs that continue after they restarted approk get their slots before the runs that were queued. They could wait behind those, with their locks held, until `limits.restart_wait` was over (Vikunja 564).
 - Enter on the checkbox "After answering, go to the next open decision" no longer answers the decision with its first option (Vikunja 799).
 - `approk backup` no longer migrates the database. Called with a new version before the upgrade, it raised the schema, and the old version could not start any more. Now it changes nothing in the data directory, and the copy keeps the schema of the database. Without a database it reports an error and exits with 1; it created an empty database before (Vikunja 600).
+- `approk user` and `approk client` no longer migrate the database of an older version as a side effect. They stop with exit code 1 before they change anything, name both schema versions and ask to start the service with this version first. A missing database is still created (Vikunja 600).
 
 ## [1.2.1] - 2026-12-28
 

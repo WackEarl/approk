@@ -107,3 +107,32 @@ func snapshot(ctx context.Context, src, dst string) error {
 		return nil
 	}, func() { _ = os.Remove(dst) }) // only after a Backup that succeeded, so dst is ours
 }
+
+// refuseOldSchema returns an error when the database at src has an older
+// schema than this version: opening it would migrate it, and the version that
+// the service runs could not start with it any more. A database that is
+// missing or was never migrated is fine, opening it sets it up.
+func refuseOldSchema(ctx context.Context, src string) error {
+	var version int
+	err := readDatabase(ctx, src, func(ro *store.Store) error {
+		var err error
+		if version, err = ro.SchemaVersion(ctx); err != nil {
+			return fmt.Errorf("read database %s: %w", src, err)
+		}
+		return nil
+	}, func() {})
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	latest, err := store.LatestSchema()
+	if err != nil {
+		return err
+	}
+	if version > 0 && version < latest {
+		return fmt.Errorf("database schema version %d is older than this binary (%d): start the service with this version first, it migrates the database (nothing was changed)", version, latest)
+	}
+	return nil
+}

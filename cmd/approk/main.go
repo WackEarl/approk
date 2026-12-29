@@ -218,9 +218,15 @@ func openStore(ctx context.Context, cfg *config.Config) (*store.Store, error) {
 	return store.Open(ctx, databasePath(cfg))
 }
 
+// withStore calls f with the database for the commands that change it next to
+// the service. They create a missing database, but leave migrating an existing
+// one to the service.
 func (a *app) withStore(ctx context.Context, f func(*config.Config, *store.Store) error) error {
 	cfg, err := a.config()
 	if err != nil {
+		return err
+	}
+	if err := refuseOldSchema(ctx, databasePath(cfg)); err != nil {
 		return err
 	}
 	st, err := openStore(ctx, cfg)

@@ -739,6 +739,8 @@ Runs that were active when the backup was taken are marked `interrupted` when th
 
 Database migrations are embedded in the binary, numbered and run automatically at start, inside the server process. They only go forward. A database written by a newer version is refused by an older binary ("database schema version … is newer than this binary"), so **downgrading means restoring the backup from before the upgrade**. See [stability.md](stability.md).
 
+Only the start of the server (`approk serve`) migrates an existing database. `approk user` and `approk client` of a newer version refuse an older one ("database schema version … is older than this binary") and change nothing: start the server with the new version first, then run the command again.
+
 ### Dry runs are opt-in from 1.3.0 on
 
 A part takes part in a dry run only with `dry_run: true`. Before 1.3.0 a part without the key did too. After the upgrade such actions show no plan any more: the request goes on without a dry run and carries a warning.
