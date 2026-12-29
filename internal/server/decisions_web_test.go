@@ -477,8 +477,13 @@ func TestDecisionWebFormStartsWithAnInertDefaultButton(t *testing.T) {
 	if c := strings.Index(rest, `name="comment"`); c < 0 || first > c {
 		t.Errorf("the default button (%d) is not before the comment field (%d)", first, c)
 	}
-	if n := strings.Count(rest, "<button"); n != 3 {
-		t.Errorf("%d buttons in the form, want 3 (the default button and two answers)", n)
+	if n := strings.Count(rest, "<button"); n != 4 {
+		t.Errorf("%d buttons in the form, want 4 (two default buttons and two answers)", n)
+	}
+	// Enter on a checkbox skips the disabled button and presses the second one.
+	btns := regexp.MustCompile(`<button\b[^>]*>`).FindAllString(rest, 2)
+	if want := `<button type="submit" formmethod="dialog" class="sr-only" hidden tabindex="-1" aria-hidden="true">`; len(btns) != 2 || btns[1] != want {
+		t.Errorf("the first buttons of the form are %q, want the second to be %q", btns, want)
 	}
 }
 

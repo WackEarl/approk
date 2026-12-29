@@ -30,7 +30,7 @@
   <button type="submit" class="sr-only" disabled hidden tabindex="-1" aria-hidden="true"></button>
   {{/* Enter on a checkbox: Chromium skips the disabled button above and presses the next one. A submit with the method dialog
        outside of a dialog does nothing, so this one takes it, also without JavaScript. */}}
-  {{if or $d.Multiple $d.AllowOther}}<button type="submit" formmethod="dialog" class="sr-only" hidden tabindex="-1" aria-hidden="true"></button>{{end}}
+  <button type="submit" formmethod="dialog" class="sr-only" hidden tabindex="-1" aria-hidden="true"></button>
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   {{if $d.AllowOther}}<label>Comment (required for None of these)
   <textarea name="comment" maxlength="2000" rows="3" autocomplete="off"{{if $f.TextError}} aria-invalid="true" aria-describedby="text-error" autofocus{{end}}>
