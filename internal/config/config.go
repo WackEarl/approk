@@ -682,6 +682,7 @@ func (c *Config) check() error {
 	if c.Limits.PartTimeoutDefault > c.Limits.PartTimeoutMax {
 		problems = append(problems, "limits.part_timeout_default must not exceed part_timeout_max")
 	}
+	problems = append(problems, c.checkLimits()...)
 	for name, e := range c.Executors {
 		if !aliasRE.MatchString(name) {
 			problems = append(problems, fmt.Sprintf("executors: invalid alias %q", name))
@@ -951,6 +952,30 @@ const (
 	MaxMaxImageBytes = 16 << 20
 	MaxMaxImages     = 20
 )
+
+// checkLimits checks the numbers of the limits block that have no range of
+// their own. 0 has already become the default.
+func (c *Config) checkLimits() []string {
+	l := c.Limits
+	var out []string
+	for _, v := range []struct {
+		name string
+		n    int
+	}{
+		{"parts.soft_limit_chars", l.Parts.SoftLimitChars},
+		{"parts.hard_limit_chars", l.Parts.HardLimitChars},
+		{"max_file_bytes", l.MaxFileBytes},
+		{"max_value_bytes", l.MaxValueBytes},
+		{"max_log_bytes", l.MaxLogBytes},
+		{"max_parallel_runs", l.MaxParallelRuns},
+		{"max_pending_per_client", l.MaxPendingPerClient},
+	} {
+		if v.n < 1 {
+			out = append(out, "limits."+v.name+" must be positive")
+		}
+	}
+	return out
+}
 
 // checkDocuments checks the documents block.
 func (c *Config) checkDocuments() []string {

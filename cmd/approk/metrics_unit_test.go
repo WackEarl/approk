@@ -26,6 +26,11 @@ func TestRouteClass(t *testing.T) {
 		{"/runs/01ABC", "/mcp", "web"},
 		{"/wp-login.php", "/mcp", "other"},
 		{"/loginx", "/mcp", "other"},
+		{"/decisions", "/mcp", "web"},
+		{"/decisions/x", "/mcp", "web"},
+		{"/status", "/mcp", "web"},
+		{"/inbox/documents/seen", "/mcp", "web"},
+		{"/statusx", "/mcp", "other"},
 	}
 	for _, tt := range tests {
 		if got := routeClass(tt.path, tt.mcp); got != tt.want {

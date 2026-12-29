@@ -2,6 +2,7 @@ package config
 
 import (
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -804,5 +805,35 @@ func TestProvisionTrimActions(t *testing.T) {
 	}
 	if _, err := Parse([]byte("provision: { clients: { a: { token_file: /t, actions: ['a '] } } }")); err != nil {
 		t.Errorf("'a ' alone: %v", err)
+	}
+}
+
+func TestNegativeLimits(t *testing.T) {
+	yaml := func(name, value string) []byte {
+		if part, ok := strings.CutPrefix(name, "parts."); ok {
+			return []byte("limits: { parts: { " + part + ": " + value + " } }")
+		}
+		return []byte("limits: { " + name + ": " + value + " }")
+	}
+	def, err := Parse(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"parts.soft_limit_chars", "parts.hard_limit_chars", "max_file_bytes", "max_value_bytes", "max_log_bytes", "max_parallel_runs", "max_pending_per_client"} {
+		_, err := Parse(yaml(name, "-1"))
+		if want := "limits." + name + " must be positive"; err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: -1: err = %v, want %q", name, err, want)
+		}
+		c, err := Parse(yaml(name, "0"))
+		if err != nil {
+			t.Errorf("%s: 0: %v", name, err)
+		} else if !reflect.DeepEqual(c.Limits, def.Limits) {
+			t.Errorf("%s: 0 is not the default: %+v", name, c.Limits)
+		}
+	}
+	for _, name := range []string{"part_timeout_default", "part_timeout_max", "run_timeout_max", "kill_grace", "restart_wait", "queued_max_age"} {
+		if _, err := Parse(yaml(name, "-1s")); err == nil || !strings.Contains(err.Error(), "negative duration") {
+			t.Errorf("%s: -1s: err = %v", name, err)
+		}
 	}
 }
