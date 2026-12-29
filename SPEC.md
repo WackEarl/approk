@@ -114,7 +114,7 @@ A client with the permission `share_document` submits a document for viewing: Ma
 
 A client with the permission `ask_decision` asks a person a question with 2 to 6 options (`approk_ask_decision`, `POST /decisions`). A decision is not an approval: there is no code, no hash, no run and nothing is executed; the approval flow (9.1) does not change.
 
-- The question (at most 300 characters, one line) is shown in the push notification `Decision needed`, so it must hold no secrets. The context is a document (3.2): `context` (Markdown) is stored as a document of the client, or `document_id` names one of its own documents. `attachments` (images for `context`, as in 3.2) need `context` and, besides `ask_decision`, the permission `share_document` (`403` without it); a decision without them needs `ask_decision` only. An optional `ticket_url` must be an absolute `https://` URL without user info and fragment.
+- The question (at most 300 characters, one line) is shown in the push notification `Decision needed`, so it must hold no secrets. The context is a document (3.2): `context` (Markdown) is stored as a document of the client, or `document_id` names one of its own documents. `attachments` (images for `context`, as in 3.2) need `context` and, besides `ask_decision`, the permission `share_document` (`403` without it); a decision without them needs `ask_decision` only. An optional `ticket` follows 3.2b; the older field `ticket_url` must be an absolute `https://` URL without user info and fragment, and both together are refused.
 - With `multiple` a person picks several options at once, from `min_choices` (default 1) to `max_choices` (default: all); without it an answer has exactly one and the two limits are refused. At most `max_choices` options are recommended. The keys of an answer are stored in the order of the options, whatever the order they came in, in `answer_key`, separated by commas (a key never holds one); readers get them as text and as a list (`keys`, `labels`; callback `answers`). On the page the options are checkboxes with one button to send, only ticked rows are filled and a recommended option has a chip *Recommended*, the comment field stays above them, and wrong input shows the form again as it was sent (`400`) and stores nothing.
 - With `allow_other` (off by default; it needs the comment field) a person can reject all options and write what should happen instead: `{other: true, comment}`. The text is then the answer, not a comment: it is required, at most 2000 characters after cleaning, and refused instead of cut when it is longer. It never comes together with a key. Such a decision is `answered` with an empty `answer_key`; readers get `other: true` and the text in `comment`. The page has one text field in every case, above the options, and the button *None of these* below them.
 - A decision is open until `ttl` (default `decisions.default_ttl` 24h, 1 minute to `decisions.max_ttl` 168h). A client has at most `decisions.max_open_per_client` (10) open decisions and asks at most `decisions.max_per_client_per_hour` (60) in an hour, counted in every state (`429`).
@@ -123,9 +123,17 @@ A client with the permission `ask_decision` asks a person a question with 2 to 6
 - For `decisions.undo_window` (default 10s, 0 to 60s; never past the deadline) an answer is provisional: the person who gave it can take it back (`POST /decisions/{id}/undo`, session and CSRF token as for the answer), and the decision is open again. Until then the row stays `open` with the answer and `answer_final_at` in it. What a caller sees depends on its kind, in one place of the engine: every client, also with `read_all_decisions`, sees an open decision without a trace of the answer; a user sees `answered` with `undo_until`. A provisional decision takes no second answer, cannot be withdrawn (`409`), does not expire and still counts as open for the limit. When the time is over it becomes `answered` in one step, and only that step writes the audit entry and sends the callback, so both come exactly once: by a timer, at the start after a restart, or by the sweep. A shutdown does not wait for it. With 0 an answer is final at once.
 - The undo is offered in a notice at the bottom of the decision, `/decisions` and the inbox, only to the person who answered: one row per answer, the newest first, at most 40% of the window high. It is the last box of the page, so at its end it covers no control, and a row that is over keeps its place. After the undo the form has the comment and the ticks of the answer.
 - The client is told by the callback `decision_answered` or `decision_expired` (section 15) and can read the decision with `approk_get_decision` or `GET /decisions/{id}` (own decisions only, unless it has `read_all_decisions`).
-- A client lists and searches decisions with `approk_list_decisions` or `GET /decisions` (`state`, `q`, `ticket`, `mine`, `limit`, `before`): its own, with `read_all_decisions` those of all clients with the comment of the answer. A decision that it may not see is not told apart from an unknown one, and it never sees who answered. With `limit` or another of the filters except `state` the list is strictly newest first and can be paged; without them, and on the pages, it has at most 200, of the open ones the oldest.
+- A client lists and searches decisions with `approk_list_decisions` or `GET /decisions` (`state`, `q`, `ticket`, `mine`, `limit`, `before`): its own, with `read_all_decisions` those of all clients with the comment of the answer. `ticket` compares exactly, but with `tickets.base_url` an ID also finds the URL of that ticket and the other way round (3.2b). A decision that it may not see is not told apart from an unknown one, and it never sees who answered. With `limit` or another of the filters except `state` the list is strictly newest first and can be paged; without them, and on the pages, it has at most 200, of the open ones the oldest.
 - The inbox lists the open decisions in the order they were submitted (oldest first, then by ID), and counts them. On the decision page a *Next decision* button leads to the next open decision in the same order (to the oldest open one from a decision that is not open; wrapping around from an open one; none when no other is open: *No more open decisions.*). An optional checkbox in the answer form (off by default, remembered in the cookie `approk_next`) sends the answer on to the oldest open decision.
 - Audit: `decision_asked`, `decision_answered` (the key or `other=true`, and the length of the comment, not the comment; when the answer is final), `decision_answer_undone`, `decision_cancelled`, `decision_expired`. Table `decisions` (migrations 0018, 0024 and 0025); the rows are kept, the document follows `documents.retention`.
+
+### 3.2b Tickets
+
+- A run and a decision can name a ticket (`ticket`, optional everywhere). It is an ID (`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`), an `https://` URL or any other text; nothing is refused because of its form. The limits are 2000 characters and no invisible character (section 16). Where a client or a person hands it in, spaces around it and one `#` in front of an ID are removed; a ticket that a new run takes over from an older one stays as it is.
+- The value is stored as it was sent, never the finished link, so IDs follow a move of the tracker. A decision keeps it in the column `ticket_url`.
+- `tickets.base_url` (14.1) is the address that an ID is appended to: `https://`, a host, no user info, query, fragment or invisible character. The pattern of an ID has no character that could leave this address.
+- One function decides what the pages of an approval, a run and a decision show. An ID is a link with the ID as its text when the base URL is set, else text. An `https://` URL with a host and without user info, spaces and invisible characters is a link and shown as a URL, **never shortened to an ID**, also when it starts with the base URL: a link to another place cannot pass for a ticket number. Everything else is text.
+- Runs, reviews and callbacks give `ticket` as it is stored; a decision gives `ticket` and the finished link as `ticket_url`. The MCP tools do not name the base URL. approk never calls the tracker.
 
 ### 3.3 Ad-hoc scripts as templates
 
@@ -195,7 +203,7 @@ All times are UTC in the database and shown in the user's time zone. IDs are ULI
 
 ### 4.3 Run (`Run`)
 
-`id`, `action_id`, `action_version`, `client_id` (requester), `params` (secret parameters masked), `reason`, `ticket` (optional, free text or URL), `state` (section 7), `dry_run_result`, `approval_id`, `code_hash` (immutable from submission on), `binding_hash` (computed at approval, 4.7), `backup_enabled` (decision at approval), `created_at`, `started_at`, `finished_at`, `workdir`, `archive_path`.
+`id`, `action_id`, `action_version`, `client_id` (requester), `params` (secret parameters masked), `reason`, `ticket` (optional: a ticket ID, a URL or free text; see 3.2b), `state` (section 7), `dry_run_result`, `approval_id`, `code_hash` (immutable from submission on), `binding_hash` (computed at approval, 4.7), `backup_enabled` (decision at approval), `created_at`, `started_at`, `finished_at`, `workdir`, `archive_path`.
 
 Per run and part (`RunPart`): `part_id`, `state` (`pending`, `skipped`, `backup`, `running`, `testing`, `ok`, `failed`, `timeout`, `reverting`, `reverted`, `revert_failed`, `not_reverted`), `exit_code`, `test_passed`, `test_attempts`, `reverted` (yes/no), `started_at`, `finished_at`, `log_path`.
 
@@ -864,7 +872,7 @@ The same for `approk_submit_script` and `POST /runs`:
 {
   "title": "Short title",
   "reason": "Why, in one sentence",
-  "ticket": "<TICKET_URL>",
+  "ticket": "<TICKET_ID_OR_URL>",
   "params": { "name": "value" },
   "parts": [
     {
@@ -926,6 +934,7 @@ templates:                     # optional, 3.3
   hints: true                  # false: no fingerprints and no hints
   min_similar: 3               # similar earlier approvals before a template is suggested (1 to 1000)
   max_distance: 8              # largest SimHash distance that counts as similar (1 to 32 of 64 bits)
+tickets: { base_url: "<HTTPS_URL>" }   # optional, 3.2b: a ticket ID is appended
 locks: { wait_timeout: <DURATION> }
 executors:
   host-ssh:

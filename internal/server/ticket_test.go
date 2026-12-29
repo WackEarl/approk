@@ -2,10 +2,12 @@ package server
 
 import (
 	"database/sql"
+	"encoding/json"
 	"html"
 	"net/url"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -125,6 +127,129 @@ func TestTicketInTheForm(t *testing.T) {
 			}
 			if err := en.e.Cancel(t.Context(), ap.RunID, "test"); err != nil {
 				t.Fatal(err)
+			}
+		}
+	}
+}
+
+func mustJSON(v any) []byte {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// Every MCP tool that takes a ticket describes it with the same words, as
+// optional, and without the base URL.
+func TestMCPTicketSchema(t *testing.T) {
+	for base, want := range map[string]string{
+		ticketBase: "ticket ID, for example 888 (the page links it), or an absolute https:// URL; other text is shown without a link",
+		"":         "an absolute https:// URL (the page links it), a ticket ID, for example 888, or other text, shown without a link",
+	} {
+		en := ticketEnv(t, base)
+		tools := toolNames(t, en.mcp(en.client("bot", store.Permissions{Actions: []string{"*"}, SubmitAdhoc: true, AskDecision: true})))
+		for _, name := range []string{"action_hello", "approk_run_action", "approk_submit_script", "approk_ask_decision"} {
+			schema := asMap(t, mustJSON(tools[name].InputSchema))
+			prop, _ := schema["properties"].(map[string]any)["ticket"].(map[string]any)
+			if prop["type"] != "string" || prop["description"] != "optional; "+want {
+				t.Errorf("base %q, %s: ticket = %v", base, name, prop)
+			}
+			if req, _ := schema["required"].([]any); slices.Contains(req, any("ticket")) {
+				t.Errorf("%s: ticket is required", name)
+			}
+		}
+		if s := asMap(t, mustJSON(tools["approk_submit_script"].InputSchema)); s["additionalProperties"] != true {
+			t.Errorf("approk_submit_script: additionalProperties = %v", s["additionalProperties"])
+		}
+		if all := string(mustJSON(tools)); strings.Contains(all, "tracker.example.com") {
+			t.Error("the tools name the base URL")
+		}
+	}
+}
+
+// Over REST and MCP a decision gives the ticket as it is stored and its link;
+// a run gives the stored ticket. MCP and REST take the same.
+func TestTicketInAnswers(t *testing.T) {
+	for _, base := range []string{ticketBase, ""} {
+		en := ticketEnv(t, base)
+		tok := en.client("bot", store.Permissions{Actions: []string{"*"}, SubmitAdhoc: true, AskDecision: true})
+		rest, cs := en.bearer(tok), en.mcp(tok)
+		idLink := ""
+		if base != "" {
+			idLink = base + "888"
+		}
+		for sent, want := range map[string][2]string{
+			"": {"", ""}, "#888": {"888", idLink}, "see the chat": {"see the chat", ""}, "http://tracker.example.com/1": {"http://tracker.example.com/1", ""},
+			ticketBase + "888#c": {ticketBase + "888#c", ticketBase + "888#c"},
+		} {
+			viaREST := webDecision(t, rest, func(m map[string]any) { m["ticket"] = sent })
+			out, isErr, text := call(t, cs, "approk_ask_decision", decisionBody(func(m map[string]any) { m["ticket"] = sent }))
+			if isErr {
+				t.Fatalf("ticket %q: %s", sent, text)
+			}
+			for _, id := range []string{viaREST, out["decision_id"].(string)} {
+				var d map[string]any
+				rest.do("GET", "/api/v1/decisions/"+id, nil, &d)
+				m, _, _ := call(t, cs, "approk_get_decision", map[string]any{"decision_id": id})
+				for how, d := range map[string]map[string]any{"REST": d, "MCP": m} {
+					if d["ticket"] != want[0] || d["ticket_url"] != want[1] {
+						t.Errorf("base %q, ticket %q over %s: ticket %v, ticket_url %v; want %q", base, sent, how, d["ticket"], d["ticket_url"], want)
+					}
+				}
+				rest.do("POST", "/api/v1/decisions/"+id+"/cancel", nil, nil)
+			}
+		}
+		sub := adhocSubmission(nil)
+		sub["ticket"] = " #888"
+		out, isErr, text := call(t, cs, "approk_submit_script", sub)
+		if isErr {
+			t.Fatal(text)
+		}
+		var r struct{ Run store.Run }
+		if st := rest.do("GET", "/api/v1/runs/"+out["run_id"].(string), nil, &r); st != 200 || r.Run.Ticket != "888" {
+			t.Errorf("run: %d, ticket %q", st, r.Run.Ticket)
+		}
+		if st := rest.do("POST", "/api/v1/decisions", decisionBody(func(m map[string]any) { m["ticket"], m["ticket_url"] = "888", ticketBase+"888" }), nil); st != 400 {
+			t.Errorf("ticket and ticket_url: %d, want 400", st)
+		}
+	}
+}
+
+// The filter ticket over REST and MCP: an ID and its URL find each other with a
+// base URL, and a decision of another client only with read_all_decisions.
+func TestTicketFilterOverRESTAndMCP(t *testing.T) {
+	for _, base := range []string{ticketBase, ""} {
+		en := ticketEnv(t, base)
+		v := &visibility{env: en}
+		own := en.client("one", store.Permissions{AskDecision: true})
+		all := en.client("reader", store.Permissions{ReadAllDecisions: true})
+		ids := map[string]string{}
+		ask := func(name, tok, ticket string) {
+			ids[webDecision(t, en.bearer(tok), func(m map[string]any) { m["ticket"] = ticket })] = name
+		}
+		ask("id", own, "888")
+		ask("url", own, ticketBase+"888")
+		ask("other", own, "889")
+		ask("foreign", en.client("two", store.Permissions{AskDecision: true}), "888")
+		for _, c := range []struct{ tok, ticket, with, without string }{
+			{own, "888", "id url", "id"}, {own, "#888", "id url", "id"}, {own, ticketBase + "888", "id url", "url"},
+			{all, "888", "foreign id url", "foreign id"}, {all, ticketBase + "888", "foreign id url", "url"}, {all, " ", "", ""},
+		} {
+			want := c.with
+			if base == "" {
+				want = c.without
+			}
+			for _, r := range v.readers(c.tok) {
+				ds, _, refusal := r.list(map[string]any{"ticket": c.ticket})
+				var got []string
+				for _, d := range ds {
+					got = append(got, ids[d["id"].(string)])
+				}
+				slices.Sort(got)
+				if refusal != "" || strings.Join(got, " ") != want {
+					t.Errorf("base %q, %s, ticket %q: %v %s, want %s", base, r.name, c.ticket, got, refusal, want)
+				}
 			}
 		}
 	}

@@ -12,6 +12,15 @@ type ticketView struct {
 	Href, Text string
 }
 
+// ticketProp is the schema of a ticket, the same in every MCP tool that takes
+// one. It does not name the base URL.
+func (s *Server) ticketProp() obj {
+	if s.cfg.Tickets.BaseURL == "" {
+		return str("optional; an absolute https:// URL (the page links it), a ticket ID, for example 888, or other text, shown without a link")
+	}
+	return str("optional; ticket ID, for example 888 (the page links it), or an absolute https:// URL; other text is shown without a link")
+}
+
 // newTicketView is the one place that decides what the page of an approval, a
 // run and a decision shows for a stored ticket; nil without a ticket. The value
 // is not trusted: only an https URL and an ID below tickets.base_url are links

@@ -38,6 +38,10 @@ approvals:
 #   max_open_per_client: 10   # open decisions of one client; one more is refused
 #   max_per_client_per_hour: 60   # decisions one client can ask in an hour, withdrawn ones count too
 #   undo_window: 10s          # how long a person can take back an answer; the client is told after it (0 to 60s, 0 = at once)
+# The tracker of the tickets of runs and decisions (docs/api.md, "Tickets"): a client sends the ID, the pages link it.
+# https:// only, without user info, query and fragment. Not set: an ID is shown without a link.
+# tickets:
+#   base_url: "https://tracker.example.com/tasks/"   # a ticket ID is appended: 888 links to https://tracker.example.com/tasks/888
 # A second client gives a hint before the approval (docs/api.md, "Reviews").
 # The reviewer needs the right "review" (approk client add second --review).
 # review:

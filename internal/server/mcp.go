@@ -143,7 +143,7 @@ func (s *Server) add(srv *mcp.Server, t *mcp.Tool, f tool) {
 }
 
 // paramSchema builds a typed JSON schema for an action's parameters.
-func paramSchema(a *action.Action) obj {
+func (s *Server) paramSchema(a *action.Action) obj {
 	props, req := obj{}, []string{}
 	for _, p := range a.Params {
 		ps := obj{}
@@ -190,7 +190,7 @@ func paramSchema(a *action.Action) obj {
 	return schema(obj{
 		"params":       schema(props, req...),
 		"reason":       str("why the action is needed (shown to the approver)"),
-		"ticket":       str("optional ticket reference"),
+		"ticket":       s.ticketProp(),
 		"dry_run":      dryRunProp,
 		"approval_ttl": ttlProp,
 		"document_id":  docProp,
@@ -309,7 +309,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			}
 			sum := summarize(a, cat)
 			desc += fmt.Sprintf(" (categories: %s; approval: %s)", strings.Join(sum.Categories, ", "), approvalLabel(sum))
-			s.add(srv, &mcp.Tool{Name: "action_" + id, Title: a.Title, Description: desc, InputSchema: paramSchema(a)},
+			s.add(srv, &mcp.Tool{Name: "action_" + id, Title: a.Title, Description: desc, InputSchema: s.paramSchema(a)},
 				func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 					var in runInput
 					if err := args(req, &in); err != nil {
@@ -322,7 +322,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 		s.add(srv, &mcp.Tool{Name: "approk_run_action", Description: "Request a fixed action by ID (generic form of the action_<id> tools).",
 			InputSchema: schema(obj{
 				"action": str("action ID"), "params": obj{"type": "object", "description": "parameter values"},
-				"reason": str("why the action is needed"), "ticket": str("optional ticket reference"),
+				"reason": str("why the action is needed"), "ticket": s.ticketProp(),
 				"dry_run": dryRunProp, "approval_ttl": ttlProp, "document_id": docProp, "wait_seconds": waitProp,
 			}, "action")},
 			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
@@ -339,7 +339,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			Description: "Submit an ad-hoc action (title, reason, parts with code, category, test and revert) for one-time approval. " +
 				"Same JSON format as POST /api/v1/runs. Optional wait_seconds and approval_ttl. " +
 				"One open request per title and client: a second one with the same title is refused with the run id of the first.",
-			InputSchema: obj{"type": "object", "properties": obj{"wait_seconds": waitProp, "approval_ttl": ttlProp, "document_id": docProp}, "additionalProperties": true}},
+			InputSchema: obj{"type": "object", "properties": obj{"wait_seconds": waitProp, "approval_ttl": ttlProp, "document_id": docProp, "ticket": s.ticketProp()}, "additionalProperties": true}},
 			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 				var raw map[string]json.RawMessage
 				if err := args(req, &raw); err != nil {
