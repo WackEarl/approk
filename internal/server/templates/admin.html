@@ -20,7 +20,7 @@
 <h2>Clients</h2>
 <table class="clients"><tr><th scope="col">Client</th><th scope="col">Token</th><th scope="col">Rights</th><th scope="col">Callback</th><th scope="col">Last used</th><th scope="col"><span class="sr-only">Actions</span></th></tr>
 {{range .Data.Clients}}<tr><td class="user-name">{{.Name}}</td><td data-label="Token"><code>apk_{{.TokenPrefix}}_…</code></td>
-<td class="rights" data-label="Rights"><ul class="rights-list">{{range .Permissions.Actions}}<li class="chip">{{.}}</li>{{end}}{{if .Permissions.SubmitAdhoc}}<li class="chip">submit_adhoc</li>{{end}}{{if .Permissions.SubmitAction}}<li class="chip">submit_action</li>{{end}}{{if .Permissions.ReadAllRuns}}<li class="chip">read_all_runs</li>{{end}}{{if .Permissions.ReadAudit}}<li class="chip">read_audit</li>{{end}}{{if .Permissions.Cancel}}<li class="chip">cancel</li>{{end}}{{if .Permissions.RequestRevert}}<li class="chip">request_revert</li>{{end}}{{if .Permissions.Review}}<li class="chip">review</li>{{end}}{{if .Permissions.ShareDocument}}<li class="chip">share_document</li>{{end}}{{if .Permissions.AskDecision}}<li class="chip">ask_decision</li>{{end}}</ul></td>
+<td class="rights" data-label="Rights"><ul class="rights-list">{{range .Permissions.Actions}}<li class="chip">{{.}}</li>{{end}}{{if .Permissions.SubmitAdhoc}}<li class="chip">submit_adhoc</li>{{end}}{{if .Permissions.SubmitAction}}<li class="chip">submit_action</li>{{end}}{{if .Permissions.ReadAllRuns}}<li class="chip">read_all_runs</li>{{end}}{{if .Permissions.ReadAudit}}<li class="chip">read_audit</li>{{end}}{{if .Permissions.Cancel}}<li class="chip">cancel</li>{{end}}{{if .Permissions.RequestRevert}}<li class="chip">request_revert</li>{{end}}{{if .Permissions.Review}}<li class="chip">review</li>{{end}}{{if .Permissions.ShareDocument}}<li class="chip">share_document</li>{{end}}{{if .Permissions.AskDecision}}<li class="chip">ask_decision</li>{{end}}{{if .Permissions.ReadAllDecisions}}<li class="chip">read_all_decisions</li>{{end}}</ul></td>
 <td class="callback-cell" data-label="Callback">{{with .CallbackURL}}<span class="callback-url">{{.}}</span>{{else}}<span class="muted">none</span>{{end}}{{if .RevokedAt.IsZero}}
 <a class="button" href="/admin/clients/{{.ID}}/callback">Edit callback<span class="sr-only"> of {{.Name}}</span></a>{{end}}</td>
 <td data-label="Last used">{{when .LastUsedAt}}</td>
@@ -42,6 +42,7 @@
   <label class="check"><input type="checkbox" name="review"{{if .Data.NewClient.Rights.review}} checked{{end}}> review</label>
   <label class="check"><input type="checkbox" name="share_document"{{if .Data.NewClient.Rights.share_document}} checked{{end}}> share_document</label>
   <label class="check"><input type="checkbox" name="ask_decision"{{if .Data.NewClient.Rights.ask_decision}} checked{{end}}> ask_decision</label>
+  <label class="check"><input type="checkbox" name="read_all_decisions"{{if .Data.NewClient.Rights.read_all_decisions}} checked{{end}}> read_all_decisions</label>
   {{template "stepup" dict "User" .User "Error" .Data.NewClient.Error}}
   <button class="primary">Create client</button>
 </form>

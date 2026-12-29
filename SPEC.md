@@ -117,7 +117,8 @@ A client with the permission `ask_decision` asks a person a question with 2 to 6
 - The question (at most 300 characters, one line) is shown in the push notification `Decision needed`, so it must hold no secrets. The context is a document (3.2): `context` (Markdown) is stored as a document of the client, or `document_id` names one of its own documents. `attachments` (images for `context`, as in 3.2) need `context` and, besides `ask_decision`, the permission `share_document` (`403` without it); a decision without them needs `ask_decision` only. An optional `ticket_url` must be an absolute `https://` URL without user info and fragment.
 - A decision is open until `ttl` (default `decisions.default_ttl` 24h, 1 minute to `decisions.max_ttl` 168h). A client has at most `decisions.max_open_per_client` (10) open decisions.
 - It is answered once, by an approver or admin in a user session with the CSRF token (`POST /decisions/{id}/answer`); never by a client token, a viewer or an MCP tool. A second answer or an answer after the time is `409`.
-- The client is told by the callback `decision_answered` or `decision_expired` (section 15) and can read the decision with `approk_get_decision` or `GET /decisions/{id}` (own decisions only).
+- The client is told by the callback `decision_answered` or `decision_expired` (section 15) and can read the decision with `approk_get_decision` or `GET /decisions/{id}` (own decisions only, unless it has `read_all_decisions`).
+- A client lists and searches decisions with `approk_list_decisions` or `GET /decisions` (`state`, `q`, `ticket`, `mine`, `limit`, `before`): its own, with `read_all_decisions` those of all clients with the comment of the answer. A decision that it may not see is not told apart from an unknown one, and it never sees who answered. With `limit` or another of the filters except `state` the list is strictly newest first and can be paged; without them, and on the pages, it has at most 200, of the open ones the oldest.
 - The inbox lists the open decisions in the order they were submitted (oldest first, then by ID), and counts them. On the decision page a *Next decision* button leads to the next open decision in the same order (to the oldest open one from an answered or expired decision; wrapping around from an open one; none when no other is open: *No more open decisions.*). An optional checkbox in the answer form (off by default, remembered in the cookie `approk_next`) sends the answer on to the oldest open decision.
 - Audit: `decision_asked`, `decision_answered` (the key and the length of the comment, not the comment), `decision_expired`. Table `decisions` (migration 0018); the rows are kept, the document follows `documents.retention`.
 
@@ -544,7 +545,7 @@ A review lets another client look at a run before the human decides. It is **a h
 
 ### 9.3a Changing the rights of a client
 
-The rights of a client that is not revoked change without a new token: `approk client set` (console), the admin page "Edit rights" (`GET /admin/clients/{id}/edit`, `POST /admin/clients/{id}/rights`), `PATCH /api/v1/admin/clients/{id}` and, at start, `provision.reconcile_permissions: true`. Only an admin session with the confirmation of 9.3 and the operator (console, config) can: never a client token, even with every right, never an approver or viewer, and there is no MCP tool. The read, change and write happen in one transaction, so two changes of different rights both stay. The new rights apply from the next request (the client is loaded for each request; nothing is cached). Token, callback URL, name and dates are never touched; a revoked client cannot be changed and cannot be enabled again; a client cannot be renamed. Every change writes one audit entry `client_rights_changed` (actor: the user, `cli` or `provision`; details `client=NAME +ask_decision -cancel actions+=a,b actions-=c`, only names of rights and patterns, at most 500 bytes); a change that changes nothing writes none. Open decisions of a client that lost `ask_decision` stay open and a person can answer them; the client can no longer read them.
+The rights of a client that is not revoked change without a new token: `approk client set` (console), the admin page "Edit rights" (`GET /admin/clients/{id}/edit`, `POST /admin/clients/{id}/rights`), `PATCH /api/v1/admin/clients/{id}` and, at start, `provision.reconcile_permissions: true`. Only an admin session with the confirmation of 9.3 and the operator (console, config) can: never a client token, even with every right, never an approver or viewer, and there is no MCP tool. The read, change and write happen in one transaction, so two changes of different rights both stay. The new rights apply from the next request (the client is loaded for each request; nothing is cached). Token, callback URL, name and dates are never touched; a revoked client cannot be changed and cannot be enabled again; a client cannot be renamed. Every change writes one audit entry `client_rights_changed` (actor: the user, `cli` or `provision`; details `client=NAME +ask_decision -cancel actions+=a,b actions-=c`, only names of rights and patterns, at most 500 bytes); a change that changes nothing writes none. Open decisions of a client that lost `ask_decision` stay open and a person can answer them; the client can no longer read them, unless it has `read_all_decisions`.
 
 ### 9.4 Permissions, rate limit, cooldown
 
@@ -557,6 +558,7 @@ Permissions per client:
 | `submit_action` | may submit action definitions to be stored as fixed actions (3.1) |
 | `share_document` | may share documents for viewing (3.2) |
 | `ask_decision` | may ask a person a question with options and read the answer (3.2a); never answers one. On by default for new clients (migration 0020 turned it on for the existing ones); switched off per client |
+| `read_all_decisions` | read the decisions of all clients with the comment of the answer (3.2a). Off by default, also for existing clients; it does not ask, answer or withdraw |
 | `dry_run_adhoc` | reserved; does not trigger a dry run before approval for ad-hoc scripts (9.2) |
 | `read_runs` | read own runs (default), `read_all_runs` all runs |
 | `read_audit` | search the audit log |
@@ -763,7 +765,8 @@ Tools (each only when the client's permissions allow it):
 | `approk_cancel_run` | cancel a run (permission `cancel`) |
 | `approk_search_audit` | search the audit log (permission `read_audit`) |
 | `approk_share_document` | share a document for viewing (permission `share_document`, 3.2). Answers with `document_id`, `view_url` |
-| `approk_ask_decision`, `approk_get_decision` | ask a question with 2 to 6 options and read the answer (permission `ask_decision`, 3.2a); the same rules as `POST /decisions` and `GET /decisions/{id}` |
+| `approk_ask_decision`, `approk_get_decision` | ask a question with 2 to 6 options and read the answer (permission `ask_decision`, 3.2a); the same rules as `POST /decisions` and `GET /decisions/{id}`; reading also with `read_all_decisions` |
+| `approk_list_decisions` | list and search decisions (permission `ask_decision`: own, `read_all_decisions`: all); the same rules as `GET /decisions` with `limit` |
 
 Note: with many fixed actions, one tool per action uses a lot of context. Per client the admin can control through `actions` which tools are visible.
 
@@ -802,7 +805,7 @@ JSON, bearer token or session cookie. Errors as JSON `{error, code, details}`.
 | `POST /approvals/{id}/deny` | deny `{reason}` (user session only) |
 | `GET /audit?q=&actor=&from=&to=` | audit log |
 | `POST /documents`, `GET /documents/{id}` | share a document for viewing (permission `share_document`) or read it (user session only) |
-| `POST /decisions`, `GET /decisions`, `GET /decisions/{id}` | ask a question with options (permission `ask_decision`), list and read decisions (a client its own, a user all) |
+| `POST /decisions`, `GET /decisions`, `GET /decisions/{id}` | ask a question with options (permission `ask_decision`), list, search and read decisions (a client its own, with `read_all_decisions` all; a user all) |
 | `POST /decisions/{id}/answer` | answer once `{key, comment}` (user session of an approver or admin, CSRF token) |
 | `GET/POST/DELETE /admin/users` | manage users (creating one needs `confirm_password` and, with TOTP, `confirm_code`: 9.3; delete only disables) |
 | `GET/POST/DELETE /admin/clients`, `POST /admin/clients/{id}/rotate`, `PATCH /admin/clients/{id}` | clients, tokens, permissions (change them without a new token: 9.3a), callback; every change needs `confirm_password` and, with TOTP, `confirm_code` (9.3) |

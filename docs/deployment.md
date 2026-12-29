@@ -113,7 +113,7 @@ A client token is printed once. Clients send it as
 ```
 approk client add <name> [--actions a,b,group:x] [--submit-adhoc] [--submit-action]
                          [--read-all-runs] [--read-audit] [--cancel] [--request-revert]
-                         [--share-document] [--review] [--ask-decision=false]
+                         [--share-document] [--review] [--ask-decision=false] [--read-all-decisions]
 ```
 
 | Flag | Lets the client |
@@ -128,6 +128,7 @@ approk client add <name> [--actions a,b,group:x] [--submit-adhoc] [--submit-acti
 | `--share-document` | share documents. |
 | `--review` | answer reviews that are asked of it (a hint for the approver; see [Reviews](api.md#reviews)). It never approves. |
 | `--ask-decision` | ask a person a question with a few options and read the answer (see [Decisions](api.md#decisions)). It cannot answer one. **On by default** since 1.2.0-rc3: `--ask-decision=false` turns it off. |
+| `--read-all-decisions` | read the decisions of all clients, not only its own, with the comment of the answer. Off by default: questions and comments can be private. It only reads. |
 
 Without flags the client can only read its own runs and ask decisions. The
 flags give permissions; they do not skip approvals.
@@ -156,7 +157,7 @@ can do it, never a client token, and there is no MCP tool for it. Every change i
 `client_rights_changed` (details `client=NAME +ask_decision -cancel actions+=a,b actions-=c`:
 names of rights and patterns only). Open decisions of a client that lost
 `ask_decision` stay open and a person can still answer them (the client can no
-longer read them); open reviews of a client that lost `review` can no longer be
+longer read them, unless it has `read_all_decisions`); open reviews of a client that lost `review` can no longer be
 answered by it.
 
 **Upgrading to 1.2.0-rc3:** migration `0020` turns `ask_decision` on for every
@@ -223,7 +224,8 @@ provision:
       token_file: /run/secrets/approk-callback-token
       actions: [deploy, "group:maintenance"]   # same as --actions
       read_all_runs: true            # the other flags of "approk client add", in snake_case:
-      # submit_adhoc, submit_action, share_document, read_audit, cancel, request_revert, review, ask_decision
+      # submit_adhoc, submit_action, share_document, read_audit, cancel, request_revert, review, ask_decision,
+      # read_all_decisions
                                        # ask_decision is on when the key is missing; false turns it off
 ```
 

@@ -56,7 +56,7 @@ Usage:
   approk user delete <name>             delete a user (its sessions end; runs keep its name)
   approk user disable-totp <name>       remove the second factor (lost device and recovery codes)
   approk client add <name> [flags]      add an API client and print its token once
-      --actions a,b,group:x  --submit-adhoc  --submit-action  --read-all-runs  --read-audit  --cancel  --request-revert  --review  --share-document  --ask-decision (on by default; --ask-decision=false turns it off)
+      --actions a,b,group:x  --submit-adhoc  --submit-action  --read-all-runs  --read-audit  --cancel  --request-revert  --review  --share-document  --ask-decision (on by default; --ask-decision=false turns it off)  --read-all-decisions
   approk client set <name|id> [flags]   change the rights of a client (the token stays); only the flags you give change
       --actions a,b (replaces the list)  --add-actions a,b  --remove-actions a,b  --submit-adhoc=false  --cancel  ... (the flags of client add, each =true or =false)
   approk client list
@@ -303,6 +303,7 @@ func provisionOptions(cfg *config.Config, so executor.SandboxOptions, getenv fun
 		opts.Clients = append(opts.Clients, provision.Client{Name: name, TokenFile: c.TokenFile, Permissions: store.Permissions{
 			Actions: c.Actions, SubmitAdhoc: c.SubmitAdhoc, SubmitAction: c.SubmitAction, ShareDocument: c.ShareDocument,
 			ReadAllRuns: c.ReadAllRuns, ReadAudit: c.ReadAudit, Cancel: c.Cancel, RequestRevert: c.RequestRevert, Review: c.Review, AskDecision: c.AskDecision == nil || *c.AskDecision,
+			ReadAllDecisions: c.ReadAllDecisions,
 		}})
 	}
 	return opts
@@ -798,7 +799,8 @@ func rights(p store.Permissions) string {
 	out := []string{"actions=" + strings.Join(p.Actions, ",")}
 	for name, on := range map[string]bool{"submit_adhoc": p.SubmitAdhoc, "submit_action": p.SubmitAction,
 		"share_document": p.ShareDocument, "read_all_runs": p.ReadAllRuns, "read_audit": p.ReadAudit, "cancel": p.Cancel,
-		"request_revert": p.RequestRevert, "review": p.Review, "ask_decision": p.AskDecision} {
+		"request_revert": p.RequestRevert, "review": p.Review, "ask_decision": p.AskDecision,
+		"read_all_decisions": p.ReadAllDecisions} {
 		if on {
 			out = append(out, name)
 		}
@@ -827,6 +829,7 @@ func (a *app) client(ctx context.Context, args []string) error {
 			fs.BoolVar(&p.RequestRevert, "request-revert", false, "")
 			fs.BoolVar(&p.Review, "review", false, "")
 			fs.BoolVar(&p.AskDecision, "ask-decision", true, "")
+			fs.BoolVar(&p.ReadAllDecisions, "read-all-decisions", false, "")
 			if len(args) < 2 || strings.HasPrefix(args[1], "-") {
 				return errUsage
 			}

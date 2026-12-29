@@ -571,7 +571,10 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 	}
 
 	if perms.AskDecision {
-		s.addDecisionTools(srv, p)
+		s.addDecisionAskTool(srv, p)
+	}
+	if perms.AskDecision || perms.ReadAllDecisions {
+		s.addDecisionReadTools(srv, p)
 	}
 
 	if perms.ShareDocument {

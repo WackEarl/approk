@@ -93,7 +93,7 @@ func TestClientsTableBrowser(t *testing.T) {
 	uiBrowserWith(t, "clients", func(en *env) []string {
 		en.client("all-rights-bot", store.Permissions{
 			Actions: []string{"restart-*", "group:maintenance"}, SubmitAdhoc: true, SubmitAction: true, ShareDocument: true,
-			ReadAllRuns: true, ReadAudit: true, Cancel: true, RequestRevert: true, Review: true, AskDecision: true,
+			ReadAllRuns: true, ReadAudit: true, Cancel: true, RequestRevert: true, Review: true, AskDecision: true, ReadAllDecisions: true,
 		})
 		return []string{"all-rights-bot"}
 	})

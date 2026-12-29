@@ -34,6 +34,7 @@ var flags = []flag{
 	{"request_revert", func(p *store.Permissions) *bool { return &p.RequestRevert }},
 	{"review", func(p *store.Permissions) *bool { return &p.Review }},
 	{"ask_decision", func(p *store.Permissions) *bool { return &p.AskDecision }},
+	{"read_all_decisions", func(p *store.Permissions) *bool { return &p.ReadAllDecisions }},
 }
 
 // RightNames returns the names of the on/off rights of a client (all of the

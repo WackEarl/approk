@@ -37,3 +37,13 @@ func TestReconcilePermissionsOption(t *testing.T) {
 		t.Error("a value that is no boolean was accepted")
 	}
 }
+
+func TestReadAllDecisionsProvision(t *testing.T) {
+	c, err := Parse([]byte("provision:\n  clients:\n    a: {token_file: /x/a}\n    b: {token_file: /x/b, read_all_decisions: true}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cl := c.Provision.Clients; cl["a"].ReadAllDecisions || !cl["b"].ReadAllDecisions {
+		t.Errorf("clients: %+v, want the right only with the key", cl)
+	}
+}

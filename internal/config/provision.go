@@ -52,6 +52,8 @@ type ProvisionClient struct {
 	Review        bool     `yaml:"review"`
 	// AskDecision is on when the key is missing (nil); false turns it off.
 	AskDecision *bool `yaml:"ask_decision"`
+	// ReadAllDecisions is off when the key is missing.
+	ReadAllDecisions bool `yaml:"read_all_decisions"`
 }
 
 func (c *Config) checkProvision() []string {

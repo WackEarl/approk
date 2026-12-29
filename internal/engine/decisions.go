@@ -26,6 +26,8 @@ const (
 	MaxTicketURL        = 500
 	// MaxDecisionList is the most decisions that one list has.
 	MaxDecisionList = 200
+	// MaxDecisionSearch is the longest text to search questions for.
+	MaxDecisionSearch = 100
 	// decisionTitleRunes is the longest title of a document: the question,
 	// cut, is the title of the document that holds the context.
 	decisionTitleRunes = 200
@@ -52,6 +54,10 @@ type DecisionRequest struct {
 	// true).
 	AllowComment *bool `json:"allow_comment"`
 }
+
+// ErrDecisionLimit refuses a limit of ListDecisions that is out of range or
+// no number.
+var ErrDecisionLimit = decisionInvalid("limit must be a whole number from 1 to %d", MaxDecisionList)
 
 func decisionInvalid(format string, args ...any) error {
 	return &action.ValidationError{Problems: []string{fmt.Sprintf(format, args...)}}
@@ -287,31 +293,103 @@ func (e *Engine) Decision(ctx context.Context, id, clientID string) (*store.Deci
 	return d, nil
 }
 
+// checkDecisionState refuses a filter that is no state; empty is no filter.
+func checkDecisionState(state string) error {
+	switch state {
+	case "", store.DecisionOpen, store.DecisionAnswered, store.DecisionExpired:
+		return nil
+	}
+	return decisionInvalid("state must be open, answered or expired")
+}
+
 // Decisions lists decisions, the newest first, at most 200; clientID and
 // state (open, answered, expired) filter when not empty. Of more than 200
 // open ones it lists the 200 oldest: they expire first, and newer questions
 // must not push them out. An open decision past its time reads as expired.
 func (e *Engine) Decisions(ctx context.Context, clientID, state string) ([]*store.Decision, error) {
-	switch state {
-	case "", store.DecisionOpen, store.DecisionAnswered, store.DecisionExpired:
-	default:
-		return nil, decisionInvalid("state must be open, answered or expired")
-	}
-	ds, err := e.store.Decisions(ctx, clientID, state, MaxDecisionList)
-	if err != nil {
-		return nil, err
-	}
-	if state == "" || state == store.DecisionExpired {
-		for _, d := range ds {
-			showExpired(d)
-		}
-	}
-	return ds, nil
+	ds, _, err := e.DecisionsMore(ctx, clientID, state)
+	return ds, err
 }
 
-func showExpired(d *store.Decision) {
-	if d.State == store.DecisionOpen && time.Now().After(d.ExpiresAt) {
-		d.State = store.DecisionExpired
+// DecisionsMore is Decisions and whether there are more than it lists.
+func (e *Engine) DecisionsMore(ctx context.Context, clientID, state string) (ds []*store.Decision, more bool, err error) {
+	if err := checkDecisionState(state); err != nil {
+		return nil, false, err
+	}
+	ds, err = e.store.Decisions(ctx, clientID, state, MaxDecisionList+1)
+	if err != nil {
+		return nil, false, err
+	}
+	if more = len(ds) > MaxDecisionList; more {
+		if state == store.DecisionOpen {
+			ds = ds[1:] // the oldest stay
+		} else {
+			ds = ds[:MaxDecisionList]
+		}
+	}
+	if state != store.DecisionOpen {
+		showExpired(ds...)
+	}
+	return ds, more, nil
+}
+
+// DecisionSearch selects decisions for ListDecisions; an empty field does
+// not filter.
+type DecisionSearch struct {
+	// ClientID limits the list to the decisions of one client. Empty means
+	// the decisions of all clients: only for a caller that may see them.
+	ClientID string
+	State    string
+	Query    string // a part of the question
+	Ticket   string // the exact ticket_url
+	Before   string // the ID of the last decision of the page before
+	Limit    int    // 1 to MaxDecisionList
+}
+
+// ListDecisions lists the decisions of a search strictly newest first, and
+// whether there are more. Before has to be a decision that the caller can
+// see; it need not match the other filters, because a decision can be
+// answered between two pages. One that does not exist and one of another
+// client get the same error.
+func (e *Engine) ListDecisions(ctx context.Context, in DecisionSearch) ([]*store.Decision, bool, error) {
+	if err := checkDecisionState(in.State); err != nil {
+		return nil, false, err
+	}
+	if in.Limit < 1 || in.Limit > MaxDecisionList {
+		return nil, false, ErrDecisionLimit
+	}
+	if utf8.RuneCountInString(in.Query) > MaxDecisionSearch {
+		return nil, false, decisionInvalid("q must have 1 to %d characters", MaxDecisionSearch)
+	}
+	f := store.DecisionFilter{ClientID: in.ClientID, State: in.State, Query: in.Query, TicketURL: in.Ticket, Limit: in.Limit + 1}
+	if in.Before != "" {
+		d, err := e.Decision(ctx, in.Before, in.ClientID)
+		if errors.Is(err, ErrNotFound) {
+			return nil, false, decisionInvalid("before: there is no such decision that you can see")
+		} else if err != nil {
+			return nil, false, err
+		}
+		f.Before = d
+	}
+	ds, err := e.store.ListDecisions(ctx, f)
+	if err != nil {
+		return nil, false, err
+	}
+	more := len(ds) > in.Limit
+	if more {
+		ds = ds[:in.Limit]
+	}
+	if in.State != store.DecisionOpen {
+		showExpired(ds...)
+	}
+	return ds, more, nil
+}
+
+func showExpired(ds ...*store.Decision) {
+	for _, d := range ds {
+		if d.State == store.DecisionOpen && time.Now().After(d.ExpiresAt) {
+			d.State = store.DecisionExpired
+		}
 	}
 }
 

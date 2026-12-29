@@ -192,3 +192,26 @@ func TestParseRightsJSON(t *testing.T) {
 		}
 	}
 }
+
+// read_all_decisions is off until it is given, for a new client too.
+func TestReadAllDecisionsRight(t *testing.T) {
+	st := rightsStore(t)
+	ctx := t.Context()
+	c, _, err := CreateClient(ctx, st, "t", "bot", store.Permissions{AskDecision: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.ClientByID(ctx, c.ID); got.Permissions.ReadAllDecisions {
+		t.Error("a new client has read_all_decisions")
+	}
+	for _, on := range []bool{true, false} {
+		got, _, err := UpdateClientPermissions(ctx, st, "user:admin", c.ID, setRights(RightsChange{Flags: map[string]bool{"read_all_decisions": on}}))
+		if err != nil || got.Permissions.ReadAllDecisions != on || !got.Permissions.AskDecision {
+			t.Fatalf("set to %v: %+v, %v", on, got, err)
+		}
+	}
+	es := rightsAudit(t, st)
+	if len(es) != 2 || es[1].Details != "client=bot +read_all_decisions" || es[0].Details != "client=bot -read_all_decisions" {
+		t.Errorf("audit %+v", es)
+	}
+}

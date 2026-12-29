@@ -146,3 +146,22 @@ func TestProvisionReconcileLeavesOtherClients(t *testing.T) {
 		t.Errorf("no log line about the revoked client:\n%s", e.log.String())
 	}
 }
+
+// The file gives read_all_decisions and takes it away again.
+func TestProvisionReconcileReadAllDecisions(t *testing.T) {
+	e := newEnv(t)
+	with := rightsA
+	with.ReadAllDecisions = true
+	for i, p := range []store.Permissions{rightsA, with, rightsA} {
+		if err := e.run(e.clientOpts(tokenA, p, true)); err != nil {
+			t.Fatal(err)
+		}
+		if got := e.rightsOf("bot"); !reflect.DeepEqual(got, p) {
+			t.Errorf("start %d: rights %+v, want %+v", i+1, got, p)
+		}
+	}
+	es := e.rightsEntries()
+	if len(es) != 2 || es[1].Details != "client=bot +read_all_decisions" || es[0].Details != "client=bot -read_all_decisions" {
+		t.Errorf("audit %+v", es)
+	}
+}

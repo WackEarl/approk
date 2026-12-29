@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -184,5 +185,42 @@ func TestProvisionReconcileOption(t *testing.T) {
 	code, out, e := cli(t, "", "-config", bad, "validate")
 	if code == 0 || !strings.Contains(out+e, "maybe") {
 		t.Errorf("validate with a bad value: %d %q %q, want a failure that names the bad value", code, out, e)
+	}
+}
+
+// read_all_decisions is off unless it is asked for: client add, client set,
+// client list and provision.
+func TestClientReadAllDecisions(t *testing.T) {
+	cfg, dir := writeConfig(t, "127.0.0.1:0")
+	t.Setenv("APPROK_SECRET_KEY", "k")
+	for _, args := range [][]string{{"plain"}, {"reader", "--read-all-decisions"}} {
+		if code, _, e := cli(t, "", append([]string{"-config", cfg, "client", "add"}, args...)...); code != 0 {
+			t.Fatal(code, e)
+		}
+	}
+	has := func(name string) bool { return strings.Contains(clientLine(t, cfg, name)[4], "read_all_decisions") }
+	if has("plain") || !has("reader") {
+		t.Errorf("client add: plain %v, reader %v", has("plain"), has("reader"))
+	}
+	for _, on := range []bool{true, false} {
+		if code, _, e := cli(t, "", "-config", cfg, "client", "set", "plain", fmt.Sprintf("--read-all-decisions=%v", on)); code != 0 || has("plain") != on {
+			t.Errorf("client set %v: %d %s, shown %v", on, code, e, has("plain"))
+		}
+	}
+	if es := cliAudit(t, dir); len(es) != 2 || es[1].Details != "client=plain +read_all_decisions" || es[0].Details != "client=plain -read_all_decisions" {
+		t.Errorf("audit %+v", es)
+	}
+	if _, help, _ := cli(t, "", "client", "--help"); !strings.Contains(help, "--read-all-decisions") {
+		t.Error("the help lacks --read-all-decisions")
+	}
+
+	c, err := config.Parse([]byte("provision:\n  clients:\n    a: {token_file: /tmp/a}\n    b: {token_file: /tmp/b, read_all_decisions: true}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cl := range provisionOptions(c, executor.SandboxOptions{}, func(string) string { return "" }).Clients {
+		if cl.Permissions.ReadAllDecisions != (cl.Name == "b") {
+			t.Errorf("provision %s: %+v", cl.Name, cl.Permissions)
+		}
 	}
 }
