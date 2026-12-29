@@ -1,7 +1,7 @@
 {{define "content"}}{{$d := .Data.D}}{{$csrf := .CSRF}}{{$pending := .Data.Pending}}{{$blocked := .Data.Blocked}}{{$decide := and $pending (not $blocked) .Approve (not .Data.Own) (not .Data.Voted)}}{{$parts := .Data.Parts}}{{$risk := str .Data.Risk}}
 <section class="summary cat-{{$risk}}">
   <h1>{{vis $d.Run.Title}}</h1>
-  {{template "riskline" (dict "Risk" $risk "Parts" (len $parts) "Confirm" $pending)}}
+  {{template "riskline" (dict "Risk" $risk "Parts" (len $parts) "Confirm" $pending "Quiet" true)}}
   {{with .Data.ReviewStatus}}<div class="reviewbox {{.Class}}">
     <a class="reviewlink" href="#reviews"><span class="state {{.Class}}">{{.Head}}</span> {{with .Extra}}<span class="muted">{{vis .}}</span> {{end}}<span class="go">{{.Link}}</span></a>
     {{with .Comment}}<p class="reviewcomment">{{vis .}}</p>{{end}}
@@ -10,7 +10,6 @@
   <dl class="kv">
     <dt>Requested by</dt><dd>{{vis .Data.Requester}}</dd>
     {{template "highlights" $d.Run}}
-    {{with $d.Run.Reason}}<dt>Reason</dt><dd>{{vis .}}</dd>{{end}}
     {{with $d.Run.Ticket}}<dt>Ticket</dt><dd>{{vis .}}</dd>{{end}}
     {{with $d.Run.RevertOf}}<dt>Reverts</dt><dd><a href="/runs/{{.}}">run {{.}}</a></dd>{{end}}
     <dt>Deadline</dt><dd>{{when $d.Approval.ExpiresAt}}{{if $pending}} <span class="muted">({{left $d.Approval.ExpiresAt}})</span>{{end}}</dd>
@@ -18,6 +17,7 @@
     <dt>Status</dt><dd><span class="state {{$d.Run.State}}">{{$d.Run.State}}</span>{{if eq $d.Run.State "stale"}}{{with $d.Run.Message}} – {{.}}{{end}}{{else if and (ne $d.Approval.State "pending") (ne $d.Approval.State "cancelled")}} · {{$d.Approval.State}}{{end}}</dd>
     {{if gt $d.Approval.Required 1}}<dt>Approvals</dt><dd>{{$d.Approval.Given}} of {{$d.Approval.Required}} approved{{range $d.Approval.Votes}}<br>{{.Username}}: {{.Decision}}, {{when .At}}{{with .Comment}}: &ldquo;{{.}}&rdquo;{{end}}{{if and $pending (not .Counts) (eq .Decision "approve")}} <span class="muted">(does not count: not an active approver any more)</span>{{end}}{{with .ConfirmedCategories}} (categories: {{range $k, $v := .}}{{$k}} {{$v}}; {{end}}){{end}}{{end}}</dd>{{end}}
   </dl>
+  {{$by := ""}}{{$via := ""}}{{with $d.Run.Display}}{{$by = .RequestedBy}}{{$via = .Via}}{{end}}{{template "reason" (dict "Text" $d.Run.Reason "By" $by "Via" $via "Fold" false)}}
   {{template "params" $d.Run}}
   <details class="info">
     <summary>{{template "infoicon"}} Details</summary>

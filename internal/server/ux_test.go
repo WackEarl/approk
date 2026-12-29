@@ -64,7 +64,7 @@ func TestApprovalPageStructure(t *testing.T) {
 	if m := summaryRe.FindStringSubmatch(page); m == nil || m[1] != "irreversible" {
 		t.Errorf("summary does not carry the overall risk class: %v", m)
 	}
-	for _, want := range []string{"Overall risk: <strong>irreversible</strong>", "3 parts", "client:bot", "needs a change", "Deadline", "Some parts cannot be undone"} {
+	for _, want := range []string{"Risk:</span> <span class=\"chip irreversible\"", "3 parts", "client:bot", "needs a change", "Deadline", "Some parts cannot be undone"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("summary lacks %q", want)
 		}
@@ -169,7 +169,7 @@ func TestRunPageOpensOnlyIrreversibleParts(t *testing.T) {
 			t.Errorf("part %s: code is not in the page, even when collapsed", id)
 		}
 	}
-	if !strings.Contains(page, "Overall risk: <strong>irreversible</strong>") {
+	if !strings.Contains(page, "Risk:</span> <span class=\"chip irreversible\"") {
 		t.Error("run page lacks the overall risk")
 	}
 	if !strings.Contains(infoRe.FindString(page), "Code hash") {

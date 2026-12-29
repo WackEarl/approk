@@ -160,8 +160,16 @@
   </div>
 </section>
 {{end}}
-{{define "riskline"}}<p class="riskline">{{template "chip" .Risk}} <span>Overall risk: <strong>{{.Risk}}</strong></span> <span class="muted">{{.Parts}} {{if eq .Parts 1}}part{{else}}parts{{end}}</span></p>{{if eq .Risk "irreversible"}}<p class="muted riskhint">Some parts cannot be undone.{{if .Confirm}} Approving asks for a second confirmation.{{end}}</p>{{end}}{{end}}
+{{/* The strictest category of all parts. Data: Risk, Parts (their number), Confirm, and Quiet: nothing at all for a single safe part. */}}
+{{define "riskline"}}{{if not (and .Quiet (eq .Risk "safe") (eq .Parts 1))}}<p class="riskline"><span class="sr-only">Risk:</span> {{template "chip" .Risk}} <span class="muted">{{.Parts}} {{if eq .Parts 1}}part{{else}}parts{{end}}</span></p>{{end}}{{if eq .Risk "irreversible"}}<p class="muted riskhint">Some parts cannot be undone.{{if .Confirm}} Approving asks for a second confirmation.{{end}}</p>{{end}}{{end}}
 
+{{/* Why the run was requested, in the full width. Data: Text, By and Via (who said so, for a run with a valid name in its display), and Fold: more than four lines are folded. The whole text is always in the page; the fold is CSS on an empty details element, so it works without JavaScript and a screen reader gets all of it. */}}
+{{define "reason"}}{{if .Text}}{{$fold := and .Fold (longreason .Text)}}<div class="reason{{if $fold}} fold{{end}}">
+  <h2 class="{{if .By}}sr-only{{else}}reason-title{{end}}">Reason</h2>
+  {{if .By}}<blockquote><p class="reason-text">{{vis .Text}}</p></blockquote>{{else}}<p class="reason-text">{{vis .Text}}</p>{{end}}
+  {{if $fold}}<details class="reason-more"><summary><span class="more-closed">Show more</span><span class="more-open">Show less</span></summary></details>{{end}}
+  {{if .By}}<p class="muted reason-source">{{vis .By}}, via {{vis .Via}}, not checked by approk</p>{{end}}
+</div>{{end}}{{end}}
 {{define "attached"}}{{if .ID}}
 <section class="attached" aria-labelledby="attached-h">
   <h2 id="attached-h" class="section">Document</h2>

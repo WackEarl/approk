@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/admin"
@@ -80,7 +81,8 @@ var funcs = template.FuncMap{
 	},
 	"str": func(v any) string { return fmt.Sprint(v) },
 	// paramview prepares the parameters of a run (argview.go).
-	"paramview": runParamView,
+	"paramview":  runParamView,
+	"longreason": longReason,
 	// clip60 cuts a text for the inbox.
 	"clip60": func(s string) string {
 		if r := []rune(s); len(r) > 60 {
@@ -153,6 +155,18 @@ var funcs = template.FuncMap{
 		return []string{string(action.Safe), string(action.Reversible), string(action.Irreversible)}
 	},
 	"final": store.Final,
+}
+
+// longReason reports whether a reason can take more than four lines on a narrow
+// phone (about 32 characters each); the run page folds it then. On a wider
+// screen the same text can fit: the button does nothing there, and app.js hides
+// it.
+func longReason(s string) bool {
+	lines := 0
+	for l := range strings.SplitSeq(s, "\n") {
+		lines += 1 + utf8.RuneCountInString(l)/33
+	}
+	return lines > 4
 }
 
 // untilText describes the time until a deadline.
@@ -1012,6 +1026,8 @@ func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) er
 	if locks, err := s.st.LocksOf(r.Context(), run.ID); err == nil {
 		data["Locks"] = locks
 	}
+	// A revert that runs goes to its end; one that still waits can be cancelled.
+	data["RevertRuns"] = run.State == store.StateReverting && !s.e.RevertWaits(run.ID)
 	if run.State == store.StateHalted {
 		data["Revert"] = s.revertView(run, a)
 	}

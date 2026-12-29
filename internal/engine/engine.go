@@ -573,6 +573,16 @@ func (e *Engine) requestCancel(runID, actor string) (bool, error) {
 	return true, nil
 }
 
+// RevertWaits reports whether the remaining revert of a run still waits for its
+// slot or its locks. A run in reverting can only be cancelled then (see
+// requestCancel); without active work it is false.
+func (e *Engine) RevertWaits(runID string) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	w := e.active[runID]
+	return w != nil && !w.dryRun && w.phase == phaseCancellable
+}
+
 // stopCause says why work that waits must not go on: the cause of its cancel,
 // ErrShutdown when approk is being stopped, or nil. A cancel wins over a
 // shutdown that came after it. ctx is the context of the work.
