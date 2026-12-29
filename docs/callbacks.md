@@ -56,8 +56,9 @@ Body (example):
 [Request the revert of a finished run](api.md#request-the-revert-of-a-finished-run)).
 
 `title`, `ticket` and `reason` (the last two only when the request had them)
-are the ones of the run, so a receiver does not need a second request. They
-are text typed by the requester, not secrets; do not put secrets in them.
+are the ones of the run, so a receiver does not need a second request. For an
+action with a [`display` block](actions.md#display) `title` is the finished
+one, for example `Unlock uptime-kuma`. They are text typed by the requester, not secrets; do not put secrets in them.
 `log_tail` is only sent to clients with `log_lines` (see
 [Log excerpt](#log-excerpt)).
 

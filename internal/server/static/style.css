@@ -562,3 +562,5 @@ details.reason-more > summary .more-open, details.reason-more[open] > summary .m
 details.reason-more[open] > summary .more-open { display: inline; }
 /* The button that cancels a run is a 44 px touch target. */
 .cancel-row button { min-height: 2.75rem; }
+/* A title without a space to break at, such as a long server name, does not widen the list of runs. */
+.card.item > .row > strong { min-width: 0; overflow-wrap: anywhere; }

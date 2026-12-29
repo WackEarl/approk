@@ -4,7 +4,7 @@
 // and the closed "Save as template…" box of the run page.
 // Called by TestThemeToggleBrowser, TestUsersTableMobile,
 // TestArgumentsViewBrowser, TestStatusPageBrowser and TestSaveAsTemplateBrowser:
-//   node ui.mjs <base url> <theme|users|args|status|template|decision|review-form|review-status> [path]
+//   node ui.mjs <base url> <theme|users|args|status|template|decision|review-form|review-status|display> [path]
 // Needs APPROK_UI_USER and APPROK_UI_PASSWORD: an admin to sign in as.
 // Exit code 1 when a check fails. Screenshots go to APPROK_UI_SHOTS when set.
 import { chromium } from "playwright";
@@ -13,8 +13,8 @@ import { join } from "node:path";
 import { newContext } from "./signin.mjs";
 
 const [base, suite, suitePath, nestedPath, decidedPath] = process.argv.slice(2);
-if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
-  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]|review-status [approval paths]>");
+if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status", "display"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status" || suite === "display") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
+  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]|review-status [approval paths]|display [paths]>");
   process.exit(2);
 }
 if (!process.env.APPROK_UI_USER) {
@@ -885,6 +885,62 @@ async function reviewStatusSuite() {
 // button, after the form), on an answered one (primary, directly under the
 // answer card), and at the end the empty state. Paths: an open decision, an
 // answered one; the other open decisions are answered through the page.
+async function displaySuite() {
+  const variants = [];
+  for (const js of [true, false]) for (const scheme of ["light", "dark"]) for (const width of [1280, 390]) variants.push([js, scheme, width]);
+  for (const [js, scheme, width] of variants) {
+    const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width, height: width < 500 ? 844 : 800 }, javaScriptEnabled: js });
+    const page = await ctx.newPage();
+    const paths = process.argv.slice(4);
+    for (const [i, path] of paths.entries()) {
+      const tag = `[display ${path.split("/")[1] || "inbox"} ${i}, ${scheme}, ${width}px${js ? "" : ", no JavaScript"}]`;
+      await page.goto(new URL(path, base).href, { waitUntil: "load" });
+      const read = () => page.evaluate(() => {
+        const root = document.documentElement;
+        const card = document.querySelector(".summary");
+        const reason = document.querySelector(".reason");
+        const text = document.querySelector(".reason-text");
+        const cs = card && getComputedStyle(card);
+        return {
+          scroll: root.scrollWidth, client: root.clientWidth,
+          content: cs && card.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight),
+          reason: reason?.getBoundingClientRect().width,
+          lines: text && text.clientHeight / parseFloat(getComputedStyle(text).lineHeight),
+          cut: !!text && text.scrollHeight > text.clientHeight + 1,
+        };
+      });
+      const m = await read();
+      check(m.scroll <= m.client, `${tag} no sideways scrolling (${m.scroll} <= ${m.client})`);
+      if (i < 2) await shot(page, `display-${path.split("/")[1]}-${scheme}-${width}${js ? "" : "-nojs"}`);
+      if (path === "/") await shot(page, `display-inbox-${scheme}-${width}${js ? "" : "-nojs"}`);
+      if (path === "/" || path === "/runs") continue;
+      check(Math.abs(m.reason - m.content) <= 1, `${tag} the reason is as wide as the card (${m.reason}, ${m.content})`);
+      const more = page.locator("details.reason-more > summary");
+      if (path.startsWith("/approvals/")) {
+        check(!m.cut && (await more.count()) === 0, `${tag} the whole reason is open`);
+        continue;
+      }
+      const cancel = await page.locator('form[action$="/cancel"] button').boundingBox();
+      check(!!cancel && cancel.height >= 44, `${tag} Cancel is at least 44 px high (${cancel?.height})`);
+      check(m.lines <= 4.1, `${tag} at most four lines (${m.lines})`);
+      const visible = (await more.count()) === 1 && (await more.isVisible());
+      if (i === 1) check(m.cut && visible, `${tag} a long reason is cut and has Show more`);
+      if (i === 3) check(!m.cut && (await more.count()) === 0, `${tag} a short reason has no button`);
+      if (js) check(visible === m.cut, `${tag} Show more is there while something is cut (${visible}, ${m.cut})`);
+      if (!visible) continue;
+      check((await more.innerText()).trim() === "Show more", `${tag} the button says Show more`);
+      await more.focus();
+      await page.keyboard.press("Enter");
+      const open = await read();
+      check(!open.cut && (await more.innerText()).trim() === "Show less", `${tag} Show more shows the whole reason (${open.lines} lines)`);
+      check(open.scroll <= open.client, `${tag} no sideways scrolling with the whole reason`);
+      await more.click();
+      check((await read()).lines <= 4.1, `${tag} Show less folds it again`);
+    }
+    await ctx.close();
+  }
+}
+
 async function nextSuite() {
   for (const [scheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]]) {
     const tag = `[next ${scheme}, ${width}px]`;
@@ -985,6 +1041,7 @@ else if (suite === "inbox") await inboxSuite();
 else if (suite === "next") await nextSuite();
 else if (suite === "review-form") await reviewFormSuite();
 else if (suite === "review-status") await reviewStatusSuite();
+else if (suite === "display") await displaySuite();
 else if (suite === "status") await statusSuite();
 else if (suite === "template") await templateSuite();
 else if (suite === "decision") {

@@ -20,6 +20,7 @@ Unknown keys are rejected on purpose, so a typo cannot silently turn a safety se
 | `rate_limit` | no | `{max: N, per: 1h}`: at most N runs of this action per period, counted per client and in total. Beyond it a request is refused (HTTP 429) and recorded in the audit log. |
 | `cooldown` | no | Minimum time between two runs of this action (per client and in total), for example `2m`. |
 | `mcp` | no | `{expose: false}` keeps the action out of the MCP tool list. It is exposed by default. |
+| `display` | no | What the pages, the inbox and notifications show of a run at the top: its title, the bot that asked, and key values. See [Display](#display). |
 | `status` | no | Live status probes shown next to the action, as `alias/probe` of an executor configuration (at most 6). They are not part of the approved code. See [Live status](live-status.md). |
 
 ## Parts
@@ -97,7 +98,7 @@ Rules and advice:
 - With the `ssh` executor, the script keeps running on the target while approk is down. After the restart approk first waits (within `limits.restart_wait`) until it has ended, and only then runs the test, the later parts and the cleanup. The test still has to tell the new instance from the old one: it may run while approk answers again but before the update is complete in your sense.
 - With the `docker` executor, approk keeps the restart request alive while it shuts down, but whether the Docker daemon completes it is Docker's behaviour. The `ssh` executor is the safer choice: the script runs detached on the target and survives the shutdown. The `docker` executor has no outputs, so nothing is read back after the restart. In practice `docker restart approk` often ends with approk being killed when its shutdown timeout is over; the run is then recognised at the next start (audit `restarting` appears then, not before).
 - The wait starts when approk stops. If approk was killed hard and could not record that, it starts at the next start instead: the upper bound is then `restart_wait` after approk came back.
-- A run in `restarting` can be cancelled over the API and MCP (`POST /runs/{id}/cancel`, `approk_cancel_run`). It ends `interrupted` and its locks stay until a person releases them, because the restart code may still run on the target. The run page hides the Cancel button until the run has resumed.
+- A run in `restarting` can be cancelled over the API and MCP (`POST /runs/{id}/cancel`, `approk_cancel_run`). It ends `interrupted` and its locks stay until a person releases them, because the restart code may still run on the target. The Cancel button of the run page does the same and says so next to it.
 - If the run is given up (approk not back, or the test not passing within `limits.restart_wait`), it ends `interrupted` and the part stays `awaiting_restart`: whether the restart code ran to its end is not known.
 - Only `code` can restart approk. If the *revert* script of a part restarts approk, the run ends `interrupted` as before: the shutdown stops the revert, and no run waits for it.
 - A dry run leaves the restart code out unless the part has `dry_run: true`, and a shutdown during a dry run is never treated as a restart.
@@ -132,6 +133,38 @@ Parameters reach the code only as environment variables, never spliced into the 
 **Large numbers.** An `int` is a 64-bit integer (-9223372036854775808 to 9223372036854775807) and reaches the script exactly as it was requested; anything outside is refused. Write a large integer as plain digits: another notation (`1e18`, `9007199254740993.0`) is accepted only below 2^53 (9007199254740992) and refused above with `too large for this notation; write it as plain digits`, also as a `default` (the action does not load). A `number` is a floating-point value: it is rounded to about 16 digits before the approver sees it, and what is shown is what is sent. Use `int` or `string` for IDs, not `number`. A client should send an ID above 2^53 as a string (`"123456789012345678"`, also for an `int`) unless it is sure that its JSON library writes all digits: many, JavaScript among them, round it before approk sees it. `min` and `max` are floating-point values; a bound above 2^53 is the nearest one that a float64 can hold. A `choice` takes a JSON integer as its digits, so `1000000` matches the value `"1000000"`.
 
 With `approval: none` every parameter must restrict its values: `choice` and `bool` always do, an `int` or `number` needs `min` and `max`, and a `string` needs an anchored pattern (`^…$`) that cannot match a shell metacharacter anywhere in a value: a newline, a carriage return, `;`, a backtick, `$`, `|`, `&`, `<` or `>`. approk reads the syntax tree of the pattern, so `.`, `.+`, `\S`, `[^;]`, `^id:.+$` and `^[a-z]+;[0-9]+$` are refused, because they can match one of these characters (a space, quotes and brackets are not in the list). Prefer a list of what is allowed (`^[a-z0-9._-]{1,64}$`) over a list of what is not: a negated class passes when it names all nine, and then still lets everything else through. A pattern that starts with `^` and ends with `$` always has to match the whole value, also with an alternation (`^foo|bar$`) or an inline flag such as `(?m)`. `approk validate` names the offenders.
+
+### Display
+
+By default a request shows the fixed title of the action, the client that asked (`client:mcportal`) and all parameters in one list. With `display` the action says what matters:
+
+```yaml
+display:
+  title: "Unlock ${server}"
+  requested_by: bot
+  highlight:
+    - {param: tool,    label: "Tool"}
+    - {param: minutes, label: "Access", values: {"0": "one call"}, suffix: " min"}
+    - {param: code,    label: "Code"}
+  details: [request]
+```
+
+A request of the client `mcportal` with `server: uptime-kuma`, `bot: homey` and `minutes: 0` then has the title "Unlock uptime-kuma", is requested by "homey (via mcportal)", and shows Tool, Access ("one call") and Code at the top. The reason is a quotation with its source.
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `title` | yes | Title of the run, 1 to 100 characters. `${name}` stands for a parameter; no other `${` is allowed. A value goes in only when it has 1 to 64 characters of `A-Z a-z 0-9 . _ : / @ -`; otherwise the run gets the fixed title of the action. |
+| `requested_by` | no | Parameter with the name of the bot or person for whom the client asks. It is shown as `NAME (via CLIENT)`, and only for a request of a client. The value must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`; otherwise the client is shown as without `display`. |
+| `highlight` | no | At most 6 entries: `param`, `label` (1 to 40 characters), `values` (texts shown instead of a value, at most 20, each at most 40 characters) and `suffix` (at most 20 characters, added to a value that is not in `values`). An empty value, one over 200 characters and one with a line break or an invisible character is not highlighted. |
+| `details` | no | Parameters that stand only under Details. The page names them. |
+
+- **The name in `requested_by` is what the client says.** approk does not check it, and it counts for nothing: rights, limits, the duplicate check, reviews and callbacks go by the client. The audit log keeps `client:mcportal` as the actor and adds `requested_by=homey`.
+- **Nothing is hidden before the approval.** Every parameter with a value that is not highlighted stays open under Parameters. Only empty parameters and the ones in `details` stand under Details alone, and a line above says which. Details has all parameters with their raw values. The scripts stay open.
+- **Title and requester are in push notifications**, so on the lock screen (see [Push notifications](push.md#what-a-notification-contains)). The title is also the title of the run in the API and in callbacks.
+- A display never makes a request fail: a value that does not fit is shown as without the block.
+- Only parameters of the action that are not `secret` can be named, each at most once in `highlight` and `details` together. `arguments` is not allowed there: it keeps its own view. All texts are one line without invisible characters.
+- The block is part of the definition: changing it gives a new version, and open approvals of the old one end as `stale`. It is computed once, when the run is requested; a run that exists keeps its title. Ad-hoc scripts and runs that revert an earlier run have no display.
+- A version of approk before 1.3.0 does not know the key and refuses the file: update approk first.
 
 ### Standing approval with an end (`approval_until`)
 
