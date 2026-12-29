@@ -33,16 +33,17 @@ func decisionView(d *store.Decision, forUser bool) obj {
 	out := obj{
 		"id": d.ID, "state": d.State, "question": d.Question, "options": d.Options,
 		"context_document_id": d.DocumentID, "ticket_url": d.TicketURL, "allow_comment": d.AllowComment,
+		"multiple": d.Multiple, "min_choices": d.MinChoices, "max_choices": d.MaxChoices, "allow_other": d.AllowOther,
 		"created_at": d.CreatedAt, "expires_at": d.ExpiresAt,
 	}
 	if d.State == store.DecisionAnswered {
-		label := ""
-		for _, o := range d.Options {
-			if o.Key == d.AnswerKey {
-				label = o.Label
-			}
+		// key and label are text also for several options; the lists are the
+		// exact form, because a label can hold a comma.
+		labels := d.AnswerLabels()
+		ans := obj{"key": d.AnswerKey, "label": strings.Join(labels, ", "), "keys": d.AnswerKeys(), "labels": labels, "comment": d.AnswerNote, "answered_at": d.AnsweredAt}
+		if d.AnsweredOther() {
+			ans["other"] = true // none of the options: the comment is the answer
 		}
-		ans := obj{"key": d.AnswerKey, "label": label, "comment": d.AnswerNote, "answered_at": d.AnsweredAt}
 		if forUser {
 			ans["answered_by"] = d.AnsweredBy
 		}
@@ -199,13 +200,26 @@ func (s *Server) apiDecision(w http.ResponseWriter, r *http.Request, p *principa
 
 func (s *Server) apiAnswerDecision(w http.ResponseWriter, r *http.Request, p *principal) error {
 	var in struct {
-		Key     string `json:"key"`
-		Comment string `json:"comment"`
+		Key     *string   `json:"key"`
+		Keys    *[]string `json:"keys"`
+		Other   bool      `json:"other"`
+		Comment string    `json:"comment"`
 	}
 	if err := decodeJSON(r, &in); err != nil {
 		return err
 	}
-	d, err := s.e.AnswerDecision(r.Context(), r.PathValue("id"), in.Key, in.Comment, p.user.Username)
+	ans := engine.DecisionAnswer{Other: in.Other, Comment: in.Comment}
+	switch {
+	case in.Other && (in.Key != nil || in.Keys != nil): // also an empty one
+		return errf(http.StatusBadRequest, "validation_failed", "send other or a key, not both")
+	case in.Key != nil && in.Keys != nil:
+		return errf(http.StatusBadRequest, "validation_failed", "send key or keys, not both")
+	case in.Key != nil:
+		ans.Keys = []string{*in.Key}
+	case in.Keys != nil:
+		ans.Keys = *in.Keys
+	}
+	d, err := s.e.AnswerDecision(r.Context(), r.PathValue("id"), ans, p.user.Username)
 	if err != nil {
 		return err
 	}

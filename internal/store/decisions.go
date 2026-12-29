@@ -33,22 +33,63 @@ type Decision struct {
 	DocumentID   string
 	TicketURL    string
 	AllowComment bool
-	State        string
-	AnswerKey    string
-	AnswerNote   string // the comment of the answer
-	AnsweredBy   string
-	AnsweredAt   time.Time
-	CreatedAt    time.Time
-	ExpiresAt    time.Time
+	// Multiple says that several options can be picked at once, from
+	// MinChoices to MaxChoices of them. Without it both are 1.
+	Multiple   bool
+	MinChoices int
+	MaxChoices int
+	// AllowOther says that the person can reject all options and write what
+	// should happen instead (see AnsweredOther).
+	AllowOther bool
+	State      string
+	// AnswerKey is the key of the picked option; of several the keys in the
+	// order of Options, separated by commas (see AnswerKeys). It is empty
+	// when none was picked (see AnsweredOther).
+	AnswerKey  string
+	AnswerNote string // the comment of the answer
+	AnsweredBy string
+	AnsweredAt time.Time
+	CreatedAt  time.Time
+	ExpiresAt  time.Time
 }
 
-const decisionCols = `id, client_id, question, options, document_id, ticket_url, allow_comment, state, answer_key, answer_comment, answered_by, answered_at, created_at, expires_at`
+// AnsweredOther reports whether the answer is none of the options:
+// AnswerNote is the answer then, not a comment.
+func (d *Decision) AnsweredOther() bool {
+	return d.State == DecisionAnswered && d.AnswerKey == ""
+}
+
+// AnswerKeys lists the keys of the picked options. It is empty, never nil,
+// without an answer.
+func (d *Decision) AnswerKeys() []string {
+	if d.AnswerKey == "" {
+		return []string{}
+	}
+	return strings.Split(d.AnswerKey, ",")
+}
+
+// AnswerLabels lists the labels of the picked options, one per key of
+// AnswerKeys.
+func (d *Decision) AnswerLabels() []string {
+	keys := d.AnswerKeys()
+	out := make([]string, len(keys))
+	for i, k := range keys {
+		for _, o := range d.Options {
+			if o.Key == k {
+				out[i] = o.Label
+			}
+		}
+	}
+	return out
+}
+
+const decisionCols = `id, client_id, question, options, document_id, ticket_url, allow_comment, multiple, min_choices, max_choices, allow_other, state, answer_key, answer_comment, answered_by, answered_at, created_at, expires_at`
 
 func scanDecision(r interface{ Scan(...any) error }) (*Decision, error) {
 	var d Decision
 	var opts, answered, created, expires string
-	var allow int
-	if err := r.Scan(&d.ID, &d.ClientID, &d.Question, &opts, &d.DocumentID, &d.TicketURL, &allow, &d.State,
+	if err := r.Scan(&d.ID, &d.ClientID, &d.Question, &opts, &d.DocumentID, &d.TicketURL, &d.AllowComment,
+		&d.Multiple, &d.MinChoices, &d.MaxChoices, &d.AllowOther, &d.State,
 		&d.AnswerKey, &d.AnswerNote, &d.AnsweredBy, &answered, &created, &expires); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrNotFound
@@ -58,7 +99,6 @@ func scanDecision(r interface{ Scan(...any) error }) (*Decision, error) {
 	if err := json.Unmarshal([]byte(opts), &d.Options); err != nil {
 		return nil, err
 	}
-	d.AllowComment = allow != 0
 	d.AnsweredAt, d.CreatedAt, d.ExpiresAt = pt(answered), pt(created), pt(expires)
 	return &d, nil
 }
@@ -93,12 +133,11 @@ func (s *Store) CreateDecision(ctx context.Context, d *Decision, maxOpen int) er
 	if err != nil {
 		return err
 	}
-	allow := 0
-	if d.AllowComment {
-		allow = 1
+	if !d.Multiple {
+		d.MinChoices, d.MaxChoices = 1, 1
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO decisions (id, client_id, question, options, document_id, ticket_url, allow_comment, state, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		d.ID, d.ClientID, d.Question, string(opts), d.DocumentID, d.TicketURL, allow, d.State, ts(d.CreatedAt), ts(d.ExpiresAt)); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO decisions (id, client_id, question, options, document_id, ticket_url, allow_comment, multiple, min_choices, max_choices, allow_other, state, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		d.ID, d.ClientID, d.Question, string(opts), d.DocumentID, d.TicketURL, d.AllowComment, d.Multiple, d.MinChoices, d.MaxChoices, d.AllowOther, d.State, ts(d.CreatedAt), ts(d.ExpiresAt)); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -208,10 +247,11 @@ func (s *Store) queryDecisions(ctx context.Context, q string, args ...any) ([]*D
 	return out, rows.Err()
 }
 
-// AnswerDecision records the answer of a person. It is one UPDATE that only
-// matches an open decision that has not expired, so of two answers at once
-// exactly one wins. It returns false when none matched (answered, expired or
-// no such decision).
+// AnswerDecision records the answer of a person; key is the value of
+// Decision.AnswerKey, empty for an answer that is none of the options. It is
+// one UPDATE that only matches an open decision that has not expired, so of
+// two answers at once exactly one wins. It returns false when none matched
+// (answered, expired or no such decision).
 func (s *Store) AnswerDecision(ctx context.Context, id, key, comment, by string) (bool, error) {
 	t := now()
 	res, err := s.db.ExecContext(ctx, `UPDATE decisions SET state = ?, answer_key = ?, answer_comment = ?, answered_by = ?, answered_at = ? WHERE id = ? AND state = ? AND expires_at > ?`,

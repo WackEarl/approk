@@ -37,7 +37,7 @@ func (s *Server) addDecisionAskTool(srv *mcp.Server, p *principal) {
 			"A decision is answered once; it expires after ttl.",
 		InputSchema: schema(obj{
 			"question": obj{"type": "string", "minLength": 1, "maxLength": engine.MaxDecisionQuestion, "description": "one line, shown in the push notification"},
-			"options": obj{"type": "array", "minItems": engine.MinDecisionOptions, "maxItems": engine.MaxDecisionOptions, "description": "the answers to pick from; at most one is recommended",
+			"options": obj{"type": "array", "minItems": engine.MinDecisionOptions, "maxItems": engine.MaxDecisionOptions, "description": "the answers to pick from; at most one is recommended, with multiple at most max_choices",
 				"items": schema(obj{
 					"key":         obj{"type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$", "description": "the answer you get back"},
 					"label":       obj{"type": "string", "minLength": 1, "maxLength": engine.MaxDecisionLabel, "description": "the text on the button"},
@@ -49,6 +49,13 @@ func (s *Server) addDecisionAskTool(srv *mcp.Server, p *principal) {
 			"ticket_url":    obj{"type": "string", "maxLength": engine.MaxTicketURL, "description": "absolute https:// URL without user info and fragment"},
 			"ttl":           str(fmt.Sprintf("how long the decision stays open, a duration such as 2h; at least 1m, at most %s, default %s", s.cfg.Decisions.MaxTTL.D(), s.cfg.Decisions.DefaultTTL.D())),
 			"allow_comment": obj{"type": "boolean", "description": "whether the answer may carry a comment (default true)"},
+			"multiple": obj{"type": "boolean", "description": "default false. Set it only when all options can be combined with each other, for example which of these to do; " +
+				"when some exclude each other, ask two questions. The answer then has several keys"},
+			"min_choices": obj{"type": "integer", "minimum": 1, "maximum": engine.MaxDecisionOptions, "description": "how many options have to be picked at least (default 1); only with multiple"},
+			"max_choices": obj{"type": "integer", "minimum": 1, "maximum": engine.MaxDecisionOptions, "description": "how many options can be picked at most (default: all); only with multiple"},
+			"allow_other": obj{"type": "boolean", "description": "default false. Set it when your options may not cover every sensible answer and you can act on free text, " +
+				"for example a choice between plans or names. Leave it off for yes or no, for a complete list, or when your code only handles your keys. " +
+				"If it is on, handle an answer with other: true: no key, the text is in comment. Needs the comment field (allow_comment not false)"},
 		}, "question", "options")},
 		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 			var in engine.DecisionRequest
@@ -108,7 +115,7 @@ func (s *Server) addDecisionReadTools(srv *mcp.Server, p *principal) {
 		})
 
 	s.add(srv, &mcp.Tool{Name: "approk_get_decision",
-		Description: "Read one of " + scope + ": state (open, answered, expired), the question, the options, client (who asked), own, view_url and, once answered, the answer (key, label, comment, answered_at). " + foreignDecisions,
+		Description: "Read one of " + scope + ": state (open, answered, expired), the question, the options, client (who asked), own, view_url and, once answered, the answer (keys and labels as lists, key and label as text, comment, answered_at). An answer with other: true is none of the options: key and keys are empty, and comment says what should happen instead. " + foreignDecisions,
 		InputSchema: schema(obj{"decision_id": str("the decision_id of approk_ask_decision, or an id of approk_list_decisions")}, "decision_id"),
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true}},
 		func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {

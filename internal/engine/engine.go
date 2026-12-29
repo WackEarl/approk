@@ -70,12 +70,11 @@ func invisibleFormat(r rune) bool {
 	return action.IsHiddenControl(r)
 }
 
-// clipComment trims a comment, drops control characters except new lines and
-// tabs (a NUL or a CR must not reach the log, a callback or a terminal),
-// drops invisible direction and zero-width characters (invisibleFormat) and
-// cuts it to MaxCommentLength characters.
-func clipComment(s string) string {
-	s = strings.Map(func(r rune) rune {
+// cleanComment trims a comment, drops control characters except new lines and
+// tabs (a NUL or a CR must not reach the log, a callback or a terminal)
+// and drops invisible direction and zero-width characters (invisibleFormat).
+func cleanComment(s string) string {
+	return strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) && r != '\n' && r != '\t' {
 			return -1
 		}
@@ -83,8 +82,12 @@ func clipComment(s string) string {
 			return -1
 		}
 		return r
-	}, s)
-	s = strings.TrimSpace(s)
+	}, s))
+}
+
+// clipComment is cleanComment cut to MaxCommentLength characters.
+func clipComment(s string) string {
+	s = cleanComment(s)
 	if r := []rune(s); len(r) > MaxCommentLength {
 		return string(r[:MaxCommentLength])
 	}

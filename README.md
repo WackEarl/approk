@@ -176,7 +176,7 @@ flowchart TD
 - Searchable audit log
 - Per-run archive with code and logs
 - Mobile-first web UI, installable as a PWA (offline page, update prompt)
-- Decisions: a client asks a person a question with a few options; the person answers with one tap on a big button on `/decisions/<id>` (see [REST API](docs/api.md#decisions))
+- Decisions: a client asks a person a question with a few options; the person answers with one tap on a big button on `/decisions/<id>`, or, where the client allows it, picks several options or rejects them all and writes what should happen instead (see [REST API](docs/api.md#decisions))
 
 </td>
 </tr>
