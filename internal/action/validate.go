@@ -202,6 +202,7 @@ func (v *validator) action(a *Action) {
 		v.declared[p.Name] = p
 	}
 	v.status(a)
+	v.display(a)
 	for name, value := range a.Env {
 		if !EnvNameAllowed(name) {
 			v.bad("env %q is not an allowed variable name", name)
