@@ -206,7 +206,7 @@ A request can name a ticket: the optional field `ticket` of a run (`POST /action
 |---|---|---|
 | nothing | no row "Ticket" | the same |
 | an ID: 1 to 64 letters, digits, `-` and `_`, the first one a letter or a digit (`888`, `ABC-12`) | the ID, linked to the base URL and the ID | the ID as text |
-| an absolute `https://` URL without user info, spaces and invisible characters | the URL as a link (on the page of a decision its host and path, cut at 48 characters), also when it is a ticket of the base URL | the same |
+| an absolute `https://` URL without user info, spaces and invisible characters | the URL as a link (on the page of a decision its host and path, or the whole URL when the host has no dot, cut at 48 characters), also when it is a ticket of the base URL | the same |
 | any other text | the text, no link | the same |
 
 Nothing is refused because of its form. The limits are 2000 characters and no invisible character (`400`). Spaces around the ticket and one `#` in front of an ID (`#888`) are removed; otherwise it is stored as it was sent, and `ticket` in answers and callbacks is this value, not the link. approk does not ask the tracker whether a ticket exists, so a single word (`later`) counts as an ID too. A run that is requested again or reverted without a ticket of its own keeps the ticket of the old run unchanged.

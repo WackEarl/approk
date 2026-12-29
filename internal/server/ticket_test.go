@@ -52,6 +52,14 @@ func TestTicketOnThePages(t *testing.T) {
 			"https://other.example/a?b=c&d": {link("https://other.example/a?b=c&d", "https://other.example/a?b=c&d"), link("https://other.example/a?b=c&d", "other.example/a")},
 			long:                            {link(long, long), link(long, long[len("https://"):][:47]+"…")},
 		}
+		// With a host without a dot the whole URL is shown.
+		for _, u := range []string{
+			"https://888", "https://888/", "https://888.", "https://888?x=1", "https://888:8443", "https://3232235777", "https://\uff18\uff18\uff18",
+		} {
+			cases[u] = same(link(strings.ReplaceAll(u, "\uff18", "%ef%bc%98"), u))
+		}
+		longHost := "https://" + strings.Repeat("8", 60)
+		cases[longHost] = row{link(longHost, longHost), link(longHost, longHost[:47]+"…")}
 		for _, text := range []string{
 			"see the chat", "<b>x</b>", "javascript:alert(1)", "http://tracker.example.com/1", "HTTPS://tracker.example.com/1", "https://u:p@tracker.example.com/1",
 			"https://tracker.example.com/1 see chat", "//tracker.example.com/1", "../x", "888?x", "%2e%2e",
