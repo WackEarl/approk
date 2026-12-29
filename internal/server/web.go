@@ -765,7 +765,7 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 	}
 	s.render(w, r, p, 200, "approval", "Approval", map[string]any{
 		"Document": docView, "DocumentGone": docGone, "Voted": voted, "Own": own, "Reviews": d.Reviews, "ReviewStatus": newReviewStatus(d.Reviews), "Reviewers": reviewers, "Similar": sim,
-		"D": d, "Parts": parts, "Risk": overallRisk(parts, string(d.Action.Category())), "Requester": s.runRequester(r.Context(), d.Run),
+		"D": d, "Parts": parts, "Risk": overallRisk(parts, string(d.Action.Category())), "Requester": s.runRequester(r.Context(), d.Run), "Ticket": s.newTicketView(d.Run.Ticket, false),
 		"HasBackup": hasBackup(d.Action), "DryRunLog": dryLog, "DryRunnable": d.Action.AnyDryRun(), "CodeHash": d.Run.CodeHash,
 		"Pending": d.Approval.State == "pending", "Blocked": d.Blocked,
 	})
@@ -922,6 +922,7 @@ func (s *Server) webAction(w http.ResponseWriter, r *http.Request, p *principal)
 	if ok {
 		data["A"], data["S"], data["CodeHash"] = a, summarize(a, c), action.CodeHash(a)
 		data["DryRunnable"] = a.AnyDryRun()
+		data["TicketIDs"] = s.cfg.Tickets.BaseURL != ""
 		data["Warnings"] = action.DefinitionWarnings(a)
 		data["Probes"] = s.probeViews(a)
 		data["IsSaved"] = c.Saved[id] != nil
@@ -1052,6 +1053,7 @@ func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) er
 		}
 		data["Status"] = st
 	}
+	data["Ticket"] = s.newTicketView(run.Ticket, false)
 	s.render(w, r, p, 200, "run", "Run", data)
 	return nil
 }

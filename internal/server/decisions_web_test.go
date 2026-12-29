@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -347,7 +348,8 @@ func TestDecisionWebEscapesEverything(t *testing.T) {
 	contains(t, body, "&lt;script&gt;alert(3)&lt;/script&gt;")
 }
 
-// The ticket is a link only for an https address, whatever the database holds.
+// The ticket is a link only for an https address, whatever the database holds;
+// anything else is text.
 func TestDecisionWebTicketLink(t *testing.T) {
 	en := newEnv(t)
 	en.client("bot", store.Permissions{AskDecision: true})
@@ -370,7 +372,8 @@ func TestDecisionWebTicketLink(t *testing.T) {
 	}
 	for _, bad := range []string{"http://vikunja.example/tasks/1", "javascript:alert(1)", "JAVASCRIPT:alert(1)", "HTTPS://vikunja.example/1", "https:///nohost", "data:text/html,<b>x</b>", " https://vikunja.example/1", "//vikunja.example/1", "https://user:pw@vikunja.example/tasks/1"} {
 		body := page(bad)
-		lacks(t, body, "<dt>Ticket</dt>", `href="http`, `href="javascript`, `href="JAVASCRIPT`, `href="data`, `href="//`)
+		contains(t, body, "<dt>Ticket</dt><dd>"+html.EscapeString(bad)+"</dd>")
+		lacks(t, body, `href="http`, `href="javascript`, `href="JAVASCRIPT`, `href="data`, `href="//`)
 		if t.Failed() {
 			t.Fatalf("ticket %q", bad)
 		}

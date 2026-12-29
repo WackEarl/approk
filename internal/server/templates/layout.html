@@ -103,6 +103,8 @@
 {{/* Every parameter of a run with its raw value, for the Details of a run with a display block (data: the run). */}}
 {{define "rawparams"}}{{if .Display}}{{with paramview .}}{{with .Raw}}<h3>All parameters, raw values</h3>
 <dl class="kv params">{{range .}}<dt>{{.Key}}</dt><dd>{{if .Value}}<code class="param-value">{{.Value}}</code>{{else}}<span class="muted">empty</span>{{end}}</dd>{{end}}</dl>{{end}}{{end}}{{end}}{{end}}
+{{/* The ticket of a run or a decision, as a row of the list at the top (data: ticketView or nil). */}}
+{{define "ticket"}}{{with .}}<dt>Ticket</dt><dd>{{if .Href}}<a href="{{.Href}}" rel="noopener noreferrer">{{vis .Text}}</a>{{else}}{{vis .Text}}{{end}}</dd>{{end}}{{end}}
 {{/* The highlighted parameters of a run, as rows of the list at the top (data: the run). */}}
 {{define "highlights"}}{{with .Display}}{{range .Highlight}}<dt>{{vis .Label}}</dt><dd><strong>{{vis .Value}}</strong></dd>
     {{end}}{{end}}{{end}}

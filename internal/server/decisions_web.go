@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"net/url"
 	"sort"
 	"strings"
 	"time"
@@ -21,8 +20,6 @@ import (
 const (
 	// decisionListDone is how many decisions that are not open the list shows.
 	decisionListDone = 50
-	// ticketTextRunes cuts the visible text of a ticket link.
-	ticketTextRunes = 48
 	// answeredFlash is the message on the next decision after an answer.
 	answeredFlash = "Answered."
 )
@@ -100,28 +97,6 @@ func requesterOf(names map[string]string, id string) string {
 		return n
 	}
 	return "a client"
-}
-
-// ticketLink is the ticket of a decision as a link. Only an https address
-// with a host is a link: the value is not trusted (the database may hold
-// anything), so other schemes show nothing.
-type ticketLink struct {
-	Href, Text string
-}
-
-func ticketOf(raw string) *ticketLink {
-	if !strings.HasPrefix(raw, "https://") {
-		return nil
-	}
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
-		return nil
-	}
-	text := u.Hostname() + u.EscapedPath()
-	if r := []rune(text); len(r) > ticketTextRunes {
-		text = string(r[:ticketTextRunes-1]) + "…"
-	}
-	return &ticketLink{Href: u.String(), Text: text}
 }
 
 // sortedOptions puts the recommended options first, else in the order of the
@@ -247,7 +222,7 @@ func (s *Server) renderDecision(w http.ResponseWriter, r *http.Request, p *princ
 		return err
 	}
 	s.render(w, r, p, status, "decision", "Decision", map[string]any{
-		"D": d, "Requester": requesterOf(s.clientNames(r.Context()), d.ClientID), "Ticket": ticketOf(d.TicketURL),
+		"D": d, "Requester": requesterOf(s.clientNames(r.Context()), d.ClientID), "Ticket": s.newTicketView(d.TicketURL, true),
 		"Options": sortedOptions(d.Options), "Open": d.State == store.DecisionOpen, "CanAnswer": d.State == store.DecisionOpen && p.canApprove(),
 		"Answered": d.State == store.DecisionAnswered, "Label": optionLabel(d, d.AnswerKey), "Hint": choiceHint(d), "Form": form,
 		// The message about the choice is below the last option: the focus goes

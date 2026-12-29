@@ -10,7 +10,7 @@
   <dl class="kv">
     <dt>Requested by</dt><dd>{{vis .Data.Requester}}</dd>
     {{template "highlights" $d.Run}}
-    {{with $d.Run.Ticket}}<dt>Ticket</dt><dd>{{vis .}}</dd>{{end}}
+    {{template "ticket" .Data.Ticket}}
     {{with $d.Run.RevertOf}}<dt>Reverts</dt><dd><a href="/runs/{{.}}">run {{.}}</a></dd>{{end}}
     <dt>Deadline</dt><dd>{{when $d.Approval.ExpiresAt}}{{if $pending}} <span class="muted">({{left $d.Approval.ExpiresAt}})</span>{{end}}</dd>
     {{if ne $d.Approval.State "cancelled"}}{{with $d.Approval.Comment}}<dt>Comment</dt><dd class="comment-text">{{.}}</dd>{{end}}{{end}}

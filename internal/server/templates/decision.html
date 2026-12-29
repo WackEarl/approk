@@ -4,7 +4,7 @@
   <dl class="kv">
     <dt>Requested by</dt><dd>{{.Data.Requester}}</dd>
     <dt>Deadline</dt><dd>{{when $d.ExpiresAt}}{{if .Data.Open}} <span class="muted">({{left $d.ExpiresAt}})</span>{{end}}</dd>
-    {{with .Data.Ticket}}<dt>Ticket</dt><dd><a href="{{.Href}}" rel="noopener noreferrer">{{.Text}}</a></dd>{{end}}
+    {{template "ticket" .Data.Ticket}}
     <dt>Status</dt><dd><span class="state {{$d.State}}">{{$d.State}}</span></dd>
   </dl>
 </section>
