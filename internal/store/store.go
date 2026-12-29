@@ -331,6 +331,10 @@ type Permissions struct {
 	// AskDecision lets the client ask a person a question with a few options
 	// (a decision) and read the answer. It cannot answer one.
 	AskDecision bool `json:"ask_decision"`
+	// ReadAllDecisions lets the client read the decisions of all clients,
+	// with the comment of the answer. It is off unless an admin gives it:
+	// questions and comments can be private. It only reads.
+	ReadAllDecisions bool `json:"read_all_decisions"`
 }
 
 // Client is a bot, script or service with an API token.

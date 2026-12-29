@@ -142,7 +142,7 @@ func TestAPIPatchClientOnlyAnAdminSession(t *testing.T) {
 	en := newEnv(t)
 	victim, _ := en.clientRow("victim", store.Permissions{})
 	all := store.Permissions{Actions: []string{"*"}, SubmitAdhoc: true, SubmitAction: true, ShareDocument: true, ReadAllRuns: true, ReadAudit: true,
-		Cancel: true, RequestRevert: true, Review: true, AskDecision: true}
+		Cancel: true, RequestRevert: true, Review: true, AskDecision: true, ReadAllDecisions: true}
 	strong, strongTok := en.clientRow("strong", all)
 	body := map[string]any{"confirm_password": password, "permissions": map[string]any{"cancel": true, "actions": []string{"*"}}}
 
@@ -180,7 +180,7 @@ func TestAPIPatchClientOnlyAnAdminSession(t *testing.T) {
 func TestMCPHasNoClientAdminTool(t *testing.T) {
 	en := newEnv(t, hello())
 	_, tok := en.clientRow("strong", store.Permissions{Actions: []string{"*"}, SubmitAdhoc: true, SubmitAction: true, ShareDocument: true,
-		ReadAllRuns: true, ReadAudit: true, Cancel: true, RequestRevert: true, Review: true, AskDecision: true})
+		ReadAllRuns: true, ReadAudit: true, Cancel: true, RequestRevert: true, Review: true, AskDecision: true, ReadAllDecisions: true})
 	names := toolNames(t, en.mcp(tok))
 	if len(names) == 0 || names["approk_ask_decision"] == nil {
 		t.Fatalf("tools %v", names)
@@ -445,5 +445,41 @@ func TestAdminClientRightsRefusals(t *testing.T) {
 	}
 	if st, _ := adm.page("/admin/clients/nobody/edit"); st != 404 {
 		t.Errorf("unknown client: %d, want 404", st)
+	}
+}
+
+// The admin page and the API: read_all_decisions is off unless it is given.
+func TestReadAllDecisionsRightServer(t *testing.T) {
+	en := newEnv(t)
+	web := webLogin(t, en, "admin")
+	_, page := web.page("/admin")
+	contains(t, page, `name="read_all_decisions">`)
+	lacks(t, page, `<li class="chip">read_all_decisions</li>`)
+	for name, want := range map[string]bool{"form-off": false, "form-on": true} {
+		v := url.Values{"confirm_password": {password}, "name": {name}, "ask_decision": {"on"}}
+		if want {
+			v.Set("read_all_decisions", "on")
+		}
+		if st, _, _ := web.form("/admin/clients", v); st != 200 {
+			t.Fatalf("%s: %d", name, st)
+		}
+		if c, err := admin.FindClient(t.Context(), en.st, name); err != nil || c.Permissions.ReadAllDecisions != want {
+			t.Errorf("%s: %+v, %v", name, c, err)
+		}
+	}
+	_, page = web.page("/admin")
+	contains(t, page, `<li class="chip">read_all_decisions</li>`)
+
+	adm := en.session("admin")
+	var made struct {
+		Client *store.Client `json:"client"`
+	}
+	if st := adm.do("POST", "/api/v1/admin/clients", map[string]any{"confirm_password": password, "name": "rest"}, &made); st != 201 || made.Client.Permissions.ReadAllDecisions {
+		t.Fatalf("create: %d %+v", st, made.Client)
+	}
+	for _, on := range []bool{true, false} {
+		if st := adm.do("PATCH", "/api/v1/admin/clients/"+made.Client.ID, map[string]any{"confirm_password": password, "permissions": map[string]any{"read_all_decisions": on}}, nil); st != 200 || en.rights(made.Client.ID).ReadAllDecisions != on {
+			t.Errorf("patch %v: %d", on, st)
+		}
 	}
 }

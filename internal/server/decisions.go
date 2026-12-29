@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/WackEarl/approk/internal/engine"
@@ -59,8 +60,52 @@ func (s *Server) askDecision(ctx context.Context, c *store.Client, in engine.Dec
 	return obj{"decision_id": d.ID, "state": d.State, "expires_at": d.ExpiresAt, "view_url": s.decisionURL(d.ID)}, nil
 }
 
+// decisionFor is a decision as the caller p sees it in a list or on its own:
+// decisionView with the client that asked, the page, and for a client whether
+// the decision is its own.
+func (s *Server) decisionFor(p *principal, d *store.Decision, names map[string]string) obj {
+	out := decisionView(d, p.user != nil)
+	out["client"], out["view_url"] = names[d.ClientID], s.decisionURL(d.ID)
+	if p.client != nil {
+		out["own"] = d.ClientID == p.client.ID
+	}
+	return out
+}
+
+// decisionList is the answer of REST and MCP with a list of decisions.
+func (s *Server) decisionList(ctx context.Context, p *principal, ds []*store.Decision, more bool) obj {
+	names := s.clientNames(ctx)
+	out := make([]obj, len(ds))
+	for i, d := range ds {
+		out[i] = s.decisionFor(p, d, names)
+	}
+	return obj{"decisions": out, "more": more}
+}
+
+// listDecisions is the one path of REST and MCP for a list with filters. It
+// sets the client of the search; mine leaves out the decisions of others that
+// the caller may see.
+func (s *Server) listDecisions(ctx context.Context, p *principal, in engine.DecisionSearch, mine bool) (obj, error) {
+	clientID, err := s.decisionReader(p)
+	if err != nil {
+		return nil, err
+	}
+	if mine {
+		if p.client == nil {
+			return nil, errf(http.StatusBadRequest, "validation_failed", "mine is for API clients: a user has no decisions of its own")
+		}
+		clientID = p.client.ID
+	}
+	in.ClientID = clientID
+	ds, more, err := s.e.ListDecisions(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	return s.decisionList(ctx, p, ds, more), nil
+}
+
 // readDecision is the one path of REST and MCP for reading one decision: a
-// client needs the right and sees its own, a user sees all.
+// client needs a right (see decisionReader), a user sees all.
 func (s *Server) readDecision(ctx context.Context, p *principal, id string) (obj, error) {
 	clientID, err := s.decisionReader(p)
 	if err != nil {
@@ -70,19 +115,26 @@ func (s *Server) readDecision(ctx context.Context, p *principal, id string) (obj
 	if err != nil {
 		return nil, err
 	}
-	return decisionView(d, p.user != nil), nil
+	return s.decisionFor(p, d, s.clientNames(ctx)), nil
 }
 
-// decisionReader returns the client ID to filter by (empty for a user), or
-// the refusal of a client without the right.
+// decisionReader decides for REST and MCP which decisions the caller reads.
+// It returns the client ID to filter by; empty means the decisions of all
+// clients, for a user and for a client with read_all_decisions. A client with
+// ask_decision reads its own, one without either right is refused. A refusal
+// never comes with the empty ID, so that a lost error cannot open the list.
 func (s *Server) decisionReader(p *principal) (string, error) {
-	if p.client == nil {
+	switch {
+	case p.client == nil && p.user != nil:
 		return "", nil
+	case p.client == nil:
+		return "-", errf(http.StatusForbidden, "forbidden", "decisions are read by API clients and users")
+	case p.client.Permissions.ReadAllDecisions:
+		return "", nil
+	case p.client.Permissions.AskDecision:
+		return p.client.ID, nil
 	}
-	if !p.client.Permissions.AskDecision {
-		return "", errf(http.StatusForbidden, "forbidden", "client lacks the ask_decision right")
-	}
-	return p.client.ID, nil
+	return p.client.ID, errf(http.StatusForbidden, "forbidden", "client lacks the ask_decision right (or read_all_decisions)")
 }
 
 func (s *Server) apiAskDecision(w http.ResponseWriter, r *http.Request, p *principal) error {
@@ -101,20 +153,38 @@ func (s *Server) apiAskDecision(w http.ResponseWriter, r *http.Request, p *princ
 	return nil
 }
 
+// apiDecisions lists decisions. Without one of the newer parameters it is the
+// list of the web pages (of more than 200 open ones the oldest); with one it
+// is listDecisions, which can be paged. An empty value counts as not given.
 func (s *Server) apiDecisions(w http.ResponseWriter, r *http.Request, p *principal) error {
 	clientID, err := s.decisionReader(p)
 	if err != nil {
 		return err
 	}
-	ds, err := s.e.Decisions(r.Context(), clientID, r.URL.Query().Get("state"))
+	q := r.URL.Query()
+	in := engine.DecisionSearch{State: q.Get("state"), Query: q.Get("q"), Ticket: q.Get("ticket"), Before: q.Get("before"), Limit: engine.MaxDecisionList}
+	mine, limit := q.Get("mine"), q.Get("limit")
+	if in.Query == "" && in.Ticket == "" && in.Before == "" && mine == "" && limit == "" {
+		ds, more, err := s.e.DecisionsMore(r.Context(), clientID, in.State)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, s.decisionList(r.Context(), p, ds, more))
+		return nil
+	}
+	if mine != "" && mine != "true" && mine != "false" {
+		return errf(http.StatusBadRequest, "validation_failed", "mine must be true or false")
+	}
+	if limit != "" {
+		if in.Limit, err = strconv.Atoi(limit); err != nil {
+			return engine.ErrDecisionLimit
+		}
+	}
+	out, err := s.listDecisions(r.Context(), p, in, mine == "true")
 	if err != nil {
 		return err
 	}
-	out := make([]obj, len(ds))
-	for i, d := range ds {
-		out[i] = decisionView(d, p.user != nil)
-	}
-	writeJSON(w, http.StatusOK, obj{"decisions": out})
+	writeJSON(w, http.StatusOK, out)
 	return nil
 }
 

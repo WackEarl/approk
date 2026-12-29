@@ -220,12 +220,12 @@ async function usersSuite() {
 }
 
 // clientsSuite: the clients table of the admin page. A client with every right
-// (two actions and nine rights) must not make its row tall: the rights sit in
+// (two actions and ten rights) must not make its row tall: the rights sit in
 // chips that wrap in the full width of the card, in both colour schemes at
 // 1280 px and in the phone layout at 390 px, without sideways scrolling.
 // APPROK_UI_CLIENT names the seeded client.
 async function clientsSuite() {
-  const maxRowRem = { 1280: 11.5, 390: 22 };
+  const maxRowRem = { 1280: 11.5, 390: 23.5 };
   for (const scheme of ["light", "dark"]) {
     for (const width of [1280, 390]) {
       const tag = `[${scheme}, ${width}px]`;
@@ -254,8 +254,8 @@ async function clientsSuite() {
       check(!!info, `${tag} the clients table lists ${suitePath}`);
       if (!info) { await ctx.close(); continue; }
       console.log(`     ${tag} row ${info.rowRem.toFixed(1)} rem, rights cell ${Math.round(info.cellWidth)} px x ${info.cellRem.toFixed(1)} rem, ${info.chips} chips on ${info.chipLines} line(s); cells (rem): ${info.cells}`);
-      check(info.chips === 11, `${tag} the rights are 11 separate chips (${info.chips})`);
-      check(info.chipLines <= (width >= 1000 ? 2 : 5), `${tag} the chips fill ${info.chipLines} line(s) of the cell`);
+      check(info.chips === 12, `${tag} the rights are 12 separate chips (${info.chips})`);
+      check(info.chipLines <= (width >= 1000 ? 2 : 6), `${tag} the chips fill ${info.chipLines} line(s) of the cell`);
       check(info.rowRem <= maxRowRem[width], `${tag} the row of the client is ${info.rowRem.toFixed(1)} rem high (at most ${maxRowRem[width]})`);
       check(info.chipRight <= info.innerWidth, `${tag} the chips stay inside the viewport (${Math.round(info.chipRight)} of ${info.innerWidth})`);
       check(info.scrollWidth <= info.innerWidth, `${tag} no horizontal page scroll (${info.scrollWidth} > ${info.innerWidth})`);

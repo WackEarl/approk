@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - An action can say what stands at the top of its runs with the optional block `display`: a title with parameters ("Unlock uptime-kuma"), the bot for which a client asks ("homey (via mcportal)"), up to 6 key values, and parameters that stand only under Details. The pages, the inbox and push notifications use it. The name of the bot is what the client says and counts for nothing else; the audit log adds it as `requested_by=`. Before the approval every value stays visible or is named. Runs and approvals have a new field `display` in the API, and the finished title is also the `title` in callbacks. Actions without the block do not change, their hashes neither (Vikunja 622).
+- A client can list and search its decisions: the MCP tool `approk_list_decisions` and new filters for `GET /decisions` (`q`, `ticket`, `mine`, `limit`, `before`). The new right `read_all_decisions` lets a client read the decisions of all clients, with the comment of the answer. It is **off** for new and existing clients; an admin gives it with `approk client set NAME --read-all-decisions`, on the admin page, over the API or in `provision`. Decisions have the new fields `client`, `view_url` and, for a client, `own`; the list has `more` (Vikunja 764).
 
 ### Changed
 
@@ -28,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An open decision no longer disappears from the inbox, the counters, `/decisions` and `GET /decisions` when 1000 newer decisions exist. Of more than 200 open decisions the 200 oldest are listed (Vikunja 676).
 - The approval and run page say before the run that the sandbox will refuse a part: with `sandbox.required: true` also without Landlock, when signals cannot be scoped (ABI below 6 without a separate script user) and when `network: deny` cannot be enforced (ABI below 4). Before, the approval looked fine and the run failed at once (Vikunja 610).
 - The title of a shared document and the `alt` of an attachment refuse invisible characters (`400` with the field and `U+XXXX`; this includes the zero-width joiners of emoji sequences), and an import `path` with a line break, a tab or an invisible character is refused. Titles stored before are shown with such a character written out. The title of the document of a decision leaves them out (Vikunja 677).
 - An open approval of a YAML action whose file was deleted or became invalid no longer starts that action: it is closed as `stale` when it is opened or decided on and at the start of approk, and an approved run that waits halts (Vikunja 563).
