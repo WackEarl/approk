@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 )
 
@@ -107,19 +108,44 @@ func (s *Store) DecisionByID(ctx context.Context, id string) (*Decision, error) 
 	return scanDecision(s.db.QueryRowContext(ctx, `SELECT `+decisionCols+` FROM decisions WHERE id = ?`, id))
 }
 
+// decisionStateSQL is the condition for a state at the time t, with its
+// arguments: an open decision whose time has passed counts as expired before
+// the sweep has recorded it. An empty state is no condition.
+func decisionStateSQL(state string, t time.Time) (string, []any) {
+	switch state {
+	case "":
+		return "", nil
+	case DecisionOpen:
+		return ` AND state = ? AND expires_at > ?`, []any{DecisionOpen, ts(t)}
+	case DecisionExpired:
+		return ` AND (state = ? OR (state = ? AND expires_at <= ?))`, []any{DecisionExpired, DecisionOpen, ts(t)}
+	}
+	return ` AND state = ?`, []any{state}
+}
+
 // Decisions lists decisions, the newest first. An empty clientID lists all
-// clients, an empty state all states.
+// clients, an empty state all states; a state is the one at this moment (see
+// decisionStateSQL). When there are more than limit, the open ones are the
+// oldest, so that newer questions never push out one that waits; otherwise
+// they are the newest.
 func (s *Store) Decisions(ctx context.Context, clientID, state string, limit int) ([]*Decision, error) {
 	q, args := `SELECT `+decisionCols+` FROM decisions WHERE 1 = 1`, []any{}
 	if clientID != "" {
 		q += ` AND client_id = ?`
 		args = append(args, clientID)
 	}
-	if state != "" {
-		q += ` AND state = ?`
-		args = append(args, state)
+	cond, condArgs := decisionStateSQL(state, now())
+	args = append(append(args, condArgs...), limit)
+	if state != DecisionOpen {
+		return s.queryDecisions(ctx, q+cond+` ORDER BY created_at DESC, id DESC LIMIT ?`, args...)
 	}
-	rows, err := s.db.QueryContext(ctx, q+` ORDER BY created_at DESC, id DESC LIMIT ?`, append(args, limit)...)
+	ds, err := s.queryDecisions(ctx, q+cond+` ORDER BY created_at ASC, id ASC LIMIT ?`, args...)
+	slices.Reverse(ds)
+	return ds, err
+}
+
+func (s *Store) queryDecisions(ctx context.Context, q string, args ...any) ([]*Decision, error) {
+	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, err
 	}

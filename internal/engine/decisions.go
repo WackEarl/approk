@@ -24,6 +24,8 @@ const (
 	MinDecisionOptions  = 2
 	MaxDecisionOptions  = 6
 	MaxTicketURL        = 500
+	// MaxDecisionList is the most decisions that one list has.
+	MaxDecisionList = 200
 	// decisionTitleRunes is the longest title of a document: the question,
 	// cut, is the title of the document that holds the context.
 	decisionTitleRunes = 200
@@ -286,30 +288,25 @@ func (e *Engine) Decision(ctx context.Context, id, clientID string) (*store.Deci
 }
 
 // Decisions lists decisions, the newest first, at most 200; clientID and
-// state (open, answered, expired) filter when not empty.
+// state (open, answered, expired) filter when not empty. Of more than 200
+// open ones it lists the 200 oldest: they expire first, and newer questions
+// must not push them out. An open decision past its time reads as expired.
 func (e *Engine) Decisions(ctx context.Context, clientID, state string) ([]*store.Decision, error) {
 	switch state {
 	case "", store.DecisionOpen, store.DecisionAnswered, store.DecisionExpired:
 	default:
 		return nil, decisionInvalid("state must be open, answered or expired")
 	}
-	// The time is applied after the query, so the filter runs on the
-	// recorded state and is corrected below.
-	ds, err := e.store.Decisions(ctx, clientID, "", 1000)
+	ds, err := e.store.Decisions(ctx, clientID, state, MaxDecisionList)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]*store.Decision, 0, len(ds))
-	for _, d := range ds {
-		showExpired(d)
-		if state == "" || d.State == state {
-			out = append(out, d)
+	if state == "" || state == store.DecisionExpired {
+		for _, d := range ds {
+			showExpired(d)
 		}
 	}
-	if len(out) > 200 {
-		out = out[:200]
-	}
-	return out, nil
+	return ds, nil
 }
 
 func showExpired(d *store.Decision) {
