@@ -4,17 +4,18 @@
 // and the closed "Save as template…" box of the run page.
 // Called by TestThemeToggleBrowser, TestUsersTableMobile,
 // TestArgumentsViewBrowser, TestStatusPageBrowser and TestSaveAsTemplateBrowser:
-//   node ui.mjs <base url> <theme|users|args|status|template|decision|review-form|review-status|display> [path]
+//   node ui.mjs <base url> <theme|users|args|status|template|decision|review-form|review-status|display|multiple> [path]
 // Needs APPROK_UI_USER and APPROK_UI_PASSWORD: an admin to sign in as.
 // Exit code 1 when a check fails. Screenshots go to APPROK_UI_SHOTS when set.
 import { chromium } from "playwright";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
+import AxeBuilder from "@axe-core/playwright";
 import { newContext } from "./signin.mjs";
 
 const [base, suite, suitePath, nestedPath, decidedPath] = process.argv.slice(2);
-if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status", "display"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status" || suite === "display") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
-  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]|review-status [approval paths]|display [paths]>");
+if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status", "display", "multiple"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status" || suite === "display" || suite === "multiple") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
+  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]|review-status [approval paths]|display [paths]|multiple [single, open, answered, one more open path]>");
   process.exit(2);
 }
 if (!process.env.APPROK_UI_USER) {
@@ -1036,12 +1037,140 @@ async function nextSuite() {
   await ctx.close();
 }
 
+// What the form of a decision looks like after a refused answer: the message is
+// in view with the field that has the focus, the page has no accessibility
+// problem and does not scroll sideways.
+async function refusedChecks(page, tag, message, field) {
+  // The browser gives the focus of autofocus when it draws the page, a moment after the load.
+  await page.waitForSelector("form.answer-form :focus", { timeout: 5000 }).catch(() => {});
+  const m = await page.evaluate(() => {
+    const inView = (el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; };
+    const e = document.querySelector(".field-error");
+    const f = document.activeElement;
+    return {
+      text: e ? e.textContent : null, seen: !!e && inView(e), id: e ? e.id : null, scrolled: window.scrollY,
+      field: f.name, fieldSeen: inView(f), describedBy: f.getAttribute("aria-describedby"), invalid: f.getAttribute("aria-invalid"),
+      wide: document.documentElement.scrollWidth > window.innerWidth,
+    };
+  });
+  check(m.text === message, `${tag} the message is "${message}" (${m.text})`);
+  check(m.seen && m.fieldSeen && m.scrolled > 0, `${tag} the message and the field are in view under a long document (${JSON.stringify(m)})`);
+  check(m.field === field && m.describedBy === m.id && m.invalid === "true", `${tag} the focus is on the field "${field}" with the message (${m.field}, ${m.describedBy}, ${m.invalid})`);
+  check(!m.wide, `${tag} no sideways scrolling after a refused answer`);
+}
+
+async function axeChecks(page, tag) {
+  const results = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"]).analyze();
+  check(results.violations.length === 0, `${tag} axe finds nothing (${results.violations.map((v) => `${v.id}: ${v.nodes[0].target}`).join(", ")})`);
+}
+
+const commentIsFirst = (page) => page.evaluate(() => {
+  const c = document.querySelector('form.answer-form [name="comment"]');
+  const k = document.querySelector('form.answer-form [name="key"]');
+  return !!c && !!k && !!(c.compareDocumentPosition(k) & Node.DOCUMENT_POSITION_FOLLOWING);
+});
+
+// A decision that takes several answers: checkboxes in rows of at least 56 px
+// that are tappable as a whole, the comment above the options as with one
+// answer, nothing sent by Enter, and wrong input comes back filled in with the
+// message in view. Paths: a decision with one answer, an open one with the
+// longest labels under a long document (2 or 3 of 6), an answered one, and an
+// open one to answer without JavaScript.
+async function multipleSuite() {
+  const [single, open, answered, plain] = process.argv.slice(4);
+  for (const [scheme, width, height] of [["light", 1280, 800], ["dark", 1280, 800], ["light", 390, 844], ["dark", 390, 600]]) {
+    const tag = `[${scheme}, ${width}x${height}]`;
+    const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width, height } });
+    const page = await ctx.newPage();
+    await page.goto(new URL(single, base).href, { waitUntil: "load" });
+    check(await commentIsFirst(page), `${tag} one answer: the comment field is before the first option`);
+    await page.goto(new URL(open, base).href, { waitUntil: "load" });
+    check(await commentIsFirst(page), `${tag} several answers: the comment field is before the first option`);
+    const m = await page.evaluate(() => {
+      const rows = [...document.querySelectorAll(".choices label.choice")];
+      const rects = rows.map((r) => r.getBoundingClientRect());
+      return {
+        n: rows.length, heights: rects.map((r) => Math.round(r.height)), widths: rects.map((r) => Math.round(r.width)),
+        checked: document.querySelectorAll('[name="key"]:checked').length, first: rows[0].classList.contains("recommended"),
+        main: Math.round(document.getElementById("main").getBoundingClientRect().width),
+        wide: document.documentElement.scrollWidth > window.innerWidth, sent: Math.round(document.querySelector(".send button").getBoundingClientRect().height),
+      };
+    });
+    check(m.n === 6 && m.checked === 0 && m.first, `${tag} six options, the recommended one first, none ticked (${JSON.stringify(m)})`);
+    check(m.heights.every((h) => h >= 56) && m.sent >= 56, `${tag} every row and the button are at least 56 px high (${m.heights}, ${m.sent})`);
+    if (width < 500) check(m.widths.every((w) => w >= m.main - 40), `${tag} the rows use the full width (${m.widths} of ${m.main})`);
+    check(!m.wide, `${tag} no sideways scrolling`);
+    await axeChecks(page, `${tag} open:`);
+
+    // A tap at the far end of a row ticks it.
+    const row = page.locator(".choices label.choice").nth(1);
+    const box = await row.boundingBox();
+    await row.click({ position: { x: box.width - 6, y: box.height - 6 } });
+    check(await row.locator("input").isChecked(), `${tag} a tap at the edge of the row ticks it`);
+    // Keyboard: Tab goes from row to row with a visible focus, Space ticks, Enter sends nothing.
+    const posts = [];
+    const onRequest = (rq) => { if (rq.method() !== "GET") posts.push(rq.url()); };
+    page.on("request", onRequest);
+    await page.locator('[name="comment"]').fill("kept text");
+    await page.keyboard.press("Enter");
+    await page.locator(".choices input").first().focus();
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Space");
+    await page.keyboard.press("Enter");
+    await page.waitForTimeout(400);
+    check(posts.length === 0, `${tag} Enter in the comment field or on a checkbox sends nothing (${posts})`);
+    page.off("request", onRequest);
+    const ring = await row.evaluate((el) => ({ width: parseFloat(getComputedStyle(el).outlineWidth), style: getComputedStyle(el).outlineStyle, on: el.contains(document.activeElement) }));
+    check(ring.on && ring.style !== "none" && ring.width >= 2, `${tag} Tab reaches the next row and shows the focus around it (${JSON.stringify(ring)})`);
+    check(!(await row.locator("input").isChecked()), `${tag} Space takes the tick away again`);
+    await shot(page, `multiple-open-${scheme}-${width}`);
+
+    // Too few: the form comes back as it was sent.
+    await row.locator("input").check();
+    await page.getByLabel("After answering, go to the next open decision").check();
+    await page.getByRole("button", { name: "Send answer" }).click();
+    await page.waitForSelector(".field-error");
+    await refusedChecks(page, `${tag} too few:`, "Choose 2 to 3", "key");
+    const kept = await page.evaluate(() => ({
+      comment: document.querySelector('[name="comment"]').value, next: document.querySelector('[name="auto_next"]').checked,
+      ticked: [...document.querySelectorAll(".choices label.choice")].map((r) => r.querySelector("input").checked),
+    }));
+    check(kept.comment === "kept text" && kept.next && JSON.stringify(kept.ticked) === "[false,true,false,false,false,false]", `${tag} the inputs are kept (${JSON.stringify(kept)})`);
+    await axeChecks(page, `${tag} refused:`);
+    await shot(page, `multiple-refused-${scheme}-${width}`);
+
+    for (const [path, what] of [[answered, "answered"], ["/decisions", "list"]]) {
+      await page.goto(new URL(path, base).href, { waitUntil: "load" });
+      check(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), `${tag} ${what}: no sideways scrolling with six long keys`);
+      await shot(page, `multiple-${what}-${scheme}-${width}`);
+    }
+    await ctx.close();
+  }
+
+  // Without JavaScript: the same way back, and then an answer.
+  const tag = "[no JavaScript, 390px]";
+  const ctx = await newContext(browser, base, { colorScheme: "light", viewport: { width: 390, height: 844 }, javaScriptEnabled: false });
+  const page = await ctx.newPage();
+  await page.goto(new URL(plain, base).href, { waitUntil: "load" });
+  await page.locator('[name="comment"]').fill("kept text");
+  await page.getByRole("button", { name: "Send answer" }).click();
+  await refusedChecks(page, `${tag} nothing ticked:`, "Choose 2 to 3", "key");
+  const rows = page.locator(".choices label.choice");
+  await rows.nth(0).click();
+  await rows.nth(2).click();
+  await page.getByRole("button", { name: "Send answer" }).click();
+  await page.waitForSelector(".answers");
+  check((await page.locator(".answers li").count()) === 2 && (await page.locator(".comment-text").textContent()) === "kept text", `${tag} the answer has both options and the comment`);
+  await ctx.close();
+}
+
 if (suite === "theme") await themeSuite();
 else if (suite === "inbox") await inboxSuite();
 else if (suite === "next") await nextSuite();
 else if (suite === "review-form") await reviewFormSuite();
 else if (suite === "review-status") await reviewStatusSuite();
 else if (suite === "display") await displaySuite();
+else if (suite === "multiple") await multipleSuite();
 else if (suite === "status") await statusSuite();
 else if (suite === "template") await templateSuite();
 else if (suite === "decision") {

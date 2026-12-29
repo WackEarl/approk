@@ -173,6 +173,42 @@ func TestDecisionPageBrowser(t *testing.T) {
 	})
 }
 
+// longOptions are six options with the longest keys and labels there are; the
+// last one is recommended.
+func longOptions() []map[string]any {
+	var out []map[string]any
+	for _, c := range "abcdef" {
+		label := strings.Repeat(string(c)+" long label that wraps ", 4)
+		out = append(out, map[string]any{"key": strings.Repeat(string(c), 32), "label": strings.TrimSpace(label[:80]), "recommended": c == 'f'})
+	}
+	return out
+}
+
+// TestDecisionMultipleBrowser: a decision that takes several answers has the
+// comment above its options like every decision, checkboxes in rows of at least
+// 56 px, sends nothing on Enter, and shows wrong input again with the message
+// in view (390 px and 1280 px, light and dark, without JavaScript, axe).
+func TestDecisionMultipleBrowser(t *testing.T) {
+	uiBrowserWith(t, "multiple", func(en *env) []string {
+		bot := en.bearer(en.client("asker", store.Permissions{AskDecision: true}))
+		long := func(lo, hi int) string {
+			return webDecision(t, bot, func(m map[string]any) {
+				m["options"], m["multiple"], m["min_choices"], m["max_choices"] = longOptions(), true, lo, hi
+				m["context"] = strings.Repeat("A paragraph of the long background.\n\n", 80)
+			})
+		}
+		single, open, answered, plain := webDecision(t, bot, nil), long(2, 3), long(1, 6), long(2, 3)
+		var keys []string
+		for _, o := range longOptions() {
+			keys = append(keys, o["key"].(string))
+		}
+		if st, _, _ := webLogin(t, en, "alice").form("/decisions/"+answered+"/answer", url.Values{"key": keys}); st != 303 {
+			t.Fatalf("answer: %d", st)
+		}
+		return []string{"/decisions/" + single, "/decisions/" + open, "/decisions/" + answered, "/decisions/" + plain}
+	})
+}
+
 // TestInboxBrowser: the inbox with approvals, decisions and new documents has
 // no sideways scrolling at 1280 px and 390 px (light and dark), every meta line
 // is one line and "Mark all as read" is a 44 px target.

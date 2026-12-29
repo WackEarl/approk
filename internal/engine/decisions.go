@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -53,6 +54,46 @@ type DecisionRequest struct {
 	// AllowComment says whether the answer may carry a comment (default
 	// true).
 	AllowComment *bool `json:"allow_comment"`
+	// Multiple lets the person pick several options at once, from MinChoices
+	// (default 1) to MaxChoices (default: all). The two are refused without
+	// it.
+	Multiple   bool `json:"multiple"`
+	MinChoices *int `json:"min_choices"`
+	MaxChoices *int `json:"max_choices"`
+}
+
+// DecisionAnswer is the answer of a person (AnswerDecision).
+type DecisionAnswer struct {
+	// Keys are the picked options, in any order.
+	Keys []string
+	// Comment is an optional note, cut like the comment of an approval.
+	Comment string
+}
+
+// AnswerProblem says which part of an answer is wrong.
+type AnswerProblem int
+
+// Problems of an answer.
+const (
+	// AnswerChoice: an unknown or repeated key, too few or too many.
+	AnswerChoice AnswerProblem = iota + 1
+	// AnswerComment: a comment although the decision takes none.
+	AnswerComment
+)
+
+// AnswerError is an answer that AnswerDecision refuses because of its input;
+// it wraps the validation error with the message for the API. The page shows
+// its own text next to the field.
+type AnswerError struct {
+	Problem AnswerProblem
+	Err     error
+}
+
+func (e *AnswerError) Error() string { return e.Err.Error() }
+func (e *AnswerError) Unwrap() error { return e.Err }
+
+func answerInvalid(p AnswerProblem, format string, args ...any) error {
+	return &AnswerError{Problem: p, Err: decisionInvalid(format, args...)}
 }
 
 // ErrDecisionLimit refuses a limit of ListDecisions that is out of range or
@@ -122,46 +163,75 @@ func checkTicketURL(raw string) error {
 	return nil
 }
 
-// validateDecision checks the input and returns the cleaned options.
-func validateDecision(in *DecisionRequest) ([]store.DecisionOption, error) {
+// choiceLimits returns how many options an answer has at least and at most.
+// Whether a limit was sent decides, not its value: a 0 is refused.
+func choiceLimits(in *DecisionRequest) (lo, hi int, err error) {
+	if !in.Multiple {
+		if in.MinChoices != nil || in.MaxChoices != nil {
+			return 0, 0, decisionInvalid("min_choices and max_choices need multiple: true")
+		}
+		return 1, 1, nil
+	}
+	lo, hi = 1, len(in.Options)
+	if in.MinChoices != nil {
+		lo = *in.MinChoices
+	}
+	if in.MaxChoices != nil {
+		hi = *in.MaxChoices
+	}
+	if lo < 1 || hi < lo || hi > len(in.Options) {
+		return 0, 0, decisionInvalid("min_choices and max_choices must be 1 <= min_choices <= max_choices <= %d (the number of options)", len(in.Options))
+	}
+	return lo, hi, nil
+}
+
+// validateDecision checks the input and returns the cleaned options and the
+// limits of choiceLimits.
+func validateDecision(in *DecisionRequest) (opts []store.DecisionOption, lo, hi int, err error) {
 	q := strings.TrimSpace(in.Question)
 	if n := utf8.RuneCountInString(q); n < 1 || n > MaxDecisionQuestion || !plainLine(q) {
-		return nil, decisionInvalid("question is required (one line, at most %d characters)", MaxDecisionQuestion)
+		return nil, 0, 0, decisionInvalid("question is required (one line, at most %d characters)", MaxDecisionQuestion)
 	}
 	in.Question = q
 	if n := len(in.Options); n < MinDecisionOptions || n > MaxDecisionOptions {
-		return nil, decisionInvalid("options must have %d to %d entries", MinDecisionOptions, MaxDecisionOptions)
+		return nil, 0, 0, decisionInvalid("options must have %d to %d entries", MinDecisionOptions, MaxDecisionOptions)
+	}
+	if lo, hi, err = choiceLimits(in); err != nil {
+		return nil, 0, 0, err
 	}
 	seen := map[string]bool{}
-	out := make([]store.DecisionOption, 0, len(in.Options))
+	opts = make([]store.DecisionOption, 0, len(in.Options))
 	recommended := 0
 	for i, o := range in.Options {
 		if !decisionKeyRE.MatchString(o.Key) {
-			return nil, decisionInvalid("options[%d].key must match %s", i, decisionKeyRE)
+			return nil, 0, 0, decisionInvalid("options[%d].key must match %s", i, decisionKeyRE)
 		}
 		if seen[o.Key] {
-			return nil, decisionInvalid("options[%d].key %q is used twice", i, o.Key)
+			return nil, 0, 0, decisionInvalid("options[%d].key %q is used twice", i, o.Key)
 		}
 		seen[o.Key] = true
 		o.Label = strings.TrimSpace(o.Label)
 		if n := utf8.RuneCountInString(o.Label); n < 1 || n > MaxDecisionLabel || !plainLine(o.Label) {
-			return nil, decisionInvalid("options[%d].label is required (one line, at most %d characters)", i, MaxDecisionLabel)
+			return nil, 0, 0, decisionInvalid("options[%d].label is required (one line, at most %d characters)", i, MaxDecisionLabel)
 		}
 		if o.Recommended {
 			recommended++
 		}
-		out = append(out, o)
+		opts = append(opts, o)
 	}
-	if recommended > 1 {
-		return nil, decisionInvalid("at most one option can be recommended")
+	if recommended > hi {
+		if !in.Multiple {
+			return nil, 0, 0, decisionInvalid("at most one option can be recommended")
+		}
+		return nil, 0, 0, decisionInvalid("at most %d options can be recommended (max_choices)", hi)
 	}
 	if in.Context != "" && in.DocumentID != "" {
-		return nil, decisionInvalid("send context or document_id, not both")
+		return nil, 0, 0, decisionInvalid("send context or document_id, not both")
 	}
 	if len(in.Attachments) > 0 && in.Context == "" {
-		return nil, decisionInvalid("attachments need a context (the Markdown that shows them), not document_id")
+		return nil, 0, 0, decisionInvalid("attachments need a context (the Markdown that shows them), not document_id")
 	}
-	return out, checkTicketURL(in.TicketURL)
+	return opts, lo, hi, checkTicketURL(in.TicketURL)
 }
 
 // AskDecision records a question of a client with options and tells the
@@ -176,7 +246,7 @@ func (e *Engine) AskDecision(ctx context.Context, c *store.Client, in DecisionRe
 	if len(in.Attachments) > 0 && !c.Permissions.ShareDocument {
 		return nil, fmt.Errorf("%w: attachments need the right share_document", ErrForbidden)
 	}
-	opts, err := validateDecision(&in)
+	opts, lo, hi, err := validateDecision(&in)
 	if err != nil {
 		return nil, err
 	}
@@ -218,6 +288,7 @@ func (e *Engine) AskDecision(ctx context.Context, c *store.Client, in DecisionRe
 	d := &store.Decision{
 		ID: ulid.New(), ClientID: c.ID, Question: in.Question, Options: opts, DocumentID: docID,
 		TicketURL: in.TicketURL, AllowComment: allow, ExpiresAt: time.Now().UTC().Add(ttl),
+		Multiple: in.Multiple, MinChoices: lo, MaxChoices: hi,
 	}
 	if err := e.store.CreateDecision(ctx, d, e.cfg.Decisions.MaxOpenPerClient); err != nil {
 		if made != nil {
@@ -234,34 +305,60 @@ func (e *Engine) AskDecision(ctx context.Context, c *store.Client, in DecisionRe
 	if docID != "" {
 		doc = docID
 	}
-	e.audit(ctx, "client:"+c.Name, "decision_asked", "", "", fmt.Sprintf("decision=%s options=%d document=%s", d.ID, len(opts), doc))
+	details := fmt.Sprintf("decision=%s options=%d document=%s", d.ID, len(opts), doc)
+	if d.Multiple {
+		details += " multiple=true"
+	}
+	e.audit(ctx, "client:"+c.Name, "decision_asked", "", "", details)
 	e.emit(Event{Name: EventDecisionRequested, DecisionID: d.ID})
 	return d, nil
 }
 
-// AnswerDecision records the answer of a person: key is one of the options,
-// comment an optional note (cut like the comment of an approval). The
-// decision can be answered once and only before it expires, else the error
-// is ErrConflict.
-func (e *Engine) AnswerDecision(ctx context.Context, id, key, comment, user string) (*store.Decision, error) {
+// pickedKeys checks the keys of an answer and returns them in the order of the
+// options, whatever the order they were picked in.
+func pickedKeys(d *store.Decision, keys []string) ([]string, error) {
+	picked := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		if !slices.ContainsFunc(d.Options, func(o store.DecisionOption) bool { return o.Key == k }) {
+			return nil, answerInvalid(AnswerChoice, "key %q is not one of the options", k)
+		}
+		if picked[k] {
+			return nil, answerInvalid(AnswerChoice, "key %q is there twice", k)
+		}
+		picked[k] = true
+	}
+	if n := len(keys); n < d.MinChoices || n > d.MaxChoices {
+		if !d.Multiple {
+			return nil, answerInvalid(AnswerChoice, "this decision takes exactly one option, got %d", n)
+		}
+		return nil, answerInvalid(AnswerChoice, "this decision takes %d to %d options, got %d", d.MinChoices, d.MaxChoices, n)
+	}
+	out := make([]string, 0, len(keys))
+	for _, o := range d.Options {
+		if picked[o.Key] {
+			out = append(out, o.Key)
+		}
+	}
+	return out, nil
+}
+
+// AnswerDecision records the answer of a person. An answer with wrong input is
+// refused with an *AnswerError. The decision can be answered once and only
+// before it expires, else the error is ErrConflict.
+func (e *Engine) AnswerDecision(ctx context.Context, id string, in DecisionAnswer, user string) (*store.Decision, error) {
 	d, err := e.store.DecisionByID(ctx, id)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, ErrNotFound
 	} else if err != nil {
 		return nil, err
 	}
-	found := false
-	for _, o := range d.Options {
-		if o.Key == key {
-			found = true
-		}
+	keys, err := pickedKeys(d, in.Keys)
+	if err != nil {
+		return nil, err
 	}
-	if !found {
-		return nil, decisionInvalid("key %q is not one of the options", key)
-	}
-	comment = clipComment(comment)
+	key, comment := strings.Join(keys, ","), clipComment(in.Comment)
 	if comment != "" && !d.AllowComment {
-		return nil, decisionInvalid("this decision takes no comment (allow_comment is false)")
+		return nil, answerInvalid(AnswerComment, "this decision takes no comment (allow_comment is false)")
 	}
 	ok, err := e.store.AnswerDecision(ctx, id, key, comment, user)
 	if err != nil {

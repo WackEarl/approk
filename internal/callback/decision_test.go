@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -104,6 +105,33 @@ func TestDecisionAnsweredCallbackGoesToTheAskingClient(t *testing.T) {
 	}
 }
 
+// answer is the text and answers the list of the picked options, also when only
+// one can be picked.
+func TestDecisionAnswersInCallback(t *testing.T) {
+	asker := newReceiver(t)
+	en := newEnvWith(t, true, nil)
+	en.client(t, asker.srv.URL+"/hook")
+	en.d.Start(t.Context())
+	for i, tt := range []struct {
+		key  string
+		list []any
+	}{{"a", []any{"a"}}, {"a,b", []any{"a", "b"}}} {
+		d := &store.Decision{ID: "d-" + tt.key, ClientID: "c1", Question: "Which?", ExpiresAt: time.Now().Add(time.Hour), Multiple: len(tt.list) > 1, MinChoices: 1, MaxChoices: 2,
+			Options: []store.DecisionOption{{Key: "a", Label: "A"}, {Key: "b", Label: "B"}}}
+		if err := en.st.CreateDecision(t.Context(), d, 0); err != nil {
+			t.Fatal(err)
+		}
+		if ok, err := en.st.AnswerDecision(t.Context(), d.ID, tt.key, "", "alice"); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		en.d.Notify(engine.Event{Name: engine.EventDecisionAnswered, DecisionID: d.ID})
+		got := asker.wait(t, i+1)[i]
+		if got.payload["answer"] != tt.key || !reflect.DeepEqual(got.payload["answers"], tt.list) {
+			t.Errorf("%s: payload = %s", tt.key, got.body)
+		}
+	}
+}
+
 func TestDecisionExpiredCallback(t *testing.T) {
 	asker := newReceiver(t)
 	en := newEnvWith(t, true, nil)
@@ -119,7 +147,7 @@ func TestDecisionExpiredCallback(t *testing.T) {
 	if !Verify(secret, got.sig, got.body, time.Now(), time.Minute) || p["event"] != "decision_expired" || p["state"] != "expired" || p["decision_id"] != "d1" {
 		t.Errorf("payload = %s", got.body)
 	}
-	if p["answer"] != nil || p["comment"] != nil {
+	if _, ok := p["answers"]; ok || p["answer"] != nil || p["comment"] != nil {
 		t.Errorf("an expired decision has no answer: %s", got.body)
 	}
 }

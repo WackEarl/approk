@@ -78,15 +78,16 @@ through the review.
 question (see [Decisions](api.md#decisions)), signed with its secret, and to no other
 client. They carry `decision_id`, `title` (the question), `state` (`answered` or
 `expired`), `decision_url` (`<base_url>/decisions/<id>`) and, for
-`decision_answered`, `answer` (the `key` of the option) and `comment` (the text of the
-person, if there is one); `action` is empty and there is no run field. The context of the
+`decision_answered`, `answer` (the `key` of the option, of several the keys separated by
+commas: `a,b`), `answers` (the keys as a list, also when it is only one) and `comment`
+(the text of the person, if there is one); `action` is empty and there is no run field. The context of the
 decision, a document, is not part of the callback. `decision_requested` (the question was
 asked) is for the push notification only and is not sent as a callback.
 
 ```json
 {"source": "approk", "event": "decision_answered", "delivery_id": "01J...", "decision_id": "01J...",
  "action": "", "title": "Ship variant A or B?", "state": "answered", "answer": "a",
- "comment": "A, the text is shorter", "decision_url": "https://approk.example.com/decisions/01J..."}
+ "answers": ["a"], "comment": "A, the text is shorter", "decision_url": "https://approk.example.com/decisions/01J..."}
 ```
 
 A run that is cancelled while it waits for approval sends only `run_finished` (state

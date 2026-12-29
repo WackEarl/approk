@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"sort"
@@ -27,7 +28,7 @@ func (s *Server) routesDecisionsWeb() {
 	m := s.mux
 	m.HandleFunc("GET /decisions", s.web(userOnly, s.webDecisions))
 	m.HandleFunc("GET /decisions/{id}", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		return s.renderDecision(w, r, p, http.StatusOK, r.PathValue("id"), "")
+		return s.renderDecision(w, r, p, http.StatusOK, r.PathValue("id"), "", answerForm{AutoNext: autoNextOf(r)})
 	}))
 	m.HandleFunc("POST /decisions/{id}/answer", s.web(approverReq, s.webAnswerDecision))
 }
@@ -160,9 +161,53 @@ func nextDecisionID(open []*store.Decision, d *store.Decision) string {
 	return ""
 }
 
+// choiceHint says how many options of a decision with multiple can be picked.
+// It is also the message when the number was wrong.
+func choiceHint(d *store.Decision) string {
+	lo, hi, all := d.MinChoices, d.MaxChoices, len(d.Options)
+	switch {
+	case lo == hi:
+		return fmt.Sprintf("Choose exactly %d", lo)
+	case hi == all && lo == 1:
+		return "Choose one or more"
+	case hi == all:
+		return fmt.Sprintf("Choose at least %d", lo)
+	}
+	return fmt.Sprintf("Choose %d to %d", lo, hi)
+}
+
+// answerForm is what the form of a decision shows as filled in: nothing but
+// the remembered checkbox at first, and after a refused answer what was sent,
+// with the message at the field that is wrong.
+type answerForm struct {
+	Comment  string
+	Picked   map[string]bool
+	AutoNext bool
+	// ChoiceError is the message at the options.
+	ChoiceError string
+}
+
+// refusedForm is the form after an answer with wrong input. notice is a
+// message for the top of the page when the form has no field for it.
+func refusedForm(r *http.Request, d *store.Decision, bad *engine.AnswerError) (form answerForm, notice string) {
+	form = answerForm{Comment: r.PostFormValue("comment"), Picked: map[string]bool{}, AutoNext: r.PostFormValue("auto_next") == "1"}
+	for _, k := range r.PostForm["key"] {
+		form.Picked[k] = true
+	}
+	switch {
+	case bad.Problem == engine.AnswerComment:
+		return form, "This decision takes no comment. Your answer was not recorded."
+	case d.Multiple:
+		form.ChoiceError = choiceHint(d)
+	default:
+		form.ChoiceError = "Choose one of the options"
+	}
+	return form, ""
+}
+
 // renderDecision shows one decision. notice is a message for the top of the
 // page (the refusal of a second answer).
-func (s *Server) renderDecision(w http.ResponseWriter, r *http.Request, p *principal, status int, id, notice string) error {
+func (s *Server) renderDecision(w http.ResponseWriter, r *http.Request, p *principal, status int, id, notice string, form answerForm) error {
 	d, err := s.e.Decision(r.Context(), id, "")
 	if err != nil {
 		return err
@@ -190,28 +235,39 @@ func (s *Server) renderDecision(w http.ResponseWriter, r *http.Request, p *princ
 	s.render(w, r, p, status, "decision", "Decision", map[string]any{
 		"D": d, "Requester": requesterOf(s.clientNames(r.Context()), d.ClientID), "Ticket": ticketOf(d.TicketURL),
 		"Options": sortedOptions(d.Options), "Open": d.State == store.DecisionOpen, "CanAnswer": d.State == store.DecisionOpen && p.canApprove(),
-		"Answered": d.State == store.DecisionAnswered, "Label": optionLabel(d, d.AnswerKey),
+		"Answered": d.State == store.DecisionAnswered, "Label": optionLabel(d, d.AnswerKey), "Hint": choiceHint(d), "Form": form,
+		// The message about the choice is below the last option: the focus goes
+		// there, so that it is in view also under a long document.
+		"Last":     len(d.Options) - 1,
 		"Document": docView, "DocumentGone": docGone, "Notice": notice,
-		"NextID": nextDecisionID(open, d), "AutoNext": autoNextOf(r),
+		"NextID": nextDecisionID(open, d),
 	})
 	return nil
 }
 
-// webAnswerDecision answers with the key of the tapped button. A decision
-// that is answered or expired is shown again with a note, not as an error page.
+// webAnswerDecision answers with the key of the tapped button or, with
+// multiple, the keys of the ticked boxes. A decision that is answered or
+// expired is shown again with a note, and wrong input on an open one with the
+// form as it was sent, not as an error page.
 func (s *Server) webAnswerDecision(w http.ResponseWriter, r *http.Request, p *principal) error {
 	id := r.PathValue("id")
-	_, err := s.e.AnswerDecision(r.Context(), id, r.PostFormValue("key"), r.PostFormValue("comment"), p.user.Username)
-	if errors.Is(err, engine.ErrConflict) {
+	comment := r.PostFormValue("comment") // parses the form
+	_, err := s.e.AnswerDecision(r.Context(), id, engine.DecisionAnswer{Keys: r.PostForm["key"], Comment: comment}, p.user.Username)
+	bad, refused := errors.AsType[*engine.AnswerError](err)
+	if refused || errors.Is(err, engine.ErrConflict) {
 		d, derr := s.e.Decision(r.Context(), id, "")
 		if derr != nil {
 			return derr
+		}
+		if refused && d.State == store.DecisionOpen {
+			form, notice := refusedForm(r, d, bad)
+			return s.renderDecision(w, r, p, http.StatusBadRequest, id, notice, form)
 		}
 		note := "Already answered. Your answer was not recorded."
 		if d.State == store.DecisionExpired {
 			note = "Expired. Your answer was not recorded."
 		}
-		return s.renderDecision(w, r, p, http.StatusConflict, id, note)
+		return s.renderDecision(w, r, p, http.StatusConflict, id, note, answerForm{})
 	}
 	if err != nil {
 		return err

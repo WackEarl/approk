@@ -2550,9 +2550,12 @@ paths:
       description: |
         Needs a user session of an approver or admin. API tokens can never
         answer. A decision is answered once: a second answer, and an answer
-        after the time has passed, are `409`. `comment` is cut to 2000
-        characters and refused (`400`) when the decision has
-        `allow_comment: false`.
+        after the time has passed, are `409`. The options come as `key` (one)
+        or `keys` (a list), not both. `400` when a key is unknown or there
+        twice and when there are fewer than `min_choices` or more than
+        `max_choices`; without `multiple` it is exactly one. The decision stays
+        open then. `comment` is cut to 2000 characters and refused (`400`) when
+        the decision has `allow_comment: false`.
       x-approk-access: approver
       security:
         - cookieAuth: []
@@ -2566,7 +2569,12 @@ paths:
               properties:
                 key:
                   type: string
-                  description: The key of one of the options.
+                  description: The key of one of the options; the same as `keys` with one entry.
+                keys:
+                  type: array
+                  items:
+                    type: string
+                  description: The keys of the picked options, in any order.
                 comment:
                   type: string
                   description: An optional text for the client, up to 2000 characters.
@@ -4214,7 +4222,7 @@ components:
           maxLength: 80
         recommended:
           type: boolean
-          description: At most one option of a decision.
+          description: At most one option of a decision, with `multiple` at most `max_choices`.
     DecisionInput:
       type: object
       required: [question, options]
@@ -4248,14 +4256,39 @@ components:
         allow_comment:
           type: boolean
           description: Whether the answer may carry a comment. Default true.
+        multiple:
+          type: boolean
+          description: Whether several options can be picked at once. Default false. Use it only when all options can be combined.
+        min_choices:
+          type: integer
+          minimum: 1
+          maximum: 6
+          description: How many options have to be picked at least. Default 1. Only with `multiple`, at most `max_choices`.
+        max_choices:
+          type: integer
+          minimum: 1
+          maximum: 6
+          description: How many options can be picked at most. Default and upper limit is the number of options. Only with `multiple`.
     DecisionAnswer:
       type: object
-      required: [key, label, comment, answered_at]
+      required: [key, label, keys, labels, comment, answered_at]
       properties:
         key:
           type: string
+          description: The key of the picked option; of several the keys, separated by commas (`a,b`).
         label:
           type: string
+          description: The label of the picked option; of several the labels, separated by a comma and a space. A label can hold a comma, so use `labels` to take them apart.
+        keys:
+          type: array
+          description: The keys of the picked options in the order of `options`, also when it is only one.
+          items:
+            type: string
+        labels:
+          type: array
+          description: The labels of `keys`, in the same order.
+          items:
+            type: string
         comment:
           type: string
         answered_by:
@@ -4266,7 +4299,7 @@ components:
           format: date-time
     Decision:
       type: object
-      required: [id, state, question, options, context_document_id, ticket_url, allow_comment, created_at, expires_at]
+      required: [id, state, question, options, context_document_id, ticket_url, allow_comment, multiple, min_choices, max_choices, created_at, expires_at]
       properties:
         id:
           type: string
@@ -4286,6 +4319,15 @@ components:
           type: string
         allow_comment:
           type: boolean
+        multiple:
+          type: boolean
+          description: Whether several options can be picked at once.
+        min_choices:
+          type: integer
+          description: How many options an answer has at least; 1 without `multiple`.
+        max_choices:
+          type: integer
+          description: How many options an answer has at most; 1 without `multiple`.
         created_at:
           type: string
           format: date-time

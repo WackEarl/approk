@@ -5,7 +5,7 @@
 <table class="decisions"><tr><th scope="col">Question</th><th scope="col">Requested by</th><th scope="col">Status</th><th scope="col">Deadline / answer</th></tr>
 {{range .Data.Open}}<tr><td class="decision-q"><a href="/decisions/{{.ID}}">{{.Question}}</a></td><td data-label="Requested by">{{.Requester}}</td><td data-label="Status"><span class="state open">open</span></td><td data-label="Deadline">{{left .ExpiresAt}}</td></tr>
 {{end}}
-{{range .Data.Done}}<tr><td class="decision-q"><a href="/decisions/{{.ID}}">{{.Question}}</a></td><td data-label="Requested by">{{.Requester}}</td><td data-label="Status"><span class="state {{.State}}">{{.State}}</span></td><td data-label="{{if eq .State "answered"}}Answer{{else}}Deadline{{end}}">{{if eq .State "answered"}}{{.AnswerKey}}, {{when .AnsweredAt}}{{else}}{{when .ExpiresAt}}{{end}}</td></tr>
+{{range .Data.Done}}<tr><td class="decision-q"><a href="/decisions/{{.ID}}">{{.Question}}</a></td><td data-label="Requested by">{{.Requester}}</td><td data-label="Status"><span class="state {{.State}}">{{.State}}</span></td><td data-label="{{if eq .State "answered"}}Answer{{else}}Deadline{{end}}">{{if eq .State "answered"}}<span class="answer-keys">{{join .AnswerKeys ", "}}</span>, {{when .AnsweredAt}}{{else}}{{when .ExpiresAt}}{{end}}</td></tr>
 {{end}}
 </table>
 {{end}}

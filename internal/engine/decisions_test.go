@@ -61,7 +61,7 @@ func TestDecisionAskAndAnswer(t *testing.T) {
 	if d.State != store.DecisionOpen || !d.AllowComment || time.Until(d.ExpiresAt) < 23*time.Hour {
 		t.Fatalf("decision = %+v", d)
 	}
-	got, err := en.e.AnswerDecision(context.Background(), d.ID, "b", "  fine ", "alice")
+	got, err := en.e.AnswerDecision(context.Background(), d.ID, DecisionAnswer{Keys: []string{"b"}, Comment: "  fine "}, "alice")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,10 +85,10 @@ func TestDecisionAskAndAnswer(t *testing.T) {
 func TestDecisionSecondAnswerIsConflict(t *testing.T) {
 	en := newEnv(t, nil)
 	d, _ := en.ask(en.decisionClient("c1", true), nil)
-	if _, err := en.e.AnswerDecision(context.Background(), d.ID, "a", "", "alice"); err != nil {
+	if _, err := en.e.AnswerDecision(context.Background(), d.ID, DecisionAnswer{Keys: []string{"a"}}, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := en.e.AnswerDecision(context.Background(), d.ID, "b", "", "bob"); !errors.Is(err, ErrConflict) {
+	if _, err := en.e.AnswerDecision(context.Background(), d.ID, DecisionAnswer{Keys: []string{"b"}}, "bob"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("second answer: %v", err)
 	}
 	if got, _ := en.e.Decision(context.Background(), d.ID, ""); got.AnswerKey != "a" {
@@ -107,10 +107,10 @@ func TestDecisionAnswerAfterExpiryIsConflict(t *testing.T) {
 	if got, _ := en.e.Decision(context.Background(), "old", c.ID); got.State != store.DecisionExpired {
 		t.Errorf("state = %s", got.State)
 	}
-	if _, err := en.e.AnswerDecision(context.Background(), "old", "a", "", "alice"); !errors.Is(err, ErrConflict) {
+	if _, err := en.e.AnswerDecision(context.Background(), "old", DecisionAnswer{Keys: []string{"a"}}, "alice"); !errors.Is(err, ErrConflict) {
 		t.Fatalf("answer after expiry: %v", err)
 	}
-	if _, err := en.e.AnswerDecision(context.Background(), "nope", "a", "", "alice"); !errors.Is(err, ErrNotFound) {
+	if _, err := en.e.AnswerDecision(context.Background(), "nope", DecisionAnswer{Keys: []string{"a"}}, "alice"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("unknown decision: %v", err)
 	}
 }
@@ -143,7 +143,7 @@ func TestDecisionExpireSweep(t *testing.T) {
 func TestDecisionInvalidKey(t *testing.T) {
 	en := newEnv(t, nil)
 	d, _ := en.ask(en.decisionClient("c1", true), nil)
-	if _, err := en.e.AnswerDecision(context.Background(), d.ID, "zzz", "", "alice"); !isValidation(err) {
+	if _, err := en.e.AnswerDecision(context.Background(), d.ID, DecisionAnswer{Keys: []string{"zzz"}}, "alice"); !isValidation(err) {
 		t.Fatalf("invalid key: %v", err)
 	}
 	if got, _ := en.e.Decision(context.Background(), d.ID, ""); got.State != store.DecisionOpen {
@@ -156,14 +156,14 @@ func TestDecisionCommentRules(t *testing.T) {
 	c := en.decisionClient("c1", true)
 	no := false
 	closed, _ := en.ask(c, func(in *DecisionRequest) { in.AllowComment = &no })
-	if _, err := en.e.AnswerDecision(context.Background(), closed.ID, "a", "hello", "alice"); !isValidation(err) {
+	if _, err := en.e.AnswerDecision(context.Background(), closed.ID, DecisionAnswer{Keys: []string{"a"}, Comment: "hello"}, "alice"); !isValidation(err) {
 		t.Fatalf("comment with allow_comment false: %v", err)
 	}
-	if _, err := en.e.AnswerDecision(context.Background(), closed.ID, "a", "  ", "alice"); err != nil {
+	if _, err := en.e.AnswerDecision(context.Background(), closed.ID, DecisionAnswer{Keys: []string{"a"}, Comment: "  "}, "alice"); err != nil {
 		t.Fatalf("empty comment with allow_comment false: %v", err)
 	}
 	open, _ := en.ask(c, nil)
-	got, err := en.e.AnswerDecision(context.Background(), open.ID, "a", strings.Repeat("x", MaxCommentLength+50), "alice")
+	got, err := en.e.AnswerDecision(context.Background(), open.ID, DecisionAnswer{Keys: []string{"a"}, Comment: strings.Repeat("x", MaxCommentLength+50)}, "alice")
 	if err != nil || len([]rune(got.AnswerNote)) != MaxCommentLength {
 		t.Fatalf("long comment: %v, %d characters", err, len([]rune(got.AnswerNote)))
 	}
@@ -337,7 +337,7 @@ func TestDecisionConcurrentAnswers(t *testing.T) {
 			won := map[string]bool{}
 			for _, key := range []string{"a", "b", "a", "b"} {
 				wg.Go(func() {
-					_, err := en.e.AnswerDecision(context.Background(), d.ID, key, "", "u"+key)
+					_, err := en.e.AnswerDecision(context.Background(), d.ID, DecisionAnswer{Keys: []string{key}}, "u"+key)
 					mu.Lock()
 					defer mu.Unlock()
 					switch {

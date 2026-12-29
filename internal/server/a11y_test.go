@@ -98,6 +98,12 @@ func TestAccessibilityAxe(t *testing.T) {
 	if st, _, _ := alice.form("/decisions/"+answerDec+"/answer", url.Values{"key": {"a"}, "comment": {"Go on"}}); st != 303 {
 		t.Fatalf("answer a decision: %d", st)
 	}
+	// The same with several answers.
+	multiDec := webDecision(t, decBot, multipleOf(1, 2))
+	multiAnswered := webDecision(t, decBot, multipleOf(1, 2))
+	if st, _, _ := alice.form("/decisions/"+multiAnswered+"/answer", url.Values{"key": {"a", "c"}}); st != 303 {
+		t.Fatalf("answer a decision with two options: %d", st)
+	}
 	expiredDec := storeDecision(t, en, "decider", func(d *store.Decision) { d.ExpiresAt = time.Now().Add(-time.Minute) })
 	// A second open decision: the first one and the answered one have a Next
 	// decision button. A freely shared document is a card of the inbox.
@@ -114,7 +120,7 @@ func TestAccessibilityAxe(t *testing.T) {
 	}
 	fullSub := storeVersion(t, en, "full-review", false, full)
 	storeVersion(t, en, "full-action", true, full)
-	pages := []string{"/submissions/" + fullSub.ID, "/actions/full-action", "/decisions", "/decisions/" + openDec, "/decisions/" + answerDec, "/decisions/" + expiredDec, "/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + docApproval, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/runs/" + savedRun + "#template", "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/admin/clients/" + rightsBot.ID + "/edit", "/admin/clients/" + rightsBot.ID + "/rotate", "/admin/clients/" + rightsBot.ID + "/revoke", "/admin/clients/" + rightsBot.ID + "/callback", "/admin/users/" + uidOf(t, en, "alice") + "/delete", "/status"}
+	pages := []string{"/submissions/" + fullSub.ID, "/actions/full-action", "/decisions", "/decisions/" + openDec, "/decisions/" + answerDec, "/decisions/" + expiredDec, "/decisions/" + multiDec, "/decisions/" + multiAnswered, "/approvals/" + twoAp, "/submissions/" + twoSub.ID, "/", "/actions", "/actions/mixed", "/actions/auto", "/approvals/" + apID, "/approvals/" + docApproval, "/approvals/" + warnApproval, "/approvals/" + approvalID(t, hint.ApprovalURL), "/runs/" + savedRun, "/runs/" + savedRun + "#template", "/approvals/" + callApproval, "/approvals/" + nestedApproval, "/runs", "/runs/" + runID, "/runs/" + callRun, "/audit", "/documents", "/account", "/admin", "/admin/clients/" + rightsBot.ID + "/edit", "/admin/clients/" + rightsBot.ID + "/rotate", "/admin/clients/" + rightsBot.ID + "/revoke", "/admin/clients/" + rightsBot.ID + "/callback", "/admin/users/" + uidOf(t, en, "alice") + "/delete", "/status"}
 
 	// run checks the pages as the user with the given environment
 	// (APPROK_UI_USER and APPROK_UI_PASSWORD), or signed out without one.

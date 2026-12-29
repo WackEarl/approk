@@ -145,11 +145,13 @@ type Payload struct {
 	// DecisionID, Answer and DecisionURL are set for the events
 	// decision_answered and decision_expired, which go to the client that
 	// asked. Title is the question and State is answered or expired; Answer
-	// is the key of the option and Comment the text of the person. The
+	// is the key of the option (of several the keys, separated by commas),
+	// Answers the list of the keys and Comment the text of the person. The
 	// context of the decision is not part of the payload.
-	DecisionID  string `json:"decision_id,omitempty"`
-	Answer      string `json:"answer,omitempty"`
-	DecisionURL string `json:"decision_url,omitempty"`
+	DecisionID  string   `json:"decision_id,omitempty"`
+	Answer      string   `json:"answer,omitempty"`
+	Answers     []string `json:"answers,omitempty"`
+	DecisionURL string   `json:"decision_url,omitempty"`
 }
 
 func tp(t time.Time) *time.Time {
@@ -291,7 +293,7 @@ func (d *Dispatcher) build(ctx context.Context, ev engine.Event) (string, *Paylo
 		p.DecisionID, p.Title, p.State = dc.ID, dc.Question, dc.State
 		p.DecisionURL = d.base() + "/decisions/" + dc.ID
 		if dc.State == store.DecisionAnswered {
-			p.Answer, p.Comment = dc.AnswerKey, dc.AnswerNote
+			p.Answer, p.Answers, p.Comment = dc.AnswerKey, dc.AnswerKeys(), dc.AnswerNote
 		}
 		return dc.ClientID, p, nil, nil
 	}
