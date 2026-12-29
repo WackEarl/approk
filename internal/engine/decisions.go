@@ -518,8 +518,8 @@ func (e *Engine) resumeAnswers(ctx context.Context) error {
 
 // The refusals of UndoDecision. The texts are shown to the person.
 var (
-	ErrUndoLate    = fmt.Errorf("%w: Too late. The answer has been sent.", ErrConflict)
-	ErrUndoNothing = fmt.Errorf("%w: There is no answer to undo.", ErrConflict)
+	ErrUndoLate    = fmt.Errorf("%w: Too late. The answer has been sent.", ErrConflict) //nolint:revive,staticcheck // a sentence for the person, as the page has it
+	ErrUndoNothing = fmt.Errorf("%w: There is no answer to undo.", ErrConflict)         //nolint:revive,staticcheck // the same
 )
 
 // UndoDecision takes back the answer of a person while it is provisional: the
