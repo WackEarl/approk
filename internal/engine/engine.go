@@ -428,6 +428,9 @@ func (e *Engine) Start(ctx context.Context) error {
 	// A hold that ended while approk was down (or whose reviews were answered)
 	// is released now, not at the first sweep.
 	e.releaseHolds(ctx)
+	if err := e.resumeAnswers(ctx); err != nil {
+		return err
+	}
 	e.bg.Add(1)
 	go e.background(e.ctx)
 	e.started.Store(true)
@@ -774,6 +777,7 @@ func (e *Engine) background(ctx context.Context) {
 			return
 		case <-sweep.C:
 			e.ExpireApprovals(ctx)
+			e.finishAnswers() // what a timer missed, for example after the clock was set back
 			e.ExpireDecisions(ctx)
 			e.releaseHolds(ctx)
 			if !cleaning && time.Since(lastJanitor) > time.Hour {

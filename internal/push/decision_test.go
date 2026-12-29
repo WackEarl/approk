@@ -215,3 +215,33 @@ func TestDecisionRetryAfterTheAnswerSendsNothing(t *testing.T) {
 		t.Fatalf("%d requests: the retry after the answer must not be sent", got)
 	}
 }
+
+// While an answer can be taken back nothing is closed and nothing is
+// announced; the notification is closed when the answer is final.
+func TestDecisionProvisionalAnswerIsQuiet(t *testing.T) {
+	en := newEnv(t)
+	_, sub := en.subscribe(t, "ua", "/push/p")
+	en.decision(t, "d1", "q", "", time.Hour)
+	o := en.svc.message(t.Context(), engine.Event{Name: engine.EventDecisionRequested, DecisionID: "d1"})
+	if o == nil {
+		t.Fatal("no message for an open decision")
+	}
+	if ok, err := en.st.HoldAnswer(t.Context(), "d1", "a", "", "alice", 200*time.Millisecond); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	en.svc.dispatch(sub, o) // it was not delivered before the answer
+	en.svc.Notify(engine.Event{Name: engine.EventDecisionRequested, DecisionID: "d1"})
+	en.svc.Notify(engine.Event{Name: engine.EventDecisionAnswered, DecisionID: "d1"})
+	en.settle(t)
+	if got := en.fake.Hits.Load(); got != 0 {
+		t.Fatalf("%d requests while the answer can be taken back", got)
+	}
+	time.Sleep(250 * time.Millisecond)
+	if ds, err := en.st.FinishAnswers(t.Context()); err != nil || len(ds) != 1 {
+		t.Fatal(ds, err)
+	}
+	en.svc.Notify(engine.Event{Name: engine.EventDecisionAnswered, DecisionID: "d1"})
+	if got := wait(t, en.fake); !got.msg.Close || got.msg.Tag != "decision:d1" {
+		t.Errorf("close message %+v", got.msg)
+	}
+}

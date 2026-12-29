@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/WackEarl/approk/internal/engine"
 	"github.com/WackEarl/approk/internal/store"
@@ -22,6 +23,8 @@ const (
 	decisionListDone = 50
 	// ticketTextRunes cuts the visible text of a ticket link.
 	ticketTextRunes = 48
+	// answeredFlash is the message on the next decision after an answer.
+	answeredFlash = "Answered."
 )
 
 func (s *Server) routesDecisionsWeb() {
@@ -31,6 +34,7 @@ func (s *Server) routesDecisionsWeb() {
 		return s.renderDecision(w, r, p, http.StatusOK, r.PathValue("id"), "", answerForm{AutoNext: autoNextOf(r)})
 	}))
 	m.HandleFunc("POST /decisions/{id}/answer", s.web(approverReq, s.webAnswerDecision))
+	m.HandleFunc("POST /decisions/{id}/undo", s.web(approverReq, s.webUndoDecision))
 }
 
 // orderDecisions puts decisions in the order they were submitted: the oldest
@@ -49,7 +53,7 @@ func orderDecisions(ds []*store.Decision) {
 // the menu) in the order of orderDecisions. The inbox and the next button
 // both use it, so they never disagree.
 func (s *Server) openDecisionsInOrder(ctx context.Context) ([]*store.Decision, error) {
-	ds, err := s.e.Decisions(ctx, "", store.DecisionOpen)
+	ds, err := s.e.UserDecisions(ctx, store.DecisionOpen)
 	if err != nil {
 		return nil, err
 	}
@@ -66,11 +70,11 @@ type decisionRow struct {
 func (s *Server) webDecisions(w http.ResponseWriter, r *http.Request, p *principal) error {
 	// The open ones have their own query: in the list of all states newer
 	// decisions would push them out.
-	waiting, err := s.e.Decisions(r.Context(), "", store.DecisionOpen)
+	waiting, err := s.e.UserDecisions(r.Context(), store.DecisionOpen)
 	if err != nil {
 		return err
 	}
-	all, err := s.e.Decisions(r.Context(), "", "")
+	all, err := s.e.UserDecisions(r.Context(), "")
 	if err != nil {
 		return err
 	}
@@ -177,9 +181,12 @@ func choiceHint(d *store.Decision) string {
 }
 
 // answerForm is what the form of a decision shows as filled in: nothing but
-// the remembered checkbox at first, and after a refused answer what was sent,
-// with the message at the field that is wrong.
+// the remembered checkbox at first, after a refused answer what was sent, with
+// the message at the field that is wrong, and after an undo the answer that was
+// taken back.
 type answerForm struct {
+	// Undone is the message after an undo.
+	Undone   string
 	Comment  string
 	Picked   map[string]bool
 	AutoNext bool
@@ -215,7 +222,7 @@ func refusedForm(r *http.Request, d *store.Decision, bad *engine.AnswerError) (f
 // renderDecision shows one decision. notice is a message for the top of the
 // page (the refusal of a second answer).
 func (s *Server) renderDecision(w http.ResponseWriter, r *http.Request, p *principal, status int, id, notice string, form answerForm) error {
-	d, err := s.e.Decision(r.Context(), id, "")
+	d, err := s.e.UserDecision(r.Context(), id)
 	if err != nil {
 		return err
 	}
@@ -262,7 +269,7 @@ func (s *Server) webAnswerDecision(w http.ResponseWriter, r *http.Request, p *pr
 	_, err := s.e.AnswerDecision(r.Context(), id, engine.DecisionAnswer{Keys: r.PostForm["key"], Other: r.PostForm.Get("other") == "1", Comment: comment}, p.user.Username)
 	bad, refused := errors.AsType[*engine.AnswerError](err)
 	if refused || errors.Is(err, engine.ErrConflict) {
-		d, derr := s.e.Decision(r.Context(), id, "")
+		d, derr := s.e.UserDecision(r.Context(), id)
 		if derr != nil {
 			return derr
 		}
@@ -293,12 +300,74 @@ func (s *Server) webAnswerDecision(w http.ResponseWriter, r *http.Request, p *pr
 		} else if len(open) > 0 {
 			// The oldest open decision; the target is an ID from the store,
 			// never a value of the request.
-			redirect(w, r, "/decisions/"+open[0].ID, "Answered.")
+			redirect(w, r, "/decisions/"+open[0].ID, answeredFlash)
 			return nil
 		}
 	}
 	redirect(w, r, "/decisions/"+id, "")
 	return nil
+}
+
+// webUndoDecision takes back an answer of this person and shows the form of the
+// decision with it, so that only what was wrong has to change. When there is
+// nothing to take back the page shows the decision with a note.
+func (s *Server) webUndoDecision(w http.ResponseWriter, r *http.Request, p *principal) error {
+	id := r.PathValue("id")
+	was, err := s.e.UndoDecision(r.Context(), id, p.user.Username)
+	switch {
+	case errors.Is(err, engine.ErrUndoLate):
+		return s.renderDecision(w, r, p, http.StatusConflict, id, "Too late. The answer has been sent.", answerForm{AutoNext: autoNextOf(r)})
+	case errors.Is(err, engine.ErrUndoNothing):
+		return s.renderDecision(w, r, p, http.StatusConflict, id, "There is no answer to undo.", answerForm{AutoNext: autoNextOf(r)})
+	case err != nil:
+		return err
+	}
+	form := answerForm{Undone: "Undone. Nothing was sent.", Comment: was.AnswerNote, Picked: map[string]bool{}, AutoNext: autoNextOf(r)}
+	for _, k := range was.AnswerKeys() {
+		form.Picked[k] = true
+	}
+	// The form shows ticks and the own answer; a button cannot show that it was
+	// the answer.
+	if !was.Multiple && !was.AnsweredOther() {
+		form.Undone += " Your answer was: " + optionLabel(was, was.AnswerKey) + "."
+	}
+	return s.renderDecision(w, r, p, http.StatusOK, id, "", form)
+}
+
+// undoRow is one answer in the notice at the bottom of a page.
+type undoRow struct {
+	ID, Question, Answer string
+	Left                 time.Duration // to take it back, when the page is made
+}
+
+// Millis is Left for the countdown of app.js.
+func (u undoRow) Millis() int64 { return u.Left.Milliseconds() }
+
+// Seconds is Left in full seconds, rounded up.
+func (u undoRow) Seconds() int64 { return int64((u.Left + time.Second - 1) / time.Second) }
+
+// undoRows are the answers that this person can take back now, the newest
+// first. They come from the store, never from the request.
+func (s *Server) undoRows(ctx context.Context, p *principal) []undoRow {
+	if !p.canApprove() {
+		return nil
+	}
+	ds, err := s.e.UndoableDecisions(ctx, p.user.Username)
+	if err != nil {
+		s.log.Warn("answers to undo", "error", err) // the page works without them
+		return nil
+	}
+	var out []undoRow
+	for _, d := range ds {
+		answer := strings.Join(d.AnswerLabels(), ", ")
+		if d.AnsweredOther() {
+			answer = "None of these"
+		}
+		if left := time.Until(d.AnswerFinalAt); left > 0 {
+			out = append(out, undoRow{ID: d.ID, Question: d.Question, Answer: answer, Left: left})
+		}
+	}
+	return out
 }
 
 // autoNextCookie remembers the choice "After answering, go to the next open

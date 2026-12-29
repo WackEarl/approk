@@ -88,6 +88,10 @@ context of the decision, a document, is not part of the callback. `decision_requ
 and neither is the withdrawal of a decision: only the client that asked can do that
 ([`POST /decisions/{id}/cancel`](api.md#decisions)), so it knows.
 
+`decision_answered` is sent when the answer can no longer be taken back: 10 seconds
+after the tap by default (`decisions.undo_window`, `0` sends it at once). An answer that
+the person took back is never sent; the next one is.
+
 ```json
 {"source": "approk", "event": "decision_answered", "delivery_id": "01J...", "decision_id": "01J...",
  "action": "", "title": "Ship variant A or B?", "state": "answered", "answer": "a",

@@ -20,7 +20,7 @@
 <script src="/static/app.js" defer></script>
 <script src="/static/pwa.js" defer></script>
 </head>
-<body>
+<body{{if .Undo}} class="has-undo"{{end}}>
 <a href="#main" class="skip-link">Skip to main content</a>
 <header class="topbar{{if not .User}} guest{{end}}">
   <a href="/" class="brand" aria-label="approk">
@@ -61,7 +61,16 @@
 {{with .Error}}<p class="error">{{.}}</p>{{end}}
 {{template "content" .}}
 </main>
-</body>
+{{with .Undo}}{{/* Answers that can be taken back, the last thing on the page: it is below everything, so it covers nothing at the end of the
+   page. app.js counts down and hides a row that is over, its place stays. The countdown is not read out, the time is said once. */}}
+<div class="undo-bar" role="status">
+{{range .}}<form method="post" action="/decisions/{{.ID}}/undo" class="undo-row" data-undo-ms="{{.Millis}}">
+  <input type="hidden" name="csrf" value="{{$.CSRF}}">
+  <p><span class="undo-question">{{vis (clip60 .Question)}}</span> <span class="undo-answer">Answered: <strong>{{vis .Answer}}</strong>. <span aria-hidden="true">Sent in <span class="undo-left">{{.Seconds}}</span> s.</span><span class="sr-only">Sent in {{.Seconds}} seconds.</span></span></p>
+  <button type="submit">Undo<span class="sr-only"> the answer to: {{vis (clip60 .Question)}}</span></button>
+</form>
+{{end}}</div>
+{{end}}</body>
 </html>
 {{define "again"}}<div class="again">
   <form method="post" action="/runs/{{.ID}}/request-again" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="primary again-button">Request again</button></form>

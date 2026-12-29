@@ -73,6 +73,36 @@ if (live && window.EventSource) {
   window.addEventListener("hashchange", openTarget);
 })();
 
+// Answers that can be taken back: count down, and hide a row that is over (its
+// place stays, see style.css). The server says how much time was left when it
+// made the page, so its clock does not matter. Without JavaScript the row stays,
+// and a late click is answered with "Too late".
+(() => {
+  const rows = [...document.querySelectorAll("[data-undo-ms]")];
+  if (!rows.length) return;
+  const nav = performance.getEntriesByType("navigation")[0];
+  const made = Date.now() - performance.now() + (nav ? nav.responseStart : 0);
+
+  function tick() {
+    for (const row of rows) {
+      const left = Math.ceil((made + Number(row.dataset.undoMs) - Date.now()) / 1000);
+      if (left > 0) {
+        const el = row.querySelector(".undo-left");
+        if (el.textContent !== String(left)) el.textContent = String(left);
+        continue;
+      }
+      // The keyboard goes on from the content, not from the start of the page.
+      if (row.contains(document.activeElement)) document.getElementById("main").focus({ preventScroll: true });
+      row.classList.add("is-over");
+    }
+    if (rows.every((row) => row.classList.contains("is-over"))) clearInterval(timer);
+  }
+  const timer = setInterval(tick, 250);
+  tick();
+  document.addEventListener("visibilitychange", tick);
+  window.addEventListener("pageshow", tick);
+})();
+
 // Live status next to fixed actions: one request per executor alias answers all
 // of its probes, so a page with six probes does not send six requests. The
 // server caches the answers; "Check again" asks for a newer one but never causes

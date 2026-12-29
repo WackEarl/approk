@@ -61,6 +61,7 @@ var webUIRoutes = []string{
 	"GET /decisions",
 	"GET /decisions/{id}",
 	"POST /decisions/{id}/answer",
+	"POST /decisions/{id}/undo",
 	"GET /admin",
 	"POST /admin/users",
 	"POST /admin/users/{id}/disabled",

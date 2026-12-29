@@ -2560,6 +2560,10 @@ paths:
         characters, which is refused and not cut when it is longer (`400`). A
         decision stays open after a `400`. With an option `comment` is cut to 2000 characters and refused (`400`) when
         the decision has `allow_comment: false`.
+
+        For `decisions.undo_window` the answer can be taken back (`POST
+        /decisions/{id}/undo`). Until then only users see it, and the callback
+        and the audit entry come after it.
       x-approk-access: approver
       security:
         - cookieAuth: []
@@ -2602,6 +2606,39 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/decisions/{id}/undo:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      tags: [Decisions]
+      operationId: undoDecision
+      summary: Take back an answer
+      description: |
+        For `decisions.undo_window` (default 10 seconds) after an answer the
+        person who gave it can take it back; the decision is open again and
+        nothing was sent. Until `undo_until` the client that asked, and every
+        other client, sees the decision as `open` without an answer. After that
+        it is `409`, as it is when there is no answer; the answer of another
+        person is `403`. Needs a user session of an approver or admin.
+      x-approk-access: approver
+      security:
+        - cookieAuth: []
+          csrfToken: []
+      responses:
+        "200":
+          description: The decision, open again.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Decision"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
   /api/v1/decisions/{id}/cancel:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -2614,7 +2651,8 @@ paths:
         open. It is `cancelled` then: nobody can answer it any more, it leaves
         the inbox and its push notification is withdrawn. There is no callback.
         Withdrawing it again is the same `200` and changes nothing. A decision
-        that is answered or whose time has passed is `409`; one of another
+        that is answered (also while the answer can still be taken back) or
+        whose time has passed is `409`; one of another
         client is `404` like an unknown one, also with `read_all_decisions`. A
         user session is `403`.
       x-approk-access: client
@@ -4395,6 +4433,10 @@ components:
           description: The web page of the decision. In a list and when a decision is read.
         answer:
           $ref: "#/components/schemas/DecisionAnswer"
+        undo_until:
+          type: string
+          format: date-time
+          description: Until when the person who answered can take the answer back. Only for a user, and only until the answer is final; a client sees the decision as `open` until then.
     Review:
       type: object
       required: [id, run_id, reviewer_client_id, reviewer, state, code_hash, params_hash, requested_by, requested_at, decided_at]

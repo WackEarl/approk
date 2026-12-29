@@ -227,6 +227,9 @@ type view struct {
 	Flash     string
 	Error     string
 	Data      any
+	// Undo are the answers to decisions that the user can take back now, for
+	// the notice at the bottom of the inbox and the pages of decisions.
+	Undo []undoRow
 	// Section is the part of the site the page belongs to ("inbox", "runs",
 	// ...); the header marks its link with aria-current.
 	Section string
@@ -255,9 +258,15 @@ func (s *Server) render(w http.ResponseWriter, r *http.Request, p *principal, st
 		if items, err := s.inbox(r.Context()); err == nil {
 			v.Inbox = len(items)
 		}
-		if ds, err := s.e.Decisions(r.Context(), "", store.DecisionOpen); err == nil {
+		if ds, err := s.e.UserDecisions(r.Context(), store.DecisionOpen); err == nil {
 			v.Decisions = len(ds)
 			v.Inbox += len(ds)
+		}
+		if page == "decision" || page == "decisions" || page == "inbox" {
+			v.Undo = s.undoRows(r.Context(), p)
+		}
+		if len(v.Undo) > 0 && v.Flash == answeredFlash {
+			v.Flash = "" // the notice says it, and which answer
 		}
 	}
 	if e, ok := data.(error); ok {

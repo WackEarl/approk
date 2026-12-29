@@ -177,9 +177,19 @@ func TestOpenAPIDecisionAnswers(t *testing.T) {
 	k.do(bot, "cancelDecision", map[string]string{"id": "nope"}, "", nil, 404)
 	k.do(bot, "listDecisions", nil, "", nil, 200)
 	k.do(bot, "listDecisions", nil, "state=cancelled", nil, 200)
+
+	undo := newContract(t, undoEnv(t, time.Minute))
+	asker, person := undo.en.bearer(undo.en.client("asker", store.Permissions{AskDecision: true})), undo.en.session("alice")
+	id = map[string]string{"id": field(t, asMap(t, undo.do(asker, "askDecision", nil, "", decisionBody(nil), 201)), "decision_id")}
+	undo.do(person, "undoDecision", id, "", nil, 409)
+	undo.do(person, "answerDecision", id, "", map[string]any{"key": "a"}, 200)
+	undo.do(person, "getDecision", id, "", nil, 200)
+	undo.do(person, "undoDecision", id, "", nil, 200)
+	undo.do(asker, "undoDecision", id, "", nil, 403)
+
 	schemas := loadSpec(t).Components.Schemas
 	for name, fields := range map[string][]string{
-		"DecisionInput": {"multiple", "min_choices", "max_choices", "allow_other"}, "Decision": {"multiple", "min_choices", "max_choices", "allow_other"}, "DecisionAnswer": {"keys", "labels", "other"},
+		"DecisionInput": {"multiple", "min_choices", "max_choices", "allow_other"}, "Decision": {"multiple", "min_choices", "max_choices", "allow_other", "undo_until"}, "DecisionAnswer": {"keys", "labels", "other"},
 	} {
 		for _, f := range fields {
 			if schemas[name].Value.Properties[f] == nil {
