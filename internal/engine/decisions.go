@@ -15,6 +15,7 @@ import (
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/docs"
 	"github.com/WackEarl/approk/internal/store"
+	"github.com/WackEarl/approk/internal/ticket"
 	"github.com/WackEarl/approk/internal/ulid"
 )
 
@@ -48,7 +49,10 @@ type DecisionRequest struct {
 	// Attachments are images the Markdown of Context shows (same form as in
 	// a shared document). They need Context and the right share_document.
 	Attachments []docs.Attachment `json:"attachments,omitempty"`
-	TicketURL   string            `json:"ticket_url"`
+	// Ticket is the ticket as at a run: an ID, an https URL or other text.
+	// TicketURL is the older field, which takes a URL only. Not both.
+	Ticket    string `json:"ticket"`
+	TicketURL string `json:"ticket_url"`
 	// TTL is a Go duration such as 2h; empty means decisions.default_ttl.
 	TTL string `json:"ttl"`
 	// AllowComment says whether the answer may carry a comment (default
@@ -175,6 +179,25 @@ func checkTicketURL(raw string) error {
 	return nil
 }
 
+// decisionTicket returns the ticket to store: ticket with the rules of a run,
+// or ticket_url.
+func decisionTicket(in *DecisionRequest) (string, error) {
+	if err := action.CheckVisible("ticket", in.Ticket); err != nil {
+		return "", decisionInvalid("%s", err)
+	}
+	t := ticket.Normalize(in.Ticket)
+	if len(t) > maxTicket {
+		return "", decisionInvalid("ticket is limited to %d characters", maxTicket)
+	}
+	if in.TicketURL == "" {
+		return t, nil
+	}
+	if t != "" {
+		return "", decisionInvalid("send ticket or ticket_url, not both")
+	}
+	return in.TicketURL, checkTicketURL(in.TicketURL)
+}
+
 // choiceLimits returns how many options an answer has at least and at most.
 // Whether a limit was sent decides, not its value: a 0 is refused.
 func choiceLimits(in *DecisionRequest) (lo, hi int, err error) {
@@ -246,7 +269,7 @@ func validateDecision(in *DecisionRequest) (opts []store.DecisionOption, lo, hi 
 	if in.AllowOther && in.AllowComment != nil && !*in.AllowComment {
 		return nil, 0, 0, decisionInvalid("allow_other needs the comment field (allow_comment must not be false)")
 	}
-	return opts, lo, hi, checkTicketURL(in.TicketURL)
+	return opts, lo, hi, nil
 }
 
 // AskDecision records a question of a client with options and tells the
@@ -262,6 +285,10 @@ func (e *Engine) AskDecision(ctx context.Context, c *store.Client, in DecisionRe
 		return nil, fmt.Errorf("%w: attachments need the right share_document", ErrForbidden)
 	}
 	opts, lo, hi, err := validateDecision(&in)
+	if err != nil {
+		return nil, err
+	}
+	stored, err := decisionTicket(&in)
 	if err != nil {
 		return nil, err
 	}
@@ -302,7 +329,7 @@ func (e *Engine) AskDecision(ctx context.Context, c *store.Client, in DecisionRe
 	allow := in.AllowComment == nil || *in.AllowComment
 	d := &store.Decision{
 		ID: ulid.New(), ClientID: c.ID, Question: in.Question, Options: opts, DocumentID: docID,
-		TicketURL: in.TicketURL, AllowComment: allow, ExpiresAt: time.Now().UTC().Add(ttl),
+		TicketURL: stored, AllowComment: allow, ExpiresAt: time.Now().UTC().Add(ttl),
 		Multiple: in.Multiple, MinChoices: lo, MaxChoices: hi, AllowOther: in.AllowOther,
 	}
 	if err := e.store.CreateDecision(ctx, d, e.cfg.Decisions.MaxOpenPerClient, e.cfg.Decisions.MaxPerClientPerHour); err != nil {
@@ -692,7 +719,7 @@ type DecisionSearch struct {
 	User   bool
 	State  string
 	Query  string // a part of the question
-	Ticket string // the exact ticket_url
+	Ticket string // see ticket.Forms
 	Before string // the ID of the last decision of the page before
 	Limit  int    // 1 to MaxDecisionList
 }
@@ -712,7 +739,10 @@ func (e *Engine) ListDecisions(ctx context.Context, in DecisionSearch) ([]*store
 	if utf8.RuneCountInString(in.Query) > MaxDecisionSearch {
 		return nil, false, decisionInvalid("q must have 1 to %d characters", MaxDecisionSearch)
 	}
-	f := store.DecisionFilter{ClientID: in.ClientID, State: in.State, User: in.User, Query: in.Query, TicketURL: in.Ticket, Limit: in.Limit + 1}
+	f := store.DecisionFilter{ClientID: in.ClientID, State: in.State, User: in.User, Query: in.Query, Limit: in.Limit + 1}
+	if in.Ticket != "" {
+		f.Tickets = ticket.Forms(e.cfg.Tickets.BaseURL, in.Ticket)
+	}
 	if in.Before != "" {
 		d, err := e.Decision(ctx, in.Before, in.ClientID)
 		if errors.Is(err, ErrNotFound) {
