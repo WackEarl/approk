@@ -138,7 +138,12 @@ func prepare(opts Options, bootstrapDue, advisory bool) (p plan, warnings []stri
 			continue
 		}
 		owner[hash] = c.Name
-		p.clients = append(p.clients, clientPlan{name: c.Name, file: c.TokenFile, token: secret, prefix: prefix, hash: hash, perms: c.Permissions})
+		perms := c.Permissions // a copy: the list of the caller stays as it is
+		if perms.Actions, err = admin.CheckActions(perms.Actions); err != nil {
+			problems = append(problems, fmt.Errorf("provision.clients.%s: %w", c.Name, err))
+			continue
+		}
+		p.clients = append(p.clients, clientPlan{name: c.Name, file: c.TokenFile, token: secret, prefix: prefix, hash: hash, perms: perms})
 	}
 	return p, warnings, problems
 }
