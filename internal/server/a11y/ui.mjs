@@ -1208,7 +1208,7 @@ async function navSuite() {
           check(w[0] <= w[1], `${tag} ${what}: no sideways scrolling (${w[0]} <= ${w[1]})`);
         };
         const targets = async (what) => {
-          const small = await page.evaluate(() => [...document.querySelectorAll(".topbar nav a, .topbar nav button, .topbar .menu-toggle, .topbar .inbox-badge, .tabs a")]
+          const small = await page.evaluate(() => [...document.querySelectorAll(".topbar nav a, .topbar nav button, .topbar .menu-toggle, .topbar .inbox-badge, .tabs a, .account button, .account input:not([type=hidden]):not([type=checkbox])")]
             .filter((el) => el.checkVisibility()).map((el) => [el.textContent.trim().slice(0, 20), el.getBoundingClientRect()])
             .filter(([, r]) => r.width < 43.5 || r.height < 43.5).map(([t, r]) => `${t} ${Math.round(r.width)}x${Math.round(r.height)}`));
           check(small.length === 0, `${tag} ${what}: targets are at least 44 px (${small.join(", ")})`);
@@ -1284,6 +1284,9 @@ async function navSuite() {
           await page.mouse.click(5, 790);
           check((await expanded()) === "", `${tag} a click beside the group closes it`);
         }
+        await page.goto(base + "/account", { waitUntil: "load" });
+        await look("Account");
+        await shot(page, `nav-${scheme}-${width}-${js ? "js" : "plain"}-account`);
         await page.goto(base + "/decisions", { waitUntil: "load" });
         await look("Archive");
         await shot(page, `nav-${scheme}-${width}-${js ? "js" : "plain"}-archive`);

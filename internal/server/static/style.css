@@ -303,6 +303,17 @@ html.js .theme-toggle { display: inline-flex; }
   html.js .dd-panel form.inline { display: block; }
   html.js .site-menu nav .dd-panel button.link, html.js .site-menu nav .dd-panel .nav-theme { display: flex; width: 100%; text-align: left; }
 }
+/* The account page: the name with its mark, then one card per subject. */
+.account-head { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; }
+.account-head .ava { font-size: 1rem; }
+.account h2 { margin-top: 0; }
+.account > :last-child { margin-bottom: 0; }
+.secstate { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+.state[hidden] { display: none; }
+.account button { min-height: 2.75rem; min-width: 2.75rem; }
+.account input:not([type=checkbox]):not([type=hidden]) { min-height: 2.75rem; }
+.account form.card, .account #push { background: none; border: 0; padding: 0; margin: .75rem 0; box-shadow: none; }
+.account .push-devices li { box-shadow: none; }
 .tabs { display: flex; flex-wrap: wrap; gap: .25rem; margin-bottom: .75rem; border-bottom: 1px solid var(--line); }
 nav.tabs a { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; padding: 0 1rem; border-radius: 0; color: var(--muted); font-weight: 600; }
 nav.tabs a[aria-current="page"] { color: var(--fg); background: none; border-bottom: 3px solid var(--accent); }
