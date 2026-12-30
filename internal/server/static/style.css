@@ -272,6 +272,57 @@ html.js .theme-toggle { display: inline-flex; }
    button; navigation and theme switch open below it (see app.js). Without
    JavaScript the narrow header keeps the wrapped layout. */
 .site-menu { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
+/* The navigation in groups. Without JavaScript all groups are shown and wrap. With it, wide screens fold "System" and the user into a
+   drop-down and narrow screens show all groups inside the one menu. */
+.site-menu > nav { flex: 1; min-width: 0; gap: .25rem .5rem; }
+.grp, .dd-panel { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; min-width: 0; max-width: 100%; }
+.site-menu nav a, .site-menu nav button.link, .site-menu nav .nav-theme { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; min-width: 2.75rem; }
+.nav-theme, .dd-btn { border: 0; background: none; color: var(--muted); font: inherit; font-weight: 500; padding: .4rem .7rem; border-radius: var(--radius); }
+.nav-theme:hover, .dd-btn:hover { background: var(--surface-2); color: var(--fg); }
+.dd-btn, html:not(.js) .site-menu nav .nav-theme { display: none; }
+.lbl { color: var(--muted); font-size: .8rem; font-weight: 600; padding: 0 .25rem; }
+.lbl.signed { display: none; }
+.who { display: flex; align-items: center; gap: .65rem; min-width: 0; max-width: 100%; padding: .25rem; }
+.whoname { min-width: 0; }
+.who .uname { font-weight: 600; }
+.uname { overflow-wrap: anywhere; min-width: 0; }
+.ava { display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; clip-path: circle(50%); background: var(--accent); color: var(--on-accent); font-weight: 700; flex: none; }
+/* A narrow screen without JavaScript: the navigation gets the full width below the logo, or the header would fill the screen. */
+@media (max-width: 40rem) { html:not(.js) .site-menu { flex-basis: 100%; } }
+@media (min-width: 40.01rem) {
+  html.js .dd { position: relative; }
+  html.js .dd-user { margin-left: auto; }
+  html.js .site-menu nav .dd-btn { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; min-width: 2.75rem; }
+  html.js .site-menu nav .dd-btn.current, html.js .site-menu nav .dd-btn[aria-expanded="true"] { background: var(--surface-2); color: var(--fg); }
+  html.js .dd-btn.current { font-weight: 600; }
+  html.js .site-menu nav .dd-btn.userbtn { color: var(--fg); font-weight: 600; }
+  html.js .dd-btn .uname { max-width: 12rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .caret::before { content: "\25BE"; }
+  html.js .dd-panel { display: none; position: absolute; top: calc(100% + .35rem); left: 0; z-index: 30; flex-direction: column; align-items: stretch; flex-wrap: nowrap; width: max-content; min-width: 13rem; max-width: min(20rem, 80vw); padding: .35rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: 0 14px 36px -12px rgba(0, 0, 0, .4); }
+  html.js .dd-user .dd-panel, html.js .dd.flip .dd-panel { left: auto; right: 0; }
+  html.js .dd.is-open .dd-panel { display: flex; }
+  html.js .dd-system .lbl, html.js .dd-user .who { display: none; }
+  html.js .lbl.signed { display: block; padding: .35rem .5rem; }
+  html.js .dd-panel form.inline { display: block; }
+  html.js .site-menu nav .dd-panel button.link, html.js .site-menu nav .dd-panel .nav-theme { display: flex; width: 100%; text-align: left; }
+  /* The entries of a drop-down, in the text colour. */
+  html.js .site-menu nav .dd-panel a, html.js .site-menu nav .dd-panel button.link, html.js .site-menu nav .dd-panel .nav-theme { padding: .3rem .5rem; }
+  html.js .site-menu nav .dd-panel a:not([aria-current="page"]), html.js .site-menu nav .dd-panel button.link, html.js .site-menu nav .dd-panel .nav-theme { color: var(--fg); }
+}
+/* The account page: the name with its mark, then one card per subject. */
+.account-head { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; }
+.account-head .ava { font-size: 1rem; }
+.account h2 { margin-top: 0; }
+.account > :last-child { margin-bottom: 0; }
+.secstate { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
+.state[hidden] { display: none; }
+.account button { min-height: 2.75rem; min-width: 2.75rem; }
+.account input:not([type=checkbox]):not([type=hidden]) { min-height: 2.75rem; }
+.account form.card, .account #push { background: none; border: 0; padding: 0; margin: .75rem 0; box-shadow: none; }
+.account .push-devices li { box-shadow: none; }
+.tabs { display: flex; flex-wrap: wrap; gap: .25rem; margin-bottom: .75rem; border-bottom: 1px solid var(--line); }
+nav.tabs a { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; padding: 0 1rem; border-radius: 0; color: var(--muted); font-weight: 600; }
+nav.tabs a[aria-current="page"] { color: var(--fg); background: none; border-bottom: 3px solid var(--accent); }
 .menu-toggle { display: none; }
 /* Narrow screens: the logo link is a touch target of at least 44 px; the
    logo itself stays 2rem high and centred, so it looks as before. */
@@ -293,8 +344,14 @@ html.js .theme-toggle { display: inline-flex; }
   html.js .site-menu { display: none; flex: 1 0 100%; flex-direction: column; align-items: stretch; gap: 0; padding-top: .25rem; border-top: 1px solid var(--line); }
   html.js .site-menu.is-open { display: flex; }
   html.js .site-menu nav { flex-direction: column; align-items: stretch; gap: 0; }
-  html.js .site-menu nav a, html.js .site-menu nav button.link { display: flex; align-items: center; gap: .4rem; min-height: 2.75rem; padding: .4rem .25rem; }
+  html.js .site-menu nav a, html.js .site-menu nav button.link, html.js .site-menu nav .nav-theme { display: flex; align-items: center; gap: .4rem; width: 100%; min-height: 2.75rem; padding: .3rem .5rem; text-align: left; }
+  html.js .site-menu nav a:not([aria-current="page"]), html.js .site-menu nav button.link, html.js .site-menu nav .nav-theme { color: var(--fg); }
   html.js .site-menu nav form.inline { display: block; }
+  html.js .site-menu .grp, html.js .site-menu .dd-panel { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 0; }
+  html.js .site-menu .grp { padding: .35rem 0; border-top: 1px solid var(--line); }
+  html.js .site-menu .grp-main { border-top: 0; }
+  html.js .site-menu .lbl { padding: .35rem .25rem 0; }
+  html.js .site-menu .lbl.signed { display: none; }
   /* The theme toggle stays in the top row, left of the menu button. */
   html.js .topbar .theme-toggle { order: 1; margin-left: auto; }
   html.js .topbar .inbox-badge { margin-left: auto; }

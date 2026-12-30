@@ -27,7 +27,7 @@ function page(o = {}) {
   const els = {};
   if (!o.noSection) {
     els.push = el("push", { key: SERVER_KEY.toString("base64url"), csrf: "csrf-token" });
-    for (const id of ["push-status", "push-hint", "push-enable", "push-disable", "push-test"]) els[id] = el(id);
+    for (const id of ["push-status", "push-state", "push-hint", "push-enable", "push-disable", "push-test"]) els[id] = el(id);
     els["push-hint"].hidden = true;
     for (const id of ["push-enable", "push-disable", "push-test"]) els[id].hidden = true;
   }
@@ -111,7 +111,7 @@ const shownButtons = (p) => ["push-enable", "push-disable", "push-test"].filter(
   for (const o of [{ ua: IOS_UA, navigatorStandalone: true }, { ua: IOS_UA, displayStandalone: true }]) {
     p = page(o);
     await tick();
-    assert.equal(p.els["push-status"].textContent, "Notifications are off on this device.");
+    assert.equal(p.els["push-status"].textContent, "Notifications are off on this device."); assert.equal(p.els["push-state"].textContent, "Off");
     assert.deepEqual(shownButtons(p), ["push-enable"]);
   }
 
@@ -127,7 +127,7 @@ const shownButtons = (p) => ["push-enable", "push-disable", "push-test"].filter(
   // Off: only "Enable notifications" is offered.
   p = page({});
   await tick();
-  assert.equal(p.els["push-status"].textContent, "Notifications are off on this device.");
+  assert.equal(p.els["push-status"].textContent, "Notifications are off on this device."); assert.equal(p.els["push-state"].textContent, "Off");
   assert.deepEqual(shownButtons(p), ["push-enable"]);
   assert.equal(p.els["push-hint"].hidden, true);
   assert.equal(p.log.requested, 0, "the permission prompt only comes from a click");
@@ -195,7 +195,7 @@ const shownButtons = (p) => ["push-enable", "push-disable", "push-test"].filter(
   const on = { sub: { endpoint: "https://push.example/mine" }, routes: { "POST /api/v1/me/push/status": { status: 200, body: { registered: true, id: "dev-b" } } } };
   p = page(on);
   await tick();
-  assert.equal(p.els["push-status"].textContent, "Notifications are on for this device.");
+  assert.equal(p.els["push-status"].textContent, "Notifications are on for this device."); assert.equal(p.els["push-state"].textContent, "On");
   assert.deepEqual(shownButtons(p), ["push-disable", "push-test"]);
   assert.deepEqual(p.log.fetches[0].body, { endpoint: "https://push.example/mine" });
   assert.deepEqual([p.marks[0].hidden, p.marks[1].hidden], [true, false]);
@@ -204,7 +204,7 @@ const shownButtons = (p) => ["push-enable", "push-disable", "push-test"].filter(
   p = page({ sub: { endpoint: "https://push.example/mine" }, routes: { "POST /api/v1/me/push/status": { status: 200, body: { registered: false } } } });
   await tick();
   assert.equal(p.log.unsubscribed, 1);
-  assert.equal(p.els["push-status"].textContent, "Notifications are off on this device.");
+  assert.equal(p.els["push-status"].textContent, "Notifications are off on this device."); assert.equal(p.els["push-state"].textContent, "Off");
   assert.deepEqual(shownButtons(p), ["push-enable"]);
 
   // A subscription for an older server key is dropped on both sides.
@@ -219,6 +219,12 @@ const shownButtons = (p) => ["push-enable", "push-disable", "push-test"].filter(
   await tick();
   assert.match(p.els["push-status"].textContent, /Could not check the notification state: The server answered 500/);
   assert.deepEqual(shownButtons(p), []);
+
+  // The state cannot be read: an "On" from before must not stay.
+  p = page({ sub: { endpoint: "https://push.example/mine" }, routes: { "POST /api/v1/me/push/status": { status: 500, body: {}, notJSON: true } } });
+  p.els["push-state"].textContent = "On";
+  await tick();
+  assert.equal(p.els["push-state"].hidden, true);
 
   // Turn off: the server first, then the browser, then reload.
   p = page(on);

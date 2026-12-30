@@ -12,11 +12,19 @@
   const enableBtn = document.getElementById("push-enable");
   const disableBtn = document.getElementById("push-disable");
   const testBtn = document.getElementById("push-test");
+  const state = document.getElementById("push-state");
   const serverKey = root.dataset.key;
   const csrf = root.dataset.csrf;
 
+  // "On" or "Off" next to "This device".
+  const setState = (on) => {
+    state.textContent = on ? "On" : "Off";
+    state.className = "state " + (on ? "succeeded" : "cancelled");
+    state.hidden = false;
+  };
   const say = (text, extra) => {
     status.textContent = text;
+    status.className = "";
     hint.textContent = extra || "";
     hint.hidden = !extra;
   };
@@ -63,11 +71,13 @@
   if (isIOS && !standalone) {
     say("On iPhone and iPad, notifications only work in the installed app.",
       "Tap Share, then Add to Home Screen, open approk from the Home Screen icon and come back to this page. This needs iOS 16.4 or later.");
+    setState(false);
     return;
   }
   if (!("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) {
     say("This browser cannot receive notifications.",
       "Use a current Chrome, Edge, Firefox or Safari, and open approk over https.");
+    setState(false);
     return;
   }
 
@@ -103,8 +113,11 @@
       } else {
         markThisDevice("");
       }
+      setState(registered);
+      // The plain cases are said by "On" and "Off": the sentence is for screen readers.
       if (registered) {
         say("Notifications are on for this device.");
+        status.className = "sr-only";
         show({ disable: true, test: true });
       } else if (Notification.permission === "denied") {
         say("Notifications are blocked for this site.",
@@ -112,9 +125,11 @@
         show({});
       } else {
         say("Notifications are off on this device.");
+        status.className = "sr-only";
         show({ enable: true });
       }
     } catch (e) {
+      state.hidden = true; // unknown: an earlier "On" must not stay
       say("Could not check the notification state: " + e.message);
       show({});
     } finally {

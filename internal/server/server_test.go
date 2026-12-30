@@ -829,12 +829,16 @@ func TestThemeSwitchControl(t *testing.T) {
 		if st != 200 {
 			t.Fatalf("status %d", st)
 		}
-		for _, want := range []string{
+		wants := []string{
 			`<script src="/static/theme.js"></script>`,
 			`<button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to dark theme"`,
 			`class="theme-icon theme-icon-moon"`,
 			`class="theme-icon theme-icon-sun"`,
-		} {
+		}
+		if who == admin { // signed in: an entry of the user menu
+			wants = []string{`<script src="/static/theme.js"></script>`, `<button type="button" class="nav-theme" id="theme-toggle">Dark theme</button>`}
+		}
+		for _, want := range wants {
 			if !strings.Contains(body, want) {
 				t.Errorf("page lacks %s", want)
 			}

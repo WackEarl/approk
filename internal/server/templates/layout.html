@@ -38,23 +38,40 @@
   <div class="site-menu" id="site-menu">
   {{if .User}}
   <nav aria-label="Main">
-    <a href="/"{{if eq .Section "inbox"}} aria-current="page"{{end}}>Inbox{{if .Inbox}} <span class="count">{{.Inbox}}<span class="sr-only"> waiting for you</span></span>{{end}}</a>
-    <a href="/actions"{{if eq .Section "actions"}} aria-current="page"{{end}}>Actions</a>
-    <a href="/runs"{{if eq .Section "runs"}} aria-current="page"{{end}}>Runs</a>
-    <a href="/documents"{{if eq .Section "documents"}} aria-current="page"{{end}}>Documents</a>
-    <a href="/decisions"{{if eq .Section "decisions"}} aria-current="page"{{end}}>Decisions{{if .Decisions}} <span class="count">{{.Decisions}}<span class="sr-only"> open</span></span>{{end}}</a>
-    <a href="/audit"{{if eq .Section "audit"}} aria-current="page"{{end}}>Audit</a>
-    <a href="/account"{{if eq .Section "account"}} aria-current="page"{{end}}>Account</a>
-    {{if .Admin}}<a href="/admin"{{if eq .Section "admin"}} aria-current="page"{{end}}>Admin</a>{{end}}
-    <a href="/status"{{if eq .Section "status"}} aria-current="page"{{end}}>Status</a>
-    <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link">Sign out</button></form>
+    <div class="grp grp-main">
+      <a href="/"{{if eq .Section "inbox"}} aria-current="page"{{end}}>Inbox{{if .Inbox}} <span class="count">{{.Inbox}}<span class="sr-only"> waiting for you</span></span>{{end}}</a>
+      <a href="/actions"{{if eq .Section "actions"}} aria-current="page"{{end}}>Actions</a>
+      <a href="/runs"{{if eq .Section "runs"}} aria-current="page"{{end}}>Runs</a>
+      <a href="/decisions"{{if or (eq .Section "decisions") (eq .Section "documents")}} aria-current="page"{{end}}>Archive</a>
+    </div>
+    <div class="grp dd dd-system">
+      <button type="button" class="dd-btn{{if or (eq .Section "status") (eq .Section "audit") (eq .Section "admin")}} current{{end}}" aria-expanded="false" aria-controls="nav-system">System<span class="caret" aria-hidden="true"></span></button>
+      <div class="dd-panel" id="nav-system">
+        <span class="lbl">System</span>
+        <a href="/status"{{if eq .Section "status"}} aria-current="page"{{end}}>Status</a>
+        <a href="/audit"{{if eq .Section "audit"}} aria-current="page"{{end}}>Audit</a>
+        {{if .Admin}}<a href="/admin"{{if eq .Section "admin"}} aria-current="page"{{end}}>Admin</a>{{end}}
+      </div>
+    </div>
+    <div class="grp dd dd-user">
+      <button type="button" class="dd-btn userbtn{{if eq .Section "account"}} current{{end}}" aria-expanded="false" aria-controls="nav-user"><span class="ava" aria-hidden="true">{{initial .User.Username}}</span><span class="uname">{{vis .User.Username}}</span><span class="caret" aria-hidden="true"></span></button>
+      <div class="dd-panel" id="nav-user">
+        <div class="who"><span class="ava" aria-hidden="true">{{initial .User.Username}}</span><span class="whoname"><span class="uname">{{vis .User.Username}}</span> <span class="chip">{{.User.Role}}</span></span></div>
+        <span class="lbl signed">Signed in as <span class="uname">{{vis .User.Username}}</span> <span class="chip">{{.User.Role}}</span></span>
+        <a href="/account"{{if eq .Section "account"}} aria-current="page"{{end}}>Account</a>
+        <button type="button" class="nav-theme" id="theme-toggle">Dark theme</button>
+        <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link">Sign out</button></form>
+      </div>
+    </div>
   </nav>
   {{end}}
   </div>
+  {{if not .User}}
   <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to dark theme" title="Switch to dark theme">
     <svg class="theme-icon theme-icon-moon" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
     <svg class="theme-icon theme-icon-sun" viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M4.9 19.1l1.8-1.8M17.3 6.7l1.8-1.8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
   </button>
+  {{end}}
 </header>
 <main id="main" tabindex="-1">
 {{with .Flash}}<p class="flash{{if eq $.Kind "denied"}} denied{{else if eq $.Kind "note"}} note{{end}}" role="status">{{template "mrib" $.Kind}}{{.}}</p>{{end}}
@@ -71,6 +88,9 @@
 {{end}}</div>
 {{end}}</body>
 </html>
+{{/* The head of the two lists of the Archive: the heading and the tabs. Data: the view. */}}
+{{define "archivetabs"}}<h1>Archive</h1>
+<nav aria-label="Archive" class="tabs"><a href="/decisions"{{if eq .Section "decisions"}} aria-current="page"{{end}}>Decisions{{if .Decisions}} <span class="count">{{.Decisions}}<span class="sr-only"> open</span></span>{{end}}</a><a href="/documents"{{if eq .Section "documents"}} aria-current="page"{{end}}>Documents</a></nav>{{end}}
 {{define "again"}}<div class="again">
   <form method="post" action="/runs/{{.ID}}/request-again" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="primary again-button">Request again</button></form>
   <p class="muted">Creates a new request for the same action and parameters under the current configuration. It needs a new approval.</p>

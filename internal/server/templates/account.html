@@ -1,7 +1,8 @@
 {{define "content"}}
-<h1>Account</h1>
-<p>Signed in as <strong>{{.User.Username}}</strong> ({{.User.Role}}). Passwords are reset by an administrator on the server.</p>
-<h2>Two-factor authentication (TOTP)</h2>
+<h1 class="account-head"><span class="ava" aria-hidden="true">{{initial .User.Username}}</span><span class="uname">{{vis .User.Username}}</span> <span class="chip">{{.User.Role}}</span></h1>
+<section class="card account" aria-labelledby="security-h">
+<h2 id="security-h">Security</h2>
+<div class="secstate"><strong>Two-factor authentication</strong>{{if or .Data.Enabled .Data.Codes}}<span class="state succeeded">On</span>{{else}}<span class="state cancelled">Off</span>{{end}}</div>
 {{with .Data.Codes}}
 <div class="card warn">
   <p><strong>TOTP is on.</strong> Store these recovery codes now; each works once and they are not shown again.</p>
@@ -9,7 +10,6 @@
 {{end}}</pre>
 </div>
 {{else}}{{with .Data.Setup}}
-<div class="card">
   <p>Scan the code with an authenticator app, or enter the key by hand.</p>
   <p><img src="{{.QR | dataURL}}" alt="TOTP QR code" width="240" height="240"></p>
   <p>Key: <code>{{.Secret}}</code></p>
@@ -18,37 +18,40 @@
     <label>Code from the app <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required autofocus></label>
     <button class="primary">Turn on TOTP</button>
   </form>
-</div>
 {{else}}{{if .Data.Enabled}}
-<p>TOTP is <strong>on</strong>. Recovery codes left: {{.Data.Left}}.</p>
-<form method="post" action="/account/totp/disable" class="card">
+<p class="muted">Recovery codes left: {{.Data.Left}}.</p>
+<form method="post" action="/account/totp/disable">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
   <label>Authenticator or recovery code <input name="code" autocomplete="one-time-code" required></label>
   <button class="danger" data-confirm="Turn off TOTP?">Turn off TOTP</button>
 </form>
 {{else}}
-<p>TOTP is <strong>off</strong>.</p>
+<p class="muted">A code from an authenticator app, in addition to the password.</p>
 {{if .Data.NoKey}}<p class="muted">The server has no APPROK_SECRET_KEY, so TOTP cannot be turned on.</p>{{else}}
 <form method="post" action="/account/totp" class="card">
   <input type="hidden" name="csrf" value="{{.CSRF}}">
   <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
-  <button class="primary">Set up TOTP</button>
+  <button class="primary">Set up</button>
 </form>{{end}}
 {{end}}{{end}}{{end}}
+<p class="muted">An administrator resets forgotten passwords on the server.</p>
+</section>
 
+<section class="card account" aria-labelledby="notifications">
 <h2 id="notifications">Notifications</h2>
 {{with .Data.Push}}{{if not .Enabled}}
 <p class="muted">{{.Reason}}</p>
 {{else}}
-<p>Get a notification on this device when an approval is waiting. The notification only opens the approval page: you still have to be signed in there to approve.</p>
+<div class="secstate"><strong>This device</strong><span class="state" id="push-state" hidden></span></div>
+<p class="muted">For new approvals and new decisions. A tap only opens the page, nothing is approved from the notification.</p>
 <div id="push" class="card" data-key="{{.PublicKey}}" data-csrf="{{$.CSRF}}">
   <p id="push-status" role="status">Notifications need JavaScript and a browser that supports Web Push.</p>
   <p id="push-hint" class="muted" hidden></p>
   <div class="push-actions">
     <button type="button" id="push-enable" class="primary push-button" hidden>Enable notifications</button>
-    <button type="button" id="push-disable" class="push-button" hidden>Turn off on this device</button>
     <button type="button" id="push-test" class="push-button" hidden>Send test notification</button>
+    <button type="button" id="push-disable" class="push-button" hidden>Turn off on this device</button>
   </div>
 </div>
 <h3>Devices</h3>
@@ -61,13 +64,14 @@
 </li>
 {{end}}</ul>
 {{else}}<p class="muted" id="push-devices">No device yet.</p>{{end}}
-<form method="post" action="/account/push/prefs" class="card push-prefs">
+<form method="post" action="/account/push/prefs" class="push-prefs">
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
-  <p>New approvals and new action reviews always notify. Also notify when:</p>
+  <p><strong>Also notify when</strong></p>
   <label class="check"><input type="checkbox" name="on_halted" value="1"{{if .Prefs.OnHalted}} checked{{end}}> a run halts and needs attention</label>
   <label class="check"><input type="checkbox" name="on_failed" value="1"{{if .Prefs.OnFailed}} checked{{end}}> a run fails, is reverted, interrupted or times out in the queue</label>
   <button class="primary push-button">Save</button>
 </form>
 <script src="/static/push.js" defer></script>
 {{end}}{{end}}
+</section>
 {{end}}
