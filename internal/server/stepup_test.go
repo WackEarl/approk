@@ -706,3 +706,65 @@ func TestWebSetCallback(t *testing.T) {
 		t.Errorf("unknown client: %d, want 404", st)
 	}
 }
+
+// Wrong codes at the confirmation of a setup count for the admin actions too.
+func TestWrongConfirmCodesLockAdminActions(t *testing.T) {
+	en := newEnv(t)
+	adm := en.session("admin")
+	if r := adm.send("POST", "/api/v1/me/totp", map[string]string{"password": password}); r.status != 200 {
+		t.Fatalf("setup: %d %s", r.status, r.excerpt())
+	}
+	for range 5 {
+		if r := adm.send("POST", "/api/v1/me/totp/confirm", map[string]string{"code": wrongCode}); r.status != 400 {
+			t.Fatalf("confirm: %d %s", r.status, r.excerpt())
+		}
+	}
+	in := map[string]any{"name": "locked", "confirm_password": password}
+	if r := adm.send("POST", "/api/v1/admin/clients", in); r.status != 429 {
+		t.Errorf("admin action after wrong codes: %d %s, want 429", r.status, r.excerpt())
+	}
+}
+
+// A revoked client is not found before the code is checked.
+func TestRevokedClientUsesNoCode(t *testing.T) {
+	en := newEnv(t)
+	adm := en.session("admin")
+	gone, _ := en.clientRow("gone", store.Permissions{})
+	live, _ := en.clientRow("live", store.Permissions{})
+	otp, recovery := freshTOTP(t, en, "admin")
+	revoke := map[string]string{"confirm_password": password, "confirm_code": recovery[0]}
+	if r := adm.send("DELETE", "/api/v1/admin/clients/"+gone.ID, revoke); r.status != 200 {
+		t.Fatalf("revoke: %d %s", r.status, r.excerpt())
+	}
+	in := map[string]string{"confirm_password": password, "confirm_code": otp}
+	for _, req := range [][2]string{{"POST", "/api/v1/admin/clients/" + gone.ID + "/rotate"}, {"DELETE", "/api/v1/admin/clients/" + gone.ID}} {
+		if r := adm.send(req[0], req[1], in); r.status != 404 {
+			t.Errorf("%s %s: %d %s, want 404", req[0], req[1], r.status, r.excerpt())
+		}
+	}
+	for _, action := range []string{"rotate", "revoke"} {
+		path := "/admin/clients/" + gone.ID + "/" + action
+		if st, _, _ := adm.form(path, url.Values{"confirm_password": {password}, "confirm_code": {otp}}); st != 404 {
+			t.Errorf("%s: %d, want 404", path, st)
+		}
+	}
+	if r := adm.send("POST", "/api/v1/admin/clients/"+live.ID+"/rotate", in); r.status != 200 {
+		t.Errorf("the code after the refused requests: %d %s, want 200", r.status, r.excerpt())
+	}
+}
+
+// An invalid "New client" form is refused before the code is checked.
+func TestWebNewClientInvalidInputUsesNoCode(t *testing.T) {
+	en := newEnv(t)
+	adm := en.session("admin")
+	otp, _ := freshTOTP(t, en, "admin")
+	create := func(name string, want int) {
+		t.Helper()
+		v := url.Values{"name": {name}, "confirm_password": {password}, "confirm_code": {otp}}
+		if st, _, _ := adm.form("/admin/clients", v); st != want {
+			t.Fatalf("new client %q: %d, want %d", name, st, want)
+		}
+	}
+	create("not a name", 400)
+	create("valid-name", 200)
+}
