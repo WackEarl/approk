@@ -64,15 +64,13 @@ type stepRun struct {
 	done chan struct{}
 }
 
-// startWrapper starts the wrapper with a request. path is put in front of
-// PATH when it is not empty.
-func startWrapper(t *testing.T, base, path string, h header) *stepRun {
+// startWrapper starts the wrapper with a request. env is added to its
+// environment.
+func startWrapper(t *testing.T, base string, h header, env ...string) *stepRun {
 	t.Helper()
 	r := &stepRun{cmd: exec.Command("bash", "../../contrib/approk-wrapper.sh"), done: make(chan struct{})}
 	r.cmd.Env = append(os.Environ(), "APPROK_WRAPPER_BASE="+base, "APPROK_WRAPPER_KILL_GRACE=2")
-	if path != "" {
-		r.cmd.Env = append(r.cmd.Env, "PATH="+path+":"+os.Getenv("PATH"))
-	}
+	r.cmd.Env = append(r.cmd.Env, env...)
 	r.cmd.Stdin = bytes.NewReader(h.encode())
 	r.cmd.Stdout, r.cmd.Stderr = &r.out, &r.out
 	if err := r.cmd.Start(); err != nil {
@@ -156,7 +154,7 @@ func checkKilled(t *testing.T, wd string, step, kill *stepRun) {
 // checkStarts checks that a step starts and ends normally.
 func checkStarts(t *testing.T, base string, h header) {
 	t.Helper()
-	if code, out := startWrapper(t, base, "", h).wait(t); code != 0 || !strings.Contains(out, "ran") {
+	if code, out := startWrapper(t, base, h).wait(t); code != 0 || !strings.Contains(out, "ran") {
 		t.Fatalf("%s did not start: %d %s", h.part, code, out)
 	}
 }
@@ -169,12 +167,12 @@ func TestWrapperKillBeforePid(t *testing.T) {
 	t.Run("before the start", func(t *testing.T) {
 		base, wd := wrapperRun(t)
 		for range 100 {
-			kill := startWrapper(t, base, "", killStep)
+			kill := startWrapper(t, base, killStep)
 			waitFor(t, filepath.Join(wd, "pids", "p.test.kill"))
 			if out, _ := runWrapper(t, base, header{mode: "status", run: "r1"}.encode()); strings.TrimSpace(out) != "no process running" {
 				t.Fatalf("status counts the mark of a kill: %q", out)
 			}
-			checkKilled(t, wd, startWrapper(t, base, "", sleeper), kill)
+			checkKilled(t, wd, startWrapper(t, base, sleeper), kill)
 			if _, err := os.Stat(filepath.Join(wd, "started")); err == nil {
 				t.Fatal("the script started after the kill")
 			}
@@ -185,27 +183,23 @@ func TestWrapperKillBeforePid(t *testing.T) {
 		base, wd := wrapperRun(t)
 		for i := range 100 {
 			_ = os.Remove(filepath.Join(wd, "started"))
-			step := startWrapper(t, base, "", sleeper)
+			step := startWrapper(t, base, sleeper)
 			time.Sleep(time.Duration(i) * 300 * time.Microsecond)
-			checkKilled(t, wd, step, startWrapper(t, base, "", killStep))
+			checkKilled(t, wd, step, startWrapper(t, base, killStep))
 		}
 		checkStarts(t, base, revert)
 	})
-	// The wrapper stands still from the moment it has started the session:
-	// the pid file must be there when the script runs.
+	// The wrapper stands still right after it has started the session, until
+	// the file "go" is there: the pid file must be there when the script runs.
 	t.Run("pid file before the script", func(t *testing.T) {
 		base, wd := wrapperRun(t)
-		setsid, err := exec.LookPath("setsid")
-		if err != nil {
+		release := filepath.Join(base, "go")
+		hold := filepath.Join(base, "hold.sh")
+		if err := os.WriteFile(hold, []byte("trap 'if [ -n \"${!-}\" ]; then while [ ! -e \""+release+"\" ]; do sleep 0.01; done; fi' DEBUG"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		bin := t.TempDir()
-		shim := "#!/bin/bash\nkill -STOP \"$PPID\"\nexec " + setsid + " \"$@\"\n"
-		if err := os.WriteFile(filepath.Join(bin, "setsid"), []byte(shim), 0o700); err != nil {
-			t.Fatal(err)
-		}
-		step := startWrapper(t, base, bin, sleeper)
-		defer func() { _ = step.cmd.Process.Signal(syscall.SIGCONT) }()
+		step := startWrapper(t, base, sleeper, "BASH_ENV="+hold)
+		defer func() { _ = os.WriteFile(release, nil, 0o600) }()
 		pid, err := strconv.Atoi(waitFor(t, filepath.Join(wd, "started")))
 		if err != nil {
 			t.Fatal(err)
@@ -219,10 +213,10 @@ func TestWrapperKillBeforePid(t *testing.T) {
 		if err != nil || strings.TrimSpace(string(b)) != strconv.Itoa(group) {
 			t.Fatalf("pid file %q (%v) while the script runs in group %d", b, err, group)
 		}
-		if err := step.cmd.Process.Signal(syscall.SIGCONT); err != nil {
+		if err := os.WriteFile(release, nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		checkKilled(t, wd, step, startWrapper(t, base, "", killStep))
+		checkKilled(t, wd, step, startWrapper(t, base, killStep))
 	})
 	t.Run("symlinks", func(t *testing.T) {
 		base, wd := wrapperRun(t)
@@ -232,7 +226,7 @@ func TestWrapperKillBeforePid(t *testing.T) {
 			if err := os.Symlink(target, link); err != nil {
 				t.Fatal(err)
 			}
-			if code, out := startWrapper(t, base, "", h).wait(t); code != 254 || !strings.Contains(out, "symlink refused") {
+			if code, out := startWrapper(t, base, h).wait(t); code != 254 || !strings.Contains(out, "symlink refused") {
 				t.Errorf("%s: %d %s", file, code, out)
 			}
 			_ = os.Remove(link)
@@ -248,16 +242,16 @@ func TestWrapperKillBeforePid(t *testing.T) {
 func TestWrapperRetryAfterKill(t *testing.T) {
 	t.Run("during the run", func(t *testing.T) {
 		base, wd := wrapperRun(t)
-		step := startWrapper(t, base, "", sleeper)
+		step := startWrapper(t, base, sleeper)
 		waitFor(t, filepath.Join(wd, "started"))
-		checkKilled(t, wd, step, startWrapper(t, base, "", killStep))
+		checkKilled(t, wd, step, startWrapper(t, base, killStep))
 		checkStarts(t, base, quick)
 	})
 	t.Run("before the start", func(t *testing.T) {
 		base, wd := wrapperRun(t)
-		kill := startWrapper(t, base, "", killStep)
+		kill := startWrapper(t, base, killStep)
 		waitFor(t, filepath.Join(wd, "pids", "p.test.kill"))
-		checkKilled(t, wd, startWrapper(t, base, "", sleeper), kill)
+		checkKilled(t, wd, startWrapper(t, base, sleeper), kill)
 		checkStarts(t, base, quick)
 	})
 	// The kill cannot know whether the step is over or still to come, so it
@@ -265,7 +259,7 @@ func TestWrapperRetryAfterKill(t *testing.T) {
 	t.Run("after the end", func(t *testing.T) {
 		base, wd := wrapperRun(t)
 		checkStarts(t, base, quick)
-		if code, out := startWrapper(t, base, "", killStep).wait(t); code != 254 || !strings.Contains(out, "nothing to kill") {
+		if code, out := startWrapper(t, base, killStep).wait(t); code != 254 || !strings.Contains(out, "nothing to kill") {
 			t.Fatalf("kill: %d %s", code, out)
 		}
 		noPids(t, wd)
@@ -274,7 +268,7 @@ func TestWrapperRetryAfterKill(t *testing.T) {
 	// The kill itself was killed, or the target restarted.
 	t.Run("mark of a dead kill", func(t *testing.T) {
 		base, wd := wrapperRun(t)
-		kill := startWrapper(t, base, "", killStep)
+		kill := startWrapper(t, base, killStep)
 		waitFor(t, filepath.Join(wd, "pids", "p.test.kill"))
 		_ = kill.cmd.Process.Kill()
 		<-kill.done
