@@ -1,8 +1,10 @@
 package executor
 
 import (
+	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -12,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -762,7 +765,13 @@ func TestMCPUncheckableSchemas(t *testing.T) {
 	}
 }
 
-// hangingServer accepts connections and never answers them.
+// hangingServer accepts connections and never answers them. accepted
+// returns how many checks started before the call, counted as their
+// server/discover requests: it dials a marker connection and waits until the
+// accept loop reaches it (the loop accepts in order) and until the requests
+// of all earlier connections are read. Other requests do not count: after a
+// timeout the client still sends notifications/cancelled on a connection of
+// its own, after the call returned.
 func hangingServer(t *testing.T) (url string, accepted func() int) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -771,16 +780,38 @@ func hangingServer(t *testing.T) (url string, accepted func() int) {
 	}
 	var n atomic.Int32
 	var conns []net.Conn
+	var reading []chan struct{} // closed once a connection's request is read
 	var mu sync.Mutex
+	markers := map[string]chan struct{}{} // by the address of the dialing side
 	go func() {
 		for {
 			c, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			n.Add(1)
 			mu.Lock()
-			conns = append(conns, c)
+			if seen, ok := markers[c.RemoteAddr().String()]; ok {
+				delete(markers, c.RemoteAddr().String())
+				c.Close()
+				close(seen)
+			} else {
+				conns = append(conns, c)
+				read := make(chan struct{})
+				reading = append(reading, read)
+				go func() {
+					defer close(read)
+					r, err := http.ReadRequest(bufio.NewReader(c))
+					if err != nil {
+						return
+					}
+					var msg struct {
+						Method string `json:"method"`
+					}
+					if json.NewDecoder(r.Body).Decode(&msg) == nil && msg.Method == "server/discover" {
+						n.Add(1)
+					}
+				}()
+			}
 			mu.Unlock()
 		}
 	}()
@@ -792,7 +823,38 @@ func hangingServer(t *testing.T) (url string, accepted func() int) {
 			c.Close()
 		}
 	})
-	return "http://" + ln.Addr().String(), func() int { return int(n.Load()) }
+	return "http://" + ln.Addr().String(), func() int {
+		t.Helper()
+		seen := make(chan struct{})
+		// The loop must not look up the marker before it is registered.
+		mu.Lock()
+		c, err := net.DialTimeout("tcp", ln.Addr().String(), 5*time.Second)
+		if err == nil {
+			markers[c.LocalAddr().String()] = seen
+		}
+		mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		timeout := time.After(5 * time.Second)
+		select {
+		case <-seen:
+		case <-timeout:
+			t.Fatal("the server did not accept the marker connection")
+		}
+		mu.Lock()
+		pending := slices.Clone(reading)
+		mu.Unlock()
+		for _, read := range pending {
+			select {
+			case <-read:
+			case <-timeout:
+				t.Fatal("a connection to the server sent no request")
+			}
+		}
+		return int(n.Load())
+	}
 }
 
 // A server that is down or hangs must not hold up a request for
