@@ -1262,10 +1262,8 @@ func clipTitle(s string) string {
 	return s
 }
 
-// maxTicket is the longest ticket of a decision, in bytes.
-const maxTicket = maxRunText
-
-// maxRunText is the longest reason or ticket of a run, in characters.
+// maxRunText is the longest reason or ticket of a run, or ticket of a
+// decision, in characters.
 const maxRunText = 2000
 
 // createOption changes the run that create is about to record.
