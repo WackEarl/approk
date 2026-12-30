@@ -356,3 +356,19 @@ func TestDecisionConcurrentAnswers(t *testing.T) {
 		})
 	}
 }
+
+func TestDecisionTicketLimitRunes(t *testing.T) {
+	en := newEnv(t, nil)
+	c := en.decisionClient("c1", true)
+	fits := strings.Repeat("ä", maxRunText)
+	d, err := en.ask(c, func(in *DecisionRequest) { in.Ticket = fits })
+	if err != nil {
+		t.Fatalf("%d characters: %v", maxRunText, err)
+	}
+	if d.TicketURL != fits {
+		t.Errorf("stored %d bytes, want %d", len(d.TicketURL), len(fits))
+	}
+	if _, err := en.ask(c, func(in *DecisionRequest) { in.Ticket = fits + "ä" }); !isValidation(err) {
+		t.Errorf("%d characters: %v, want a validation error", maxRunText+1, err)
+	}
+}

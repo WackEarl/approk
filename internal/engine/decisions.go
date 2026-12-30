@@ -186,8 +186,8 @@ func decisionTicket(in *DecisionRequest) (string, error) {
 		return "", decisionInvalid("%s", err)
 	}
 	t := ticket.Normalize(in.Ticket)
-	if len(t) > maxTicket {
-		return "", decisionInvalid("ticket is limited to %d characters", maxTicket)
+	if utf8.RuneCountInString(t) > maxRunText {
+		return "", decisionInvalid("ticket is limited to %d characters", maxRunText)
 	}
 	if in.TicketURL == "" {
 		return t, nil
