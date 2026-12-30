@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/auth"
@@ -225,7 +226,7 @@ func (e *Engine) RequestRevert(ctx context.Context, caller RevertCaller, runID, 
 	note := "revert of run " + r.ID
 	if reason == "" {
 		reason = note
-	} else if len(reason)+len(note)+3 <= 2000 {
+	} else if utf8.RuneCountInString(reason+" ("+note+")") <= maxRunText {
 		reason += " (" + note + ")"
 	}
 	if ticket == "" {
