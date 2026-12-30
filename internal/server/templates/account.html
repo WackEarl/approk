@@ -4,7 +4,7 @@
 <h2 id="security-h">Security</h2>
 <div class="secstate"><strong>Two-factor authentication</strong>{{if or .Data.Enabled .Data.Codes}}<span class="state succeeded">On</span>{{else}}<span class="state cancelled">Off</span>{{end}}</div>
 {{with .Data.Codes}}
-<div class="warn">
+<div class="card warn">
   <p><strong>TOTP is on.</strong> Store these recovery codes now; each works once and they are not shown again.</p>
   <pre class="code">{{range .}}{{.}}
 {{end}}</pre>
