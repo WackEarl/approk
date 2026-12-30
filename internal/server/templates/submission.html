@@ -1,7 +1,8 @@
 {{define "content"}}{{$pending := .Data.Pending}}{{$v := .Data.V}}{{$a := .Data.A}}{{$risk := str $a.Category}}{{$decide := and $pending .Approve (not .Data.Own) (not .Data.Voted)}}
 <section class="summary cat-{{$risk}}">
+  {{template "riskribbon" (dict "Risk" $risk "Parts" (len $a.Parts) "Quiet" false)}}
   <h1>Storage review: {{vis $a.Title}}</h1>
-  {{template "riskline" (dict "Risk" $risk "Parts" (len $a.Parts))}}
+  {{template "riskhint" (dict "Risk" $risk "Confirm" false)}}
   {{with $a.Description}}<p>{{vis .}}</p>{{end}}
   <dl class="kv">
     {{with .Data.Origin}}<dt>Saved from</dt><dd>the approved ad-hoc run <a href="/runs/{{.RunID}}">{{.RunID}}</a>, by {{.CreatedBy}}. The code is the code of that run; this review is a new decision.</dd>

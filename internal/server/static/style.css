@@ -186,11 +186,11 @@ nav button.link:hover { background: var(--surface-2); text-decoration: none; }
 form.inline { display: inline; }
 .filters { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; justify-content: flex-start; }
 .filters input, .filters select { width: auto; }
-.flash { background: var(--card); border-left: 4px solid var(--ok); padding: .6rem .8rem; border-radius: var(--radius-lg); box-shadow: var(--shadow); overflow-wrap: anywhere; }
-.flash.token { border-left-color: var(--warn); font-family: var(--font-mono); }
-.error { background: var(--card); border-left: 4px solid var(--danger); padding: .6rem .8rem; border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+.flash { background: var(--card); border: 1px solid var(--line); padding: .6rem .8rem; border-radius: var(--radius-lg); box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.flash.token { font-family: var(--font-mono); }
+.error { background: var(--card); border: 1px solid var(--line); padding: .6rem .8rem; border-radius: var(--radius-lg); box-shadow: var(--shadow); }
 .error-text { color: var(--danger); }
-.warn { background: var(--warn-bg); border-left: 4px solid var(--warn); padding: .6rem .8rem; border-radius: var(--radius-lg); margin: .75rem 0; }
+.warn { background: var(--warn-bg); border: 1px solid var(--line); padding: .6rem .8rem; border-radius: var(--radius-lg); margin: .75rem 0; }
 /* Tables: every row is a soft card with the radius of a section. */
 table { width: 100%; border-collapse: separate; border-spacing: 0 .4rem; margin: .25rem 0; font-size: .92rem; }
 th { text-align: left; padding: .2rem .7rem; color: var(--muted); font-size: .8rem; font-weight: 600; vertical-align: bottom; overflow-wrap: break-word; }
@@ -298,16 +298,14 @@ html.js .theme-toggle { display: inline-flex; }
 
 /* Approval layout: summary, part cards, details, sticky decision bar */
 h2.section { font-size: 1.05rem; margin: 1.4rem 0 .2rem; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
-.summary { border: 1px solid var(--line); border-left: 6px solid var(--line); border-radius: var(--radius-lg); background: var(--card); box-shadow: var(--shadow); padding: .8rem 1rem; margin: .75rem 0; }
+.summary { border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--card); box-shadow: var(--shadow); padding: .8rem 1rem; margin: .75rem 0; }
 .summary h1 { margin: 0 0 .4rem; font-size: 1.3rem; overflow-wrap: anywhere; }
 .summary dl.kv { margin: .5rem 0; }
 /* Each piece stays together, so a narrow screen wraps before the part count
    instead of leaving a separator dot at the start of the next line. */
-.riskline { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem .9rem; margin: .3rem 0; }
-.riskline > * { white-space: nowrap; }
 /* What the reviews say, under the title and above the buttons: the whole line
    is a link to the reviews, in the tint of its state. */
-.reviewbox { display: flow-root; margin: .5rem 0; padding: 0 .7rem; border-left: 4px solid; border-radius: var(--radius); }
+.reviewbox { display: flow-root; margin: .5rem 0; padding: 0 .7rem; border: 1px solid; border-radius: var(--radius); }
 .reviewbox.failed { background: var(--cat-irreversible-bg); border-color: var(--cat-irreversible); }
 .reviewbox.queued { background: var(--info-bg); border-color: var(--info); }
 .reviewbox.stale { background: var(--cat-reversible-bg); border-color: var(--cat-reversible); }
@@ -331,12 +329,16 @@ h2.section { font-size: 1.05rem; margin: 1.4rem 0 .2rem; color: var(--muted); te
 .cat-safe { --cat: var(--cat-safe); --cat-bg: var(--cat-safe-bg); }
 .cat-reversible { --cat: var(--cat-reversible); --cat-bg: var(--cat-reversible-bg); }
 .cat-irreversible { --cat: var(--cat-irreversible); --cat-bg: var(--cat-irreversible-bg); }
-.summary[class*="cat-"], .card.part { border-left-color: var(--cat); }
-.card.part { border-left-width: 6px; padding: 0; overflow: hidden; }
-.part-head { display: flex; justify-content: space-between; align-items: flex-start; gap: .6rem; background: var(--cat-bg); padding: .6rem 1rem; border-bottom: 1px solid var(--line); }
-.part-title { min-width: 0; }
+/* The risk row: filled with the colour of the category, neutral without one. */
+.ribbon { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .45rem; margin: 0; padding: .35rem 1rem; font-weight: 600; font-size: .9rem; background: var(--chip-bg); color: var(--chip-fg); }
+.ribbon[class*="cat-"] { background: var(--cat); color: var(--card); }
+.ribbon svg { width: 1rem; height: 1rem; flex: none; }
+.ribbon .r { margin-left: auto; font-weight: 500; }
+.summary > .ribbon { margin: -.8rem -1rem .7rem; }
+.summary { overflow: clip; }
+.card.part { border: 1px solid var(--line); padding: 0; overflow: hidden; }
+.part-title { min-width: 0; padding: .6rem 1rem 0; }
 .part-title h2 { font-size: 1.05rem; overflow-wrap: anywhere; }
-.step { font-size: .8rem; display: block; }
 .part-body { padding: .6rem 1rem .8rem; }
 .part-body > p { margin: .3rem 0; }
 .targets code { margin-right: .3rem; }
@@ -397,7 +399,7 @@ details.code pre.code { margin: .3rem 0; max-height: 28rem; overflow: auto; }
 .status .probe-list li:first-child { border-top: 0; }
 .status .probe { font-size: 1rem; }
 .probe-detail, .probe-time { font-size: .85rem; overflow-wrap: anywhere; }
-.update-banner { position: fixed; left: .75rem; right: .75rem; bottom: calc(.75rem + env(safe-area-inset-bottom)); z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .6rem .8rem; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+.update-banner { position: fixed; left: .75rem; right: .75rem; bottom: calc(.75rem + env(safe-area-inset-bottom)); z-index: 20; display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .6rem .8rem; background: var(--card); color: var(--fg); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
 .update-banner button { min-height: 2.75rem; min-width: 2.75rem; padding: .5rem 1.2rem; flex: none; }
 @media (min-width: 40.01rem) { .update-banner { left: auto; max-width: 28rem; } }
 .offline { max-width: 32rem; margin: 3rem auto; padding: 0 1rem; text-align: center; }
@@ -510,7 +512,7 @@ body.has-undo { display: flex; flex-direction: column; min-height: 100vh; min-he
 body.has-undo main { width: 100%; }
 html:has(.undo-bar) { scroll-padding-bottom: 40vh; }
 .undo-bar { position: sticky; bottom: 0; z-index: 25; flex: none; align-self: center; width: 100%; max-width: 40rem; max-height: 40vh; margin-top: auto; overflow-y: auto; display: flex; flex-direction: column; gap: .4rem; padding: .5rem .75rem calc(.5rem + env(safe-area-inset-bottom)); pointer-events: none; }
-.undo-row { flex: none; display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .5rem .6rem .5rem .8rem; background: var(--card); color: var(--fg); border: 1px solid var(--control); border-left: 4px solid var(--accent); border-radius: var(--radius-lg); box-shadow: var(--shadow); pointer-events: auto; }
+.undo-row { flex: none; display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .5rem .6rem .5rem .8rem; background: var(--card); color: var(--fg); border: 1px solid var(--control); border-radius: var(--radius-lg); box-shadow: var(--shadow); pointer-events: auto; }
 .undo-row.is-over { visibility: hidden; }
 .undo-row p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .undo-question { display: block; font-size: .85rem; line-height: 1.35; color: var(--muted); }

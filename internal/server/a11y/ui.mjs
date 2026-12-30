@@ -284,7 +284,7 @@ async function argsSuite() {
         title: document.querySelector(".args h3")?.textContent,
         summary: document.querySelector(".args .args-summary")?.innerText.replace(/\s+/g, " ").trim(),
         parts: parts.length,
-        chips: parts.map((p) => p.querySelector(".chip")?.textContent.trim()),
+        chips: parts.map((p) => p.querySelector(".ribbon span:not(.r)")?.textContent.trim().toLowerCase()),
         more: more.length,
         moreOpen: more.filter((d) => d.open).length,
         labels: more.map((d) => d.querySelector("summary .more-closed")?.textContent.trim()),
@@ -392,7 +392,7 @@ async function nestedSuite() {
       return {
         nested: !!nested,
         parts: parts.length,
-        chip: parts[0]?.querySelector(".chip")?.textContent.trim(),
+        chip: parts[0]?.querySelector(".ribbon span:not(.r)")?.textContent.trim().toLowerCase(),
         codeLines: parts[0]?.querySelector("pre.code")?.innerText.split("\n").length,
         oneString: !!nested?.querySelector(".arg-text pre")?.innerText.startsWith('{"parts"'),
         json: !!json,

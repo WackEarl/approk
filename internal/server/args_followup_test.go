@@ -66,7 +66,7 @@ func TestNestedJSONStringIsStructured(t *testing.T) {
 		for _, want := range []string{
 			`class="arg-nested"`,
 			`Part 1 of 1`,
-			`<span class="chip reversible">`,
+			`<p class="ribbon cat-reversible">`,
 			"<pre class=\"code\">set -e\numask 077\necho hi</pre>",
 			`<dt>timeout</dt>`,
 			`<summary>JSON text</summary>`,

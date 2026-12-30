@@ -1,7 +1,8 @@
 {{define "content"}}{{$d := .Data.D}}{{$csrf := .CSRF}}{{$pending := .Data.Pending}}{{$blocked := .Data.Blocked}}{{$decide := and $pending (not $blocked) .Approve (not .Data.Own) (not .Data.Voted)}}{{$parts := .Data.Parts}}{{$risk := str .Data.Risk}}
 <section class="summary cat-{{$risk}}">
+  {{template "riskribbon" (dict "Risk" $risk "Parts" (len $parts) "Quiet" true)}}
   <h1>{{vis $d.Run.Title}}</h1>
-  {{template "riskline" (dict "Risk" $risk "Parts" (len $parts) "Confirm" $pending "Quiet" true)}}
+  {{template "riskhint" (dict "Risk" $risk "Confirm" $pending)}}
   {{with .Data.ReviewStatus}}<div class="reviewbox {{.Class}}">
     <a class="reviewlink" href="#reviews"><span class="state {{.Class}}">{{.Head}}</span> {{with .Extra}}<span class="muted">{{vis .}}</span> {{end}}<span class="go">{{.Link}}</span></a>
     {{with .Comment}}<p class="reviewcomment">{{vis .}}</p>{{end}}

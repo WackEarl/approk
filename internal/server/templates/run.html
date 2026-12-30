@@ -1,7 +1,8 @@
 {{define "content"}}{{$r := .Data.R}}
 <section class="summary{{with .Data.Risk}} cat-{{.}}{{end}}">
+  {{if .Data.Parts}}{{template "riskribbon" (dict "Risk" (str .Data.Risk) "Parts" (len .Data.Parts) "Quiet" true)}}{{end}}
   <h1>{{vis $r.Title}}</h1>
-  {{if .Data.Parts}}{{template "riskline" (dict "Risk" (str .Data.Risk) "Parts" (len .Data.Parts) "Quiet" true)}}{{end}}
+  {{if .Data.Parts}}{{template "riskhint" (dict "Risk" (str .Data.Risk) "Confirm" false)}}{{end}}
   <dl class="kv">
     <dt>State</dt><dd><span class="state {{$r.State}}" id="run-state">{{$r.State}}</span>{{if and $r.Message (not (and (eq $r.State "succeeded") (eq $r.Message "all parts ok")))}} – {{$r.Message}}{{end}}</dd>
     <dt>Requested by</dt><dd>{{vis .Data.Requester}}</dd>

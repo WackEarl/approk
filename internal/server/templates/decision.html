@@ -1,5 +1,6 @@
 {{define "content"}}{{$d := .Data.D}}{{$f := .Data.Form}}
 <section class="summary decision">
+  {{template "ribbon" (dict "Text" "Decision")}}
   <h1>{{$d.Question}}</h1>
   <dl class="kv">
     <dt>Requested by</dt><dd>{{.Data.Requester}}</dd>
