@@ -35,21 +35,27 @@ var afterRead = func() {}
 // is dropped with discard and the read starts over. When one of the files is
 // there from the beginning, the locks of SQLite do the work.
 func readDatabase(ctx context.Context, src string, read func(*store.Store) error, discard func()) error {
+	// SQLite follows a symbolic link and keeps the -wal and -shm files next to
+	// the real file, so that is where to look for them.
+	path, err := filepath.EvalSymlinks(src)
+	if err != nil {
+		return err
+	}
 	for range readAttempts {
-		before, err := os.Stat(src)
+		before, err := os.Stat(path)
 		if err != nil {
 			return err
 		}
-		inUse, err := hasWALFiles(src)
+		inUse, err := hasWALFiles(path)
 		if err != nil {
 			return err
 		}
 		if inUse {
-			return readWith(ctx, src, store.OpenReadOnly, read)
+			return readWith(ctx, path, store.OpenReadOnly, read)
 		}
-		readErr := readWith(ctx, src, store.OpenImmutable, read)
+		readErr := readWith(ctx, path, store.OpenImmutable, read)
 		afterRead()
-		same, err := unchanged(src, before)
+		same, err := unchanged(path, before)
 		if err == nil && same {
 			return readErr
 		}

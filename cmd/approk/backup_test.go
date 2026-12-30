@@ -146,6 +146,45 @@ func TestBackupDoesNotMigrate(t *testing.T) {
 			t.Errorf("source: schema %d, users %q; want %d and three", v, users, version)
 		}
 	})
+	// SQLite keeps the -wal and -shm files next to the real file, not next to
+	// the link.
+	t.Run("database is a symbolic link", func(t *testing.T) {
+		cfg, dir := writeConfig(t, "127.0.0.1:0")
+		closed, version := oldDatabase(t, dir)
+		closed.Close()
+		link, target := filepath.Join(dir, "data", "approk.db"), filepath.Join(dir, "real", "approk.db")
+		if err := os.Mkdir(filepath.Dir(target), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(link, target); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join("..", "real", "approk.db"), link); err != nil {
+			t.Fatal(err)
+		}
+		db, err := sql.Open("sqlite", "file:"+link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		db.SetMaxOpenConns(1)
+		addOldUser(t, db, "second")
+		if _, users := schemaAndUsers(t, openPlain(t, target)); users != "first" {
+			t.Fatalf("users in the database file without the -wal: %q, want first", users)
+		}
+		copyPath := filepath.Join(dir, "copy.db")
+		if code, _, e := cli(t, "", "-config", cfg, "backup", copyPath); code != 0 {
+			t.Fatal(code, e)
+		}
+		if v, users := schemaAndUsers(t, openPlain(t, copyPath)); v != version || users != "first,second" {
+			t.Errorf("copy: schema %d, users %q; want %d and both", v, users, version)
+		}
+		for _, suffix := range []string{"-wal", "-shm"} {
+			if _, err := os.Stat(target + suffix); err != nil {
+				t.Errorf("%s next to the real file: %v", suffix, err)
+			}
+		}
+	})
 	t.Run("schema of a later version", func(t *testing.T) {
 		cfg, dir := writeConfig(t, "127.0.0.1:0")
 		db, _ := oldDatabase(t, dir)
