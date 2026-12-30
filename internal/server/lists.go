@@ -27,7 +27,6 @@ type listGroup struct {
 // shown through vis, except the fixed labels.
 type listRow struct {
 	Href, Title string
-	Text        string // a line of its own below the title
 	Chips       []listChip
 	State       string // class of the state mark, empty for none
 	StateLabel  string
@@ -50,7 +49,8 @@ type listExtra struct{ Label, Value string }
 // actionRow is the row of one action. It names only what differs from the
 // default: the risk unless safe, and the hints about the approval.
 func actionRow(a *action.Action, sum actionSummary) listRow {
-	r := listRow{Href: "/actions/" + a.ID, Title: a.Title, Text: a.Description}
+	// The description follows the tags, on their line if it is short.
+	r := listRow{Href: "/actions/" + a.ID, Title: a.Title, Meta: a.Description}
 	origin := "File"
 	if sum.Source != action.SourceYAML {
 		origin = fmt.Sprintf("Saved · v%d", sum.VersionNo)
@@ -218,10 +218,10 @@ func (s *Server) webRuns(w http.ResponseWriter, r *http.Request, p *principal) e
 		view = "all"
 	}
 	limit := atoi(q.Get("limit"), 100)
-	if limit <= 0 || limit > 999 {
+	if limit <= 0 || limit > 1000 {
 		limit = 100
 	}
-	f := store.RunFilter{ActionID: actionID, Query: search, Limit: limit + 1, States: runViews[view]}
+	f := store.RunFilter{ActionID: actionID, Query: search, Limit: min(limit+1, 1000), States: runViews[view]}
 	manual := state != "" || actionID != ""
 	if manual {
 		view, f.States = "", nil
@@ -233,8 +233,9 @@ func (s *Server) webRuns(w http.ResponseWriter, r *http.Request, p *principal) e
 	if err != nil {
 		return err
 	}
-	more := len(runs) > limit
-	if more {
+	// The store lists at most 1000, so a full page of that size counts as cut.
+	more := len(runs) > limit || limit == 1000 && len(runs) == limit
+	if len(runs) > limit {
 		runs = runs[:limit]
 	}
 	names, err := s.shortNames(r.Context())

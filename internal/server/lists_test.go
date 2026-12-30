@@ -257,3 +257,22 @@ func TestDecisionsList(t *testing.T) {
 	contains(t, none, "No decisions found.")
 	lacks(t, none, "No open decisions")
 }
+
+// A row of a run names its client and shows invisible characters of the
+// message.
+func TestRunsListNameAndInvisible(t *testing.T) {
+	en := newEnv(t, hello())
+	en.client("atlas", store.Permissions{})
+	cs, err := en.st.Clients(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := &store.Run{ID: "r-hidden", ActionID: "hello", Kind: "fixed", Title: "x", State: store.StateHalted,
+		Message: "a\u202eb", ClientID: cs[0].ID, CreatedAt: time.Now()}
+	if err := en.st.CreateRun(t.Context(), run, nil); err != nil {
+		t.Fatal(err)
+	}
+	_, page := webLogin(t, en, "alice").page("/runs")
+	contains(t, page, "<span>atlas · <time", "a&lt;U&#43;202E&gt;b")
+	lacks(t, page, "\u202e", cs[0].ID)
+}

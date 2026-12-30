@@ -780,6 +780,10 @@ func (e *Engine) DecisionPage(ctx context.Context, query string, limit int) (ope
 	if more = len(closed) > limit; more {
 		closed = closed[:limit]
 	}
+	// One that was answered between the two queries is in both.
+	closed = slices.DeleteFunc(closed, func(c *store.Decision) bool {
+		return slices.ContainsFunc(open, func(o *store.Decision) bool { return o.ID == c.ID })
+	})
 	showDecisions(true, open...)
 	showDecisions(true, closed...)
 	return open, closed, more, nil
