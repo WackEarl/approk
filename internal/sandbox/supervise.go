@@ -65,9 +65,13 @@ func supervise(args []string, report func(Status)) int {
 	// refuses that; otherwise approk doctor warns and approk fails the run
 	// if the supervisor ends without reporting.
 	// Only the signal reason is refused here; the second stage refuses the
-	// others and reports its full status with them.
-	if err := Refusal(spec, ABI()); errors.Is(err, ErrSignalsUnscoped) {
-		return fail(err)
+	// others and reports its full status with them. The run shows the same
+	// line as the preview, so report the expected status, not just the error.
+	abi := ABI()
+	if err := Refusal(spec, abi); errors.Is(err, ErrSignalsUnscoped) {
+		fmt.Fprintln(os.Stderr, "approk sandbox-exec:", err)
+		report(expected(spec, abi))
+		return ExitRefused
 	}
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
