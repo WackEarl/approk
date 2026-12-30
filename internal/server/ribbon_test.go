@@ -8,7 +8,7 @@ import (
 	"github.com/WackEarl/approk/internal/store"
 )
 
-func ribbonOf(cat, word string) string {
+func ribbonOf(cat string) string {
 	return `<p class="ribbon cat-` + cat + `"><span class="sr-only">Risk:</span> <svg`
 }
 
@@ -22,7 +22,7 @@ func TestRibbonOverviewCards(t *testing.T) {
 	check := func(path, cat, text, count string) {
 		t.Helper()
 		page := getPage(t, alice, path)
-		contains(t, page, ribbonOf(cat, text), "<span>"+text+"</span>", `<span class="r">`+count+`</span></p>`)
+		contains(t, page, ribbonOf(cat), "<span>"+text+"</span>", `<span class="r">`+count+`</span></p>`)
 		inOrder(t, page, `<p class="ribbon cat-`+cat, "<h1>")
 	}
 	for _, c := range []struct{ id, cat, text, count string }{
