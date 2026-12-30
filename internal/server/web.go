@@ -516,7 +516,11 @@ func (s *Server) routesWeb() {
 
 	s.routesDecisionsWeb()
 	m.HandleFunc("GET /audit", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		es, err := s.st.SearchAudit(r.Context(), auditFilter(r))
+		f, err := auditFilter(r)
+		if err != nil {
+			return err
+		}
+		es, err := s.st.SearchAudit(r.Context(), f)
 		if err != nil {
 			return err
 		}

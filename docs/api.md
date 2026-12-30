@@ -102,7 +102,7 @@ fails the tests.
 | `GET /approvals`, `GET /approvals/{id}` | user | open approvals (runs and storage reviews); `display` as for a run, `requester` stays the client or user |
 | `POST /approvals/{id}/approve` | approver | `{categories: {part: category}, backup, double_confirm, confirm_failed_review}` |
 | `POST /approvals/{id}/deny` | approver | `{reason}` |
-| `GET /audit?q=&actor=&event=&action=&run=&from=&to=` | user, client with `read_audit` | search the audit log |
+| `GET /audit?q=&actor=&event=&action=&run=&from=&to=` | user, client with `read_audit` | search the audit log; `from` and `to` take RFC 3339, `YYYY-MM-DDTHH:MM` or `YYYY-MM-DD`, any other value is `400` |
 | `GET/POST /admin/users`, `DELETE /admin/users/{id}` | admin | users (delete disables); creating one needs the [confirmation](#confirming-admin-actions) |
 | `GET/POST /admin/clients`, `DELETE /admin/clients/{id}`, `POST /admin/clients/{id}/rotate` | admin | clients and tokens; every change needs the [confirmation](#confirming-admin-actions) |
 | `PATCH /admin/clients/{id}` | admin | change the rights of a client that is not revoked, without a new token: `{"permissions": {"ask_decision": false, "actions": ["a"]}, "confirm_password": "..."}` ([confirmation](#confirming-admin-actions)). Only the named rights change, `actions` replaces the list; an unknown key, `name`, `token` or an empty body is `400`, an unknown client `404`, a revoked one `409`. Answers `{"client", "changes": ["-ask_decision", "actions+=a"]}` (an empty list when nothing changed). Only a user session of an admin: a client token, even with every right, an approver and a viewer get `403`. Audit `client_rights_changed`. |

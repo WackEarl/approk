@@ -750,30 +750,44 @@ func (s *Server) apiDeny(w http.ResponseWriter, r *http.Request, p *principal) e
 	return nil
 }
 
-func auditFilter(r *http.Request) store.AuditFilter {
+func auditFilter(r *http.Request) (store.AuditFilter, error) {
 	q := r.URL.Query()
 	f := store.AuditFilter{Query: q.Get("q"), Actor: q.Get("actor"), Event: q.Get("event"), RunID: q.Get("run"),
 		ActionID: q.Get("action"), Limit: atoi(q.Get("limit"), 200)}
-	parse := func(v string) time.Time {
+	parse := func(name string) (time.Time, error) {
+		v := q.Get(name)
+		if v == "" {
+			return time.Time{}, nil
+		}
 		for _, layout := range []string{time.RFC3339, "2006-01-02T15:04", "2006-01-02"} {
 			if t, err := time.ParseInLocation(layout, v, time.Local); err == nil {
-				return t
+				return t, nil
 			}
 		}
-		return time.Time{}
+		return time.Time{}, errf(http.StatusBadRequest, "bad_request", name+" is not a valid time: use RFC 3339, YYYY-MM-DDTHH:MM or YYYY-MM-DD")
 	}
-	f.From, f.To = parse(q.Get("from")), parse(q.Get("to"))
+	var err error
+	if f.From, err = parse("from"); err != nil {
+		return f, err
+	}
+	if f.To, err = parse("to"); err != nil {
+		return f, err
+	}
 	if !f.To.IsZero() && len(q.Get("to")) == len("2006-01-02") {
 		f.To = f.To.Add(24*time.Hour - time.Nanosecond)
 	}
-	return f
+	return f, nil
 }
 
 func (s *Server) apiAudit(w http.ResponseWriter, r *http.Request, p *principal) error {
 	if p.client != nil && !p.client.Permissions.ReadAudit {
 		return errf(http.StatusForbidden, "forbidden", "client lacks the read_audit right")
 	}
-	es, err := s.st.SearchAudit(r.Context(), auditFilter(r))
+	f, err := auditFilter(r)
+	if err != nil {
+		return err
+	}
+	es, err := s.st.SearchAudit(r.Context(), f)
 	if err != nil {
 		return err
 	}
