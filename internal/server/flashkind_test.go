@@ -39,6 +39,7 @@ func TestFlashKindFromTheAddress(t *testing.T) {
 }
 
 func TestFlashKindOfAnswers(t *testing.T) {
+	needLandlock(t)
 	en := newEnv(t, hello(), action.Action{ID: "back", Title: "back", Parts: []action.Part{part("a", action.Reversible, "true")}})
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}, SubmitAction: true}))
 	alice := webLogin(t, en, "alice")

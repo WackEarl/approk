@@ -484,6 +484,7 @@ func TestPartCardShowsSandbox(t *testing.T) {
 // Before a part has run, the line above the code says only what this host
 // enforces; the configured isolation moves into the details of the card.
 func TestApprovalSandboxLineIsShort(t *testing.T) {
+	needLandlock(t)
 	en := newEnv(t, mixedAction())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	var rr runResponse
