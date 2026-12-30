@@ -4,6 +4,7 @@
 #
 # DEMO_PORT        port to listen on (default 18195)
 # DEMO_UNCONFINED  true: run the demo scripts on a host without Landlock
+# DEMO_BINARY      an approk binary to use instead of building one
 port="${DEMO_PORT:-18195}"
 url="http://127.0.0.1:$port"
 work="$(mktemp -d)"
@@ -116,7 +117,11 @@ parts:
           echo "previous value is back"
 ACTION
 
-(cd "$root" && go build -o "$work/approk" ./cmd/approk)
+if [ -n "${DEMO_BINARY:-}" ]; then
+	cp "$DEMO_BINARY" "$work/approk"
+else
+	(cd "$root" && go build -o "$work/approk" ./cmd/approk)
+fi
 umask 077
 printf '%s' 'demo-password-for-recording' > "$work/password"
 printf '%s' 'demo-password-for-recording' | "$work/approk" -config "$work/config.yaml" user add Robin admin >/dev/null
