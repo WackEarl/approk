@@ -298,12 +298,12 @@ func TestFormattedViewPostIsGuarded(t *testing.T) {
 	en := newEnv(t)
 	alice := webLogin(t, en, "alice")
 	resp := alice.req("POST", "/formatted", strings.NewReader("formatted=1&next=%2Fruns"), "application/x-www-form-urlencoded")
-	if resp.StatusCode != 403 || len(resp.Cookies()) != 0 {
+	if resp.StatusCode != http.StatusForbidden || len(resp.Cookies()) != 0 {
 		t.Errorf("without the token: %d, cookies %v", resp.StatusCode, resp.Cookies())
 	}
 	anon := &caller{en: en, hc: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	resp = anon.req("POST", "/formatted", strings.NewReader("formatted=1"), "application/x-www-form-urlencoded")
-	if loc := resp.Header.Get("Location"); resp.StatusCode != 303 || !strings.HasPrefix(loc, "/login") || len(resp.Cookies()) != 0 {
+	if loc := resp.Header.Get("Location"); resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(loc, "/login") || len(resp.Cookies()) != 0 {
 		t.Errorf("without a session: %d %q, cookies %v", resp.StatusCode, loc, resp.Cookies())
 	}
 	for next, want := range map[string]string{

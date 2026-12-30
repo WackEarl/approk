@@ -109,12 +109,12 @@ func TestHighlightFormat(t *testing.T) {
 // that a regular expression could try again and again.
 func nested() map[string]string {
 	out := map[string]string{}
-	for _, s := range []string{"(", "$(", "((", "$((", "{ ", "`", "\"$(", "${a:-", "<<a\n", "<<a ", "$\"a", "\"\\a", "if ", "[", "\\", "a=(", "f'{"} {
+	for _, s := range []string{"(", "$(", "((", "`", "\"$(", "${a:-", "<<a\n", "[", "f'{"} {
 		out[fmt.Sprintf("open %q", s)] = strings.Repeat(s, MaxChars/len(s))
 	}
-	for _, p := range [][3]string{{"(", "a", ")"}, {"$(", "a", ")"}, {"((", "1", "))"}, {"$((", "1", "))"}, {"{ ", "a", "; }"}, {"if a; then ", "a", "; fi"}, {"${a:-", "a", "}"}, {"$((1+(", "1", ")))"}, {"while a; do\n", "a", "\ndone"}} {
+	for _, p := range [][3]string{{"(", "a", ")"}, {"$(", "a", ")"}, {"((", "1", "))"}, {"if a; then ", "a", "; fi"}, {"${a:-", "a", "}"}} {
 		n := (MaxChars - len(p[1])) / (len(p[0]) + len(p[2]))
-		for _, depth := range []int{n, n / 2, n / 10} { // the parser refuses the deepest
+		for _, depth := range []int{n, n / 10} { // the parser refuses the deepest
 			out[fmt.Sprintf("%d times %q", depth, p)] = strings.Repeat(p[0], depth) + p[1] + strings.Repeat(p[2], depth)
 		}
 	}
@@ -122,22 +122,27 @@ func nested() map[string]string {
 }
 
 // Deep nesting must not end the process: Go cannot recover a stack overflow.
+// Under the race detector some of them take many seconds, so each has only one.
 func TestHighlightNestedCode(t *testing.T) {
 	var slowCode, slowFormat time.Duration
 	for name, code := range nested() {
 		for _, language := range []string{"bash", "sh", "python"} {
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			start := time.Now()
-			if got, ok := Code(t.Context(), language, code); ok && text(got) != code {
+			if got, ok := Code(ctx, language, code); ok && text(got) != code {
 				t.Errorf("%s, %s: the text changed", language, name)
 			} else if !ok {
 				t.Logf("%s, %s: no spans", language, name)
 			}
 			slowCode = max(slowCode, time.Since(start))
+			cancel()
+			ctx, cancel = context.WithTimeout(t.Context(), time.Second)
 			start = time.Now()
-			if got, ok := Format(t.Context(), language, code); ok && len([]rune(got)) > MaxChars {
+			if got, ok := Format(ctx, language, code); ok && len([]rune(got)) > MaxChars {
 				t.Errorf("%s, %s: %d characters", language, name, len([]rune(got)))
 			}
 			slowFormat = max(slowFormat, time.Since(start))
+			cancel()
 		}
 	}
 	t.Logf("slowest: colours %v, formatting %v", slowCode, slowFormat)

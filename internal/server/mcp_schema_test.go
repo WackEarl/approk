@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -87,7 +88,6 @@ func TestMCPSubmitScriptSchema(t *testing.T) {
 // What was accepted before the schema named the fields still is: a client or a
 // hub that checks the schema lets it pass, and it arrives in full.
 func TestMCPSubmitScriptTakesEveryField(t *testing.T) {
-	needLandlock(t)
 	en := newEnv(t)
 	s := submitSchema(t, en)
 	resolved, err := s.Resolve(nil)
@@ -103,9 +103,7 @@ func TestMCPSubmitScriptTakesEveryField(t *testing.T) {
 	step := map[string]any{"run": "true", "timeout": "6s", "test": test}
 	part := func(id, category string, more map[string]any) map[string]any {
 		p := map[string]any{"id": id, "title": id, "purpose": "p", "category": category, "executor": "local", "language": "bash", "code": "# --- a ---\necho " + id, "test": test}
-		for k, v := range more {
-			p[k] = v
-		}
+		maps.Copy(p, more)
 		return p
 	}
 	full := map[string]any{
