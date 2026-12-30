@@ -695,7 +695,7 @@ h2.day { font-size: .95rem; color: var(--muted); margin: 1.2rem 0 .4rem; overflo
 .ml { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .55rem; }
 .rows .chip { white-space: normal; max-width: 100%; }
 /* Search and quick filters of a list (#708). */
-.state.quiet { background: transparent; padding-left: 0; padding-right: 0; color: var(--muted); font-weight: 500; }
+.rows .state.quiet { background: transparent; padding-left: 0; padding-right: 0; color: var(--muted); font-weight: 500; }
 input.search { min-height: 2.75rem; margin: 0 0 .5rem; }
 .quickf { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
 .quickf a { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; min-width: 2.75rem; padding: 0 .85rem; border: 1px solid var(--control); border-radius: var(--radius); color: var(--fg); background: var(--card); font-weight: 500; }

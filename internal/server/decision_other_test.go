@@ -142,7 +142,7 @@ func TestDecisionOtherPage(t *testing.T) {
 		"<dt>Own answer</dt><dd class=\"comment-text\">first &lt;script&gt;alert(1)&lt;/script&gt;\nsecond</dd>")
 	lacks(t, body, "<script>alert(1)", "<dt>Comment</dt>", `class="answers"`)
 	_, list := alice.page("/decisions")
-	contains(t, list, `<span>Answer: <strong>None of these</strong></span>`)
+	contains(t, list, ` · Answer: <strong>None of these</strong>`)
 }
 
 // Wrong input comes back as the form with the text, the ticks and the checkbox
