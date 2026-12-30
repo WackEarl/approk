@@ -1,14 +1,17 @@
 {{define "content"}}
 <h1>Runs</h1>
-<form method="get" class="row filters">
-  <select name="state" aria-label="State"><option value="">all states</option>{{$cur := .Data.Q.Get "state"}}{{range .Data.States}}<option{{if eq . $cur}} selected{{end}}>{{.}}</option>{{end}}</select>
-  <input name="action" placeholder="action id" value="{{.Data.Q.Get "action"}}">
-  <button>Filter</button>
-</form>
-{{range .Data.Runs}}
-<a class="card item" href="/runs/{{.ID}}">
-  <div class="row"><strong>{{vis .Title}}</strong><span class="state {{.State}}">{{.State}}</span></div>
-  <div class="muted">{{.ActionID}} · {{when .CreatedAt}}</div>
-</a>
-{{else}}<p class="muted">No runs.</p>{{end}}
+{{template "listsearch" (dict "Search" .Data.Search "Hidden" .Data.Hidden "Label" "Search by title")}}
+{{template "quickfilters" .Data.Views}}
+<details class="morefilters"{{if .Data.Manual}} open{{end}}>
+  <summary>More filters</summary>
+  <form method="get" class="row filters">
+    {{with .Data.Search}}<input type="hidden" name="q" value="{{.}}">{{end}}{{with .Data.Hidden.Get "limit"}}<input type="hidden" name="limit" value="{{.}}">{{end}}
+    <select name="state" aria-label="State"><option value="">all states</option>{{$cur := .Data.State}}{{range .Data.States}}<option{{if eq . $cur}} selected{{end}}>{{.}}</option>{{end}}</select>
+    <input name="action" placeholder="action id" aria-label="Action id" value="{{.Data.Action}}">
+    <button>Filter</button>
+  </form>
+</details>
+{{template "listgroups" .Data.Groups}}
+{{if not .Data.Groups}}<p class="muted">{{if .Data.Filtered}}No runs match.{{else}}No runs yet.{{end}}</p>{{end}}
+{{if .Data.More}}{{template "listcut" .Data.Limit}}{{end}}
 {{end}}

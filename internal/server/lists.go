@@ -1,11 +1,17 @@
 package server
 
 import (
+	"cmp"
+	"context"
 	"fmt"
 	"net/http"
+	"net/url"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/store"
 )
 
 // The lists of the web UI (actions, runs, documents, decisions) share one
@@ -107,5 +113,160 @@ func (s *Server) webActions(w http.ResponseWriter, r *http.Request, p *principal
 		}
 	}
 	s.render(w, r, p, 200, "actions", "Actions", map[string]any{"Groups": groups, "Broken": broken})
+	return nil
+}
+
+// dayName is the heading of the day of t, in the time zone of now (the server's,
+// as "when"). It counts calendar days, not hours, so a change of the clocks
+// does not move a day.
+func dayName(t, now time.Time) string {
+	day := t.In(now.Location()).Format("2 Jan 2006")
+	switch day {
+	case now.Format("2 Jan 2006"):
+		return "Today"
+	case time.Date(now.Year(), now.Month(), now.Day()-1, 12, 0, 0, 0, now.Location()).Format("2 Jan 2006"):
+		return "Yesterday"
+	}
+	return day
+}
+
+// addToDay appends a row to the group of its day; rows come newest first.
+func addToDay(groups []listGroup, row listRow, now time.Time) []listGroup {
+	name := dayName(row.At, now)
+	if n := len(groups); n == 0 || groups[n-1].Name != name {
+		groups = append(groups, listGroup{Name: name})
+	}
+	groups[len(groups)-1].Rows = append(groups[len(groups)-1].Rows, row)
+	return groups
+}
+
+// filterLink is a quick filter of a list.
+type filterLink struct {
+	Label, Href string
+	Current     bool
+}
+
+// filterLinks are the quick filters; the first one is the default and has no
+// view in its address. They keep the search.
+func filterLinks(path, current, q string, views ...[2]string) []filterLink {
+	var out []filterLink
+	for i, v := range views {
+		query := url.Values{}
+		if i > 0 {
+			query.Set("view", v[0])
+		}
+		if q != "" {
+			query.Set("q", q)
+		}
+		href := path
+		if len(query) > 0 {
+			href += "?" + query.Encode()
+		}
+		out = append(out, filterLink{Label: v[1], Href: href, Current: v[0] == current})
+	}
+	return out
+}
+
+// runViews are the states of the quick filters of the runs page. Every state
+// is in exactly one of them.
+var runViews = map[string][]string{
+	"running":  {store.StatePendingApproval, store.StateDryRun, store.StateQueued, store.StateRunning, store.StateRestarting, store.StateReverting},
+	"problems": {store.StateHalted, store.StateHaltedReverted, store.StateReverted, store.StateInterrupted, store.StateQueuedTimeout},
+	"done":     {store.StateSucceeded, store.StateDenied, store.StateExpired, store.StateStale, store.StateCancelled},
+}
+
+// runMessageMax is the longest message of a run in its row, in characters.
+const runMessageMax = 120
+
+func runRow(r *store.Run, requester string) listRow {
+	row := listRow{Href: "/runs/" + r.ID, Title: r.Title, Meta: requester, At: r.CreatedAt,
+		State: r.State, StateLabel: strings.ReplaceAll(r.State, "_", " "), Quiet: r.State == store.StateSucceeded}
+	if r.State == store.StatePendingApproval {
+		row.State, row.StateLabel = store.StateQueued, "waiting for approval"
+	}
+	if slices.Contains(runViews["problems"], r.State) {
+		if m := []rune(visibleControls(r.Message)); len(m) > runMessageMax {
+			row.Message = string(m[:runMessageMax-1]) + "…"
+		} else {
+			row.Message = string(m)
+		}
+	}
+	return row
+}
+
+// shortNames are the names of the clients and users by ID, loaded once for a
+// whole list.
+func (s *Server) shortNames(ctx context.Context) (map[string]string, error) {
+	names := s.clientNames(ctx)
+	users, err := s.st.Users(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range users {
+		names[u.ID] = u.Username
+	}
+	return names, nil
+}
+
+// webRuns lists the runs by day. A chosen state or action ("More filters",
+// also old addresses) goes before the quick filter.
+func (s *Server) webRuns(w http.ResponseWriter, r *http.Request, p *principal) error {
+	q := r.URL.Query()
+	search, state, actionID := q.Get("q"), q.Get("state"), q.Get("action")
+	view := q.Get("view")
+	if runViews[view] == nil {
+		view = "all"
+	}
+	limit := atoi(q.Get("limit"), 100)
+	if limit <= 0 || limit > 999 {
+		limit = 100
+	}
+	f := store.RunFilter{ActionID: actionID, Query: search, Limit: limit + 1, States: runViews[view]}
+	manual := state != "" || actionID != ""
+	if manual {
+		view, f.States = "", nil
+		if state != "" {
+			f.States = []string{state}
+		}
+	}
+	runs, err := s.st.ListRuns(r.Context(), f)
+	if err != nil {
+		return err
+	}
+	more := len(runs) > limit
+	if more {
+		runs = runs[:limit]
+	}
+	names, err := s.shortNames(r.Context())
+	if err != nil {
+		return err
+	}
+	var groups []listGroup
+	now := time.Now()
+	for _, run := range runs {
+		var requester string
+		if run.Display != nil && run.Display.RequestedBy != "" {
+			requester = run.Display.Requester
+		} else if id := cmp.Or(run.ClientID, run.UserID); names[id] != "" {
+			requester = names[id]
+		} else {
+			requester = id
+		}
+		groups = addToDay(groups, runRow(run, requester), now)
+	}
+	hidden := url.Values{}
+	for _, k := range []string{"view", "state", "action", "limit"} {
+		if v := q.Get(k); v != "" && (k != "view" || !manual) {
+			hidden.Set(k, v)
+		}
+	}
+	s.render(w, r, p, 200, "runs", "Runs", map[string]any{
+		"Groups": groups, "More": more, "Limit": limit, "Search": search, "Hidden": hidden, "Manual": manual,
+		"Filtered": search != "" || manual || view != "all", "State": state, "Action": actionID,
+		"Views": filterLinks("/runs", view, search, [2]string{"all", "All"}, [2]string{"running", "Running"}, [2]string{"problems", "Problems"}, [2]string{"done", "Done"}),
+		"States": []string{
+			store.StatePendingApproval, store.StateDryRun, store.StateQueued, store.StateRunning, store.StateRestarting, store.StateReverting, store.StateSucceeded,
+			store.StateReverted, store.StateHalted, store.StateHaltedReverted, store.StateDenied, store.StateExpired, store.StateStale, store.StateQueuedTimeout,
+			store.StateInterrupted, store.StateCancelled}})
 	return nil
 }

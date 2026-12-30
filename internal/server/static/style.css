@@ -695,3 +695,14 @@ h2.day { font-size: .95rem; color: var(--muted); margin: 1.2rem 0 .4rem; overflo
 .meta { color: var(--muted); font-size: .82rem; margin-top: .1rem; overflow-wrap: anywhere; }
 .ml { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .55rem; }
 .rows .chip { white-space: normal; max-width: 100%; }
+/* Search and quick filters of a list (#708). */
+.state.quiet { background: transparent; padding-left: 0; padding-right: 0; color: var(--muted); font-weight: 500; }
+input.search { min-height: 2.75rem; margin: 0 0 .5rem; }
+.quickf { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
+.quickf a { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; min-width: 2.75rem; padding: 0 .85rem; border: 1px solid var(--control); border-radius: var(--radius); color: var(--fg); background: var(--card); font-weight: 500; }
+.quickf a:hover { text-decoration: none; background: var(--surface-2); }
+.quickf a[aria-current] { background: var(--accent-soft); color: var(--accent-soft-fg); border-color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: .25em; }
+.morefilters > summary { color: var(--muted); font-size: .9rem; }
+.morefilters input, .morefilters select, .morefilters button { min-height: 2.75rem; max-width: 100%; }
+/* The buttons of a run that waits or runs are 44 px targets. */
+.cancel-row button, form[action$="/dry-run"] button { min-height: 2.75rem; }

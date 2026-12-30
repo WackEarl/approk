@@ -1001,22 +1001,6 @@ func (s *Server) webRunAction(w http.ResponseWriter, r *http.Request, p *princip
 	return nil
 }
 
-func (s *Server) webRuns(w http.ResponseWriter, r *http.Request, p *principal) error {
-	f := store.RunFilter{ActionID: r.URL.Query().Get("action"), Limit: atoi(r.URL.Query().Get("limit"), 100)}
-	if st := r.URL.Query().Get("state"); st != "" {
-		f.States = []string{st}
-	}
-	runs, err := s.st.ListRuns(r.Context(), f)
-	if err != nil {
-		return err
-	}
-	s.render(w, r, p, 200, "runs", "Runs", map[string]any{"Runs": runs, "Q": r.URL.Query(), "States": []string{
-		store.StatePendingApproval, store.StateDryRun, store.StateQueued, store.StateRunning, store.StateRestarting, store.StateReverting, store.StateSucceeded,
-		store.StateReverted, store.StateHalted, store.StateHaltedReverted, store.StateDenied, store.StateExpired, store.StateStale, store.StateQueuedTimeout,
-		store.StateInterrupted, store.StateCancelled}})
-	return nil
-}
-
 func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) error {
 	run, err := s.st.GetRun(r.Context(), r.PathValue("id"))
 	if err != nil {

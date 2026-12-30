@@ -95,6 +95,10 @@
 {{range .Rows}}<a href="{{.Href}}"><strong class="item-title">{{vis .Title}}</strong>{{with .Text}}<div class="meta">{{vis .}}</div>{{end}}<div class="meta ml">{{range .Chips}}{{if .Risk}}{{template "chip" .Risk}}{{else}}<span class="chip{{with .Class}} {{.}}{{end}}">{{.Text}}</span>{{end}} {{end}}{{if .State}}<span class="state {{.State}}{{if .Quiet}} quiet{{end}}">{{.StateLabel}}</span> {{end}}{{with .Meta}}<span>{{vis .}}</span>{{end}}{{if not .At.IsZero}}<time datetime="{{rfc3339 .At}}" title="{{when .At}}">{{clock .At}}</time>{{end}}{{with .Extra}}<span>{{.Label}} <strong>{{vis .Value}}</strong></span>{{end}}</div>{{with .Message}}<div class="meta">{{.}}</div>{{end}}{{with .Probes}}<div class="probes">{{range .}}{{template "probe" .}}{{end}}</div>{{end}}</a>
 {{end}}</div>
 {{end}}{{end}}
+{{/* Search of a list: Enter sends it, also without JavaScript. */}}
+{{define "listsearch"}}<form method="get" role="search">{{range $k, $v := .Hidden}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}<input type="search" class="search" name="q" value="{{.Search}}" aria-label="{{.Label}}" placeholder="{{.Label}}"></form>{{end}}
+{{define "quickfilters"}}<div class="quickf">{{range .}}<a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>{{end}}
+{{define "listcut"}}<p class="muted">Only the newest {{.}} are listed. Search to find older ones.</p>{{end}}
 {{define "archivetabs"}}<h1>Archive</h1>
 <nav aria-label="Archive" class="tabs"><a href="/decisions"{{if eq .Section "decisions"}} aria-current="page"{{end}}>Decisions{{if .Decisions}} <span class="count">{{.Decisions}}<span class="sr-only"> open</span></span>{{end}}</a><a href="/documents"{{if eq .Section "documents"}} aria-current="page"{{end}}>Documents</a></nav>{{end}}
 {{define "again"}}<div class="again">
