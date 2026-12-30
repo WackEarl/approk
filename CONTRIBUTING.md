@@ -20,6 +20,8 @@ golangci-lint run          # golangci-lint v2, config in .golangci.yml
 go test -race -count=1 ./...
 ```
 
+Locally, testing the packages you changed is enough; CI runs the full race suite.
+
 Some tests need external programs and skip when they are missing. CI makes them mandatory, and you can too:
 
 ```sh
