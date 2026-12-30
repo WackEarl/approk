@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The live log no longer splits a line between two events when more than 256 KiB are left at the end of a run (Vikunja 604).
 - The limit of 2000 characters for the reason and the ticket of a run counts characters, not bytes (Vikunja 604).
 - A document that cannot be removed no longer stops the cleanup of the other expired documents (Vikunja 604).
 - A document request body over 4 MiB answers `413` (`too_large`) instead of `400` (Vikunja 604).

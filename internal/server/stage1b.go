@@ -564,8 +564,10 @@ func (s *Server) apiStream(w http.ResponseWriter, r *http.Request, p *principal)
 	}
 }
 
-// readFrom returns complete lines from off (everything when final), capped
-// at 256 KiB per call. Carriage returns are dropped so a line cannot break
+// readFrom returns complete lines from off, capped at 256 KiB per call. When
+// final, the end of the file is returned too, also a last line without a
+// newline; a full block without any newline is returned as it is. So a final
+// read returns nothing only at the end of the file. Carriage returns are dropped so a line cannot break
 // the event framing.
 func readFrom(path string, off int64, final bool) (string, int64) {
 	f, err := os.Open(path)
@@ -576,13 +578,16 @@ func readFrom(path string, off int64, final bool) (string, int64) {
 	if _, err := f.Seek(off, io.SeekStart); err != nil {
 		return "", 0
 	}
-	b, _ := io.ReadAll(io.LimitReader(bufio.NewReader(f), 256<<10))
-	if !final {
+	const block = 256 << 10
+	b, _ := io.ReadAll(io.LimitReader(bufio.NewReader(f), block))
+	if !final || len(b) == block {
 		i := bytes.LastIndexByte(b, '\n')
-		if i < 0 {
+		switch {
+		case i >= 0:
+			b = b[:i+1]
+		case !final:
 			return "", 0
 		}
-		b = b[:i+1]
 	}
 	n := int64(len(b))
 	return strings.ReplaceAll(string(b), "\r", ""), n

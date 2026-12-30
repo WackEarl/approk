@@ -189,3 +189,42 @@ func TestPruneDocumentsContinues(t *testing.T) {
 		}
 	}
 }
+
+// readAll reads a finished log the way the stream does.
+func readAll(t *testing.T, content string) []string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "run.log")
+	writeFile(t, p, content)
+	var chunks []string
+	for off := int64(0); ; {
+		s, n := readFrom(p, off, true)
+		if n == 0 {
+			if off != int64(len(content)) {
+				t.Fatalf("stopped at %d of %d", off, len(content))
+			}
+			return chunks
+		}
+		off += n
+		chunks = append(chunks, s)
+	}
+}
+
+func TestStreamLongTail(t *testing.T) {
+	lines := strings.Repeat(strings.Repeat("a", 98)+"\n", 6200) // about 600 KiB
+	for name, content := range map[string]string{"ends with newline": lines, "open last line": lines + "tail"} {
+		chunks := readAll(t, content)
+		if strings.Join(chunks, "") != content {
+			t.Errorf("%s: content differs", name)
+		}
+		for i, c := range chunks[:len(chunks)-1] {
+			if !strings.HasSuffix(c, "\n") {
+				t.Errorf("%s: chunk %d splits a line", name, i)
+			}
+		}
+	}
+	long := "short\n" + strings.Repeat("x", 300<<10) + "\nend"
+	chunks := readAll(t, long)
+	if strings.Join(chunks, "") != long || chunks[0] != "short\n" {
+		t.Errorf("long line: %d chunks, first of %d bytes", len(chunks), len(chunks[0]))
+	}
+}
