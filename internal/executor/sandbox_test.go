@@ -514,9 +514,12 @@ func TestPreviewNamesTheRefusalOfTheRun(t *testing.T) {
 			}
 			b := newSbox(t, cfg, so)
 			marker := filepath.Join(b.root, "marker")
-			_, _, err = b.run(`touch "$MARKER"`, map[string]string{"MARKER": marker})
+			res, _, err := b.run(`touch "$MARKER"`, map[string]string{"MARKER": marker})
 			if err == nil || err.Error() != "sandbox refused to run the script: "+reason {
 				t.Fatalf("run: %v, preview: %q", err, reason)
+			}
+			if res.Sandbox != EnforcedIsolation(ex) {
+				t.Fatalf("sandbox line of the run %q, of the preview %q", res.Sandbox, EnforcedIsolation(ex))
 			}
 			if _, err := os.Stat(marker); !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("the script ran although the sandbox refused: %v", err)
