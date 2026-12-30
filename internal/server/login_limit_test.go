@@ -236,7 +236,7 @@ func TestLoginsWaitingForTheCodeDoNotFillTheLimit(t *testing.T) {
 	en := newEnv(t)
 	alice := en.session("alice")
 	var setup totpSetup
-	if st := alice.do("POST", "/api/v1/me/totp", map[string]any{}, &setup); st != 200 {
+	if st := alice.do("POST", "/api/v1/me/totp", map[string]string{"password": password}, &setup); st != 200 {
 		t.Fatal(st)
 	}
 	if st := alice.do("POST", "/api/v1/me/totp/confirm", map[string]string{"code": code(t, setup.Secret, time.Now())}, nil); st != 200 {
@@ -254,7 +254,7 @@ func enrollTOTP(t *testing.T, en *env) string {
 	t.Helper()
 	alice := en.session("alice")
 	var setup totpSetup
-	if st := alice.do("POST", "/api/v1/me/totp", map[string]any{}, &setup); st != 200 {
+	if st := alice.do("POST", "/api/v1/me/totp", map[string]string{"password": password}, &setup); st != 200 {
 		t.Fatal(st)
 	}
 	if st := alice.do("POST", "/api/v1/me/totp/confirm", map[string]string{"code": code(t, setup.Secret, time.Now())}, nil); st != 200 {

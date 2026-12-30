@@ -430,7 +430,7 @@ func TestTOTPChangesAreThrottled(t *testing.T) {
 	en := newEnv(t)
 	alice := en.session("alice")
 	var setup totpSetup
-	if st := alice.do("POST", "/api/v1/me/totp", map[string]any{}, &setup); st != 200 {
+	if st := alice.do("POST", "/api/v1/me/totp", map[string]string{"password": password}, &setup); st != 200 {
 		t.Fatal(st)
 	}
 	var e map[string]any
@@ -445,7 +445,7 @@ func TestTOTPChangesAreThrottled(t *testing.T) {
 	}
 
 	admin := en.session("admin")
-	if st := admin.do("POST", "/api/v1/me/totp", map[string]any{}, &setup); st != 200 {
+	if st := admin.do("POST", "/api/v1/me/totp", map[string]string{"password": password}, &setup); st != 200 {
 		t.Fatal(st)
 	}
 	var conf struct {
@@ -472,7 +472,7 @@ func TestTOTPFlow(t *testing.T) {
 	en := newEnv(t)
 	alice := en.session("alice")
 	var setup totpSetup
-	if st := alice.do("POST", "/api/v1/me/totp", map[string]any{}, &setup); st != 200 || setup.Secret == "" || !strings.HasPrefix(setup.QR, "data:image/png;base64,") {
+	if st := alice.do("POST", "/api/v1/me/totp", map[string]string{"password": password}, &setup); st != 200 || setup.Secret == "" || !strings.HasPrefix(setup.QR, "data:image/png;base64,") {
 		t.Fatal(st, setup)
 	}
 	var e map[string]any
@@ -485,7 +485,7 @@ func TestTOTPFlow(t *testing.T) {
 	if st := alice.do("POST", "/api/v1/me/totp/confirm", map[string]string{"code": code(t, setup.Secret, time.Now())}, &conf); st != 200 || len(conf.Codes) != 10 {
 		t.Fatal(st, conf)
 	}
-	if st := alice.do("POST", "/api/v1/me/totp", map[string]any{}, &e); st != 409 {
+	if st := alice.do("POST", "/api/v1/me/totp", map[string]string{"password": password}, &e); st != 409 {
 		t.Fatal("second setup allowed", st)
 	}
 
@@ -534,7 +534,7 @@ func TestTOTPWeb(t *testing.T) {
 		t.Fatal("login form has no code field")
 	}
 	bob := en.session("victor")
-	st, _, body := bob.form("/account/totp", nil)
+	st, _, body := bob.form("/account/totp", url.Values{"password": {password}})
 	if st != 200 || !strings.Contains(body, "data:image/png;base64,") {
 		t.Fatal(st, body)
 	}

@@ -147,12 +147,17 @@ type totpSetup struct {
 	QR     string `json:"qr_png"`
 }
 
-func (s *Server) startTOTP(ctx context.Context, u *store.User) (*totpSetup, error) {
+// startTOTP stores a new, not yet confirmed secret. It needs the password, so
+// that a session alone cannot set up TOTP.
+func (s *Server) startTOTP(ctx context.Context, u *store.User, password string) (*totpSetup, error) {
 	if u.TOTPEnabled {
 		return nil, errf(http.StatusConflict, "conflict", "TOTP is already enabled; disable it first")
 	}
 	if s.box == nil {
 		return nil, errf(http.StatusConflict, "no_secret_key", "TOTP needs APPROK_SECRET_KEY on the server")
+	}
+	if err := s.stepUpTOTP(ctx, u, password, ""); err != nil {
+		return nil, err
 	}
 	secret, uri, qr, err := auth.NewTOTP("approk", u.Username)
 	if err != nil {
@@ -171,8 +176,8 @@ func (s *Server) startTOTP(ctx context.Context, u *store.User) (*totpSetup, erro
 // totpGuard throttles guesses of the code when TOTP is confirmed with a valid
 // session. It shares its key with stepUp and not with the sign-in, so these
 // attempts do not lock the user's login. An attempt is counted here, before
-// anything is checked; the caller resets the key on success and releases it
-// when it ends without having checked a code.
+// anything is checked; the caller releases it when it ends with success or
+// without having checked a code.
 func (s *Server) totpGuard(ctx context.Context, u *store.User) (string, error) {
 	key := stepUpKey(u)
 	if !s.limiter.Reserve(key) {
@@ -205,7 +210,8 @@ func (s *Server) confirmTOTP(ctx context.Context, u *store.User, code string) ([
 	if !ok {
 		return nil, errf(http.StatusBadRequest, "bad_totp", "the code does not match; check the device clock and try again")
 	}
-	s.limiter.Reset(key)
+	// A success is not an attempt, but it gives no new ones either.
+	s.limiter.Release(key)
 	codes, hashes := auth.NewRecoveryCodes(recoveryCodeCount)
 	if err := s.st.EnableTOTP(ctx, u.ID, step, hashes); err != nil {
 		return nil, err
@@ -214,15 +220,20 @@ func (s *Server) confirmTOTP(ctx context.Context, u *store.User, code string) ([
 	return codes, nil
 }
 
-func (s *Server) disableTOTP(ctx context.Context, u *store.User, password, code string) error {
-	if !u.TOTPEnabled {
-		return errf(http.StatusConflict, "conflict", "TOTP is not enabled")
-	}
+// stepUpTOTP is stepUp for a change of the user's own TOTP.
+func (s *Server) stepUpTOTP(ctx context.Context, u *store.User, password, code string) error {
 	err := s.stepUp(ctx, u, password, code)
 	if ae := refusal(err); ae != nil && ae.status == http.StatusTooManyRequests {
 		s.audit(ctx, "user:"+u.Username, "totp_change_throttled", "", "", "")
 	}
-	if err != nil {
+	return err
+}
+
+func (s *Server) disableTOTP(ctx context.Context, u *store.User, password, code string) error {
+	if !u.TOTPEnabled {
+		return errf(http.StatusConflict, "conflict", "TOTP is not enabled")
+	}
+	if err := s.stepUpTOTP(ctx, u, password, code); err != nil {
 		return err
 	}
 	if err := s.st.DisableTOTP(ctx, u.ID); err != nil {
@@ -233,8 +244,13 @@ func (s *Server) disableTOTP(ctx context.Context, u *store.User, password, code 
 }
 
 func (s *Server) apiTOTPSetup(w http.ResponseWriter, r *http.Request, p *principal) error {
-	ctx := r.Context()
-	setup, err := s.startTOTP(ctx, p.user)
+	var in struct {
+		Password string `json:"password"`
+	}
+	if err := decodeJSON(r, &in); err != nil {
+		return err
+	}
+	setup, err := s.startTOTP(r.Context(), p.user, in.Password)
 	if err != nil {
 		return err
 	}
@@ -294,10 +310,20 @@ func (s *Server) renderAccount(w http.ResponseWriter, r *http.Request, p *princi
 	return nil
 }
 
+// redirectForbidden shows a wrong password or code on the account page and
+// returns every other error as it is.
+func redirectForbidden(w http.ResponseWriter, r *http.Request, err error) error {
+	if ae := refusal(err); ae != nil && ae.status == http.StatusForbidden {
+		redirectKind(w, r, "/account", kindNote, ae.msg)
+		return nil
+	}
+	return err
+}
+
 func (s *Server) webTOTPSetup(w http.ResponseWriter, r *http.Request, p *principal) error {
-	setup, err := s.startTOTP(r.Context(), p.user)
+	setup, err := s.startTOTP(r.Context(), p.user, r.PostFormValue("password"))
 	if err != nil {
-		return err
+		return redirectForbidden(w, r, err)
 	}
 	return s.renderAccount(w, r, p, map[string]any{"Setup": setup})
 }
@@ -318,12 +344,7 @@ func (s *Server) webTOTPConfirm(w http.ResponseWriter, r *http.Request, p *princ
 
 func (s *Server) webTOTPDisable(w http.ResponseWriter, r *http.Request, p *principal) error {
 	if err := s.disableTOTP(r.Context(), p.user, r.PostFormValue("password"), r.PostFormValue("code")); err != nil {
-		var ae *apiError
-		if errors.As(err, &ae) && ae.status == http.StatusForbidden {
-			redirectKind(w, r, "/account", kindNote, ae.msg)
-			return nil
-		}
-		return err
+		return redirectForbidden(w, r, err)
 	}
 	redirect(w, r, "/account", "TOTP disabled")
 	return nil

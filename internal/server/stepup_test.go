@@ -590,12 +590,12 @@ func TestWebTOTPSetup(t *testing.T) {
 	if st := badCSRF(c, "/account/totp", url.Values{}); st != 403 {
 		t.Errorf("without CSRF: %d, want 403", st)
 	}
-	st, _, body := c.form("/account/totp", nil)
+	st, _, body := c.form("/account/totp", url.Values{"password": {password}})
 	if st != 200 || totpKeyRe.FindString(body) == "" || !strings.Contains(body, "data:image/png;base64,") {
 		t.Errorf("setup: %d, want the page with the key and the QR code", st)
 	}
 	freshTOTP(t, en, "alice")
-	st, _, body = c.form("/account/totp", nil)
+	st, _, body = c.form("/account/totp", url.Values{"password": {password}})
 	if st != 409 || !strings.Contains(body, "already enabled") || totpKeyRe.FindString(body) != "" {
 		t.Errorf("setup while TOTP is on: %d, want 409 without a key", st)
 	}
@@ -614,7 +614,7 @@ func TestWebTOTPConfirm(t *testing.T) {
 	if st, _, _ := c.form("/account/totp/confirm", url.Values{"code": {"123456"}}); st != 409 {
 		t.Errorf("confirm without a setup: %d, want 409", st)
 	}
-	_, _, body := c.form("/account/totp", nil)
+	_, _, body := c.form("/account/totp", url.Values{"password": {password}})
 	key := totpKeyRe.FindStringSubmatch(body)
 	if key == nil {
 		t.Fatal("no key on the page")
