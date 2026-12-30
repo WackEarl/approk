@@ -516,7 +516,11 @@ func (s *Server) routesWeb() {
 
 	s.routesDecisionsWeb()
 	m.HandleFunc("GET /audit", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		es, err := s.st.SearchAudit(r.Context(), auditFilter(r))
+		f, err := auditFilter(r)
+		if err != nil {
+			return err
+		}
+		es, err := s.st.SearchAudit(r.Context(), f)
 		if err != nil {
 			return err
 		}
@@ -1020,8 +1024,8 @@ func (s *Server) webRuns(w http.ResponseWriter, r *http.Request, p *principal) e
 		return err
 	}
 	s.render(w, r, p, 200, "runs", "Runs", map[string]any{"Runs": runs, "Q": r.URL.Query(), "States": []string{
-		store.StatePendingApproval, store.StateQueued, store.StateRunning, store.StateRestarting, store.StateReverting, store.StateSucceeded,
-		store.StateReverted, store.StateHalted, store.StateHaltedReverted, store.StateDenied, store.StateExpired, store.StateQueuedTimeout,
+		store.StatePendingApproval, store.StateDryRun, store.StateQueued, store.StateRunning, store.StateRestarting, store.StateReverting, store.StateSucceeded,
+		store.StateReverted, store.StateHalted, store.StateHaltedReverted, store.StateDenied, store.StateExpired, store.StateStale, store.StateQueuedTimeout,
 		store.StateInterrupted, store.StateCancelled}})
 	return nil
 }

@@ -42,6 +42,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The live log no longer splits a line between two events when more than 256 KiB are left at the end of a run (Vikunja 604).
+- The limit of 2000 characters for the reason and the ticket of a run counts characters, not bytes (Vikunja 604).
+- A document that cannot be removed no longer stops the cleanup of the other expired documents (Vikunja 604).
+- A document request body over 4 MiB answers `413` (`too_large`) instead of `400` (Vikunja 604).
+- An empty request body sent with chunked encoding is treated like no body where the body is optional (Vikunja 604).
+- The state filter of `/runs` offers `stale` and `dry_run` (Vikunja 604).
+- `GET /api/v1/audit` and the audit page refuse an invalid `from` or `to` with an error instead of showing unfiltered entries (Vikunja 604).
 - A script part that the sandbox refuses because signals cannot be scoped shows the full sandbox line on the run page, like the preview before the run. Before, the line had no profile and `uid 0:0` (Vikunja 777).
 - A cancel or timeout in the moment in which a part starts on an `ssh` target no longer counts as done while the script goes on: the wrapper now stops the start itself. The next attempt of a test and the revert start normally. **Install the new `contrib/approk-wrapper.sh` on every target** (see [ssh executor](docs/ssh-executor.md#target-host-setup)); the old one keeps working with this version, but without the fix (Vikunja 605).
 - `provision.clients.NAME.actions` is checked, created and reconciled with the spaces around an entry removed: an entry repeated with a space is reported before anything is created, and `reconcile_permissions` no longer writes the space into the rights of a client (Vikunja 750).
