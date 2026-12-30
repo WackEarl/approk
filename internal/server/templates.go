@@ -131,11 +131,11 @@ func (s *Server) webSaveTemplate(w http.ResponseWriter, r *http.Request, p *prin
 	if err != nil {
 		return err
 	}
-	msg := "Storage review created. Nothing is saved before you approve it."
+	msg, kind := "Storage review created. Nothing is saved before you approve it.", ""
 	if dedup {
-		msg = "This template is already waiting for its storage review."
+		msg, kind = "This template is already waiting for its storage review.", kindNote
 	}
-	redirect(w, r, "/submissions/"+v.ID, msg)
+	redirectKind(w, r, "/submissions/"+v.ID, kind, msg)
 	return nil
 }
 

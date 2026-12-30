@@ -1013,7 +1013,7 @@ async function nextSuite() {
     await page.locator(".choices button").first().click();
     await page.waitForLoadState("load");
     check(new URL(page.url()).pathname.startsWith("/decisions/") && new URL(page.url()).pathname !== suitePath, `${tag} the answer jumps to another decision (${new URL(page.url()).pathname})`);
-    check((await page.locator(".flash").innerText()) === "Answered.", `${tag} the confirmation is shown on the target page`);
+    check(/^Done\s+Answered\.$/.test(await page.locator(".flash").innerText()), `${tag} the confirmation is shown on the target page`);
     check((await page.locator(".choices button").count()) > 0 && (await box.isChecked()), `${tag} the target is open and the box is still checked`);
     const target = new URL(page.url()).pathname;
     await box.uncheck();

@@ -15,7 +15,7 @@
     {{if gt .Data.Required 1}}<dt>Approvals</dt><dd>{{.Data.Given}} of {{.Data.Required}} approved{{range .Data.Votes}}<br>{{.Username}}: {{.Decision}}, {{when .At}}{{with .Comment}}: &ldquo;{{.}}&rdquo;{{end}}{{if and $pending (not .Counts) (eq .Decision "approve")}} <span class="muted">(does not count: not an active approver any more)</span>{{end}}{{end}}</dd>{{end}}
   </dl>
   {{if and $pending .Approve (gt .Data.Required 1)}}
-  {{if .Data.Own}}<p class="warn" role="note"><strong>You saved this run as a template.</strong> It needs {{.Data.Required}} approvals from other people (approvals.min_approvals); your own approval does not count.</p>
+  {{if .Data.Own}}<p class="warn" role="note">{{template "mrib" "note"}}<strong>You saved this run as a template.</strong> It needs {{.Data.Required}} approvals from other people (approvals.min_approvals); your own approval does not count.</p>
   {{else if .Data.Voted}}<p role="note"><strong>You approved this version.</strong> It needs {{.Data.Required}} approvals; the others have to approve it.</p>{{end}}
   {{end}}
   <details class="info">

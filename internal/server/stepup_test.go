@@ -652,7 +652,7 @@ func TestWebTOTPDisable(t *testing.T) {
 		{password, "", "authenticator code required"},
 	} {
 		st, loc, _ := c.form("/account/totp/disable", url.Values{"password": {tc.pw}, "code": {tc.code}})
-		if st != 303 || loc != "/account?msg="+url.QueryEscape(tc.msg) || !enabled() {
+		if st != 303 || loc != "/account?msg="+url.QueryEscape(tc.msg)+"&kind=note" || !enabled() {
 			t.Errorf("password %q code %q: %d %s, enabled %v, want %q", tc.pw, tc.code, st, loc, enabled(), tc.msg)
 		}
 	}

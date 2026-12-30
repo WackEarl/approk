@@ -225,8 +225,10 @@ type view struct {
 	// Decisions is the number of open decisions (the counter in the header).
 	Decisions int
 	Flash     string
-	Error     string
-	Data      any
+	// Kind is what the flash message says: "denied", "note" or "" for done.
+	Kind  string
+	Error string
+	Data  any
 	// Undo are the answers to decisions that the user can take back now, for
 	// the notice at the bottom of the inbox and the pages of decisions.
 	Undo []undoRow
@@ -251,6 +253,13 @@ func navSection(path string) string {
 
 func (s *Server) render(w http.ResponseWriter, r *http.Request, p *principal, status int, page, title string, data any) {
 	v := view{Title: title, Data: data, Flash: r.URL.Query().Get("msg"), Section: navSection(r.URL.Path)}
+	// Only the two constants reach the page, never the value from the address.
+	switch r.URL.Query().Get("kind") {
+	case kindDenied:
+		v.Kind = kindDenied
+	case kindNote:
+		v.Kind = kindNote
+	}
 	if p != nil && p.user != nil {
 		v.User, v.CSRF, v.Admin, v.Approve = p.user, p.session.CSRF, p.isAdmin(), p.canApprove()
 		// The inbox counter is everything that waits for an answer: approvals
@@ -316,12 +325,26 @@ func (s *Server) web(level int, h webHandler) http.HandlerFunc {
 }
 
 func redirect(w http.ResponseWriter, r *http.Request, to, msg string) {
+	redirectKind(w, r, to, "", msg)
+}
+
+// The kinds of a message that is not "done".
+const (
+	kindDenied = "denied" // the user said no
+	kindNote   = "note"   // nothing happened, or not what was asked for
+)
+
+// redirectKind is redirect with the kind of the message.
+func redirectKind(w http.ResponseWriter, r *http.Request, to, kind, msg string) {
 	if msg != "" {
 		sep := "?"
 		if strings.Contains(to, "?") {
 			sep = "&"
 		}
 		to += sep + "msg=" + url.QueryEscape(msg)
+		if kind != "" {
+			to += "&kind=" + kind
+		}
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther) //nolint:gosec // G710: target is a local path (safeNext / fixed paths), never an external URL
 }
@@ -381,7 +404,7 @@ func (s *Server) routesWeb() {
 		if err := s.e.Deny(r.Context(), r.PathValue("id"), p.user, decisionText(r.PostFormValue("comment"), r.PostFormValue("reason"))); err != nil {
 			return err
 		}
-		redirect(w, r, "/", "Denied.")
+		redirectKind(w, r, "/", kindDenied, "The request was denied.")
 		return nil
 	}))
 	m.HandleFunc("GET /submissions/{id}", s.web(userOnly, s.webSubmission))
@@ -400,7 +423,7 @@ func (s *Server) routesWeb() {
 		if err := s.e.DenySubmission(r.Context(), r.PathValue("id"), p.user, decisionText(r.PostFormValue("comment"), r.PostFormValue("reason"))); err != nil {
 			return err
 		}
-		redirect(w, r, "/", "Submission denied.")
+		redirectKind(w, r, "/", kindDenied, "The submission was denied.")
 		return nil
 	}))
 
@@ -483,11 +506,11 @@ func (s *Server) routesWeb() {
 		if err != nil {
 			return err
 		}
-		msg := "Locks released."
+		msg, kind := "Locks released.", ""
 		if len(released) == 0 {
-			msg = "No locks to release."
+			msg, kind = "No locks to release.", kindNote
 		}
-		redirect(w, r, "/runs/"+r.PathValue("id"), msg)
+		redirectKind(w, r, "/runs/"+r.PathValue("id"), kind, msg)
 		return nil
 	}))
 

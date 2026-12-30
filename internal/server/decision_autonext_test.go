@@ -109,7 +109,7 @@ func TestDecisionAutoNextOn(t *testing.T) {
 	if st != 200 {
 		t.Fatalf("target page: %d", st)
 	}
-	contains(t, page, `<p class="flash" role="status">Answered.</p>`, "Your answer")
+	contains(t, page, `</span>Answered.</p>`, "Your answer")
 	if d := storedDecision(t, en, ids[1]); d.State != store.DecisionOpen {
 		t.Errorf("the target is %s, want still open", d.State)
 	}

@@ -32,9 +32,9 @@
   </details>
 </section>
 {{template "params" $r}}
-{{if eq $r.State "interrupted"}}<p class="warn" id="interrupted-hint">approk stopped while this run was active (a restart or a shutdown). What the run started may still be running or half done, and approk did not revert it as a whole; if it was reverting, part of the revert may already be done. An approver can check the targets{{if .Data.Locks}} and, when it is safe to touch them again, release the locks of this run{{end}}.</p>{{end}}
+{{if eq $r.State "interrupted"}}<p class="warn" id="interrupted-hint">{{template "mrib" "note"}}approk stopped while this run was active (a restart or a shutdown). What the run started may still be running or half done, and approk did not revert it as a whole; if it was reverting, part of the revert may already be done. An approver can check the targets{{if .Data.Locks}} and, when it is safe to touch them again, release the locks of this run{{end}}.</p>{{end}}
 {{if and (eq $r.State "stale") .Approve}}{{template "again" (dict "ID" $r.ID "CSRF" .CSRF)}}{{end}}
-{{with .Data.ArchiveError}}<p class="error" role="alert">{{.}}</p>{{end}}
+{{with .Data.ArchiveError}}<p class="error" role="alert">{{template "mrib" "error"}}{{.}}</p>{{end}}
 {{if and .Approve (not (final $r.State))}}
 <div class="row cancel-row">
   {{if .Data.RevertRuns}}<span class="muted">The revert is running and goes to its end; it cannot be cancelled.</span>
@@ -48,7 +48,7 @@
   <p>The run stopped before everything was reverted. These parts are still changed and have a revert, listed in the order in which they would be reverted:</p>
   <ol class="revert-parts">{{range .Parts}}<li><code>{{.ID}}</code>{{if ne .Title .ID}}{{with .Title}} – {{vis .}}{{end}}{{end}}</li>{{end}}</ol>
   {{if .Stay}}<p class="muted">Irreversible parts that stay as they are: {{range $i, $p := .Stay}}{{if $i}}, {{end}}<code>{{$p.ID}}</code>{{end}}.</p>{{end}}
-  {{if .Blocked}}<p class="warn">The revert cannot be started: {{.Blocked}}.</p>
+  {{if .Blocked}}<p class="warn">{{template "mrib" "note"}}The revert cannot be started: {{.Blocked}}.</p>
   {{else if $.Approve}}<form method="post" action="/runs/{{$r.ID}}/revert" class="inline"><input type="hidden" name="csrf" value="{{$.CSRF}}"><button class="danger revert-start">Start remaining revert</button></form>
   {{else}}<p class="muted">Only approvers can start it.</p>{{end}}
 </section>
@@ -71,7 +71,7 @@
   {{if .Data.Locks}}{{if final $r.State}}<form method="post" action="/runs/{{$r.ID}}/release-locks" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button data-confirm="Release the locks of this finished run?">Release locks</button></form>{{end}}{{end}}
 </div>
 {{end}}
-{{with .Data.StatusError}}<p class="error" role="alert">{{.}}</p>{{end}}
+{{with .Data.StatusError}}<p class="error" role="alert">{{template "mrib" "error"}}{{.}}</p>{{end}}
 {{with .Data.Status}}<h3>Target status</h3><dl class="kv">{{range $k, $v := .}}<dt>{{$k}}</dt><dd>{{$v}}</dd>{{end}}</dl>{{end}}
 {{with .Data.RevertRun}}{{if .Plan.Available}}
 <section class="revert" aria-labelledby="revert-run-h">

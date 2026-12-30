@@ -220,7 +220,7 @@ func TestDecisionUndoNotice(t *testing.T) {
 	if len(ids) != 1 || ids[0] != one || !strings.HasSuffix(texts[0], "Answered: Variant B. Sent in 60 s. Undo") || !strings.Contains(texts[0], "\u2026") || len(texts[0]) > 120 {
 		t.Errorf("notice = %q %q", ids, texts)
 	}
-	lacks(t, page, `<p class="flash" role="status">Answered.</p>`)
+	lacks(t, page, `</span>Answered.</p>`)
 	contains(t, page, `<body class="has-undo">`, `role="status"`, `Sent in 60 seconds.`)
 
 	alice.form("/decisions/"+two+"/answer", url.Values{"key": {"a", "c"}})

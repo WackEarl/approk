@@ -186,11 +186,16 @@ nav button.link:hover { background: var(--surface-2); text-decoration: none; }
 form.inline { display: inline; }
 .filters { display: flex; flex-wrap: wrap; gap: .5rem; align-items: end; justify-content: flex-start; }
 .filters input, .filters select { width: auto; }
-.flash { background: var(--card); border: 1px solid var(--line); padding: .6rem .8rem; border-radius: var(--radius-lg); box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.flash { --k: var(--ok); background: var(--card); border: 1px solid var(--line); overflow: hidden; padding: 0 .9rem .6rem; border-radius: var(--radius-lg); box-shadow: var(--shadow); overflow-wrap: anywhere; }
+.flash.denied { --k: var(--cat-irreversible); }
+.flash.note, .flash.token { --k: var(--warn); }
 .flash.token { font-family: var(--font-mono); }
-.error { background: var(--card); border: 1px solid var(--line); padding: .6rem .8rem; border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+.error { --k: var(--cat-irreversible); background: var(--card); border: 1px solid var(--line); overflow: hidden; padding: 0 .9rem .6rem; border-radius: var(--radius-lg); box-shadow: var(--shadow); }
 .error-text { color: var(--danger); }
-.warn { background: var(--warn-bg); border: 1px solid var(--line); padding: .6rem .8rem; border-radius: var(--radius-lg); margin: .75rem 0; }
+/* The row at the top of a message: what kind it is, as symbol and word. */
+.mrib { display: flex; align-items: center; gap: .45rem; margin: 0 -.9rem .5rem; padding: .3rem .9rem; background: var(--k); color: var(--card); font: 600 .85rem/1.5 var(--font-body); }
+.mrib svg { width: 1rem; height: 1rem; flex: none; }
+.warn { --k: var(--warn); background: var(--card); border: 1px solid var(--line); overflow: hidden; padding: 0 .9rem .6rem; border-radius: var(--radius-lg); margin: .75rem 0; }
 /* Tables: every row is a soft card with the radius of a section. */
 table { width: 100%; border-collapse: separate; border-spacing: 0 .4rem; margin: .25rem 0; font-size: .92rem; }
 th { text-align: left; padding: .2rem .7rem; color: var(--muted); font-size: .8rem; font-weight: 600; vertical-align: bottom; overflow-wrap: break-word; }
@@ -322,7 +327,7 @@ h2.section { font-size: 1.05rem; margin: 1.4rem 0 .2rem; color: var(--muted); te
 .docpreview .doc:not(:has(img)), .docpreview .doc-text { max-height: 28rem; overflow: auto; }
 .comment-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .riskhint { margin: .2rem 0 .4rem; }
-.warnbox { margin: .4rem 0; padding: .4rem .7rem; }
+.warnbox { margin: .4rem 0; padding: 0 .9rem .4rem; }
 .warnline { margin: 0; overflow-wrap: anywhere; }
 .warndetails { margin-top: .25rem; }
 .warndetails ul { margin: .3rem 0 .1rem; padding-left: 1.2rem; }
