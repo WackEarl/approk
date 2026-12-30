@@ -89,6 +89,12 @@
 {{end}}</body>
 </html>
 {{/* The head of the two lists of the Archive: the heading and the tabs. Data: the view. */}}
+{{/* The compact rows of the lists (lists.go). The whole row is the link. */}}
+{{define "listgroups"}}{{range .}}{{with .Name}}<h2 class="day">{{vis .}}</h2>{{end}}
+<div class="card rows">
+{{range .Rows}}<a href="{{.Href}}"><strong class="item-title">{{vis .Title}}</strong>{{with .Text}}<div class="meta">{{vis .}}</div>{{end}}<div class="meta ml">{{range .Chips}}{{if .Risk}}{{template "chip" .Risk}}{{else}}<span class="chip{{with .Class}} {{.}}{{end}}">{{.Text}}</span>{{end}} {{end}}{{if .State}}<span class="state {{.State}}{{if .Quiet}} quiet{{end}}">{{.StateLabel}}</span> {{end}}{{with .Meta}}<span>{{vis .}}</span>{{end}}{{if not .At.IsZero}}<time datetime="{{rfc3339 .At}}" title="{{when .At}}">{{clock .At}}</time>{{end}}{{with .Extra}}<span>{{.Label}} <strong>{{vis .Value}}</strong></span>{{end}}</div>{{with .Message}}<div class="meta">{{.}}</div>{{end}}{{with .Probes}}<div class="probes">{{range .}}{{template "probe" .}}{{end}}</div>{{end}}</a>
+{{end}}</div>
+{{end}}{{end}}
 {{define "archivetabs"}}<h1>Archive</h1>
 <nav aria-label="Archive" class="tabs"><a href="/decisions"{{if eq .Section "decisions"}} aria-current="page"{{end}}>Decisions{{if .Decisions}} <span class="count">{{.Decisions}}<span class="sr-only"> open</span></span>{{end}}</a><a href="/documents"{{if eq .Section "documents"}} aria-current="page"{{end}}>Documents</a></nav>{{end}}
 {{define "again"}}<div class="again">

@@ -50,6 +50,9 @@ var funcs = template.FuncMap{
 		return s
 	},
 	"join": strings.Join,
+	// rfc3339 and clock are the time of a list row (lists.go).
+	"rfc3339": func(t time.Time) string { return t.Local().Format(time.RFC3339) },
+	"clock":   func(t time.Time) string { return t.Local().Format("15:04") },
 	// initial is the first character of a user name, for the round mark.
 	"initial": initial,
 	// people turns "user:ben,user:cleo" (who decided an approval) into
@@ -922,35 +925,6 @@ func (s *Server) webSubmission(w http.ResponseWriter, r *http.Request, p *princi
 		"Pending": v.State == store.VersionPending, "NoApproval": a.Approval == action.ApprovalNone,
 		"Irreversible": hasIrreversible(a), "Scripts": s.newCodeView(r, a),
 	})
-	return nil
-}
-
-func (s *Server) webActions(w http.ResponseWriter, r *http.Request, p *principal) error {
-	c := s.e.Catalog()
-	type group struct {
-		Name    string
-		Actions []actionSummary
-	}
-	probes := map[string][]probeView{}
-	var groups []*group
-	idx := map[string]*group{}
-	for _, a := range visibleActions(p, c) {
-		g := idx[a.Group]
-		if g == nil {
-			g = &group{Name: a.Group}
-			idx[a.Group] = g
-			groups = append(groups, g)
-		}
-		g.Actions = append(g.Actions, summarize(a, c))
-		probes[a.ID] = s.probeViews(a)
-	}
-	var broken int
-	for _, l := range c.Loaded {
-		if l.Err != nil {
-			broken++
-		}
-	}
-	s.render(w, r, p, 200, "actions", "Actions", map[string]any{"Groups": groups, "Broken": broken, "Probes": probes})
 	return nil
 }
 

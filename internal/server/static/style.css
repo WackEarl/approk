@@ -684,3 +684,14 @@ details.reason-more[open] > summary .more-open { display: inline; }
 .cancel-row button { min-height: 2.75rem; }
 /* A title without a space to break at, such as a long server name, does not widen the list of runs. */
 .card.item > .row > strong { min-width: 0; overflow-wrap: anywhere; }
+
+/* Lists as compact rows (#707): one block per group, the whole row is the link. */
+h2.day { font-size: .95rem; color: var(--muted); margin: 1.2rem 0 .4rem; overflow-wrap: anywhere; }
+.rows { padding: 0; overflow: hidden; }
+.rows a { display: block; color: inherit; padding: .65rem 1rem; min-height: 3.5rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.rows a:first-child { border-top: 0; }
+.rows a:hover { background: var(--surface-2); text-decoration: none; }
+.rows a:focus-visible { outline-offset: -3px; }
+.meta { color: var(--muted); font-size: .82rem; margin-top: .1rem; overflow-wrap: anywhere; }
+.ml { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .55rem; }
+.rows .chip { white-space: normal; max-width: 100%; }
