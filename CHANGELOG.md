@@ -7,7 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-> **Upgrading:** take a backup first (`approk backup <file>`). The migrations `0022` (a column in `locks`), `0023` (a column in `runs`), `0024` (columns in `decisions`) and `0025` (the table `decisions` is rebuilt with the new state) run at the start; existing locks, runs and decisions behave as before. **Update approk first, then add `display` to action files:** an older approk does not know the key and does not load such a file. **Downgrading:** remove the block `tickets` from the configuration first, an older approk refuses the unknown key; an older binary refuses a migrated database, so the way back is the backup taken before the update.
+## [1.3.0-rc1] - 2026-12-30
+
+First release candidate of 1.3.0. Decisions can take several answers or an own one, be withdrawn, and an answer can be undone for 10 seconds (Vikunja 618, 619, 620, 621). Actions can say what stands at the top of their runs (Vikunja 622), scripts are coloured (Vikunja 744), and similar earlier approvals are pointed out (Vikunja 781). The navigation and the lists of actions, runs, documents and decisions are new (Vikunja 706, 707, 708, 709). Creating or changing access asks for the password again (Vikunja 561, 774), and a part takes part in a dry run only when it says so (Vikunja 553).
+
+> **Upgrading from 1.2.1:** take a backup first (`approk backup <file>`). The migrations `0022` (a column in `locks`), `0023` (a column in `runs`), `0024` (columns in `decisions`) and `0025` (the table `decisions` is rebuilt with the new state) run at the start; existing locks, runs and decisions behave as before. This is a release candidate: test it before you rely on it.
+>
+> **Check before the start:** three changes are marked **Breaking** below. Set `dry_run: true` on the parts that support a dry run, and send the password with scripts that use the admin API or set up TOTP. The answer to a decision now reaches the client 10 seconds later; `decisions.undo_window: 0` turns that off. Run `approk validate` of the new version. Install the new `contrib/approk-wrapper.sh` on every `ssh` target (Vikunja 605).
+>
+> **Update approk first, then add `display` to action files:** an older approk does not know the key and does not load such a file.
+>
+> **Downgrading:** an older binary refuses a migrated database, so the way back is the backup taken before the update. Remove the new keys (`tickets`, `decisions.undo_window`, `decisions.max_per_client_per_hour`, `read_all_decisions` of a client) from the configuration and `display` from action files first, an older approk refuses them.
 
 ### Added
 
@@ -961,7 +971,8 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
-[Unreleased]: https://github.com/WackEarl/approk/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.3.0-rc1...HEAD
+[1.3.0-rc1]: https://github.com/WackEarl/approk/compare/v1.2.1...v1.3.0-rc1
 [1.2.1]: https://github.com/WackEarl/approk/compare/v1.2.0...v1.2.1
 [1.2.1-rc1]: https://github.com/WackEarl/approk/compare/v1.2.0...v1.2.1-rc1
 [1.2.0]: https://github.com/WackEarl/approk/compare/v1.1.0...v1.2.0
