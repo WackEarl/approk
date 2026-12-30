@@ -5,13 +5,17 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/WackEarl/approk/internal/action"
+	"github.com/WackEarl/approk/internal/config"
 	"github.com/WackEarl/approk/internal/store"
 )
 
@@ -140,5 +144,48 @@ func TestDocumentTooLarge(t *testing.T) {
 	body := []byte(`{"title":"Big","format":"text","content":"` + strings.Repeat("x", maxBodyBytes) + `"}`)
 	if st := bot.do("POST", "/api/v1/documents", body, &e); st != 413 || e.Code != "too_large" {
 		t.Fatalf("%d %+v", st, e)
+	}
+}
+
+func TestPruneDocumentsContinues(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can remove anything")
+	}
+	en := newEnv(t)
+	bot := en.bearer(en.client("bot", store.Permissions{ShareDocument: true}))
+	var ids []string
+	for _, title := range []string{"Stuck", "Second", "Third"} {
+		var d map[string]string
+		if st := bot.do("POST", "/api/v1/documents", map[string]string{"title": title, "format": "text", "content": title}, &d); st != 201 {
+			t.Fatal(st)
+		}
+		ids = append(ids, d["document_id"])
+	}
+	stuck, err := en.st.DocumentByID(t.Context(), ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A directory without write permission keeps its files.
+	dir := stuck.Path
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		dir = filepath.Dir(dir)
+	}
+	if err := os.Chmod(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	s, err := New(en.e, "test", slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	en.cfg.Documents.Retention = config.Duration(-1)
+	n, err := s.PruneDocuments(t.Context())
+	if err == nil || n != 2 {
+		t.Fatalf("removed %d, %v", n, err)
+	}
+	for i, id := range ids {
+		if _, err := en.st.DocumentByID(t.Context(), id); (err == nil) != (i == 0) {
+			t.Errorf("document %d: %v", i, err)
+		}
 	}
 }

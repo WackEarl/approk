@@ -475,13 +475,16 @@ func (s *Server) PruneDocuments(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	n := 0
+	var errs []error
 	for _, d := range old {
 		if err := s.docs.Remove(ctx, d); err != nil {
-			return n, err
+			s.log.Warn("remove expired document", "document", d.ID, "error", err)
+			errs = append(errs, err)
+			continue
 		}
 		n++
 	}
-	return n, nil
+	return n, errors.Join(errs...)
 }
 
 // ---- live log (SSE) ----
