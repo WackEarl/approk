@@ -26,6 +26,11 @@ the wrapper with a forced command, and the host key is checked against a
    It needs `bash`, `setsid`, `timeout`, `tail` and `base64` (coreutils and
    util-linux).
 
+   The wrapper is not updated together with approk. When the changelog says
+   that it has changed, install the new file on every target; do that while
+   no run works there. Old and new wrappers work with old and new versions
+   of approk.
+
 3. Add approk's public key to `~approk/.ssh/authorized_keys` with a forced
    command and no forwarding:
 
@@ -73,6 +78,17 @@ executors:
 
 - Each part runs as its own process group under `setsid` with a hard
   `timeout`; cancel sends `TERM`, then `KILL` after the grace period.
+- A cancel or timeout that comes while a part is still starting stops it too:
+  the script then does not start, and the part ends with status 254 and
+  `killed before the start` in its log. The kill leaves a mark for this in
+  the work directory, which is removed with its answer, so the next attempt
+  of a test or a later revert starts normally.
+- A kill that finds nothing to stop waits up to 3 seconds for the start and
+  then answers `nothing to kill` with status 254, not with success. Usually
+  the script had just ended by itself, and approk has its exit status. What
+  remains: a start that reaches the target more than 3 seconds after the kill
+  (a very slow or overloaded host) still runs the script. approk then waits
+  for its end and otherwise reports `the remote process did not stop`.
 - Each run gets its own work directory (`$APPROK_WORKDIR`) below the base
   directory. Parts exchange values through files there.
 - PID files let approk report whether processes of an interrupted run are
