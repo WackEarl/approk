@@ -118,7 +118,7 @@ func TestRunsList(t *testing.T) {
 	listRun(t, en, "r-bad", "Broken", store.StateHalted, long, now.Add(-2*time.Second))
 	_, all := web.page("/runs")
 	contains(t, all, ">Today</h2>", "Fine &lt;b&gt;run&lt;/b&gt;", `<span class="state succeeded quiet">succeeded</span>`,
-		`<span class="state queued">waiting for approval</span>`, "<span>gone</span>", "&lt;i&gt;boom&lt;/i&gt;",
+		`<span class="state queued">waiting for approval</span>`, "<span>gone · <time datetime=", "&lt;i&gt;boom&lt;/i&gt;",
 		strings.Repeat("ä", runMessageMax-1-len("<i>boom</i> "))+"…", `<time datetime="`, `aria-current="true">All</a>`)
 	lacks(t, all, "all parts ok", "&middot; hello", ">hello<", strings.Repeat("ä", runMessageMax), "Only the newest", "<details class=\"morefilters\" open")
 
