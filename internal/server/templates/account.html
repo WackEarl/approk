@@ -68,7 +68,7 @@
   <input type="hidden" name="csrf" value="{{$.CSRF}}">
   <p><strong>Also notify when</strong></p>
   <label class="check"><input type="checkbox" name="on_halted" value="1"{{if .Prefs.OnHalted}} checked{{end}}> a run halts and needs attention</label>
-  <label class="check"><input type="checkbox" name="on_failed" value="1"{{if .Prefs.OnFailed}} checked{{end}}> a run fails, is reverted or times out</label>
+  <label class="check"><input type="checkbox" name="on_failed" value="1"{{if .Prefs.OnFailed}} checked{{end}}> a run fails, is reverted, interrupted or times out in the queue</label>
   <button class="primary push-button">Save</button>
 </form>
 <script src="/static/push.js" defer></script>

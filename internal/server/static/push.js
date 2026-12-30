@@ -129,6 +129,7 @@
         show({ enable: true });
       }
     } catch (e) {
+      state.hidden = true; // unknown: an earlier "On" must not stay
       say("Could not check the notification state: " + e.message);
       show({});
     } finally {

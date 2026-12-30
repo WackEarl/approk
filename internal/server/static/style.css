@@ -305,6 +305,9 @@ html.js .theme-toggle { display: inline-flex; }
   html.js .lbl.signed { display: block; padding: .35rem .5rem; }
   html.js .dd-panel form.inline { display: block; }
   html.js .site-menu nav .dd-panel button.link, html.js .site-menu nav .dd-panel .nav-theme { display: flex; width: 100%; text-align: left; }
+  /* The entries of a drop-down, in the text colour. */
+  html.js .site-menu nav .dd-panel a, html.js .site-menu nav .dd-panel button.link, html.js .site-menu nav .dd-panel .nav-theme { padding: .3rem .5rem; }
+  html.js .site-menu nav .dd-panel a:not([aria-current="page"]), html.js .site-menu nav .dd-panel button.link, html.js .site-menu nav .dd-panel .nav-theme { color: var(--fg); }
 }
 /* The account page: the name with its mark, then one card per subject. */
 .account-head { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; }
@@ -341,7 +344,8 @@ nav.tabs a[aria-current="page"] { color: var(--fg); background: none; border-bot
   html.js .site-menu { display: none; flex: 1 0 100%; flex-direction: column; align-items: stretch; gap: 0; padding-top: .25rem; border-top: 1px solid var(--line); }
   html.js .site-menu.is-open { display: flex; }
   html.js .site-menu nav { flex-direction: column; align-items: stretch; gap: 0; }
-  html.js .site-menu nav a, html.js .site-menu nav button.link, html.js .site-menu nav .nav-theme { display: flex; align-items: center; gap: .4rem; width: 100%; min-height: 2.75rem; padding: .4rem .25rem; text-align: left; }
+  html.js .site-menu nav a, html.js .site-menu nav button.link, html.js .site-menu nav .nav-theme { display: flex; align-items: center; gap: .4rem; width: 100%; min-height: 2.75rem; padding: .3rem .5rem; text-align: left; }
+  html.js .site-menu nav a:not([aria-current="page"]), html.js .site-menu nav button.link, html.js .site-menu nav .nav-theme { color: var(--fg); }
   html.js .site-menu nav form.inline { display: block; }
   html.js .site-menu .grp, html.js .site-menu .dd-panel { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 0; }
   html.js .site-menu .grp { padding: .35rem 0; border-top: 1px solid var(--line); }

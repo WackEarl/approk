@@ -26,7 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The navigation is grouped: Inbox, Actions, Runs and Archive, then System (Status, Audit, Admin) and the user (Account, theme, Sign out). On wide screens System and the user name are drop-downs, on narrow screens one menu shows all groups. Documents and Decisions are the two tabs of the new "Archive"; their addresses stay the same. The theme switch of a signed-in person is in the user group (Vikunja 706).
-- The account page shows the name with its initial and role, and the cards Security and Notifications, each with On or Off. The button that sets up TOTP is called "Set up", and the label of the failed-run notification is shorter (Vikunja 706).
+- The account page shows the name with its initial and role, and the cards Security and Notifications, each with On or Off. The button that sets up TOTP is called "Set up" (Vikunja 706).
 - **Breaking** for scripts that call `POST /api/v1/me/totp`: setting up TOTP asks for the password. Send `{"password": "..."}`; the account page has a field for it (Vikunja 774).
 - Cards and messages have no coloured stripe on the left any more. The risk stands in a filled row at the top of the card, with a symbol and words (Vikunja 747).
 - A message says in a row at its top what kind it is (Done, Denied, Note, Token, Error), with its own colour and symbol, so a denial no longer looks like a success. The texts after denying are now "The request was denied." and "The submission was denied." (Vikunja 813).

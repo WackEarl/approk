@@ -220,6 +220,12 @@ const shownButtons = (p) => ["push-enable", "push-disable", "push-test"].filter(
   assert.match(p.els["push-status"].textContent, /Could not check the notification state: The server answered 500/);
   assert.deepEqual(shownButtons(p), []);
 
+  // The state cannot be read: an "On" from before must not stay.
+  p = page({ sub: { endpoint: "https://push.example/mine" }, routes: { "POST /api/v1/me/push/status": { status: 500, body: {}, notJSON: true } } });
+  p.els["push-state"].textContent = "On";
+  await tick();
+  assert.equal(p.els["push-state"].hidden, true);
+
   // Turn off: the server first, then the browser, then reload.
   p = page(on);
   await tick();
