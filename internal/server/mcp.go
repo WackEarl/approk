@@ -119,7 +119,7 @@ func scriptSchema(ticket obj) obj {
 	}}
 	return obj{"type": "object", "additionalProperties": true, "properties": obj{
 		"title":        str("required, short title"),
-		"reason":       str("required, why this is needed, one sentence"),
+		"reason":       str("why this is needed, one sentence"),
 		"params":       obj{"type": []string{"object", "null"}, "description": "parameters by name, each a text; a script reads APPROK_PARAM_<NAME>", "additionalProperties": obj{"type": []string{"string", "null"}}},
 		"parts":        obj{"type": "array", "description": "required, the steps in their order", "items": part},
 		"files":        list("files for the scripts, in $APPROK_WORKDIR/files/", file),

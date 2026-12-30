@@ -1155,6 +1155,20 @@ async function axeChecks(page, tag) {
   check(results.violations.length === 0, `${tag} axe finds nothing (${results.violations.map((v) => `${v.id}: ${v.nodes[0].target}`).join(", ")})`);
 }
 
+// axe is a script itself, so it cannot check a context without JavaScript. This
+// checks the same page, with the same cookies, while the scripts of approk are
+// blocked: the page is then the one that a browser without JavaScript shows.
+async function axeWithoutScripts(ctx, url, options, tag) {
+  const bare = await browser.newContext(options);
+  await bare.addCookies(await ctx.cookies());
+  await bare.route("**/*.js", (route) => route.abort());
+  const page = await bare.newPage();
+  await page.goto(url, { waitUntil: "load" });
+  await page.evaluate(() => { for (const d of document.querySelectorAll("details.code")) d.open = true; });
+  await axeChecks(page, tag);
+  await bare.close();
+}
+
 const commentIsFirst = (page) => page.evaluate(() => {
   const c = document.querySelector('form.answer-form [name="comment"]');
   const k = document.querySelector('form.answer-form [name="key"]');
@@ -1503,7 +1517,7 @@ async function codeViewSuite() {
       const looks = async (what) => {
         const w = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
         check(w.scroll <= w.client, `${tag} ${what}: no sideways scrolling (${w.scroll} vs ${w.client})`);
-        await axeChecks(page, `${tag} ${what}:`);
+        await (js ? axeChecks(page, `${tag} ${what}:`) : axeWithoutScripts(ctx, page.url(), { colorScheme: scheme, viewport: page.viewportSize() }, `${tag} ${what}:`));
         await shot(page, `code-view-${name}-${what}-${scheme}-${width}${js ? "" : "-nojs"}`);
       };
       const shown = async () => ({ n: await formatted.count(), visible: await formatted.evaluateAll((els) => els.filter((e) => e.checkVisibility()).length) });

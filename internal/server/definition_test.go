@@ -79,7 +79,7 @@ func definitionPages(t *testing.T, mod func(a *action.Action)) map[string]string
 // definitionPaths returns the paths of these pages and of the run page.
 func definitionPaths(t *testing.T, en *env, mod func(a *action.Action)) map[string]string {
 	t.Helper()
-	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	bot := en.bearer(en.client("bot"+ulid.New(), store.Permissions{Actions: []string{"*"}}))
 	var rr runResponse
 	if st := bot.do("POST", "/api/v1/actions/hello/runs", map[string]any{"reason": "x"}, &rr); st != 201 && st != 202 {
 		t.Fatalf("request: %d", st)

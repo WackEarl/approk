@@ -42,7 +42,7 @@ func openAPIPartFields(t *testing.T) map[string]struct {
 			} `yaml:"schemas"`
 		} `yaml:"components"`
 	}
-	if err := yaml.Unmarshal(api.OpenAPI, &doc); err != nil {
+	if err := yaml.Unmarshal(api.Spec, &doc); err != nil {
 		t.Fatal(err)
 	}
 	return doc.Components.Schemas["ActionPart"].Properties
@@ -113,8 +113,8 @@ func TestMCPSubmitScriptTakesEveryField(t *testing.T) {
 		"dry_run": false, "approval_ttl": "15m", "document_id": doc["document_id"], "wait_seconds": 0,
 		"files": []any{map[string]any{"name": "a.txt", "content": "x"}, map[string]any{"name": "b.bin", "content_base64": "AAE="}},
 		"parts": []any{
-			part("one", "reversible", map[string]any{"targets": []any{"container:web"}, "outputs": []any{"V"}, "inputs": []any{}, "timeout": "7s", "precheck": "false", "revert": step, "backup": nil, "dry_run": false, "restarts_approk": false}),
-			part("two", "irreversible", map[string]any{"inputs": []any{"V"}, "backup": step, "revert": nil}),
+			part("one", "reversible", map[string]any{"targets": []any{"container:web"}, "outputs": []any{"v1"}, "inputs": []any{}, "timeout": "7s", "precheck": "false", "revert": step, "backup": nil, "dry_run": false, "restarts_approk": false}),
+			part("two", "irreversible", map[string]any{"inputs": []any{"v1"}, "backup": step, "revert": nil}),
 		},
 	}
 	empty := map[string]any{
@@ -141,7 +141,7 @@ func TestMCPSubmitScriptTakesEveryField(t *testing.T) {
 		rewriteRun(t, en, out["run_id"].(string), "", func(stored *action.Action) { a = *stored })
 		p, q := a.Parts[0], a.Parts[1]
 		if len(a.Files) != 2 || len(a.Params) != 1 || p.Precheck != "false" || p.Revert == nil || p.Revert.Test == nil || p.Test.Retries != 2 ||
-			!slices.Equal(p.Targets, []string{"container:web"}) || !slices.Equal(q.Inputs, []string{"V"}) || q.Backup == nil || p.Timeout.String() != "7s" {
+			!slices.Equal(p.Targets, []string{"container:web"}) || !slices.Equal(q.Inputs, []string{"v1"}) || q.Backup == nil || p.Timeout.String() != "7s" {
 			t.Errorf("stored: %+v", a)
 		}
 	}

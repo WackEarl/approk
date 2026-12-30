@@ -69,38 +69,51 @@ func allScripts(language string, code func(place string) string) func(a *action.
 // with colours when the language has some. Hidden characters are visible, and
 // markup in a script is text.
 func TestHighlightOnEveryPage(t *testing.T) {
-	evil := "\n# <img src=x onerror=alert(1)> </pre></span>\r\necho \"a\u202eb\" '&lt;' # end\r\nif true; then exit 1; fi\r\n\u200b\n"
 	places := []string{"Code", "Precheck", "Test", "Revert", "Revert test", "Backup", "Backup test"}
+	markup := "\n# <img src=x onerror=alert(1)> </pre></span>\necho   \"a&b\" '&lt;' # end\nif true; then exit 1; fi\n\n"
+	// Only a run or a submission from before the check has these.
+	hidden := strings.NewReplacer("\n", "\r\n", "&b", "\u202e&b", "end", "end\u200b").Replace(markup)
 	for _, c := range []struct {
 		language string
 		colours  bool
 	}{{"bash", true}, {"sh", true}, {"python", true}, {"docker", false}, {"http", false}, {"mcp", false}} {
-		t.Run(c.language, func(t *testing.T) {
-			code := func(place string) string { return evil + place }
-			for name, page := range codePages(t, newEnv(t, hello()), allScripts(c.language, code)) {
-				seen := map[string]bool{}
-				for _, m := range scriptRe.FindAllStringSubmatch(page, -1) {
-					place := m[1]
-					seen[place] = true
-					if language, _, _ := strings.Cut(m[2], " ·"); language != c.language {
-						t.Errorf("%s, %s: language %q", name, place, m[2])
+		for what, script := range map[string]string{"markup": markup, "hidden characters": hidden} {
+			t.Run(c.language+" "+what, func(t *testing.T) {
+				code := func(place string) string { return script + "# " + place }
+				for name, page := range codePages(t, newEnv(t, hello()), allScripts(c.language, code)) {
+					if name == "action" && what != "markup" {
+						continue // such a version is not loaded, so its page has no scripts
 					}
-					if got, want := preText(t, m[3]), visibleControls(code(place)); got != want {
-						t.Errorf("%s, %s: text %q, want %q", name, place, got, want)
+					seen := map[string]bool{}
+					for _, m := range scriptRe.FindAllStringSubmatch(page, -1) {
+						place := m[1]
+						seen[place] = true
+						if language, _, _ := strings.Cut(m[2], " ·"); language != c.language {
+							t.Errorf("%s, %s: language %q", name, place, m[2])
+						}
+						if got, want := preText(t, m[3]), visibleControls(code(place)); got != want {
+							t.Errorf("%s, %s: text %q, want %q", name, place, got, want)
+						}
+						if coloured := strings.Contains(m[3], `<span class="hl-`); coloured != c.colours {
+							t.Errorf("%s, %s: colours %v", name, place, coloured)
+						}
 					}
-					if coloured := strings.Contains(m[3], `<span class="hl-`); coloured != c.colours {
-						t.Errorf("%s, %s: colours %v", name, place, coloured)
+					for _, place := range places {
+						if !seen[place] {
+							t.Errorf("%s lacks %s", name, place)
+						}
 					}
+					contains(t, page, "· "+c.language+" · 6 lines</small>")
+					if what != "markup" {
+						contains(t, page, "&lt;U&#43;000D&gt;", hiddenMarker)
+					}
+					if shell := c.language == "bash" || c.language == "sh"; shell != strings.Contains(page, `<div class="formatted" hidden>`) {
+						t.Errorf("%s: formatted versions: want %v", name, shell)
+					}
+					lacks(t, page, "style=", "<img src=x", "\r", "\u202e", "\u200b")
 				}
-				for _, place := range places {
-					if !seen[place] {
-						t.Errorf("%s lacks %s", name, place)
-					}
-				}
-				contains(t, page, "&lt;U&#43;000D&gt;", hiddenMarker, "· "+c.language+" · 6 lines</small>")
-				lacks(t, page, "style=", "<img src=x", "\u202e", "\u200b")
-			}
-		})
+			})
+		}
 	}
 }
 
@@ -202,8 +215,8 @@ func FuzzHighlight(f *testing.F) {
 var formattedRe = regexp.MustCompile(`(?s)<div class="formatted"( hidden)?><p class="formatted-note">Formatted, not what runs</p>(<pre class="code">.*?</pre>)</div>`)
 
 const (
-	uglyCode   = "if true;then\necho   \"a\u202eb\" # why\nfi\n"
-	prettyCode = "if true; then\n  echo \"a\u202eb\" # why\nfi\n"
+	uglyCode   = "if true;then\necho   \"a\" # why\nfi\n"
+	prettyCode = "if true; then\n  echo \"a\" # why\nfi\n"
 )
 
 func formattedBox(page string) (found, checked bool) {
@@ -222,9 +235,6 @@ func TestFormattedViewCookie(t *testing.T) {
 			t.Helper()
 			for name, path := range paths {
 				st, page := c.page(path)
-				if st == 403 && user == "victor" {
-					continue // a viewer does not see every page
-				}
 				if found, checked := formattedBox(page); st != 200 || !found || checked != on {
 					t.Fatalf("%s, %s: status %d, checkbox %v, ticked %v, want %v", user, name, st, found, checked, on)
 				}
