@@ -1,9 +1,15 @@
 package server
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/WackEarl/approk/internal/store"
 )
 
 func TestAuditBadRange(t *testing.T) {
@@ -30,6 +36,35 @@ func TestAuditBadRange(t *testing.T) {
 		}
 		if st, _ := web.page("/audit?to=" + url.QueryEscape(v)); st != 200 {
 			t.Errorf("web to=%s: %d", v, st)
+		}
+	}
+}
+
+// The filter of /runs offers every state constant of the store.
+func TestRunsFilterStates(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "../store/runs.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var states []string
+	ast.Inspect(f, func(n ast.Node) bool {
+		v, ok := n.(*ast.ValueSpec)
+		if ok && strings.HasPrefix(v.Names[0].Name, "State") && len(v.Values) == 1 {
+			if l, ok := v.Values[0].(*ast.BasicLit); ok {
+				s, _ := strconv.Unquote(l.Value)
+				states = append(states, s)
+			}
+		}
+		return true
+	})
+	if len(states) < 16 {
+		t.Fatalf("states %v", states)
+	}
+	en := newEnv(t)
+	_, page := webLogin(t, en, "alice").page("/runs")
+	for _, s := range states {
+		if !strings.Contains(page, ">"+s+"</option>") {
+			t.Errorf("state %s is not offered", s)
 		}
 	}
 }
