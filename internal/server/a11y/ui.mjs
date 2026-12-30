@@ -4,7 +4,7 @@
 // and the closed "Save as template…" box of the run page.
 // Called by TestThemeToggleBrowser, TestUsersTableMobile,
 // TestArgumentsViewBrowser, TestStatusPageBrowser and TestSaveAsTemplateBrowser:
-//   node ui.mjs <base url> <theme|users|args|status|template|decision|review-form|review-status|display|multiple|other|undo> [path]
+//   node ui.mjs <base url> <theme|users|args|status|template|decision|review-form|review-status|similar-tag|display|multiple|other|undo> [path]
 // Needs APPROK_UI_USER and APPROK_UI_PASSWORD: an admin to sign in as.
 // Exit code 1 when a check fails. Screenshots go to APPROK_UI_SHOTS when set.
 import { chromium } from "playwright";
@@ -14,8 +14,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { newContext } from "./signin.mjs";
 
 const [base, suite, suitePath, nestedPath, decidedPath] = process.argv.slice(2);
-if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status", "display", "multiple", "other", "undo"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status" || suite === "display" || suite === "multiple" || suite === "other" || suite === "undo") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
-  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]|review-status [approval paths]|display [paths]|multiple [single, open, answered, one more open path]|other [path without a text field, then three per size: single, single, multiple]|undo [open path, then 13 to answer]>");
+if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status", "similar-tag", "display", "multiple", "other", "undo"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status" || suite === "similar-tag" || suite === "display" || suite === "multiple" || suite === "other" || suite === "undo") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
+  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]|review-status [approval paths]|similar-tag [approval paths]|display [paths]|multiple [single, open, answered, one more open path]|other [path without a text field, then three per size: single, single, multiple]|undo [open path, then 13 to answer]>");
   process.exit(2);
 }
 if (!process.env.APPROK_UI_USER) {
@@ -892,6 +892,87 @@ async function reviewStatusSuite() {
   }
 }
 
+// The tag about similar earlier approvals, at 390 px and 1280 px, light and
+// dark, with and without JavaScript: in view without scrolling, a link of at
+// least 44 px that leads to the box, and no sideways scrolling, neither on the
+// approval page nor in the inbox. Paths: open approvals with ?case=<name>.
+async function similarTagSuite() {
+  const variants = [];
+  for (const js of [true, false]) for (const scheme of ["light", "dark"]) for (const width of [1280, 390]) variants.push([js, scheme, width]);
+  for (const [js, scheme, width] of variants) {
+    const height = width < 500 ? 844 : 800;
+    const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width, height }, javaScriptEnabled: js });
+    const page = await ctx.newPage();
+    const noScroll = async (tag) => {
+      const w = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+      check(w.scroll <= w.client, `${tag} no sideways scrolling (${w.scroll} vs ${w.client})`);
+    };
+    for (const path of process.argv.slice(4)) {
+      const url = new URL(path, base);
+      const name = url.searchParams.get("case");
+      const tag = `[similar-tag ${name} ${scheme}, ${width}px${js ? "" : ", no JavaScript"}]`;
+      await page.goto(url.href, { waitUntil: "load" });
+      const m = await page.evaluate(() => {
+        const box = (sel) => {
+          const r = document.querySelector(sel)?.getBoundingClientRect();
+          return r && { left: r.left, right: r.right, top: r.top, bottom: r.bottom, h: r.height };
+        };
+        return { link: box(".summary .similarlink"), chip: box(".summary .similarlink .chip"), text: document.querySelector(".similarlink .chip")?.textContent, bar: box(".actionbar") };
+      });
+      const floor = Math.min(height, m.bar?.top ?? height); // the decision bar sticks to the bottom of a phone
+      check(!!m.link && m.link.top >= 0 && m.link.bottom <= floor && m.link.left >= 0 && m.link.right <= width, `${tag} the tag "${m.text}" is in view (${JSON.stringify(m.link)}, up to ${floor})`);
+      check(!!m.link && m.link.h >= 44, `${tag} it is at least 44 px high (${m.link?.h})`);
+      check(!!m.chip && !!m.link && m.chip.left >= m.link.left && m.chip.right <= m.link.right, `${tag} the chip is inside of the link (${JSON.stringify(m.chip)})`);
+      // Room above the first and below the last line of the text. Two empty
+      // marks sit on these edges: the box of the text itself is rounded by the
+      // browser, up to a pixel, in every chip.
+      const room = (maxWidth) => page.evaluate((maxWidth) => {
+        const chip = document.querySelector(".summary .similarlink .chip");
+        if (!chip) return null;
+        const mark = (edge) => {
+          const m = document.createElement("span");
+          m.style.cssText = `display: inline-block; width: 0; height: 0; vertical-align: ${edge}`;
+          return m;
+        };
+        const first = mark("top");
+        const last = mark("bottom");
+        chip.style.maxWidth = maxWidth;
+        chip.prepend(first);
+        chip.append(last);
+        const outer = chip.getBoundingClientRect();
+        const m = { height: outer.height, top: first.getBoundingClientRect().top - outer.top, bottom: outer.bottom - last.getBoundingClientRect().bottom };
+        first.remove();
+        last.remove();
+        chip.style.maxWidth = "";
+        return m;
+      }, maxWidth);
+      const single = await room("");
+      const wrapped = await room("9rem");
+      check(!!single && Math.abs(single.top - single.bottom) <= 1, `${tag} the text is in the middle of the chip (${JSON.stringify(single)})`);
+      check(!!wrapped && wrapped.height > single.height && Math.abs(wrapped.top - wrapped.bottom) <= 1, `${tag} also when it wraps (${JSON.stringify(wrapped)})`);
+      await noScroll(tag);
+      await shot(page, `similar-tag-${name}-${scheme}-${width}${js ? "" : "-nojs"}`);
+      if (shots) await page.screenshot({ path: join(shots, `similar-tag-${name}-${scheme}-${width}${js ? "" : "-nojs"}-view.png`) });
+      if (!(await click(page, ".similarlink", tag))) continue;
+      // Without JavaScript in the page, evaluate still works: it is the browser's.
+      const seen = await page.evaluate(() => {
+        const r = document.getElementById("similar").getBoundingClientRect();
+        const box = document.querySelector("#similar + div").getBoundingClientRect();
+        const top = document.elementFromPoint(r.left + 5, r.top + r.height / 2);
+        return { hash: location.hash, top: r.top, box: box.top, uncovered: top?.id === "similar" };
+      });
+      check(seen.hash === "#similar" && seen.top >= 0 && seen.box < floor && seen.uncovered, `${tag} the click leads to the box (${JSON.stringify(seen)})`);
+    }
+    const tag = `[similar-tag inbox ${scheme}, ${width}px${js ? "" : ", no JavaScript"}]`;
+    await page.goto(new URL("/", base).href, { waitUntil: "load" });
+    const chips = await page.locator(".card.item .chip", { hasText: "similar before" }).allTextContents();
+    check(chips.length === process.argv.slice(4).length, `${tag} every card has its chip (${JSON.stringify(chips)})`);
+    await noScroll(tag);
+    await shot(page, `similar-tag-inbox-${scheme}-${width}${js ? "" : "-nojs"}`);
+    await ctx.close();
+  }
+}
+
 // The Next decision button of the decision page: on an open decision (second
 // button, after the form), on an answered one (primary, directly under the
 // answer card), and at the end the empty state. Paths: an open decision, an
@@ -1406,6 +1487,7 @@ else if (suite === "inbox") await inboxSuite();
 else if (suite === "next") await nextSuite();
 else if (suite === "review-form") await reviewFormSuite();
 else if (suite === "review-status") await reviewStatusSuite();
+else if (suite === "similar-tag") await similarTagSuite();
 else if (suite === "display") await displaySuite();
 else if (suite === "multiple") await multipleSuite();
 else if (suite === "other") await otherSuite();

@@ -7,6 +7,8 @@
     <a class="reviewlink" href="#reviews"><span class="state {{.Class}}">{{.Head}}</span> {{with .Extra}}<span class="muted">{{vis .}}</span> {{end}}<span class="go">{{.Link}}</span></a>
     {{with .Comment}}<p class="reviewcomment">{{vis .}}</p>{{end}}
   </div>{{end}}
+  {{/* Its own line, whatever the risk is: a neutral chip, because similar is not safe. The numbers are those of the diff below. */}}
+  {{with .Data.Similar}}<a class="similarlink" href="#similar"><span class="chip">{{.Count}} similar before, closest: {{with .Changed}}{{if $.Data.Similar.Same}}no line differs{{else}}<span aria-hidden="true">+{{.Added}} &minus;{{.Removed}} lines</span><span class="sr-only">{{.Added}} line{{if ne .Added 1}}s{{end}} added, {{.Removed}} removed</span>{{end}}{{else}}not compared{{end}}</span> <span class="go">Show details</span></a>{{end}}
   {{template "warnings" $d.Run.Warnings}}
   <dl class="kv">
     <dt>Requested by</dt><dd>{{vis .Data.Requester}}</dd>
