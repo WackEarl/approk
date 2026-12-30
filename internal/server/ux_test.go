@@ -48,6 +48,7 @@ func partsOf(t *testing.T, page string) map[string]partHTML {
 }
 
 func TestApprovalPageStructure(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	var rr runResponse
@@ -146,6 +147,7 @@ func TestApprovalPageStructure(t *testing.T) {
 }
 
 func TestRunPageOpensOnlyIrreversibleParts(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	var rr runResponse
@@ -179,6 +181,7 @@ func TestRunPageOpensOnlyIrreversibleParts(t *testing.T) {
 }
 
 func TestRunDetailsHoldTheBindingHash(t *testing.T) {
+	t.Parallel()
 	rev := action.Action{ID: "tweak", Title: "Tweak", Parts: []action.Part{part("tweak", action.Reversible, "echo tweak")}}
 	en := newEnv(t, rev)
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
@@ -203,6 +206,7 @@ func TestRunDetailsHoldTheBindingHash(t *testing.T) {
 }
 
 func TestStorageReviewAndActionPagesUseCards(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAction: true}))
 	def := map[string]any{"id": "tidy", "title": "Tidy", "approval": "required",
@@ -270,6 +274,7 @@ func contrast(a, b string) float64 {
 // text at least 4.5:1 (SC 1.4.3) and the border and icon at least 3:1 (SC 1.4.11),
 // on the page, the card and the tinted header, in the light and in both dark blocks.
 func TestCategoryColoursMeetWCAGAA(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("static/style.css")
 	if err != nil {
 		t.Fatal(err)
@@ -343,6 +348,7 @@ func submitTidy(t *testing.T, en *env) string {
 
 // F2: while a decision is open, viewers see every script expanded, like deciders.
 func TestViewerSeesAllScriptsOfOpenDecisions(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	var rr runResponse
@@ -370,6 +376,7 @@ func TestViewerSeesAllScriptsOfOpenDecisions(t *testing.T) {
 // F3: the second-confirmation hint only appears on a run's approval page, where
 // approving an irreversible run really asks for a second confirmation.
 func TestSecondConfirmationHintOnlyOnApprovalPage(t *testing.T) {
+	t.Parallel()
 	const hint = "Approving asks for a second confirmation"
 	en := newEnv(t, mixedAction())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
@@ -402,6 +409,7 @@ func TestSecondConfirmationHintOnlyOnApprovalPage(t *testing.T) {
 
 // F4: the line count of a script uses the singular for one line.
 func TestScriptLineCountPluralization(t *testing.T) {
+	t.Parallel()
 	one := part("solo", action.Safe, "echo one")
 	one.Code = "echo one"
 	one.Test = nil
@@ -424,6 +432,7 @@ func TestScriptLineCountPluralization(t *testing.T) {
 
 // F4: summary rows are at least 44px tall touch targets.
 func TestSummaryTouchTarget(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("static/style.css")
 	if err != nil {
 		t.Fatal(err)
@@ -462,6 +471,7 @@ func cssBlock(t *testing.T, css, start string) string {
 // recorded for it, on the approval page and on the run page, as the old
 // part sections did before the card layout.
 func TestPartCardShowsSandbox(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	var rr runResponse
@@ -484,6 +494,7 @@ func TestPartCardShowsSandbox(t *testing.T) {
 // Before a part has run, the line above the code says only what this host
 // enforces; the configured isolation moves into the details of the card.
 func TestApprovalSandboxLineIsShort(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	en := newEnv(t, mixedAction())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
@@ -550,6 +561,7 @@ func TestApprovalSandboxLineIsShort(t *testing.T) {
 }
 
 func TestStaleApprovalPageHasNoApproveButton(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	var rr runResponse
@@ -575,6 +587,7 @@ func TestStaleApprovalPageHasNoApproveButton(t *testing.T) {
 // F3: after a real isolation change, every POST that could start something
 // on an open approval is refused with 409 and the run ends stale.
 func TestPostPathsRefuseAfterIsolationChange(t *testing.T) {
+	t.Parallel()
 	for _, path := range []string{"web approve", "web second confirmation", "web dry run", "api approve", "api dry run"} {
 		t.Run(path, func(t *testing.T) {
 			en := newEnv(t, mixedAction())
@@ -627,6 +640,7 @@ func TestPostPathsRefuseAfterIsolationChange(t *testing.T) {
 // body must not repeat it; the control to change it on a pending approval lives
 // in the Details disclosure.
 func TestPartCategoryIsShownOnlyInTheHeader(t *testing.T) {
+	t.Parallel()
 	headRe := regexp.MustCompile(`(?s)<header class="part-head">.*?</header>`)
 	en := newEnv(t, mixedAction())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))

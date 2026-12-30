@@ -10,6 +10,7 @@ import (
 var decisionTools = []string{"approk_ask_decision", "approk_cancel_decision", "approk_get_decision", "approk_list_decisions"}
 
 func TestMCPDecisionToolsFollowTheRight(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	with := en.mcp(en.client("asker", store.Permissions{AskDecision: true}))
 	without := en.mcp(en.client("plain", store.Permissions{SubmitAdhoc: true}))
@@ -41,6 +42,7 @@ func TestMCPDecisionToolsFollowTheRight(t *testing.T) {
 }
 
 func TestMCPDecisionAskAndGetMatchREST(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	tok := en.client("asker", store.Permissions{AskDecision: true})
 	cs, rest := en.mcp(tok), en.bearer(tok)

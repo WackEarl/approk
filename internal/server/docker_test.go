@@ -14,6 +14,7 @@ import (
 // The approval view spells out what docker code does with the configured
 // details (container, operation, argv, user), not only the short code.
 func TestApprovalShowsDockerPlan(t *testing.T) {
+	t.Parallel()
 	f := dockerfake.New(t)
 	var opts envOptions
 	opts.extraExecutors = func(t *testing.T, cfg *config.Config) map[string]executor.Executor {

@@ -42,6 +42,7 @@ func releaseServer(t *testing.T, body string, status int) *httptest.Server {
 }
 
 func TestStatusPageShowsBuildAndChecks(t *testing.T) {
+	t.Parallel()
 	en := newEnvWith(t, withBuild(t, Build{Version: "v1.2.3", Commit: testCommit, Date: "2026-12-13T10:20:30Z"}, ""), hello())
 	alice := webLogin(t, en, "alice")
 	st, body := alice.page("/status")
@@ -74,6 +75,7 @@ func TestStatusPageShowsBuildAndChecks(t *testing.T) {
 }
 
 func TestStatusPageNeedsSignIn(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	anon := &caller{en: en, hc: &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	resp := anon.req("GET", "/status", nil, "")
@@ -85,6 +87,7 @@ func TestStatusPageNeedsSignIn(t *testing.T) {
 
 // The version is shown on the status page only: no page has a footer with it.
 func TestVersionOnlyOnTheStatusPage(t *testing.T) {
+	t.Parallel()
 	en := newEnvWith(t, withBuild(t, Build{Version: "v7.6.5"}, ""), hello())
 	alice := webLogin(t, en, "alice")
 	anon := &caller{en: en, hc: &http.Client{}}
@@ -107,6 +110,7 @@ func TestVersionOnlyOnTheStatusPage(t *testing.T) {
 // the sign-in page has no navigation and no link. The status page marks its
 // own link with aria-current, other pages do not.
 func TestStatusLinkInTheNavigation(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	alice := webLogin(t, en, "alice")
 	anon := &caller{en: en, hc: &http.Client{}}
@@ -150,6 +154,7 @@ func between(s, start, end string) string {
 }
 
 func TestStatusVersionIsEscaped(t *testing.T) {
+	t.Parallel()
 	en := newEnvWith(t, withBuild(t, Build{Version: "<script>alert(1)</script>", Commit: "<b>x</b>", Date: "<i>"}, ""), hello())
 	_, body := webLogin(t, en, "alice").page("/status")
 	if strings.Contains(body, "<script>alert(1)</script>") || strings.Contains(body, "<b>x</b>") || strings.Contains(body, "<i>") {
@@ -164,6 +169,7 @@ func TestStatusVersionIsEscaped(t *testing.T) {
 }
 
 func TestStatusPageWithoutBuildInfo(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	_, body := webLogin(t, en, "alice").page("/status")
 	if !strings.Contains(body, "<code>unknown</code>") || !strings.Contains(body, "<dd>unknown</dd>") {
@@ -172,6 +178,7 @@ func TestStatusPageWithoutBuildInfo(t *testing.T) {
 }
 
 func TestStatusPageLights(t *testing.T) {
+	t.Parallel()
 	t.Run("push on", func(t *testing.T) {
 		en := newEnvWith(t, withPusher(t, &fakePusher{key: "k"}), hello())
 		_, body := webLogin(t, en, "alice").page("/status")
@@ -194,6 +201,7 @@ func TestStatusPageLights(t *testing.T) {
 }
 
 func TestStatusPageUpdateHint(t *testing.T) {
+	t.Parallel()
 	newer := releaseServer(t, `{"tag_name":"v1.3.0","draft":false,"prerelease":false}`, 200)
 	same := releaseServer(t, `{"tag_name":"v1.2.3"}`, 200)
 	broken := releaseServer(t, `not json`, 200)
@@ -225,6 +233,7 @@ func parseUI(t *testing.T, ui string) *config.Config {
 
 // The update check is on unless ui.update_check is set to false.
 func TestUpdateCheckDefaultAndParsing(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, ui string
 		want     bool
@@ -261,6 +270,7 @@ func TestUpdateCheckDefaultAndParsing(t *testing.T) {
 }
 
 func TestUpdateCheckSwitch(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	if en.s.update != nil {
 		t.Error("a server without SetUpdateCheck must not check for updates")
@@ -276,6 +286,7 @@ func TestUpdateCheckSwitch(t *testing.T) {
 }
 
 func TestUpdateCheckNeverBlocksAndCaches(t *testing.T) {
+	t.Parallel()
 	var calls atomic.Int32
 	release := make(chan struct{})
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -318,6 +329,7 @@ func TestUpdateCheckNeverBlocksAndCaches(t *testing.T) {
 }
 
 func TestUpdateCheckFailureKeepsLastValue(t *testing.T) {
+	t.Parallel()
 	var fail atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		if fail.Load() {
@@ -350,6 +362,7 @@ func TestUpdateCheckFailureKeepsLastValue(t *testing.T) {
 }
 
 func TestUpdateCheckIgnoresWhatIsNotAStableRelease(t *testing.T) {
+	t.Parallel()
 	for _, body := range []string{
 		`{"tag_name":"v9.0.0","draft":true}`,
 		`{"tag_name":"v9.0.0","prerelease":true}`,
@@ -371,6 +384,7 @@ func TestUpdateCheckIgnoresWhatIsNotAStableRelease(t *testing.T) {
 }
 
 func TestNewerThan(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		latest, running string
 		want            bool
@@ -393,6 +407,7 @@ func TestNewerThan(t *testing.T) {
 }
 
 func TestBuildHelpers(t *testing.T) {
+	t.Parallel()
 	if got := NewBuild("v1", "abc", "2026-01-01T00:00:00Z"); got != (Build{"v1", "abc", "2026-01-01T00:00:00Z"}) {
 		t.Errorf("NewBuild overwrote the linker values: %+v", got)
 	}

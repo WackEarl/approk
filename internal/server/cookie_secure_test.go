@@ -69,6 +69,7 @@ func signInAndOut(t *testing.T, en *env, xfp string) (in, out bool) {
 // when a trusted proxy says X-Forwarded-Proto: https; the header of any other
 // peer is ignored.
 func TestSessionCookieSecure(t *testing.T) {
+	t.Parallel()
 	const (
 		httpURL  = "http://approk.example"
 		httpsURL = "https://approk.example"
@@ -110,6 +111,7 @@ func TestSessionCookieSecure(t *testing.T) {
 // A request that came in over TLS gets Secure cookies although base_url is
 // http://, whatever the proxy settings and headers say.
 func TestSecureCookieOverTLS(t *testing.T) {
+	t.Parallel()
 	en := cookieEnv(t, "http://approk.example")
 	r := httptest.NewRequest(http.MethodPost, "/login", nil)
 	r.RemoteAddr = "203.0.113.9:4000"

@@ -20,6 +20,7 @@ func windowAction(until time.Time) action.Action {
 // The window and its end show in the API and the pages; a person can revoke
 // the standing approval and restore it, a client can do neither.
 func TestStandingApprovalRevokeAndRestore(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	en := newEnv(t, windowAction(time.Now().Add(time.Hour)))
 	tok := en.client("bot", store.Permissions{Actions: []string{"*"}})
@@ -90,6 +91,7 @@ func TestStandingApprovalRevokeAndRestore(t *testing.T) {
 
 // After approval_until the page and the API say that an approval is needed.
 func TestStandingApprovalExpired(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, windowAction(time.Now().Add(-time.Minute)))
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	alice := en.session("alice")
@@ -112,6 +114,7 @@ func TestStandingApprovalExpired(t *testing.T) {
 // Only a person reads who revoked; a client sees that it was revoked and when.
 // Restore takes the version the caller saw: another one is a conflict.
 func TestStandingRevocationDetails(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, windowAction(time.Now().Add(time.Hour)))
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	alice := en.session("alice")
@@ -164,6 +167,7 @@ func TestStandingRevocationDetails(t *testing.T) {
 // A revocation does not stop a run that was queued before it: the answer and
 // the action page name it and offer to cancel it.
 func TestStandingRevocationNamesQueuedRuns(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, windowAction(time.Now().Add(time.Hour)))
 	alice := en.session("alice")
 	q := &store.Run{ID: "queued-run-1", ActionID: "auto", Kind: "fixed", ActionVersion: "v", Title: "Auto check", Category: "safe",
@@ -186,6 +190,7 @@ func TestStandingRevocationNamesQueuedRuns(t *testing.T) {
 
 // With approvals.min_approvals 2 a person can revoke but not restore (409).
 func TestStandingRestoreRefusedWithFourEyes(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, windowAction(time.Now().Add(time.Hour)))
 	en.cfg.Approvals.MinApprovals = 2
 	alice := en.session("alice")

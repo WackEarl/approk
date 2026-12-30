@@ -22,6 +22,7 @@ const (
 // The reason has its own block in the full width, is never cut in the page,
 // and is folded only on the run page and only when it is long.
 func TestReasonBlock(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot, alice := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}})), webLogin(t, en, "alice")
 	show := func(reason string) (run, approval string) {
@@ -56,6 +57,7 @@ func TestReasonBlock(t *testing.T) {
 
 // With a valid bot the reason is a quotation with its source.
 func TestDisplayReasonIsAQuotation(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, unlockAction())
 	bot, alice := portal(en), webLogin(t, en, "alice")
 	rr := requestUnlock(t, bot, "say \"hi\"\n</blockquote><script>x</script>", nil)
@@ -72,6 +74,7 @@ func TestDisplayReasonIsAQuotation(t *testing.T) {
 }
 
 func TestRiskLine(t *testing.T) {
+	t.Parallel()
 	one := func(id string, parts ...action.Part) action.Action {
 		return action.Action{ID: id, Title: id, Parts: parts}
 	}
@@ -102,6 +105,7 @@ func TestRiskLine(t *testing.T) {
 }
 
 func TestRunState(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot, alice := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}})), webLogin(t, en, "alice")
 	for _, c := range []struct {
@@ -154,6 +158,7 @@ func (h heldExecutor) Exec(_ context.Context, req executor.ExecRequest, _ io.Wri
 }
 
 func TestRunPageCancel(t *testing.T) {
+	t.Parallel()
 	h := heldExecutor{started: make(chan struct{}), release: make(chan struct{})}
 	var opts envOptions
 	opts.extraExecutors = func(*testing.T, *config.Config) map[string]executor.Executor {

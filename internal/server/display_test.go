@@ -101,6 +101,7 @@ func plainParam(name, value string) string {
 }
 
 func TestDisplayOnThePages(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, unlockAction())
 	bot := portal(en)
 	rr := requestUnlock(t, bot, "why", nil)
@@ -125,6 +126,7 @@ func TestDisplayOnThePages(t *testing.T) {
 }
 
 func TestDisplayOfAUserRequest(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, unlockAction())
 	alice := webLogin(t, en, "alice")
 	st, loc, body := alice.form("/actions/unlock/run", url.Values{"p_server": {"uptime-kuma"}, "p_bot": {"homey"}, "p_minutes": {"0"}})
@@ -146,6 +148,7 @@ func TestDisplayOfAUserRequest(t *testing.T) {
 // What a client writes never refuses the request; it is shown as without a
 // display block then.
 func TestDisplayFallsBack(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, unlockAction())
 	bot, alice := portal(en), webLogin(t, en, "alice")
 	for name, by := range map[string]string{"space": "ho mey", "direction": "homey\u202e", "long": strings.Repeat("a", 65), "empty": ""} {
@@ -165,6 +168,7 @@ func TestDisplayFallsBack(t *testing.T) {
 // Before the approval nothing is hidden silently: a value is open on the page,
 // except the parameters that the page names as standing only under Details.
 func TestDisplayHidesNothingBeforeTheApproval(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, unlockAction())
 	alice := webLogin(t, en, "alice")
 	long := strings.Repeat("x", 201)
@@ -204,6 +208,7 @@ func portal2(en *env) *caller {
 }
 
 func TestDisplayInboxCard(t *testing.T) {
+	t.Parallel()
 	b := unlockAction()
 	b.ID, b.Title, b.Display.Title = "unlock-more", "Unlock more", "More ${server}"
 	b.Parts = append(b.Parts, part("change", action.Reversible, "true"), part("drop", action.Irreversible, "true"))
@@ -235,6 +240,7 @@ func TestDisplayInboxCard(t *testing.T) {
 }
 
 func TestDisplayOnTheReviewPage(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	a := unlockAction()
 	a.Display.Highlight[0].Suffix = " <now>"
@@ -262,6 +268,7 @@ func compactJSON(b []byte) string {
 }
 
 func TestDisplayInTheAPI(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, unlockAction(), hello())
 	bot := portal(en)
 	rr := requestUnlock(t, bot, "why", nil)
@@ -314,6 +321,7 @@ func TestDisplayInTheAPI(t *testing.T) {
 }
 
 func TestDisplayRefusedForAdhoc(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
 	sub := map[string]any{"title": "T", "reason": "r", "parts": []action.Part{part("a", action.Safe, "true")}}
@@ -328,6 +336,7 @@ func TestDisplayRefusedForAdhoc(t *testing.T) {
 }
 
 func TestDisplayNoneWithoutTheBlock(t *testing.T) {
+	t.Parallel()
 	a := unlockAction()
 	a.Display = nil
 	en := newEnv(t, a)

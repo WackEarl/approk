@@ -16,6 +16,7 @@ import (
 // The sessions of one user are capped: the sign-in beyond the cap ends the
 // oldest session and says so in the audit log; another user is not touched.
 func TestSessionsPerUserAreCapped(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bob := en.session("admin")
 	first := en.session("alice")
@@ -54,6 +55,7 @@ func TestSessionsPerUserAreCapped(t *testing.T) {
 // up, so a recovery code that is padded with spaces inside (which the
 // normalization would remove) is refused and stays unused.
 func TestOverlongSecondFactorCodeIsRefused(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	alice := en.session("alice")
 	var setup totpSetup
@@ -81,6 +83,7 @@ func TestOverlongSecondFactorCodeIsRefused(t *testing.T) {
 }
 
 func TestMaskControl(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ in, want string }{
 		{"alice", "alice"},
 		{"", ""},
@@ -105,6 +108,7 @@ func TestMaskControl(t *testing.T) {
 // The audit name of a login request holds nothing that can start a line or
 // move the cursor, whether the name is short or cut.
 func TestAuditNameMasksControlCharacters(t *testing.T) {
+	t.Parallel()
 	for _, in := range []string{
 		"x\n{\"actor\":\"user:admin\"}",
 		"\x1b[2J\x00\r",
@@ -143,6 +147,7 @@ func jsonLoginFrom(t *testing.T, en *env, xff, user, pass string) int {
 // characters, in all three entries that carry the raw name (failed, throttled,
 // password too long).
 func TestLoginAuditActorHasNoControlCharacters(t *testing.T) {
+	t.Parallel()
 	en := newEnvWith(t, trustProxy(t, "127.0.0.0/8", "::1/128"))
 	hostile := "evil\n2026-01-01 login user:admin\x1b[2J\x00"
 	if st := jsonLoginFrom(t, en, "203.0.113.1", hostile, "wrong password!"); st != 401 {
@@ -179,6 +184,7 @@ func TestLoginAuditActorHasNoControlCharacters(t *testing.T) {
 
 // A name of 3 MiB (the body limit is 4 MiB) is one short audit entry.
 func TestHugeUserNameIsCutInTheAudit(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	huge := "a\nb" + strings.Repeat("x", 3<<20-3)
 	if st, _ := en.login(huge, "wrong password!", ""); st != 401 {

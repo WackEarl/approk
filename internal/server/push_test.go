@@ -85,6 +85,7 @@ func auditOf(t *testing.T, en *env, event string) []store.AuditEntry {
 }
 
 func TestPushIsOffWithoutAPusher(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	alice := webLogin(t, en, "alice")
 	var st pushState
@@ -111,6 +112,7 @@ func TestPushIsOffWithoutAPusher(t *testing.T) {
 }
 
 func TestPushEndpointsNeedAUserSession(t *testing.T) {
+	t.Parallel()
 	en := newEnvWith(t, withPusher(t, &fakePusher{key: "KEY"}))
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	var e struct{ Code string }
@@ -138,6 +140,7 @@ func TestPushEndpointsNeedAUserSession(t *testing.T) {
 }
 
 func TestPushViewersGetNothing(t *testing.T) {
+	t.Parallel()
 	en := newEnvWith(t, withPusher(t, &fakePusher{key: "KEY"}))
 	victor := webLogin(t, en, "victor")
 	var st pushState
@@ -155,6 +158,7 @@ func TestPushViewersGetNothing(t *testing.T) {
 }
 
 func TestAccountPageOffersNotifications(t *testing.T) {
+	t.Parallel()
 	en := newEnvWith(t, withPusher(t, &fakePusher{key: "BASE64URLKEY"}))
 	alice := webLogin(t, en, "alice")
 	_, body := alice.page("/account")
@@ -188,6 +192,7 @@ func TestAccountPageOffersNotifications(t *testing.T) {
 }
 
 func TestPushSubscribeListAndUnsubscribe(t *testing.T) {
+	t.Parallel()
 	en := newEnvWith(t, withPusher(t, &fakePusher{key: "KEY"}))
 	alice, admin := webLogin(t, en, "alice"), webLogin(t, en, "admin")
 	aid := userID(t, en, "alice")
@@ -291,6 +296,7 @@ func TestPushSubscribeListAndUnsubscribe(t *testing.T) {
 }
 
 func TestPushSubscribeValidation(t *testing.T) {
+	t.Parallel()
 	en := newEnvWith(t, withPusher(t, &fakePusher{key: "KEY"}))
 	alice := webLogin(t, en, "alice")
 	good := subscription(t, "https://push.example/a")
@@ -333,6 +339,7 @@ func TestPushSubscribeValidation(t *testing.T) {
 }
 
 func TestPushDeviceMovesToTheLatestUser(t *testing.T) {
+	t.Parallel()
 	en := newEnvWith(t, withPusher(t, &fakePusher{key: "KEY"}))
 	alice, admin := webLogin(t, en, "alice"), webLogin(t, en, "admin")
 	sub := subscription(t, "https://push.example/shared-browser")
@@ -351,6 +358,7 @@ func TestPushDeviceMovesToTheLatestUser(t *testing.T) {
 }
 
 func TestPushTestAndPrefs(t *testing.T) {
+	t.Parallel()
 	fp := &fakePusher{key: "KEY", n: 2}
 	en := newEnvWith(t, withPusher(t, fp))
 	alice := webLogin(t, en, "alice")
@@ -408,6 +416,7 @@ func TestPushTestAndPrefs(t *testing.T) {
 }
 
 func TestDeviceLabel(t *testing.T) {
+	t.Parallel()
 	for ua, want := range map[string]string{
 		chrome: "Chrome on Android",
 		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1": "Safari on iPhone",
@@ -469,6 +478,7 @@ func newPushRig(t *testing.T) *pushRig {
 // push service of the approver's browser; its link opens the approval page
 // (behind the login), and nothing is approved by the notification.
 func TestPushEndToEndFromApprovalToPage(t *testing.T) {
+	t.Parallel()
 	rig := newPushRig(t)
 	fake, keys, en, alice, ep := rig.fake, rig.keys, rig.en, rig.alice, rig.ep
 	var tst struct{ Queued int }
@@ -520,6 +530,7 @@ func TestPushEndToEndFromApprovalToPage(t *testing.T) {
 // withdraws the notification of the approver's browser: a close message with
 // the tag and the Topic of the announcement arrives at the push service.
 func TestPushDecisionWithdrawsTheNotification(t *testing.T) {
+	t.Parallel()
 	for _, how := range []string{"deny", "approve", "cancel"} {
 		t.Run(how, func(t *testing.T) {
 			rig := newPushRig(t)
@@ -566,6 +577,7 @@ func TestPushDecisionWithdrawsTheNotification(t *testing.T) {
 // When the browser replaces its subscription, the service worker
 // hands the new one to the server and the device keeps its identity.
 func TestPushResubscribeKeepsTheDevice(t *testing.T) {
+	t.Parallel()
 	en := newEnvWith(t, withPusher(t, &fakePusher{key: "KEY"}))
 	alice, admin := webLogin(t, en, "alice"), webLogin(t, en, "admin")
 	aid := userID(t, en, "alice")

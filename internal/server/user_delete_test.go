@@ -28,6 +28,7 @@ func getBody(t *testing.T, c *caller, path string) (int, string) {
 // TestAdminPageOffersDeleteUser: the users table on /admin has a Delete link
 // per user that leads to a confirmation page.
 func TestAdminPageOffersDeleteUser(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := en.session("admin")
 	st, body := getBody(t, adm, "/admin")
@@ -43,6 +44,7 @@ func TestAdminPageOffersDeleteUser(t *testing.T) {
 // The "New user" form on /admin tells password managers that it creates an
 // account: the username field is a username and the password a new one.
 func TestAdminNewUserFormAutocomplete(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	st, body := getBody(t, en.session("admin"), "/admin")
 	if st != 200 {
@@ -62,6 +64,7 @@ func TestAdminNewUserFormAutocomplete(t *testing.T) {
 // user's session ends, the user is gone from the list, and the audit log has
 // user_deleted.
 func TestDeleteUserWeb(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := en.session("admin")
 	alice := en.session("alice")
@@ -97,6 +100,7 @@ func TestDeleteUserWeb(t *testing.T) {
 // TestDeleteUserWebRefusals: CSRF is required, non-admins cannot delete, and
 // an admin cannot delete their own account or the last active admin.
 func TestDeleteUserWebRefusals(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := en.session("admin")
 	adminID := uidOf(t, en, "admin")
@@ -149,6 +153,7 @@ func userRow(t *testing.T, body, name string) string {
 // Delete is red (danger). On the delete confirmation page "Delete user" is
 // the red primary action and Cancel is neutral.
 func TestUserActionButtonStyles(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := en.session("admin")
 	if err := en.st.SetUserDisabled(t.Context(), uidOf(t, en, "victor"), true); err != nil {

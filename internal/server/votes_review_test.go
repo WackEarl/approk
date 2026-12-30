@@ -11,6 +11,7 @@ import (
 // review either, and the three places that show the progress agree: the API
 // answer, the review page and the approval inbox.
 func TestMinApprovalsDisabledVoterOfAStorageReviewDoesNotCount(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	en.cfg.Approvals.MinApprovals = 2
 	def := map[string]any{"id": "saved-y", "title": "Saved", "parts": []any{map[string]any{

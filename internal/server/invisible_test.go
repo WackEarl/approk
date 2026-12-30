@@ -35,6 +35,7 @@ func adhocSubmission(set func(sub, part map[string]any)) map[string]any {
 // reason, the ticket, the title, the title, purpose or a target of a part,
 // nor in the code. The answer names the field and the character as U+XXXX.
 func TestInvisibleSubmissionIsRefused(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	adhoc := en.bearer(en.client("adhoc", store.Permissions{SubmitAdhoc: true, Actions: []string{"hello"}}))
 	if st := adhoc.do("POST", "/api/v1/runs", adhocSubmission(nil), nil); st != 201 {
@@ -100,6 +101,7 @@ func TestInvisibleSubmissionIsRefused(t *testing.T) {
 // The request to revert a run has a reason and a ticket that the approver
 // reads as well.
 func TestInvisibleRevertRequestIsRefused(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	adhoc := en.bearer(en.client("adhoc", store.Permissions{SubmitAdhoc: true}))
 	var rr runResponse
@@ -175,6 +177,7 @@ func seedHidden(t *testing.T, en *env, runID string, ch rune) map[string]string 
 // another way) shows the character as <U+XXXX> on the approval page, on the
 // run page and in the lists, and no page has the character itself.
 func TestInvisibleStoredRunIsShownVisible(t *testing.T) {
+	t.Parallel()
 	for _, ch := range invisibleChars {
 		t.Run(fmt.Sprintf("U+%04X", ch), func(t *testing.T) {
 			en := newEnv(t, hello())
@@ -225,6 +228,7 @@ func TestInvisibleStoredRunIsShownVisible(t *testing.T) {
 // The raw text of the arguments and the JSON text of a value that holds a
 // document are shown with the characters made visible too (Show raw).
 func TestInvisibleRawArgumentsAreShownVisible(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, argsAction())
 	// The characters are in the text itself, not written as \u escapes.
 	inner := "{\"code\":\"echo \u202eA\"}"
@@ -252,6 +256,7 @@ func TestInvisibleRawArgumentsAreShownVisible(t *testing.T) {
 
 // Every character of the list is refused in the code of a submission.
 func TestInvisibleFurtherCharactersAreRefused(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	adhoc := en.bearer(en.client("adhoc", store.Permissions{SubmitAdhoc: true}))
 	chars := []rune{0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180F,
@@ -277,6 +282,7 @@ func TestInvisibleFurtherCharactersAreRefused(t *testing.T) {
 // Emoji selectors and other spaces are accepted, and the approval page writes
 // them as <U+XXXX>.
 func TestInvisibleAcceptedCharactersAreShownVisible(t *testing.T) {
+	t.Parallel()
 	chars := []rune{0xFE0E, 0xFE0F, 0x00A0, 0x1680, 0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005,
 		0x2006, 0x2007, 0x2008, 0x2009, 0x200A, 0x202F, 0x205F, 0x3000}
 	var code strings.Builder
@@ -300,6 +306,7 @@ func TestInvisibleAcceptedCharactersAreShownVisible(t *testing.T) {
 
 // Whatever is refused is also made visible, for every rune.
 func TestInvisibleRefusedIsAlwaysShown(t *testing.T) {
+	t.Parallel()
 	for r := rune(0); r <= utf8.MaxRune; r++ {
 		if !utf8.ValidRune(r) || !action.IsHiddenControl(r) {
 			continue

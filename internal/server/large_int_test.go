@@ -42,6 +42,7 @@ func (en *env) runs() []*store.Run {
 // The integer of a request is the one that is stored and that the approver
 // reads, whichever way the request came in.
 func TestLargeIntIsStoredAndShown(t *testing.T) {
+	t.Parallel()
 	rest := func(params string) func(*testing.T, *env) string {
 		return func(t *testing.T, en *env) string {
 			t.Helper()
@@ -102,6 +103,7 @@ func TestLargeIntIsStoredAndShown(t *testing.T) {
 // Two IDs that differ only in the last digit are two requests, and the same
 // ID as a number and as a string is one.
 func TestLargeIntRequestsAreNotMerged(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, largeIntAction())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	request := func(id string) string {
@@ -122,6 +124,7 @@ func TestLargeIntRequestsAreNotMerged(t *testing.T) {
 }
 
 func TestLargeIntOutOfRangeIsRefused(t *testing.T) {
+	t.Parallel()
 	const tooLarge = "9223372036854775808"
 	const want = "must be between -9223372036854775808 and 9223372036854775807"
 	en := newEnv(t, largeIntAction())
@@ -145,6 +148,7 @@ func TestLargeIntOutOfRangeIsRefused(t *testing.T) {
 
 // The structured result of a tool is the same JSON as its text.
 func TestLargeIntInToolResult(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, largeIntAction())
 	res, err := en.mcp(en.client("bot", store.Permissions{Actions: []string{"*"}})).CallTool(context.Background(), &mcp.CallToolParams{Name: "approk_list_actions"})
 	if err != nil {

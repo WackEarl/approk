@@ -8,6 +8,7 @@ import (
 
 // A-C2: a client with the cancel permission may cancel only its own runs.
 func TestClientWithCancelCannotCancelAnotherClientsRun(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction())
 	owner := en.bearer(en.client("owner", store.Permissions{Actions: []string{"*"}}))
 	other := en.bearer(en.client("other", store.Permissions{Actions: []string{"*"}, Cancel: true, ReadAllRuns: true}))
@@ -57,6 +58,7 @@ func TestClientWithCancelCannotCancelAnotherClientsRun(t *testing.T) {
 // The same over MCP: approk_cancel_run of another client's run is an error
 // and the run stays pending.
 func TestMCPClientCannotCancelAnotherClientsRun(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction())
 	owner := en.bearer(en.client("owner", store.Permissions{Actions: []string{"*"}}))
 	var run runResponse

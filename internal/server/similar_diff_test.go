@@ -37,6 +37,7 @@ func similarDiffEnv(t *testing.T) (en *env, alice *caller, web *caller, runID, a
 }
 
 func TestSimilarDiffOmittedOnApprovalPage(t *testing.T) {
+	t.Parallel()
 	en, _, web, runID, apID, lines, bytes := similarDiffEnv(t)
 	first := ""
 	for _, tc := range []struct {
@@ -90,6 +91,7 @@ func TestSimilarDiffOmittedOnApprovalPage(t *testing.T) {
 }
 
 func TestSimilarDiffOmittedInJSON(t *testing.T) {
+	t.Parallel()
 	en, alice, _, runID, _, lines, _ := similarDiffEnv(t)
 	en.cfg.Limits.DiffMaxLines = lines - 1
 	var got map[string]map[string]any

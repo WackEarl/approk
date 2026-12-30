@@ -25,6 +25,7 @@ func multipleOf(lo, hi int) func(map[string]any) {
 }
 
 func TestDecisionMultipleAskRules(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	tok := en.client("bot", store.Permissions{AskDecision: true})
 	bot, cs := en.bearer(tok), en.mcp(tok)
@@ -80,6 +81,7 @@ func newestDecision(t *testing.T, bot *caller, cs *mcp.ClientSession, id string)
 // The four ways to read a decision and the answer of the POST have the same
 // fields.
 func TestDecisionMultipleReadAndAnswer(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	tok := en.client("bot", store.Permissions{AskDecision: true})
 	bot, cs, alice := en.bearer(tok), en.mcp(tok), en.session("alice")
@@ -152,6 +154,7 @@ func TestDecisionMultipleReadAndAnswer(t *testing.T) {
 // The answers of the server have the form that api/openapi.yaml describes, and
 // the description names the newer fields.
 func TestOpenAPIDecisionAnswers(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	k := newContract(t, en)
 	bot, alice := en.bearer(en.client("bot", store.Permissions{AskDecision: true})), en.session("alice")
@@ -202,6 +205,7 @@ func TestOpenAPIDecisionAnswers(t *testing.T) {
 var checkboxRe = regexp.MustCompile(`<input type="checkbox" name="key" value="([^"]*)"([^>]*)>`)
 
 func TestDecisionMultiplePage(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice, victor := webLogin(t, en, "alice"), webLogin(t, en, "victor")
@@ -234,6 +238,7 @@ func TestDecisionMultiplePage(t *testing.T) {
 }
 
 func TestDecisionMultipleHint(t *testing.T) {
+	t.Parallel()
 	options := make([]store.DecisionOption, 4)
 	for _, tt := range []struct {
 		lo, hi int
@@ -270,6 +275,7 @@ func postDecision(t *testing.T, c *caller, id string, v url.Values) (int, string
 // message at the options; nothing is stored and the cookie of the checkbox
 // stays.
 func TestDecisionMultipleWrongInputKeepsTheForm(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -332,6 +338,7 @@ func TestDecisionMultipleWrongInputKeepsTheForm(t *testing.T) {
 // When the decision is not open any more, that is the message, whatever was
 // sent.
 func TestDecisionMultipleWrongInputOnClosedIsConflict(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -354,6 +361,7 @@ func TestDecisionMultipleWrongInputOnClosedIsConflict(t *testing.T) {
 
 // The tools say when to use multiple.
 func TestDecisionMultipleToolText(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	tools := toolNames(t, en.mcp(en.client("bot", store.Permissions{AskDecision: true})))
 	schema, _ := tools["approk_ask_decision"].InputSchema.(map[string]any)

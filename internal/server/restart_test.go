@@ -16,6 +16,7 @@ import (
 // card and in the warnings, so the approver knows that the run continues
 // after approk restarted itself.
 func TestApprovalShowsThatAPartRestartsApprok(t *testing.T) {
+	t.Parallel()
 	f := dockerfake.New(t)
 	f.Add("approk", dockerfake.Container{Image: "approk:1", Running: true, Health: "healthy"})
 	var opts envOptions
@@ -65,6 +66,7 @@ const restartNote = "The run waits for approk to restart. Cancel ends it as inte
 // A run that waits for approk to restart can be cancelled like a running one;
 // its page says what that does.
 func TestRunPageCancelWhileRestarting(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, action.Action{ID: "plain", Title: "t", Parts: []action.Part{{ID: "p", Title: "p", Purpose: "p", Category: action.Safe, Executor: "local",
 		Language: "bash", Code: "true", Timeout: action.Duration(time.Minute)}}})
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))

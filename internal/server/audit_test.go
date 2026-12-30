@@ -12,6 +12,7 @@ import (
 
 // A failing audit write used to vanish silently. It must be logged.
 func TestAuditFailureIsLogged(t *testing.T) {
+	t.Parallel()
 	st, err := store.Open(t.Context(), filepath.Join(t.TempDir(), "a.db"))
 	if err != nil {
 		t.Fatal(err)

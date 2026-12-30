@@ -21,6 +21,7 @@ import (
 // outline (internal/server/a11y/axe.mjs). It needs the npm packages of
 // internal/server/a11y (npm ci) and a browser, so it is skipped without them;
 // APPROK_REQUIRE_AXE=1 (CI) makes that a failure.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestAccessibilityAxe(t *testing.T) {
 	dir, err := filepath.Abs("a11y")
 	if err != nil {

@@ -17,6 +17,7 @@ func approvalExpiresIn(t *testing.T, en *env, runID string) time.Duration {
 }
 
 func TestRequestApprovalTTLOverAPI(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}, SubmitAdhoc: true}))
 
@@ -66,6 +67,7 @@ func TestRequestApprovalTTLOverAPI(t *testing.T) {
 }
 
 func TestRequestApprovalTTLOverMCP(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	cs := en.mcp(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	tools := toolNames(t, cs)

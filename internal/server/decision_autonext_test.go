@@ -60,6 +60,7 @@ func autoNextBox(page string) (found, checked bool) {
 }
 
 func TestDecisionAutoNextOffByDefault(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -88,6 +89,7 @@ func TestDecisionAutoNextOffByDefault(t *testing.T) {
 }
 
 func TestDecisionAutoNextOn(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -125,6 +127,7 @@ func TestDecisionAutoNextOn(t *testing.T) {
 }
 
 func TestDecisionAutoNextOutOfOrder(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -137,6 +140,7 @@ func TestDecisionAutoNextOutOfOrder(t *testing.T) {
 }
 
 func TestDecisionAutoNextClearsCookie(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -161,6 +165,7 @@ func TestDecisionAutoNextClearsCookie(t *testing.T) {
 }
 
 func TestDecisionAutoNextLastShowsEmptyState(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -178,6 +183,7 @@ func TestDecisionAutoNextLastShowsEmptyState(t *testing.T) {
 
 // An expired decision is never the target.
 func TestDecisionAutoNextSkipsExpired(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -196,6 +202,7 @@ func TestDecisionAutoNextSkipsExpired(t *testing.T) {
 
 // A second answer is refused with the page: no jump, the cookie stays as it is.
 func TestDecisionAutoNextConflictNoJump(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -215,6 +222,7 @@ func TestDecisionAutoNextConflictNoJump(t *testing.T) {
 // No target comes from the request: not from a field, a query parameter, a
 // header or the cookie.
 func TestDecisionAutoNextNoOpenRedirect(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -271,6 +279,7 @@ func TestDecisionAutoNextNoOpenRedirect(t *testing.T) {
 
 // The cookie is Secure by the rule of the session cookie (TestSessionCookieSecure).
 func TestDecisionAutoNextCookieSecure(t *testing.T) {
+	t.Parallel()
 	for _, tt := range []struct {
 		name, baseURL, xfp string
 		trusted            []string

@@ -23,6 +23,7 @@ const browserScriptExt = ".mjs"
 // Chromium, and only the CI job a11y installs them. It runs a list of tests, so
 // every browser test of this package has to match its -run expression.
 func TestCIRunsEveryBrowserTest(t *testing.T) {
+	t.Parallel()
 	run := a11yRunExpression(t)
 	files, err := filepath.Glob("*_test.go")
 	if err != nil {

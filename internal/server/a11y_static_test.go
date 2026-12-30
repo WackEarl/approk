@@ -15,6 +15,7 @@ import (
 // test run.
 
 func TestEveryTableHeaderHasAScope(t *testing.T) {
+	t.Parallel()
 	files, _ := filepath.Glob("templates/*.html")
 	th := regexp.MustCompile(`<th(\s[^>]*)?>`)
 	for _, f := range files {
@@ -31,6 +32,7 @@ func TestEveryTableHeaderHasAScope(t *testing.T) {
 }
 
 func TestPagesStartWithASkipLinkToTheMainContent(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction(), hello())
 	runID, apID := requestMixed(t, en)
 	alice := en.session("alice")
@@ -51,6 +53,7 @@ func TestPagesStartWithASkipLinkToTheMainContent(t *testing.T) {
 }
 
 func TestStyleSheetShowsKeyboardFocus(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("static/style.css")
 	if err != nil {
 		t.Fatal(err)
@@ -68,6 +71,7 @@ func TestStyleSheetShowsKeyboardFocus(t *testing.T) {
 }
 
 func TestLiveLogIsALogRegion(t *testing.T) {
+	t.Parallel()
 	b, _ := os.ReadFile("templates/run.html")
 	if !strings.Contains(string(b), `id="live-log" role="log" aria-live="off" aria-label="Live log" tabindex="0"`) {
 		t.Error("the live log is not a labelled, keyboard-scrollable log region")
@@ -75,6 +79,7 @@ func TestLiveLogIsALogRegion(t *testing.T) {
 }
 
 func TestFilterSelectsHaveAName(t *testing.T) {
+	t.Parallel()
 	b, _ := os.ReadFile("templates/runs.html")
 	if !strings.Contains(string(b), `<select name="state" aria-label="State">`) {
 		t.Error("the state filter has no accessible name")
@@ -87,6 +92,7 @@ func TestFilterSelectsHaveAName(t *testing.T) {
 // (The browser check sees the approval page, but only pages that can be
 // opened with GET.)
 func TestReviewPagesHaveTheBasics(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction(), hello())
 	runID, apID := requestMixed(t, en)
 	addFailedReview(t, en, runID, apID)
@@ -127,6 +133,7 @@ func TestReviewPagesHaveTheBasics(t *testing.T) {
 // basics: a heading, text next to the colour of the diff, a name for every
 // field of the form.
 func TestTemplatePagesHaveTheBasics(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot, alice := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true})), en.session("alice")
 	var runID string

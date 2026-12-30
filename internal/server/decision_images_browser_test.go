@@ -42,6 +42,7 @@ func screenshotPNG(t *testing.T, w, h int, accent color.RGBA) []byte {
 // TestDecisionImagesBrowser: a decision with a single picture and a
 // before/after table, as a phone and a desktop show it in both themes (see
 // internal/server/a11y/images.mjs).
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestDecisionImagesBrowser(t *testing.T) {
 	dir, err := filepath.Abs("a11y")
 	if err != nil {

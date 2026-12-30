@@ -30,6 +30,7 @@ var ticketRow = regexp.MustCompile(`(?s)<dt>Ticket</dt><dd>(.*?)</dd>`)
 // Every kind of stored ticket on the page of an approval, a run and a
 // decision, with and without a base URL.
 func TestTicketOnThePages(t *testing.T) {
+	t.Parallel()
 	link := func(href, text string) string {
 		return `<a href="` + html.EscapeString(href) + `" rel="noopener noreferrer">` + html.EscapeString(text) + `</a>`
 	}
@@ -114,6 +115,7 @@ func (en *env) setTicket(runID, ticket string) {
 
 // The form of an action takes every ticket; the hint is there with a base URL.
 func TestTicketInTheForm(t *testing.T) {
+	t.Parallel()
 	for _, base := range []string{ticketBase, ""} {
 		en := ticketEnv(t, base)
 		alice := webLogin(t, en, "alice")
@@ -151,6 +153,7 @@ func mustJSON(v any) []byte {
 // Every MCP tool that takes a ticket describes it with the same words, as
 // optional, and without the base URL.
 func TestMCPTicketSchema(t *testing.T) {
+	t.Parallel()
 	for base, want := range map[string]string{
 		ticketBase: "ticket ID, for example 888 (the page links it), or an absolute https:// URL; other text is shown without a link",
 		"":         "an absolute https:// URL (the page links it), a ticket ID, for example 888, or other text, shown without a link",
@@ -179,6 +182,7 @@ func TestMCPTicketSchema(t *testing.T) {
 // Over REST and MCP a decision gives the ticket as it is stored and its link;
 // a run gives the stored ticket. MCP and REST take the same.
 func TestTicketInAnswers(t *testing.T) {
+	t.Parallel()
 	for _, base := range []string{ticketBase, ""} {
 		en := ticketEnv(t, base)
 		tok := en.client("bot", store.Permissions{Actions: []string{"*"}, SubmitAdhoc: true, AskDecision: true})
@@ -227,6 +231,7 @@ func TestTicketInAnswers(t *testing.T) {
 // The filter ticket over REST and MCP: an ID and its URL find each other with a
 // base URL, and a decision of another client only with read_all_decisions.
 func TestTicketFilterOverRESTAndMCP(t *testing.T) {
+	t.Parallel()
 	for _, base := range []string{ticketBase, ""} {
 		en := ticketEnv(t, base)
 		v := &visibility{env: en}

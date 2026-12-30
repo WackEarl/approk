@@ -53,6 +53,7 @@ func docBody(paths ...string) map[string]any {
 }
 
 func TestDocumentImportStoresFileOfOwnClient(t *testing.T) {
+	t.Parallel()
 	en, dir := importEnv(t, 0)
 	shot := testPNG(t, 8, 6)
 	put(t, filepath.Join(dir, "bot", "run1", "before.png"), shot)
@@ -97,6 +98,7 @@ func TestDocumentImportStoresFileOfOwnClient(t *testing.T) {
 }
 
 func TestDocumentImportRefusals(t *testing.T) {
+	t.Parallel()
 	en, dir := importEnv(t, 200)
 	shot := testPNG(t, 4, 4)
 	if len(shot) > 200 {
@@ -232,6 +234,7 @@ func TestDocumentImportRefusals(t *testing.T) {
 }
 
 func TestDocumentImportOffWithoutImportDir(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{ShareDocument: true}))
 	var e map[string]any

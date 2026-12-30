@@ -74,6 +74,7 @@ func (h *holdSetup) inboxIDs(t *testing.T) []string {
 // held. The page of the approval itself still opens, with a banner, and the
 // request is announced (and listed) with the answer.
 func TestHeldApprovalIsNotInTheInbox(t *testing.T) {
+	t.Parallel()
 	h := newHoldSetup(t, nil)
 
 	if h.rr.State != store.StatePendingApproval || h.rr.ReviewHoldUntil == nil || h.rr.ApprovalURL == "" {
@@ -132,6 +133,7 @@ func TestHeldApprovalIsNotInTheInbox(t *testing.T) {
 
 // review.hold_until_answered: false is the old behaviour: in the inbox at once.
 func TestHoldOffShowsTheApprovalAtOnce(t *testing.T) {
+	t.Parallel()
 	off := false
 	h := newHoldSetup(t, &off)
 	if h.rr.ReviewHoldUntil != nil {
@@ -148,6 +150,7 @@ func TestHoldOffShowsTheApprovalAtOnce(t *testing.T) {
 
 // A person who has the link can decide a held request: a review is a hint.
 func TestHeldApprovalCanBeDecided(t *testing.T) {
+	t.Parallel()
 	h := newHoldSetup(t, nil)
 	if st := h.alice.do("POST", "/api/v1/approvals/"+h.apID+"/approve", map[string]any{}, nil); st != 200 {
 		t.Fatalf("approve a held approval: %d", st)
@@ -162,6 +165,7 @@ func TestHeldApprovalCanBeDecided(t *testing.T) {
 // The requester reads the hold in approk_get_approval and in the answer to
 // its own request, until the hold ends.
 func TestHoldIsVisibleToTheRequesterOverMCP(t *testing.T) {
+	t.Parallel()
 	en := newEnvWith(t, holdPolicy(t, nil), hello())
 	botTok := en.client("bot", store.Permissions{Actions: []string{"hello"}})
 	en.client("second", store.Permissions{Review: true})
@@ -209,6 +213,7 @@ func (en *env) lastRun(t *testing.T) *store.Run {
 // yet) must not say "expired": the deadline of the approval is another time
 // and may still be far away.
 func TestHeldApprovalBannerAfterTheHoldTime(t *testing.T) {
+	t.Parallel()
 	h := newHoldSetup(t, nil)
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(h.en.cfg.Paths.Data, "approk.db")+"?_pragma=busy_timeout(5000)")
 	if err != nil {

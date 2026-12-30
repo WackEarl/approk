@@ -12,6 +12,7 @@ import (
 // TestAccountPage: the name with its initial and role as the heading, and the
 // cards Security and Notifications, in every state of TOTP.
 func TestAccountPage(t *testing.T) {
+	t.Parallel()
 	const off, on = `<span class="state cancelled">Off</span>`, `<span class="state succeeded">On</span>`
 	en := newEnv(t)
 	alice := en.session("alice")

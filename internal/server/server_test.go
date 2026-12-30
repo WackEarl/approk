@@ -282,6 +282,7 @@ func approvalID(t *testing.T, u string) string {
 }
 
 func TestPublicEndpointsAndHeaders(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	resp, err := http.Get(en.srv.URL + "/healthz")
 	if err != nil {
@@ -317,6 +318,7 @@ func TestPublicEndpointsAndHeaders(t *testing.T) {
 }
 
 func TestLogoMatchesAssets(t *testing.T) {
+	t.Parallel()
 	a, _ := os.ReadFile("../../assets/logo.svg")
 	b, _ := os.ReadFile("static/logo.svg")
 	if len(a) == 0 || !bytes.Equal(a, b) {
@@ -325,6 +327,7 @@ func TestLogoMatchesAssets(t *testing.T) {
 }
 
 func TestClientFlow(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	other := hello()
 	other.ID, other.Title = "other", "Other"
@@ -438,6 +441,7 @@ func TestClientFlow(t *testing.T) {
 }
 
 func TestAdhocAndRateLimit(t *testing.T) {
+	t.Parallel()
 	limited := hello()
 	limited.ID, limited.RateLimit = "limited", &action.RateLimit{Max: 1, Per: action.Duration(time.Hour)}
 	en := newEnv(t, limited)
@@ -469,6 +473,7 @@ func TestAdhocAndRateLimit(t *testing.T) {
 }
 
 func TestLoginThrottling(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	c := en.bearer("")
 	for range 5 {
@@ -482,6 +487,7 @@ func TestLoginThrottling(t *testing.T) {
 }
 
 func TestSavedActionAPI(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	def := map[string]any{"id": "saved-hello", "title": "Saved hello", "parts": []any{map[string]any{
 		"id": "a", "title": "a", "purpose": "p", "category": "safe", "executor": "local", "language": "bash",
@@ -547,6 +553,7 @@ func TestSavedActionAPI(t *testing.T) {
 }
 
 func TestAdminAPI(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	adm := en.session("admin")
 	if st := en.session("alice").do("GET", "/api/v1/admin/users", nil, nil); st != 403 {
@@ -611,6 +618,7 @@ func webLogin(t *testing.T, en *env, user string) *caller {
 }
 
 func TestWebApprovalFlow(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	irr := action.Action{ID: "wipe", Title: "Wipe cache", Parts: []action.Part{part("wipe", action.Irreversible, "echo wiped")}}
 	en := newEnv(t, hello(), irr)
@@ -697,6 +705,7 @@ func TestWebApprovalFlow(t *testing.T) {
 }
 
 func TestWebActionsAndSubmissions(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAction: true}))
@@ -754,6 +763,7 @@ func TestWebActionsAndSubmissions(t *testing.T) {
 }
 
 func TestWebAdmin(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	adm := webLogin(t, en, "admin")
 	st, _, body := adm.form("/admin/clients", url.Values{"confirm_password": {password}, "name": {"web-bot"}, "actions": {"hello, group:demo"}, "read_audit": {"on"}})
@@ -786,6 +796,7 @@ func TestWebAdmin(t *testing.T) {
 }
 
 func TestSafeNext(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ in, want string }{
 		{"", "/"},
 		{"/", "/"},
@@ -822,6 +833,7 @@ func TestSafeNext(t *testing.T) {
 }
 
 func TestThemeSwitchControl(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	anon, admin := en.bearer(""), en.session("admin")
 	if st, login := anon.page("/"); st != 200 || !strings.Contains(login, `action="/login"`) {

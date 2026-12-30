@@ -9,6 +9,7 @@ import (
 
 // An open decision stays visible everywhere, however many newer ones exist.
 func TestDecisionsOpenAreComplete(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	en.client("bot", store.Permissions{AskDecision: true})
 	en.client("other", store.Permissions{AskDecision: true})

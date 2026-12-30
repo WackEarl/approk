@@ -107,6 +107,7 @@ func wantOn(t *testing.T, pages map[string]string, what, want string) {
 // every file with size and hash, the environment, and what is in both as text,
 // never as markup or as a hidden character.
 func TestDefinitionIsShownFilesAndEnvironment(t *testing.T) {
+	t.Parallel()
 	text := strings.Repeat("# line <b>one</b> & \"two\"\n", 400) + "echo LAST\u202eend\n"
 	shown := strings.ReplaceAll(text, "\u202e", "<U+202E>")
 	pages := definitionPages(t, func(a *action.Action) {
@@ -144,6 +145,7 @@ func TestDefinitionIsShownFilesAndEnvironment(t *testing.T) {
 // A hidden character in an env value (a version from before the check) is
 // written as text.
 func TestDefinitionIsShownHiddenCharacterInEnvironment(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	v := storeVersion(t, en, "pending", false, func(a *action.Action) { a.Env = map[string]string{"CMD": "ENV\u202eend"} })
 	_, page := webLogin(t, en, "alice").page("/submissions/" + v.ID)
@@ -152,6 +154,7 @@ func TestDefinitionIsShownHiddenCharacterInEnvironment(t *testing.T) {
 
 // An action without files and env has no empty sections.
 func TestDefinitionIsShownWithoutEmptySections(t *testing.T) {
+	t.Parallel()
 	for name, page := range definitionPages(t, func(*action.Action) {}) {
 		for _, no := range []string{">Files</h2>", ">Environment</h2>"} {
 			if strings.Contains(page, no) {
@@ -164,6 +167,7 @@ func TestDefinitionIsShownWithoutEmptySections(t *testing.T) {
 // A file that is not text is shown completely too: the readable code around
 // the other bytes stays, the bytes are marked.
 func TestDefinitionIsShownBinaryFile(t *testing.T) {
+	t.Parallel()
 	data := "echo FIRST\n\xff\x00\xfe\necho ü SECOND\n\x00\nbad\u202eend\n"
 	want := "echo FIRST\n<0xFF00FE>\necho ü SECOND\n<0x00>\nbad<U+202E>end\n"
 	check := func(t *testing.T, pages map[string]string) {
@@ -195,6 +199,7 @@ func TestDefinitionIsShownBinaryFile(t *testing.T) {
 
 // fileText keeps every byte: taking the marks back gives the file.
 func TestDefinitionIsShownWithEveryByte(t *testing.T) {
+	t.Parallel()
 	mark := regexp.MustCompile(`<0x([0-9A-F]+)>`)
 	back := func(s string) string {
 		return mark.ReplaceAllStringFunc(s, func(m string) string {
@@ -226,6 +231,7 @@ func randomBytes(n int) []byte {
 
 // The largest file that is allowed, with random bytes, is delivered in full.
 func TestDefinitionIsShownLargeBinaryFile(t *testing.T) {
+	t.Parallel()
 	data := randomBytes(1 << 20)
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
@@ -252,6 +258,7 @@ func TestDefinitionIsShownLargeBinaryFile(t *testing.T) {
 // The definition of a parameter is shown with its default (also false, 0 and
 // the empty text) and its description.
 func TestDefinitionIsShownParameters(t *testing.T) {
+	t.Parallel()
 	pages := definitionPages(t, func(a *action.Action) {
 		a.Description = "What <b>it</b>\u202e does"
 		a.Params = []action.Param{
@@ -286,6 +293,7 @@ func TestDefinitionIsShownParameters(t *testing.T) {
 // field of the form. The pages say that there is one, and an empty field uses
 // it.
 func TestDefinitionIsShownWithoutSecretDefault(t *testing.T) {
+	t.Parallel()
 	const value = "hunter2hunter2"
 	secrets := func(a *action.Action) {
 		a.Params = []action.Param{
@@ -339,6 +347,7 @@ func TestDefinitionIsShownWithoutSecretDefault(t *testing.T) {
 // that are set, and nothing for the ones that are not. The approval of a run
 // does not: they were applied when the run was created.
 func TestDefinitionIsShownLimitsForNewRuns(t *testing.T) {
+	t.Parallel()
 	const (
 		rate     = `<dt>Rate limit</dt><dd>at most 6 runs per 1h0m0s, per client and in total</dd>`
 		cooldown = `<dt>Cooldown</dt><dd>2m0s between two runs, per client and in total</dd>`
@@ -370,6 +379,7 @@ func TestDefinitionIsShownLimitsForNewRuns(t *testing.T) {
 // Every script of a revert and of a backup is shown with its own timeout, the
 // tests also with their tries.
 func TestDefinitionIsShownLimitsOfRevertAndBackup(t *testing.T) {
+	t.Parallel()
 	step := func(name string, timeout, tries, every, testTimeout int) *action.Step {
 		sec := func(n int) action.Duration { return action.Duration(time.Duration(n) * time.Second) }
 		return &action.Step{Run: "echo " + name, Timeout: sec(timeout),

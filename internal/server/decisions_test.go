@@ -49,6 +49,7 @@ func decisionBody(tweak func(map[string]any)) map[string]any {
 func withoutCSRF(c *caller) *caller { cp := *c; cp.csrf = ""; return &cp }
 
 func TestDecisionAskNeedsTheRight(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	plain := en.bearer(en.client("plain", store.Permissions{}))
 	var e map[string]any
@@ -67,6 +68,7 @@ func TestDecisionAskNeedsTheRight(t *testing.T) {
 }
 
 func TestDecisionAskReadAnswerFlow(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	other := en.bearer(en.client("other", store.Permissions{AskDecision: true}))
@@ -151,6 +153,7 @@ func TestDecisionAskReadAnswerFlow(t *testing.T) {
 }
 
 func TestDecisionAskRefusesBadInput(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	set := func(k string, v any) map[string]any { return decisionBody(func(m map[string]any) { m[k] = v }) }
@@ -174,6 +177,7 @@ func TestDecisionAskRefusesBadInput(t *testing.T) {
 }
 
 func TestDecisionContextAndCommentRules(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := en.session("alice")
@@ -200,6 +204,7 @@ func TestDecisionContextAndCommentRules(t *testing.T) {
 }
 
 func TestDecisionLimitOfOpenOnes(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	for range en.cfg.Decisions.MaxOpenPerClient {

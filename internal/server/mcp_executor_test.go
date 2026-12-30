@@ -14,6 +14,7 @@ import (
 // The approval view spells out which tool an mcp part calls, on which
 // server, with which arguments and expectation; secrets only by source.
 // A request whose arguments the tool's schema refuses gets no approval.
+// Not parallel: sets environment variables of the process.
 func TestApprovalShowsMCPPlan(t *testing.T) {
 	const token = "mcp-plan-token"
 	f := mcpfake.New(token, mcpfake.Options{})

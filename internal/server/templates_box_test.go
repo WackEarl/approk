@@ -13,6 +13,7 @@ import (
 // the very end, after the log, and not a card above the buttons, the parts and
 // the log of every approved ad-hoc run.
 func TestSaveAsTemplateIsAClosedBoxAtTheEnd(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
 	alice := en.session("alice")
@@ -54,6 +55,7 @@ func TestSaveAsTemplateIsAClosedBoxAtTheEnd(t *testing.T) {
 
 // The ID of the template is proposed from the title, unless that ID is taken.
 func TestSaveAsTemplateProposesTheActionID(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
 	alice := en.session("alice")
@@ -79,6 +81,7 @@ func TestSaveAsTemplateProposesTheActionID(t *testing.T) {
 }
 
 func TestSuggestTemplateID(t *testing.T) {
+	t.Parallel()
 	for title, want := range map[string]string{
 		"Deploy web":                         "deploy-web",
 		"  Restart nginx (host-3)! ":         "restart-nginx-host-3",
@@ -108,6 +111,7 @@ func TestSuggestTemplateID(t *testing.T) {
 // it is the target of the address (checked in a browser by
 // TestSaveAsTemplateBrowser).
 func TestSimilarHintLinksToTheTemplateBox(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
 	alice := en.session("alice")

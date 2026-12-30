@@ -45,6 +45,7 @@ func trustProxy(t *testing.T, nets ...string) envOptions {
 // client address from X-Forwarded-For, so failures of one client do not
 // lock out everybody else.
 func TestLoginThrottlePerClientBehindProxy(t *testing.T) {
+	t.Parallel()
 	en := newEnvWith(t, trustProxy(t, "127.0.0.0/8", "::1/128"))
 	for i := range 50 {
 		if st := loginFrom(t, en, "203.0.113.5", fmt.Sprintf("nobody%d", i), "wrong password!"); st != 401 {
@@ -66,6 +67,7 @@ func TestLoginThrottlePerClientBehindProxy(t *testing.T) {
 // Without trusted proxies X-Forwarded-For is ignored: a client cannot pick
 // a fresh address for every attempt.
 func TestLoginThrottleIgnoresForwardedForByDefault(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	for i := range 50 {
 		if st := loginFrom(t, en, fmt.Sprintf("203.0.113.%d", i), fmt.Sprintf("nobody%d", i), "wrong password!"); st != 401 {
@@ -78,6 +80,7 @@ func TestLoginThrottleIgnoresForwardedForByDefault(t *testing.T) {
 }
 
 func TestClientIP(t *testing.T) {
+	t.Parallel()
 	trusted := []netip.Prefix{netip.MustParsePrefix("10.0.0.0/8")}
 	cases := []struct {
 		remote, xff string
@@ -116,6 +119,7 @@ func TestClientIP(t *testing.T) {
 // never reached the per-address limit, so it could go on with the next
 // account.
 func TestLoginThrottleCountsAttemptsOnLockedAccount(t *testing.T) {
+	t.Parallel()
 	for name, tc := range map[string]struct {
 		trusted []string
 		xff     func(client string) string
@@ -151,6 +155,7 @@ func TestLoginThrottleCountsAttemptsOnLockedAccount(t *testing.T) {
 // from X-Forwarded-For behind a trusted proxy, otherwise the TCP peer, and a
 // header sent by an untrusted peer is never used.
 func TestLoginAuditNamesClientAddress(t *testing.T) {
+	t.Parallel()
 	audited := func(t *testing.T, en *env, event string) string {
 		t.Helper()
 		es, err := en.st.SearchAudit(t.Context(), store.AuditFilter{Event: event, Limit: 10})

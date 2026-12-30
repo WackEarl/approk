@@ -59,6 +59,7 @@ func checkSessionCookie(t *testing.T, what string, ck *http.Cookie) {
 // A state-changing POST with the session cookie but without the CSRF token
 // is still refused.
 func TestSessionCookieIsSameSiteLax(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction(), hello())
 
 	// Web sign-in.
@@ -171,6 +172,7 @@ func decodeBody(t *testing.T, resp *http.Response, out any) {
 // web and API route that decides or changes a run refuses GET, and opening
 // the approval page leaves the approval pending.
 func TestGetNeverDecidesAnApproval(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction(), hello())
 	alice := webLogin(t, en, "alice")
 	runID, apID := requestMixed(t, en)

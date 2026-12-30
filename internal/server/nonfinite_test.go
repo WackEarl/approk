@@ -30,6 +30,7 @@ parts:
 // A definition with a value that JSON cannot hold is refused like any other
 // invalid definition. Over MCP it used to end the whole process.
 func TestSubmitNonFinite(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	tok := en.client("bot", store.Permissions{SubmitAction: true})
 	bot, cs := en.bearer(tok), en.mcp(tok)
@@ -79,6 +80,7 @@ func TestSubmitNonFinite(t *testing.T) {
 // The SDK runs a tool in a goroutine without a recover: a panic there must
 // not end the process, and the client must not read what it was.
 func TestMCPToolPanic(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	var log bytes.Buffer
 	en.s.log = slog.New(slog.NewTextHandler(&log, nil))

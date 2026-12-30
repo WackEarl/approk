@@ -55,6 +55,7 @@ func partState(t *testing.T, en *env, runID, part string) string {
 }
 
 func TestRunPageOffersTheRemainingRevertToApprovers(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	en := newEnv(t, haltingAction("true"), hello())
 	id := haltedRun(t, en)
@@ -86,6 +87,7 @@ func TestRunPageOffersTheRemainingRevertToApprovers(t *testing.T) {
 }
 
 func TestRemainingRevertWebNeedsConfirmationAndStartsOnce(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	en := newEnv(t, haltingAction("sleep 0.4"))
 	id := haltedRun(t, en)
@@ -168,6 +170,7 @@ func TestRemainingRevertWebNeedsConfirmationAndStartsOnce(t *testing.T) {
 }
 
 func TestRemainingRevertAPI(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	en := newEnv(t, haltingAction("true"))
 	id := haltedRun(t, en)
@@ -226,6 +229,7 @@ func TestRemainingRevertAPI(t *testing.T) {
 }
 
 func TestRemainingRevertIsRefusedAfterConfigChange(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	en := newEnv(t, haltingAction("true"))
 	id := haltedRun(t, en)
@@ -260,6 +264,7 @@ func TestRemainingRevertIsRefusedAfterConfigChange(t *testing.T) {
 }
 
 func TestRevertButtonIsATouchTarget(t *testing.T) {
+	t.Parallel()
 	css, err := os.ReadFile("static/style.css")
 	if err != nil {
 		t.Fatal(err)
