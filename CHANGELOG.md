@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- **Breaking** for scripts that call `POST /api/v1/me/totp`: setting up TOTP asks for the password. Send `{"password": "..."}`; the account page has a field for it (Vikunja 774).
 - Cards and messages have no coloured stripe on the left any more. The risk stands in a filled row at the top of the card, with a symbol and words (Vikunja 747).
 - A message says in a row at its top what kind it is (Done, Denied, Note, Token, Error), with its own colour and symbol, so a denial no longer looks like a success. The texts after denying are now "The request was denied." and "The submission was denied." (Vikunja 813).
 - An `https://` URL as the ticket of a run is a link on the approval and run page, also without `tickets.base_url`. Spaces around a ticket and the `#` in front of an ID are removed when it is sent (Vikunja 754).

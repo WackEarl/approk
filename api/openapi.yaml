@@ -297,6 +297,16 @@ paths:
       security:
         - cookieAuth: []
           csrfToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [password]
+              properties:
+                password:
+                  type: string
       responses:
         "200":
           description: The secret and the QR code.
@@ -313,16 +323,24 @@ paths:
                   qr_png:
                     type: string
                     description: The QR code as a PNG image, Base64 encoded.
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthorized"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          description: Not signed in as a user with a CSRF token, or the password is missing or wrong (`bad_login`).
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Error"
         "409":
           description: TOTP is already on (`conflict`), or the server has no `APPROK_SECRET_KEY` (`no_secret_key`).
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Error"
+        "429":
+          $ref: "#/components/responses/TooManyRequests"
     delete:
       tags: [Auth]
       operationId: disableTOTP

@@ -50,7 +50,7 @@ func totpSession(t *testing.T, en *env, confirm bool) (*caller, totpSetup, []str
 	t.Helper()
 	c := en.session("alice")
 	var setup totpSetup
-	if st := c.do("POST", "/api/v1/me/totp", map[string]any{}, &setup); st != 200 {
+	if st := c.do("POST", "/api/v1/me/totp", map[string]string{"password": password}, &setup); st != 200 {
 		t.Fatal(st)
 	}
 	var conf struct {
@@ -86,7 +86,7 @@ func TestTOTPThrottleParallel(t *testing.T) {
 	}
 }
 
-// A success clears the count, whether it was a confirmation or a removal.
+// The password clears the count, at the setup and at the removal.
 func TestTOTPThrottleParallelSuccessClearsTheCount(t *testing.T) {
 	en := newEnv(t)
 	c, setup, _ := totpSession(t, en, false)
@@ -99,6 +99,9 @@ func TestTOTPThrottleParallelSuccessClearsTheCount(t *testing.T) {
 	}
 	for range 4 {
 		confirm("not-a-code", 400)
+	}
+	if st := c.do("POST", "/api/v1/me/totp", map[string]string{"password": password}, &setup); st != 200 {
+		t.Fatal(st)
 	}
 	var conf struct {
 		Codes []string `json:"recovery_codes"`
@@ -118,7 +121,7 @@ func TestTOTPThrottleParallelSuccessClearsTheCount(t *testing.T) {
 		disable(password, "not-a-code", 403)
 	}
 	disable(password, conf.Codes[0], 200)
-	if st := c.do("POST", "/api/v1/me/totp", map[string]any{}, &setup); st != 200 {
+	if st := c.do("POST", "/api/v1/me/totp", map[string]string{"password": password}, &setup); st != 200 {
 		t.Fatal(st)
 	}
 	for range 5 {

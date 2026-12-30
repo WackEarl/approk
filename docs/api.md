@@ -75,7 +75,7 @@ fails the tests.
 |---|---|---|
 | `POST /auth/login`, `POST /auth/logout` | user | sign in and out |
 | `GET /me` | any | current user or client |
-| `POST /me/totp`, `POST /me/totp/confirm`, `DELETE /me/totp` | user | set up TOTP (returns secret and QR code), confirm with `{code}` (returns 10 recovery codes once), turn off with `{password, code}` |
+| `POST /me/totp`, `POST /me/totp/confirm`, `DELETE /me/totp` | user | set up TOTP with `{password}` (returns secret and QR code), confirm with `{code}` (returns 10 recovery codes once), turn off with `{password, code}` |
 | `GET /me/push`, `POST /me/push/subscriptions`, `POST /me/push/status`, `POST /me/push/resubscribe`, `DELETE /me/push/subscriptions/{id}`, `POST /me/push/unsubscribe`, `POST /me/push/test`, `PUT /me/push/prefs` | user | Web Push devices and choices of the signed-in user (see [Push notifications](push.md)) |
 | `GET /actions`, `GET /actions/{id}` | any | fixed actions (clients only see allowed ones); in the definition of `GET /actions/{id}` the `default` of a `secret` parameter is `"***"` |
 | `POST /actions/{id}/runs` | client, approver | request a run `{params, reason, ticket, dry_run, approval_ttl}`. `dry_run: true` runs the parts with `dry_run: true` as a dry run first, then the request goes on as usual (with `approval: none` the action runs for real); if no part has it, `warnings` says that no dry run was run |

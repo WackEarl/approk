@@ -666,11 +666,11 @@ func TestOpenAPIResponsesMatchServer(t *testing.T) {
 	k.do(viewer, "getDocument", id("nope"), "", nil, 404)
 
 	// TOTP.
-	setup := asMap(t, k.do(approver, "startTOTP", nil, "", nil, 200))
+	setup := asMap(t, k.do(approver, "startTOTP", nil, "", map[string]string{"password": password}, 200))
 	k.do(approver, "confirmTOTP", nil, "", map[string]string{"code": "000000"}, 400)
 	confirmed := asMap(t, k.do(approver, "confirmTOTP", nil, "", map[string]string{"code": code(t, field(t, setup, "secret"), time.Now())}, 200))
 	recovery := confirmed["recovery_codes"].([]any)
-	k.do(approver, "startTOTP", nil, "", nil, 409)
+	k.do(approver, "startTOTP", nil, "", map[string]string{"password": password}, 409)
 	k.do(approver, "disableTOTP", nil, "", map[string]string{"password": password, "code": recovery[0].(string)}, 200)
 	k.do(approver, "disableTOTP", nil, "", map[string]string{"password": password, "code": "x"}, 409)
 

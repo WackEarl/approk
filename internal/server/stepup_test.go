@@ -590,12 +590,12 @@ func TestWebTOTPSetup(t *testing.T) {
 	if st := badCSRF(c, "/account/totp", url.Values{}); st != 403 {
 		t.Errorf("without CSRF: %d, want 403", st)
 	}
-	st, _, body := c.form("/account/totp", nil)
+	st, _, body := c.form("/account/totp", url.Values{"password": {password}})
 	if st != 200 || totpKeyRe.FindString(body) == "" || !strings.Contains(body, "data:image/png;base64,") {
 		t.Errorf("setup: %d, want the page with the key and the QR code", st)
 	}
 	freshTOTP(t, en, "alice")
-	st, _, body = c.form("/account/totp", nil)
+	st, _, body = c.form("/account/totp", url.Values{"password": {password}})
 	if st != 409 || !strings.Contains(body, "already enabled") || totpKeyRe.FindString(body) != "" {
 		t.Errorf("setup while TOTP is on: %d, want 409 without a key", st)
 	}
@@ -614,7 +614,7 @@ func TestWebTOTPConfirm(t *testing.T) {
 	if st, _, _ := c.form("/account/totp/confirm", url.Values{"code": {"123456"}}); st != 409 {
 		t.Errorf("confirm without a setup: %d, want 409", st)
 	}
-	_, _, body := c.form("/account/totp", nil)
+	_, _, body := c.form("/account/totp", url.Values{"password": {password}})
 	key := totpKeyRe.FindStringSubmatch(body)
 	if key == nil {
 		t.Fatal("no key on the page")
@@ -705,4 +705,66 @@ func TestWebSetCallback(t *testing.T) {
 	if st, _, _ := adm.form("/admin/clients/nobody/callback", form("", password)); st != 404 {
 		t.Errorf("unknown client: %d, want 404", st)
 	}
+}
+
+// Wrong codes at the confirmation of a setup count for the admin actions too.
+func TestWrongConfirmCodesLockAdminActions(t *testing.T) {
+	en := newEnv(t)
+	adm := en.session("admin")
+	if r := adm.send("POST", "/api/v1/me/totp", map[string]string{"password": password}); r.status != 200 {
+		t.Fatalf("setup: %d %s", r.status, r.excerpt())
+	}
+	for range 5 {
+		if r := adm.send("POST", "/api/v1/me/totp/confirm", map[string]string{"code": wrongCode}); r.status != 400 {
+			t.Fatalf("confirm: %d %s", r.status, r.excerpt())
+		}
+	}
+	in := map[string]any{"name": "locked", "confirm_password": password}
+	if r := adm.send("POST", "/api/v1/admin/clients", in); r.status != 429 {
+		t.Errorf("admin action after wrong codes: %d %s, want 429", r.status, r.excerpt())
+	}
+}
+
+// A revoked client is not found before the code is checked.
+func TestRevokedClientUsesNoCode(t *testing.T) {
+	en := newEnv(t)
+	adm := en.session("admin")
+	gone, _ := en.clientRow("gone", store.Permissions{})
+	live, _ := en.clientRow("live", store.Permissions{})
+	otp, recovery := freshTOTP(t, en, "admin")
+	revoke := map[string]string{"confirm_password": password, "confirm_code": recovery[0]}
+	if r := adm.send("DELETE", "/api/v1/admin/clients/"+gone.ID, revoke); r.status != 200 {
+		t.Fatalf("revoke: %d %s", r.status, r.excerpt())
+	}
+	in := map[string]string{"confirm_password": password, "confirm_code": otp}
+	for _, req := range [][2]string{{"POST", "/api/v1/admin/clients/" + gone.ID + "/rotate"}, {"DELETE", "/api/v1/admin/clients/" + gone.ID}} {
+		if r := adm.send(req[0], req[1], in); r.status != 404 {
+			t.Errorf("%s %s: %d %s, want 404", req[0], req[1], r.status, r.excerpt())
+		}
+	}
+	for _, action := range []string{"rotate", "revoke"} {
+		path := "/admin/clients/" + gone.ID + "/" + action
+		if st, _, _ := adm.form(path, url.Values{"confirm_password": {password}, "confirm_code": {otp}}); st != 404 {
+			t.Errorf("%s: %d, want 404", path, st)
+		}
+	}
+	if r := adm.send("POST", "/api/v1/admin/clients/"+live.ID+"/rotate", in); r.status != 200 {
+		t.Errorf("the code after the refused requests: %d %s, want 200", r.status, r.excerpt())
+	}
+}
+
+// An invalid "New client" form is refused before the code is checked.
+func TestWebNewClientInvalidInputUsesNoCode(t *testing.T) {
+	en := newEnv(t)
+	adm := en.session("admin")
+	otp, _ := freshTOTP(t, en, "admin")
+	create := func(name string, want int) {
+		t.Helper()
+		v := url.Values{"name": {name}, "confirm_password": {password}, "confirm_code": {otp}}
+		if st, _, _ := adm.form("/admin/clients", v); st != want {
+			t.Fatalf("new client %q: %d, want %d", name, st, want)
+		}
+	}
+	create("not a name", 400)
+	create("valid-name", 200)
 }
