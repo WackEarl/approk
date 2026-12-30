@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A script part that the sandbox refuses because signals cannot be scoped shows the full sandbox line on the run page, like the preview before the run. Before, the line had no profile and `uid 0:0` (Vikunja 777).
 - `provision.clients.NAME.actions` is checked, created and reconciled with the spaces around an entry removed: an entry repeated with a space is reported before anything is created, and `reconcile_permissions` no longer writes the space into the rights of a client (Vikunja 750).
 - A negative value of `limits.parts.soft_limit_chars`, `limits.parts.hard_limit_chars`, `limits.max_file_bytes`, `limits.max_value_bytes`, `limits.max_log_bytes`, `limits.max_parallel_runs` or `limits.max_pending_per_client` is reported with the name of the key instead of being accepted (a negative `max_parallel_runs` crashed approk), and the metrics count the pages `/decisions`, `/status` and `/inbox` as `web` instead of `other` (Vikunja 601).
 - An open decision no longer disappears from the inbox, the counters, `/decisions` and `GET /decisions` when 1000 newer decisions exist. Of more than 200 open decisions the 200 oldest are listed (Vikunja 676).
