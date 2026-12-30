@@ -719,7 +719,7 @@ A backup that can be restored has **five** parts:
 approk backup /data/backup/approk-$(date +%F).db
 ```
 
-The copy is created with mode `0600` (it contains password hashes and encrypted secrets) and an existing file is never overwritten. Copy it, the archive and the other files off the host, and test a restore now and then.
+The copy is created with mode `0600` (it contains password hashes and encrypted secrets) and an existing file is never overwritten. The command works while approk runs and while it is stopped. It only reads the database: nothing is migrated, and the copy has the same schema version as the database, also when the command comes from a newer image. Without a database it exits with 1 and creates nothing. Copy the file, the archive and the other files off the host, and test a restore now and then.
 
 ## Restore
 
@@ -733,11 +733,13 @@ Runs that were active when the backup was taken are marked `interrupted` when th
 ## Upgrade
 
 1. Read the [CHANGELOG](../CHANGELOG.md) for the versions in between, especially "Security" and "Changed".
-2. Take a [backup](#backup).
+2. Take a [backup](#backup). The old and the new version can both do it: `approk backup` does not migrate the database.
 3. Pull the new image tag or replace the binary and restart. Pin an exact version, or the major tag (`1`) if you want every compatible update; verify the image as described in [releasing.md](releasing.md).
 4. Check the startup log and `approk doctor`. Open approvals whose sandbox configuration changed go stale and have to be requested again.
 
 Database migrations are embedded in the binary, numbered and run automatically at start, inside the server process. They only go forward. A database written by a newer version is refused by an older binary ("database schema version … is newer than this binary"), so **downgrading means restoring the backup from before the upgrade**. See [stability.md](stability.md).
+
+Only the start of the server (`approk serve`) migrates an existing database. `approk user` and `approk client` of a newer version refuse an older one ("database schema version … is older than this binary") and change nothing: start the server with the new version first, then run the command again.
 
 ### Dry runs are opt-in from 1.3.0 on
 

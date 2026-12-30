@@ -48,6 +48,23 @@ func loadMigrations(fsys fs.FS) ([]migration, error) {
 	return out, nil
 }
 
+// LatestSchema is the schema version that Open migrates a database to.
+func LatestSchema() (int, error) {
+	ms, err := loadMigrations(migrationFS)
+	return len(ms), err
+}
+
+// SchemaVersion returns the schema version of the database, 0 when no
+// migration was ever applied to it. It changes nothing.
+func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
+	var tables, version int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_migrations'`).Scan(&tables); err != nil || tables == 0 {
+		return 0, err
+	}
+	err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MAX(version), 0) FROM schema_migrations`).Scan(&version)
+	return version, err
+}
+
 // migrate applies pending migrations in order, each in its own transaction.
 func migrate(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)`); err != nil {

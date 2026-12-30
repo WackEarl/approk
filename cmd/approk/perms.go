@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"os"
@@ -12,7 +14,6 @@ import (
 
 	"github.com/WackEarl/approk/internal/config"
 	"github.com/WackEarl/approk/internal/executor"
-	"github.com/WackEarl/approk/internal/store"
 )
 
 // privateUmask sets umask 077 and returns the function that restores the old
@@ -23,13 +24,25 @@ func privateUmask() (restore func()) {
 	return func() { syscall.Umask(old) }
 }
 
-// backupTo writes a database copy. A missing directory is created private
-// (0700): backups hold password hashes and sealed secrets.
-func backupTo(ctx context.Context, st *store.Store, path string) error {
+// backup writes a copy of the database to path. The database itself stays as
+// it is, also when its schema is older or newer than the one of this version.
+// A missing directory is created private (0700): backups hold password hashes
+// and sealed secrets.
+func (a *app) backup(ctx context.Context, path string) error {
+	cfg, err := a.config()
+	if err != nil {
+		return err
+	}
+	src := databasePath(cfg)
+	if _, err := os.Stat(src); errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("no database at %s, nothing to back up", src)
+	} else if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return err
 	}
-	return st.Backup(ctx, path)
+	return snapshot(ctx, src, path)
 }
 
 // scriptWorkBases lists the work directories of the script executors.
