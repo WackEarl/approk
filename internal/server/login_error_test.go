@@ -94,10 +94,11 @@ func TestFlashRolesOnPages(t *testing.T) {
 	en := newEnv(t, hello())
 	adm := webLogin(t, en, "admin")
 	const flash = `</span>Saved.</p>`
+	const status = `<p class="flash" role="status"><span class="mrib">`
 	_, page := adm.page("/?msg=Saved.")
-	contains(t, page, flash)
+	contains(t, page, status, flash)
 	_, page = anonymous(en).page("/login?msg=Saved.")
-	contains(t, page, flash)
+	contains(t, page, status, flash)
 
 	_, _, page = anonymous(en).form("/login", url.Values{"username": {"admin"}, "password": {"wrong"}})
 	contains(t, page, `<p class="error" role="alert">`)

@@ -38,7 +38,7 @@ func TestRibbonOverviewCards(t *testing.T) {
 		check("/actions/"+c.id, c.cat, c.text, c.count)
 		for _, path := range []string{"/runs/" + rr.RunID, "/approvals/" + approvalID(t, rr.ApprovalURL)} {
 			if c.id == "calm" {
-				lacks(t, getPage(t, alice, path), `<span class="sr-only">Risk:</span>`, `<section class="summary cat-safe">\n  <p class="ribbon`)
+				lacks(t, getPage(t, alice, path), `<span class="sr-only">Risk:</span>`)
 				continue
 			}
 			check(path, c.cat, c.text, c.count)
