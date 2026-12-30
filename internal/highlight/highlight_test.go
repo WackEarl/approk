@@ -19,12 +19,12 @@ func text(spans []Span) string {
 }
 
 // The spans have the classes of the style sheet and add up to the script.
-func TestCodeClasses(t *testing.T) {
+func TestHighlightClasses(t *testing.T) {
 	for _, c := range []struct {
 		language, code string
 		want           []Span
 	}{
-		{"bash", "#!/bin/bash\n# note\nif true; then echo \"$HOME\" 7; fi", []Span{
+		{"bash", "#!/bin/bash\n# note\nif true && a; then echo 7 \"$HOME\"; fi", []Span{
 			{"hl-comment", "#!/bin/bash\n# note"}, {"hl-keyword", "if"}, {"hl-name", "true"}, {"hl-keyword", "then"},
 			{"hl-name", "echo"}, {"hl-string", `"`}, {"hl-variable", "$HOME"}, {"hl-number", "7"}, {"hl-keyword", "fi"}}},
 		{"sh", "A=1\n", []Span{{"hl-variable", "A"}}},
@@ -46,7 +46,7 @@ func TestCodeClasses(t *testing.T) {
 
 // What a lexer could change stays: carriage returns, no line feed at the end,
 // control characters.
-func TestCodeKeepsTheText(t *testing.T) {
+func TestHighlightKeepsTheText(t *testing.T) {
 	for _, code := range []string{"echo a\r\necho b\r", "\r\n\r\n", "# end\r", "\n\necho", "echo \u202ex\x00y\ufeff", "\t \u00a0", "cat <<E\r\nx\r\nE\r\n", "é\U0001F600'"} {
 		for _, language := range []string{"bash", "sh", "python"} {
 			if got, ok := Code(t.Context(), language, code); !ok || text(got) != code {
@@ -56,7 +56,7 @@ func TestCodeKeepsTheText(t *testing.T) {
 	}
 }
 
-func TestCodeWithoutSpans(t *testing.T) {
+func TestHighlightWithoutSpans(t *testing.T) {
 	ended, cancel := context.WithCancel(t.Context())
 	cancel()
 	for name, c := range map[string]struct {
@@ -79,7 +79,7 @@ func TestCodeWithoutSpans(t *testing.T) {
 	}
 }
 
-func TestFormat(t *testing.T) {
+func TestHighlightFormat(t *testing.T) {
 	for name, c := range map[string]struct {
 		language, code, want string
 	}{
@@ -122,7 +122,7 @@ func nested() map[string]string {
 }
 
 // Deep nesting must not end the process: Go cannot recover a stack overflow.
-func TestNestedCode(t *testing.T) {
+func TestHighlightNestedCode(t *testing.T) {
 	var slowCode, slowFormat time.Duration
 	for name, code := range nested() {
 		for _, language := range []string{"bash", "sh", "python"} {
@@ -145,7 +145,7 @@ func TestNestedCode(t *testing.T) {
 
 // The result is there or the time is over, whatever the work does. A panic in
 // it does not end the process.
-func TestBounded(t *testing.T) {
+func TestHighlightBounded(t *testing.T) {
 	if v, ok := bounded(t.Context(), func() (int, error) { return 1, nil }); !ok || v != 1 {
 		t.Errorf("got %d, %v", v, ok)
 	}

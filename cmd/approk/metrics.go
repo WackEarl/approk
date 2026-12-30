@@ -173,7 +173,7 @@ func routeClass(path, mcpPath string) string {
 		return "static"
 	}
 	// Pages of the web interface; anything else is not a route of approk.
-	for _, p := range []string{"/", "/login", "/logout", "/approvals", "/submissions", "/actions", "/runs", "/audit", "/admin", "/account", "/documents", "/probes", "/decisions", "/status", "/inbox"} {
+	for _, p := range []string{"/", "/login", "/logout", "/approvals", "/submissions", "/actions", "/runs", "/audit", "/admin", "/account", "/documents", "/probes", "/decisions", "/status", "/inbox", "/formatted"} {
 		if path == p || (p != "/" && strings.HasPrefix(path, p+"/")) {
 			return "web"
 		}

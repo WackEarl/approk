@@ -12,6 +12,7 @@
   --cat-reversible: #794a00; --cat-reversible-bg: #fcefcc;
   --cat-irreversible: #a3170f; --cat-irreversible-bg: #fdeae8;
   --info: #1d4690; --info-bg: #e3edfb;
+  --code-keyword: #1d4690; --code-string: #17673a; --code-number: #794a00; --code-variable: #8a1c6b; --code-name: #0b5a68; --code-comment: #4a5a50;
   --on-accent: #ffffff; --on-danger: #ffffff; --chip-bg: #e6eee9; --chip-fg: #14211a;
   /* Approve in the decision bar: the brand green of the logo, with dark text (white would be 2.9:1). */
   --brand: #28af45; --brand-edge: #1a7a30; --on-brand: #0b2410;
@@ -33,6 +34,7 @@
     --cat-reversible: #f3c969; --cat-reversible-bg: #34290d;
     --cat-irreversible: #ff9f97; --cat-irreversible-bg: #3b1816;
     --info: #a9c2ff; --info-bg: #1b2b4d;
+    --code-keyword: #a9c2ff; --code-string: #7ee0a0; --code-number: #f3c969; --code-variable: #f0a6dc; --code-name: #7fd6e6; --code-comment: #adbfb3;
     --on-accent: #04180b; --on-danger: #2a0b09; --chip-bg: #232f28; --chip-fg: #e8f1ea;
     --page-glow: radial-gradient(1100px 500px at 85% -10%, #143222 0%, rgba(20, 50, 34, 0) 60%), radial-gradient(900px 400px at -10% 0%, #1a2a14 0%, rgba(26, 42, 20, 0) 55%);
     --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 12px 30px -14px rgba(0, 0, 0, .6);
@@ -47,6 +49,7 @@
   --cat-reversible: #f3c969; --cat-reversible-bg: #34290d;
   --cat-irreversible: #ff9f97; --cat-irreversible-bg: #3b1816;
   --info: #a9c2ff; --info-bg: #1b2b4d;
+  --code-keyword: #a9c2ff; --code-string: #7ee0a0; --code-number: #f3c969; --code-variable: #f0a6dc; --code-name: #7fd6e6; --code-comment: #adbfb3;
   --on-accent: #04180b; --on-danger: #2a0b09; --chip-bg: #232f28; --chip-fg: #e8f1ea;
   --page-glow: radial-gradient(1100px 500px at 85% -10%, #143222 0%, rgba(20, 50, 34, 0) 60%), radial-gradient(900px 400px at -10% 0%, #1a2a14 0%, rgba(26, 42, 20, 0) 55%);
   --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 12px 30px -14px rgba(0, 0, 0, .6);
@@ -367,6 +370,18 @@ details.card > summary { color: var(--muted); font-size: .9rem; }
 details.card[open] > summary { margin-bottom: .2rem; }
 details.code > summary { font-weight: 600; }
 details.code pre.code { margin: .3rem 0; max-height: 28rem; overflow: auto; }
+/* The colours of a script (codeview.go): each at least 4.5:1 on the background of <pre>, comments too, and nothing is hidden. */
+.hl-keyword { color: var(--code-keyword); }
+.hl-string { color: var(--code-string); }
+.hl-number { color: var(--code-number); }
+.hl-variable { color: var(--code-variable); }
+.hl-name { color: var(--code-name); }
+.hl-comment { color: var(--code-comment); }
+/* The formatted version below the original, and its checkbox: the row is a 44 px touch target. */
+.formatted-note { margin: .6rem 0 0; font-size: .9rem; font-weight: 600; color: var(--warn); }
+.formatted-form { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1rem; }
+.formatted-form label.check { align-items: center; min-height: 2.75rem; margin: 0; }
+.formatted-form button { min-height: 2.75rem; }
 /* Approval list cards: title, one row of chips, then a small ID and meta line. */
 .item-title { display: block; overflow-wrap: anywhere; }
 .chips { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin-top: .45rem; }

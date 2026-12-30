@@ -67,6 +67,67 @@ var dryRunProp = obj{"type": "boolean", "description": "run the parts with dry_r
 
 var ttlProp = str("optional shorter time to live of the approval, a duration such as 15m or 2h (at least 1m; longer than approvals.ttl is capped to it)")
 
+// partLanguages are the values of language: scripts, then one language for each
+// of the executors that take no scripts.
+var partLanguages = []string{"bash", "sh", "python", "docker", "http", "mcp"}
+
+// scriptSchema describes the submission of approk_submit_script. It only helps
+// to fill it in; the checks are those of the server. So it takes whatever the
+// server takes: other properties, and null for what is optional. No property is
+// in "required", so that a missing one still gets the message of the server.
+func scriptSchema(ticket obj) obj {
+	opt := func(typ, desc string) obj { return obj{"type": []string{typ, "null"}, "description": desc} }
+	open := func(desc string, props obj) obj {
+		return obj{"type": []string{"object", "null"}, "description": desc, "properties": props, "additionalProperties": true}
+	}
+	list := func(desc string, items obj) obj {
+		return obj{"type": []string{"array", "null"}, "description": desc, "items": items}
+	}
+	text := obj{"type": "string"}
+	test := func(desc string) obj {
+		return open(desc, obj{
+			"run": str("script, exit 0 = passed"), "retries": opt("integer", "number of tries"),
+			"interval": opt("string", "time between two tries, a duration such as 5s"), "timeout": opt("string", "limit of one try, a duration such as 30s"),
+		})
+	}
+	step := func(desc string) obj {
+		return open(desc, obj{
+			"run": str("script"), "timeout": opt("string", "a duration such as 2m"), "test": test("test of this script"),
+		})
+	}
+	part := obj{"type": "object", "additionalProperties": true, "properties": obj{
+		"id":              str("required, unique in the submission"),
+		"title":           str("required, heading of the part"),
+		"purpose":         str("required, what the part is for, one sentence"),
+		"category":        obj{"type": "string", "enum": []string{string(action.Safe), string(action.Reversible), string(action.Irreversible)}, "description": "required; safe changes nothing, reversible needs test and revert, irreversible needs test"},
+		"executor":        str("required, alias of an executor in the configuration that takes ad-hoc scripts"),
+		"language":        obj{"type": "string", "enum": partLanguages, "description": "required; bash, sh or python on script and ssh executors, otherwise the name of the executor type"},
+		"targets":         list("locks, for example container:web", text),
+		"inputs":          list("names of outputs of earlier parts", text),
+		"outputs":         list("names of values for later parts", text),
+		"timeout":         opt("string", "a duration such as 2m"),
+		"code":            str("required, the script; the approver reads it in full"),
+		"precheck":        opt("string", "script, exit 0 = nothing to do, the part is skipped"),
+		"test":            test("test after the code; required for reversible and irreversible"),
+		"revert":          step("undoes the part; required for reversible, only there"),
+		"backup":          step("runs before the code; only for irreversible"),
+		"dry_run":         opt("boolean", "true: the part also runs in a dry run, before the approval, with APPROK_DRY_RUN=1"),
+		"restarts_approk": opt("boolean", "true: the code restarts approk itself"),
+	}}
+	file := obj{"type": "object", "additionalProperties": true, "properties": obj{
+		"name": str("required"), "content": opt("string", "UTF-8 text"), "content_base64": opt("string", "binary content"),
+	}}
+	return obj{"type": "object", "additionalProperties": true, "properties": obj{
+		"title":        str("required, short title"),
+		"reason":       str("required, why this is needed, one sentence"),
+		"params":       obj{"type": []string{"object", "null"}, "description": "parameters by name, each a text; a script reads APPROK_PARAM_<NAME>", "additionalProperties": obj{"type": []string{"string", "null"}}},
+		"parts":        obj{"type": "array", "description": "required, the steps in their order", "items": part},
+		"files":        list("files for the scripts, in $APPROK_WORKDIR/files/", file),
+		"dry_run":      opt("boolean", dryRunProp["description"].(string)),
+		"wait_seconds": waitProp, "approval_ttl": ttlProp, "document_id": docProp, "ticket": ticket,
+	}}
+}
+
 // toolResult turns a value or an error into an MCP result. Errors are tool
 // errors so the model can read and correct them.
 func (s *Server) toolResult(v any, err error) (*mcp.CallToolResult, error) {
@@ -339,7 +400,7 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 			Description: "Submit an ad-hoc action (title, reason, parts with code, category, test and revert) for one-time approval. " +
 				"Same JSON format as POST /api/v1/runs. Optional wait_seconds and approval_ttl. " +
 				"One open request per title and client: a second one with the same title is refused with the run id of the first.",
-			InputSchema: obj{"type": "object", "properties": obj{"wait_seconds": waitProp, "approval_ttl": ttlProp, "document_id": docProp, "ticket": s.ticketProp()}, "additionalProperties": true}},
+			InputSchema: scriptSchema(s.ticketProp())},
 			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 				var raw map[string]json.RawMessage
 				if err := args(req, &raw); err != nil {
@@ -368,7 +429,8 @@ func (s *Server) newMCPServer(p *principal) *mcp.Server {
 	if perms.SubmitAction {
 		s.add(srv, &mcp.Tool{Name: "approk_submit_action",
 			Description: "Submit an action definition to be saved as a fixed action after human review. " +
-				"definition is the action in the same format as YAML actions (as a JSON object or a YAML string).",
+				"definition is the action in the same format as YAML actions (as a JSON object or a YAML string). " +
+				"The language of a part is one of " + strings.Join(partLanguages, ", ") + ".",
 			InputSchema: schema(obj{"definition": obj{"type": []string{"object", "string"}, "description": "action definition"}}, "definition")},
 			func(ctx context.Context, req *mcp.CallToolRequest) (any, error) {
 				var in struct {

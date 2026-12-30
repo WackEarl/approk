@@ -62,18 +62,11 @@ func definitionPages(t *testing.T, mod func(a *action.Action)) map[string]string
 	t.Helper()
 	en := newEnv(t, hello())
 	alice := webLogin(t, en, "alice")
-	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
-	var rr runResponse
-	if st := bot.do("POST", "/api/v1/actions/hello/runs", map[string]any{"reason": "x"}, &rr); st != 201 && st != 202 {
-		t.Fatalf("request: %d", st)
-	}
-	rewriteRun(t, en, rr.RunID, "", mod)
-	v := storeVersion(t, en, "pending", false, mod)
-	storeVersion(t, en, "active", true, mod)
 	out := map[string]string{}
-	for name, path := range map[string]string{
-		"approval": "/approvals/" + approvalID(t, rr.ApprovalURL), "review": "/submissions/" + v.ID, "action": "/actions/active",
-	} {
+	for name, path := range definitionPaths(t, en, mod) {
+		if name == "run" {
+			continue
+		}
 		st, page := alice.page(path)
 		if st != 200 {
 			t.Fatalf("%s: %d", name, st)
@@ -81,6 +74,24 @@ func definitionPages(t *testing.T, mod func(a *action.Action)) map[string]string
 		out[name] = page
 	}
 	return out
+}
+
+// definitionPaths returns the paths of these pages and of the run page.
+func definitionPaths(t *testing.T, en *env, mod func(a *action.Action)) map[string]string {
+	t.Helper()
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
+	var rr runResponse
+	if st := bot.do("POST", "/api/v1/actions/hello/runs", map[string]any{"reason": "x"}, &rr); st != 201 && st != 202 {
+		t.Fatalf("request: %d", st)
+	}
+	rewriteRun(t, en, rr.RunID, "", mod)
+	id := "v" + strings.ToLower(rr.RunID) // the same environment can have several
+	v := storeVersion(t, en, id+"p", false, mod)
+	storeVersion(t, en, id, true, mod)
+	return map[string]string{
+		"approval": "/approvals/" + approvalID(t, rr.ApprovalURL), "review": "/submissions/" + v.ID,
+		"action": "/actions/" + id, "run": "/runs/" + rr.RunID,
+	}
 }
 
 func wantOn(t *testing.T, pages map[string]string, what, want string) {
@@ -375,6 +386,6 @@ func TestDefinitionIsShownLimitsOfRevertAndBackup(t *testing.T) {
 		"Backup":      {"timeout 50s", "echo BACKUP"},
 		"Backup test": {"tries: 4, every 3s, timeout 11s", "echo BACKUP-TEST"},
 	} {
-		wantOn(t, pages, label, "<summary>"+label+` <small class="muted">`+want[0]+`</small></summary><pre class="code">`+want[1]+"</pre>")
+		wantOn(t, pages, label, "<summary>"+label+` <small class="muted">· bash · `+want[0]+`</small></summary><pre class="code"><span class="hl-name">echo</span>`+strings.TrimPrefix(want[1], "echo")+"</pre>")
 	}
 }

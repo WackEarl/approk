@@ -54,8 +54,9 @@
 </section>
 {{end}}{{end}}
 <h2 class="section">Parts</h2>
+{{template "formattedform" (dict "Scripts" .Data.Scripts "CSRF" .CSRF)}}
 {{$all := .Data.Parts}}{{range $i, $p := $all}}
-{{template "partcard" (dict "P" $p.Part "N" (inc $i) "Total" (len $all) "Open" (eq (str $p.Category) "irreversible") "Select" false "Run" $p.Run "Enforced" $p.Enforced "RunID" $r.ID)}}
+{{template "partcard" (dict "P" $p.Part "N" (inc $i) "Total" (len $all) "Open" (eq (str $p.Category) "irreversible") "Select" false "Run" $p.Run "Enforced" $p.Enforced "RunID" $r.ID "Scripts" $.Data.Scripts)}}
 {{end}}
 <h2 id="log">Log{{with .Data.Part}} of {{.}}{{end}}</h2>
 {{if .Data.Truncated}}<p class="muted">Showing the last lines only.</p>{{end}}
