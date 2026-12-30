@@ -1,7 +1,6 @@
 package server
 
 import (
-	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
@@ -335,8 +334,12 @@ func TestStepUpRoutes(t *testing.T) {
 					t.Errorf("audit entry %+v, want user:admin action=%s", e, rt.audit)
 				}
 			}
-			all, _ := json.Marshal(auditEvents(t, en, ""))
-			lacks(t, string(all), wrongPassword, wrongCode, password, newUserPassword, otp, recovery[0])
+			// Not the ID and the time: their random digits can contain a code.
+			var all strings.Builder
+			for _, e := range auditEvents(t, en, "") {
+				fmt.Fprintln(&all, e.Actor, e.Event, e.RunID, e.ActionID, e.Details)
+			}
+			lacks(t, all.String(), wrongPassword, wrongCode, password, newUserPassword, otp, recovery[0])
 		})
 	}
 }
