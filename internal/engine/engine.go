@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/auth"
@@ -1261,8 +1262,11 @@ func clipTitle(s string) string {
 	return s
 }
 
-// maxTicket is the longest ticket of a run or a decision, in bytes.
-const maxTicket = 2000
+// maxTicket is the longest ticket of a decision, in bytes.
+const maxTicket = maxRunText
+
+// maxRunText is the longest reason or ticket of a run, in characters.
+const maxRunText = 2000
 
 // createOption changes the run that create is about to record.
 type createOption func(*store.Run)
@@ -1285,7 +1289,7 @@ func (e *Engine) create(ctx context.Context, req Requester, a *action.Action, pa
 			}
 		}
 	}
-	if len(reason) > 2000 || len(ticket) > maxTicket {
+	if utf8.RuneCountInString(reason) > maxRunText || utf8.RuneCountInString(ticket) > maxRunText {
 		return nil, &action.ValidationError{Problems: []string{"reason and ticket are limited to 2000 characters"}}
 	}
 	ttl, err := e.approvalTTL(req)

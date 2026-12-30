@@ -361,8 +361,7 @@ func (s *Server) apiShareDocument(w http.ResponseWriter, r *http.Request, p *pri
 	}
 	var in docs.Input
 	if err := decodeJSON(r, &in); err != nil {
-		var mbe *http.MaxBytesError
-		if errors.As(err, &mbe) || strings.Contains(fmt.Sprint(err), "too large") {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return errf(http.StatusRequestEntityTooLarge, "too_large", "request body too large")
 		}
 		return err
@@ -476,13 +475,16 @@ func (s *Server) PruneDocuments(ctx context.Context) (int, error) {
 		return 0, err
 	}
 	n := 0
+	var errs []error
 	for _, d := range old {
 		if err := s.docs.Remove(ctx, d); err != nil {
-			return n, err
+			s.log.Warn("remove expired document", "document", d.ID, "error", err)
+			errs = append(errs, err)
+			continue
 		}
 		n++
 	}
-	return n, nil
+	return n, errors.Join(errs...)
 }
 
 // ---- live log (SSE) ----
@@ -562,8 +564,10 @@ func (s *Server) apiStream(w http.ResponseWriter, r *http.Request, p *principal)
 	}
 }
 
-// readFrom returns complete lines from off (everything when final), capped
-// at 256 KiB per call. Carriage returns are dropped so a line cannot break
+// readFrom returns complete lines from off, capped at 256 KiB per call. When
+// final, the end of the file is returned too, also a last line without a
+// newline; a full block without any newline is returned as it is. So a final
+// read returns nothing only at the end of the file. Carriage returns are dropped so a line cannot break
 // the event framing.
 func readFrom(path string, off int64, final bool) (string, int64) {
 	f, err := os.Open(path)
@@ -574,13 +578,16 @@ func readFrom(path string, off int64, final bool) (string, int64) {
 	if _, err := f.Seek(off, io.SeekStart); err != nil {
 		return "", 0
 	}
-	b, _ := io.ReadAll(io.LimitReader(bufio.NewReader(f), 256<<10))
-	if !final {
+	const block = 256 << 10
+	b, _ := io.ReadAll(io.LimitReader(bufio.NewReader(f), block))
+	if !final || len(b) == block {
 		i := bytes.LastIndexByte(b, '\n')
-		if i < 0 {
+		switch {
+		case i >= 0:
+			b = b[:i+1]
+		case !final:
 			return "", 0
 		}
-		b = b[:i+1]
 	}
 	n := int64(len(b))
 	return strings.ReplaceAll(string(b), "\r", ""), n

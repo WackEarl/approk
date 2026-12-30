@@ -102,7 +102,7 @@ fails the tests.
 | `GET /approvals`, `GET /approvals/{id}` | user | open approvals (runs and storage reviews); `display` as for a run, `requester` stays the client or user |
 | `POST /approvals/{id}/approve` | approver | `{categories: {part: category}, backup, double_confirm, confirm_failed_review}` |
 | `POST /approvals/{id}/deny` | approver | `{reason}` |
-| `GET /audit?q=&actor=&event=&action=&run=&from=&to=` | user, client with `read_audit` | search the audit log |
+| `GET /audit?q=&actor=&event=&action=&run=&from=&to=` | user, client with `read_audit` | search the audit log; `from` and `to` take RFC 3339, `YYYY-MM-DDTHH:MM` or `YYYY-MM-DD`, any other value is `400` |
 | `GET/POST /admin/users`, `DELETE /admin/users/{id}` | admin | users (delete disables); creating one needs the [confirmation](#confirming-admin-actions) |
 | `GET/POST /admin/clients`, `DELETE /admin/clients/{id}`, `POST /admin/clients/{id}/rotate` | admin | clients and tokens; every change needs the [confirmation](#confirming-admin-actions) |
 | `PATCH /admin/clients/{id}` | admin | change the rights of a client that is not revoked, without a new token: `{"permissions": {"ask_decision": false, "actions": ["a"]}, "confirm_password": "..."}` ([confirmation](#confirming-admin-actions)). Only the named rights change, `actions` replaces the list; an unknown key, `name`, `token` or an empty body is `400`, an unknown client `404`, a revoked one `409`. Answers `{"client", "changes": ["-ask_decision", "actions+=a"]}` (an empty list when nothing changed). Only a user session of an admin: a client token, even with every right, an approver and a viewer get `403`. Audit `client_rights_changed`. |
@@ -372,7 +372,7 @@ field and `U+XXXX`.
 The answer is `{document_id, view_url}` (HTTP 201). The text of a document
 larger than `documents.max_bytes` (default 1 MiB) and an image larger than
 `documents.max_image_bytes` are refused with HTTP 413. A request body over 4 MiB
-is refused with `400` (`bad_request`) before that check. Only signed-in users can
+is refused with HTTP 413 (`too_large`) before that check. Only signed-in users can
 view documents; nothing in a document is executed and no run or approval is
 created.
 
@@ -408,7 +408,7 @@ that come as `attachments`, each
   at most `documents.max_image_bytes` (default 2 MiB, 64 KiB to 16 MiB). A
   larger image is `413` on `POST /documents`, but `400` as the attachment of a
   decision (`POST /decisions` answers every problem of its `context` with
-  `400`); a request body over 4 MiB is `400` (`bad_request`) on both.
+  `400`); a request body over 4 MiB is `413` (`too_large`) on `POST /documents` and `400` (`bad_request`) on `POST /decisions`.
   The bytes are stored and served unchanged (no resizing, no EXIF removal).
 - **Alt text is required** for every image the Markdown shows: `![alt](name)`
   with 1 to 200 characters, else `400` with `image <name>: alt text is
