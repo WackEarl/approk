@@ -147,8 +147,7 @@ type totpSetup struct {
 	QR     string `json:"qr_png"`
 }
 
-// startTOTP stores a new, not yet confirmed secret. It needs the password, so
-// that a session alone cannot set up TOTP.
+// startTOTP checks the password and stores a new, not yet confirmed secret.
 func (s *Server) startTOTP(ctx context.Context, u *store.User, password string) (*totpSetup, error) {
 	if u.TOTPEnabled {
 		return nil, errf(http.StatusConflict, "conflict", "TOTP is already enabled; disable it first")
