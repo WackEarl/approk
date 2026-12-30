@@ -89,7 +89,7 @@ func TestArgumentsAreStructuredOnApprovalAndRunPages(t *testing.T) {
 			`<dt>Parts</dt><dd>2</dd>`,
 			fmt.Sprintf("<dt>Size</dt><dd>%s</dd>", byteSize(len(arguments))),
 			`Part 1 of 2`, `Part 2 of 2`,
-			`<span class="chip reversible">`, `<span class="chip safe">`,
+			`<p class="ribbon cat-reversible">`, `<p class="ribbon cat-safe">`,
 			// Real line breaks, not the escaped ones of the JSON text.
 			"<pre class=\"code\">set -euo pipefail\numask 077\necho step 3\n",
 			`<details class="arg-more" open><summary><span class="more-closed">Show all (40 lines)</span><span class="more-open">Show less</span></summary>`,
@@ -159,7 +159,7 @@ func TestArgumentsAreEscaped(t *testing.T) {
 		if strings.Count(sec, html.EscapeString(evil)) < 5 {
 			t.Errorf("%s: the markup is not shown as text everywhere (%d times)", p, strings.Count(sec, html.EscapeString(evil)))
 		}
-		if strings.Contains(sec, "<span class=\"chip reversible\"") || strings.Contains(sec, "cat-\"") {
+		if strings.Contains(sec, "cat-reversible") || strings.Contains(sec, "cat-\"") {
 			t.Errorf("%s: an unknown category must not pick a known category style", p)
 		}
 	}

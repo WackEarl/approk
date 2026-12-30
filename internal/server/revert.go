@@ -71,7 +71,7 @@ func (s *Server) webRevert(w http.ResponseWriter, r *http.Request, p *principal)
 	err = s.e.StartRemainingRevert(r.Context(), id, p.user, r.PostFormValue("plan"), true)
 	if errors.Is(err, engine.ErrConflict) {
 		if cur, gerr := s.st.GetRun(r.Context(), id); gerr == nil && cur.State == store.StateReverting {
-			redirect(w, r, "/runs/"+id, "The remaining revert is already running.")
+			redirectKind(w, r, "/runs/"+id, kindNote, "The remaining revert is already running.")
 			return nil
 		}
 	}

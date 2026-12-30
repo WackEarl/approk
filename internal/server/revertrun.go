@@ -72,15 +72,15 @@ func (s *Server) webRequestRevert(w http.ResponseWriter, r *http.Request, p *pri
 	if err != nil {
 		return err
 	}
-	msg := "Revert requested. It needs its own approval and does not start by itself."
+	msg, kind := "Revert requested. It needs its own approval and does not start by itself.", ""
 	if c.Deduped {
-		msg = "A revert request for this run is already open."
+		msg, kind = "A revert request for this run is already open.", kindNote
 	}
 	if ap, err := s.st.ApprovalByRun(r.Context(), c.Run.ID); err == nil && c.Run.State == store.StatePendingApproval {
-		redirect(w, r, "/approvals/"+ap.ID, msg)
+		redirectKind(w, r, "/approvals/"+ap.ID, kind, msg)
 		return nil
 	}
-	redirect(w, r, "/runs/"+c.Run.ID, msg)
+	redirectKind(w, r, "/runs/"+c.Run.ID, kind, msg)
 	return nil
 }
 

@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Cards and messages have no coloured stripe on the left any more. The risk stands in a filled row at the top of the card, with a symbol and words (Vikunja 747).
+- A message says in a row at its top what kind it is (Done, Denied, Note, Token, Error), with its own colour and symbol, so a denial no longer looks like a success. The texts after denying are now "The request was denied." and "The submission was denied." (Vikunja 813).
 - An `https://` URL as the ticket of a run is a link on the approval and run page, also without `tickets.base_url`. Spaces around a ticket and the `#` in front of an ID are removed when it is sent (Vikunja 754).
 - The client learns the answer to a decision, and gets the callback `decision_answered`, 10 seconds after the tap instead of at once, because the person can take the answer back until then. **`decisions.undo_window: 0`** in the configuration brings the old behaviour back (Vikunja 621).
 - The reason has its own block in the full width of the approval and run page. The approval page shows all of it; the run page folds more than four lines behind "Show more" (Vikunja 622).

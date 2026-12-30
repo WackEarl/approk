@@ -219,7 +219,7 @@ func (s *Server) webClientConfirm(page, title string) webHandler {
 			return err
 		}
 		if !c.RevokedAt.IsZero() {
-			redirect(w, r, "/admin", "Client "+c.Name+" is revoked.")
+			redirectKind(w, r, "/admin", kindNote, "Client "+c.Name+" is revoked.")
 			return nil
 		}
 		s.render(w, r, p, http.StatusOK, page, title, clientConfirmPage{Client: c, URL: c.CallbackURL})

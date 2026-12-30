@@ -10,15 +10,15 @@ func (s *Server) webRequestAgain(w http.ResponseWriter, r *http.Request, p *prin
 	if err != nil {
 		return err
 	}
-	msg := "Requested again. The new request needs an approval."
+	msg, kind := "Requested again. The new request needs an approval.", ""
 	if c.Deduped {
-		msg = "An open request for this already exists."
+		msg, kind = "An open request for this already exists.", kindNote
 	}
 	if ap, err := s.st.ApprovalByRun(r.Context(), c.Run.ID); err == nil {
-		redirect(w, r, "/approvals/"+ap.ID, msg)
+		redirectKind(w, r, "/approvals/"+ap.ID, kind, msg)
 		return nil
 	}
-	redirect(w, r, "/runs/"+c.Run.ID, msg)
+	redirectKind(w, r, "/runs/"+c.Run.ID, kind, msg)
 	return nil
 }
 

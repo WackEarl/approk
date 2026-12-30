@@ -1,8 +1,9 @@
 {{define "content"}}
 {{with .Data.A}}{{$s := $.Data.S}}{{$risk := str .Category}}
 <section class="summary cat-{{$risk}}">
+  {{template "riskribbon" (dict "Risk" $risk "Parts" (len .Parts) "Quiet" false)}}
   <h1>{{vis .Title}}</h1>
-  {{template "riskline" (dict "Risk" $risk "Parts" (len .Parts))}}
+  {{template "riskhint" (dict "Risk" $risk "Confirm" false)}}
   {{with .Description}}<p>{{vis .}}</p>{{end}}
   <dl class="kv">
     <dt>Approval</dt><dd>{{$s.Approval}}{{if $s.NoApproval}} <span class="chip irreversible">{{template "icon" "irreversible"}}no approval{{with $s.ApprovalUntil}} until {{when .}}{{end}}</span>{{end}}{{if eq $s.Standing "expired"}} <span class="chip">approval required again: the window ended {{when $s.ApprovalUntil}}</span>{{end}}{{if eq $s.Standing "revoked"}} <span class="chip">approval required again: revoked by {{$s.RevokedBy}}, {{when $s.RevokedAt}}</span>{{end}}{{if $s.IrreversibleRun}} <span class="chip irreversible">{{template "icon" "irreversible"}}irreversible, runs without confirmation</span>{{end}}</dd>

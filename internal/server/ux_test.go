@@ -24,6 +24,7 @@ var (
 	codeRe    = regexp.MustCompile(`<details class="code"( open)?>`)
 	infoRe    = regexp.MustCompile(`(?s)<details class="info">.*?</details>`)
 	chipRe    = regexp.MustCompile(`<span class="chip (safe|reversible|irreversible)"><svg class="icon"[^>]*aria-hidden="true"[^>]*>.*?</svg>(safe|reversible|irreversible)</span>`)
+	ribbonRe  = regexp.MustCompile(`<p class="ribbon cat-(safe|reversible|irreversible)">`)
 	summaryRe = regexp.MustCompile(`<section class="summary cat-(\w+)">`)
 )
 
@@ -64,22 +65,22 @@ func TestApprovalPageStructure(t *testing.T) {
 	if m := summaryRe.FindStringSubmatch(page); m == nil || m[1] != "irreversible" {
 		t.Errorf("summary does not carry the overall risk class: %v", m)
 	}
-	for _, want := range []string{"Risk:</span> <span class=\"chip irreversible\"", "3 parts", "client:bot", "needs a change", "Deadline", "Some parts cannot be undone"} {
+	for _, want := range []string{"<p class=\"ribbon cat-irreversible\"><span class=\"sr-only\">Risk:</span>", "3 parts", "client:bot", "needs a change", "Deadline", "Approving asks for a second confirmation"} {
 		if !strings.Contains(page, want) {
 			t.Errorf("summary lacks %q", want)
 		}
 	}
 
-	// Each part is a card with its category class and a chip that has an icon and a text label.
+	// Each part is a card with its category class and a row that has an icon and a text label.
 	parts := partsOf(t, page)
 	for id, cat := range map[string]string{"probe": "safe", "tweak": "reversible", "wipe": "irreversible"} {
 		p, ok := parts[id]
 		if !ok || p.cat != cat {
 			t.Fatalf("part %s: card with class cat-%s missing (%v)", id, cat, ok)
 		}
-		m := chipRe.FindStringSubmatch(p.body)
-		if m == nil || m[1] != cat || m[2] != cat {
-			t.Errorf("part %s lacks an icon+label chip for %s", id, cat)
+		m := ribbonRe.FindStringSubmatch(p.body)
+		if m == nil || m[1] != cat || !strings.Contains(p.body, "</svg><span>"+strings.ToUpper(cat[:1])+cat[1:]+"</span>") {
+			t.Errorf("part %s lacks an icon+label row for %s", id, cat)
 		}
 		if !strings.Contains(p.body, "test "+id) { // purpose
 			t.Errorf("part %s lacks its purpose", id)
@@ -169,7 +170,7 @@ func TestRunPageOpensOnlyIrreversibleParts(t *testing.T) {
 			t.Errorf("part %s: code is not in the page, even when collapsed", id)
 		}
 	}
-	if !strings.Contains(page, "Risk:</span> <span class=\"chip irreversible\"") {
+	if !strings.Contains(page, "<p class=\"ribbon cat-irreversible\"><span class=\"sr-only\">Risk:</span>") {
 		t.Error("run page lacks the overall risk")
 	}
 	if !strings.Contains(infoRe.FindString(page), "Code hash") {
@@ -621,7 +622,7 @@ func TestPostPathsRefuseAfterIsolationChange(t *testing.T) {
 	}
 }
 
-// The category of a part is shown once, as the chip in the card header. The
+// The category of a part is shown once, as the row in the card header. The
 // body must not repeat it; the control to change it on a pending approval lives
 // in the Details disclosure.
 func TestPartCategoryIsShownOnlyInTheHeader(t *testing.T) {
@@ -642,11 +643,11 @@ func TestPartCategoryIsShownOnlyInTheHeader(t *testing.T) {
 		}
 		for id, cat := range map[string]string{"probe": "safe", "tweak": "reversible", "wipe": "irreversible"} {
 			head := headRe.FindString(parts[id].body)
-			if m := chipRe.FindStringSubmatch(head); m == nil || m[1] != cat {
-				t.Errorf("%s page, part %s: header lacks the %s chip", name, id, cat)
+			if m := ribbonRe.FindStringSubmatch(head); m == nil || m[1] != cat {
+				t.Errorf("%s page, part %s: header lacks the %s row", name, id, cat)
 			}
 			body := infoRe.ReplaceAllString(headRe.ReplaceAllString(parts[id].body, ""), "")
-			if chipRe.MatchString(body) || strings.Contains(body, "<select") || strings.Contains(body, "Category") {
+			if chipRe.MatchString(body) || ribbonRe.MatchString(body) || strings.Contains(body, "<select") || strings.Contains(body, "Category") {
 				t.Errorf("%s page, part %s: the body repeats the category", name, id)
 			}
 		}

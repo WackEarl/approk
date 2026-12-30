@@ -217,6 +217,9 @@ func TestCalmLabelsContrast(t *testing.T) {
 		for _, cat := range []string{"safe", "reversible", "irreversible"} {
 			check(name, cat+" chip", get("--cat-"+cat), get("--cat-"+cat+"-bg"), 4.5)
 		}
+		for _, fill := range []string{"--cat-safe", "--cat-reversible", "--cat-irreversible", "--ok", "--warn"} {
+			check(name, "row text on "+fill, get("--card"), get(fill), 4.5)
+		}
 		check(name, "approve label", get("--on-brand"), get("--brand"), 4.5)
 		check(name, "approve edge on page", get("--brand-edge"), get("--bg"), 3)
 		check(name, "muted ID/meta on card", get("--muted"), get("--card"), 4.5)
@@ -228,17 +231,17 @@ func TestCalmLabelsContrast(t *testing.T) {
 	}
 }
 
-// The risk line on the detail page has no separator character in the markup,
+// The risk row on the detail page has no separator character in the markup,
 // so a narrow screen never wraps a lone "·" to the start of a line.
-func TestRiskLineHasNoSeparatorCharacter(t *testing.T) {
+func TestRibbonHasNoSeparatorCharacter(t *testing.T) {
 	layout := readFile(t, "templates/layout.html")
-	i := strings.Index(layout, `{{define "riskline"}}`)
+	i := strings.Index(layout, `{{define "ribbon"}}`)
 	if i < 0 {
-		t.Fatal("no riskline template")
+		t.Fatal("no ribbon template")
 	}
-	line := layout[i : i+strings.Index(layout[i:], "{{end}}")]
+	line, _, _ := strings.Cut(layout[i:], "\n")
 	if strings.Contains(line, "·") {
-		t.Errorf("riskline still contains a separator dot: %s", line)
+		t.Errorf("ribbon still contains a separator dot: %s", line)
 	}
 }
 
