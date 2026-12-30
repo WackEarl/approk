@@ -87,14 +87,14 @@ func TestRiskLine(t *testing.T) {
 			page := getPage(t, alice, path)
 			wantNone(t, path, page, "Overall risk")
 			if id == "calm" && !strings.HasPrefix(path, "/actions/") {
-				wantNone(t, path, page, `class="riskline"`, "cannot be undone")
+				wantNone(t, path, page, `<span class="sr-only">Risk:</span>`, "cannot be undone")
 				continue
 			}
 			if want == "" {
 				want = "safe"
 			}
-			wantAll(t, path, page, `<p class="riskline"><span class="sr-only">Risk:</span> <span class="chip `+want+`">`)
-			if has := strings.Contains(page, "Some parts cannot be undone"); has != (id == "gone") {
+			wantAll(t, path, page, `<p class="ribbon cat-`+want+`"><span class="sr-only">Risk:</span>`)
+			if has := strings.Contains(page, "Some parts cannot be undone") || strings.Contains(page, "Approving asks for a second confirmation"); has != (id == "gone") {
 				t.Errorf("%s: \"Some parts cannot be undone\" = %v", path, has)
 			}
 		}

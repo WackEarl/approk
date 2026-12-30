@@ -1,6 +1,6 @@
 {{define "content"}}
 <h1>Admin</h1>
-{{with .Data.Token}}<p class="flash token">{{.}}</p>{{end}}
+{{with .Data.Token}}<p class="flash token">{{template "mrib" "token"}}{{.}}</p>{{end}}
 <h2>Users</h2>
 <table class="users"><tr><th scope="col">User</th><th scope="col">Role</th><th scope="col">State</th><th scope="col">TOTP</th><th scope="col" class="actions-col"><span class="sr-only">Actions</span></th></tr>
 {{range .Data.Users}}<tr><td class="user-name">{{.Username}}</td><td data-label="Role">{{.Role}}</td><td data-label="State">{{if .Disabled}}<span class="state disabled">disabled</span>{{else}}<span class="state active">active</span>{{end}}</td><td data-label="TOTP">{{if .TOTPEnabled}}on{{else}}off{{end}}</td>

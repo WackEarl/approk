@@ -307,7 +307,7 @@ func (s *Server) webTOTPConfirm(w http.ResponseWriter, r *http.Request, p *princ
 	if err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) && ae.code == "bad_totp" {
-			redirect(w, r, "/account", ae.msg+" Start the setup again.")
+			redirectKind(w, r, "/account", kindNote, ae.msg+" Start the setup again.")
 			return nil
 		}
 		return err
@@ -320,7 +320,7 @@ func (s *Server) webTOTPDisable(w http.ResponseWriter, r *http.Request, p *princ
 	if err := s.disableTOTP(r.Context(), p.user, r.PostFormValue("password"), r.PostFormValue("code")); err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) && ae.status == http.StatusForbidden {
-			redirect(w, r, "/account", ae.msg)
+			redirectKind(w, r, "/account", kindNote, ae.msg)
 			return nil
 		}
 		return err

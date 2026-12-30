@@ -1,7 +1,8 @@
 {{define "content"}}{{$pending := .Data.Pending}}{{$v := .Data.V}}{{$a := .Data.A}}{{$risk := str $a.Category}}{{$decide := and $pending .Approve (not .Data.Own) (not .Data.Voted)}}
 <section class="summary cat-{{$risk}}">
+  {{template "riskribbon" (dict "Risk" $risk "Parts" (len $a.Parts) "Quiet" false)}}
   <h1>Storage review: {{vis $a.Title}}</h1>
-  {{template "riskline" (dict "Risk" $risk "Parts" (len $a.Parts))}}
+  {{template "riskhint" (dict "Risk" $risk "Confirm" false)}}
   {{with $a.Description}}<p>{{vis .}}</p>{{end}}
   <dl class="kv">
     {{with .Data.Origin}}<dt>Saved from</dt><dd>the approved ad-hoc run <a href="/runs/{{.RunID}}">{{.RunID}}</a>, by {{.CreatedBy}}. The code is the code of that run; this review is a new decision.</dd>
@@ -14,7 +15,7 @@
     {{if gt .Data.Required 1}}<dt>Approvals</dt><dd>{{.Data.Given}} of {{.Data.Required}} approved{{range .Data.Votes}}<br>{{.Username}}: {{.Decision}}, {{when .At}}{{with .Comment}}: &ldquo;{{.}}&rdquo;{{end}}{{if and $pending (not .Counts) (eq .Decision "approve")}} <span class="muted">(does not count: not an active approver any more)</span>{{end}}{{end}}</dd>{{end}}
   </dl>
   {{if and $pending .Approve (gt .Data.Required 1)}}
-  {{if .Data.Own}}<p class="warn" role="note"><strong>You saved this run as a template.</strong> It needs {{.Data.Required}} approvals from other people (approvals.min_approvals); your own approval does not count.</p>
+  {{if .Data.Own}}<p class="warn" role="note">{{template "mrib" "note"}}<strong>You saved this run as a template.</strong> It needs {{.Data.Required}} approvals from other people (approvals.min_approvals); your own approval does not count.</p>
   {{else if .Data.Voted}}<p role="note"><strong>You approved this version.</strong> It needs {{.Data.Required}} approvals; the others have to approve it.</p>{{end}}
   {{end}}
   <details class="info">

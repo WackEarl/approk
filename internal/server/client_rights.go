@@ -97,7 +97,7 @@ func (s *Server) webEditClientRights(w http.ResponseWriter, r *http.Request, p *
 		return err
 	}
 	if !c.RevokedAt.IsZero() {
-		redirect(w, r, "/admin", "Client "+c.Name+" is revoked: its rights cannot be changed.")
+		redirectKind(w, r, "/admin", kindNote, "Client "+c.Name+" is revoked: its rights cannot be changed.")
 		return nil
 	}
 	return s.renderClientRights(w, r, p, http.StatusOK, c, c.Permissions, strings.Join(c.Permissions.Actions, ", "), "")
@@ -125,7 +125,7 @@ func (s *Server) webSaveClientRights(w http.ResponseWriter, r *http.Request, p *
 		return err
 	}
 	if !c.RevokedAt.IsZero() {
-		redirect(w, r, "/admin", "Client "+c.Name+" is revoked: its rights were not changed.")
+		redirectKind(w, r, "/admin", kindNote, "Client "+c.Name+" is revoked: its rights were not changed.")
 		return nil
 	}
 	perms := permsFromForm(r)
@@ -144,10 +144,10 @@ func (s *Server) webSaveClientRights(w http.ResponseWriter, r *http.Request, p *
 	if err != nil {
 		return err
 	}
-	msg := "Rights of " + c.Name + " unchanged."
+	msg, kind := "Rights of "+c.Name+" unchanged.", kindNote
 	if len(changes) > 0 {
-		msg = "Rights of " + c.Name + " changed: " + strings.Join(changes, " ")
+		msg, kind = "Rights of "+c.Name+" changed: "+strings.Join(changes, " "), ""
 	}
-	redirect(w, r, "/admin", msg)
+	redirectKind(w, r, "/admin", kind, msg)
 	return nil
 }

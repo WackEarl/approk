@@ -45,12 +45,12 @@ func TestDecidedPagesShowConfirmedCategory(t *testing.T) {
 		if m := summaryRe.FindStringSubmatch(body); m == nil || m[1] != "irreversible" {
 			t.Errorf("%s: summary class %v, want irreversible", page, m)
 		}
-		if !strings.Contains(body, "Risk:</span> <span class=\"chip irreversible\"") {
+		if !strings.Contains(body, "<p class=\"ribbon cat-irreversible\"><span class=\"sr-only\">Risk:</span>") {
 			t.Errorf("%s: overall risk is not the confirmed irreversible", page)
 		}
 		p := partsOf(t, body)["greet"]
-		if m := chipRe.FindStringSubmatch(headRe.FindString(p.body)); m == nil || m[1] != "irreversible" {
-			t.Errorf("%s: part header chip %v, want irreversible", page, m)
+		if m := ribbonRe.FindStringSubmatch(headRe.FindString(p.body)); m == nil || m[1] != "irreversible" {
+			t.Errorf("%s: part header row %v, want irreversible", page, m)
 		}
 		if p.cat != "irreversible" {
 			t.Errorf("%s: part card class cat-%s, want irreversible", page, p.cat)

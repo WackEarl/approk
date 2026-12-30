@@ -284,7 +284,7 @@ async function argsSuite() {
         title: document.querySelector(".args h3")?.textContent,
         summary: document.querySelector(".args .args-summary")?.innerText.replace(/\s+/g, " ").trim(),
         parts: parts.length,
-        chips: parts.map((p) => p.querySelector(".chip")?.textContent.trim()),
+        chips: parts.map((p) => p.querySelector(".ribbon span:not(.r)")?.textContent.trim().toLowerCase()),
         more: more.length,
         moreOpen: more.filter((d) => d.open).length,
         labels: more.map((d) => d.querySelector("summary .more-closed")?.textContent.trim()),
@@ -392,7 +392,7 @@ async function nestedSuite() {
       return {
         nested: !!nested,
         parts: parts.length,
-        chip: parts[0]?.querySelector(".chip")?.textContent.trim(),
+        chip: parts[0]?.querySelector(".ribbon span:not(.r)")?.textContent.trim().toLowerCase(),
         codeLines: parts[0]?.querySelector("pre.code")?.innerText.split("\n").length,
         oneString: !!nested?.querySelector(".arg-text pre")?.innerText.startsWith('{"parts"'),
         json: !!json,
@@ -1013,7 +1013,7 @@ async function nextSuite() {
     await page.locator(".choices button").first().click();
     await page.waitForLoadState("load");
     check(new URL(page.url()).pathname.startsWith("/decisions/") && new URL(page.url()).pathname !== suitePath, `${tag} the answer jumps to another decision (${new URL(page.url()).pathname})`);
-    check((await page.locator(".flash").innerText()) === "Answered.", `${tag} the confirmation is shown on the target page`);
+    check(/^Done\s+Answered\.$/.test(await page.locator(".flash").innerText()), `${tag} the confirmation is shown on the target page`);
     check((await page.locator(".choices button").count()) > 0 && (await box.isChecked()), `${tag} the target is open and the box is still checked`);
     const target = new URL(page.url()).pathname;
     await box.uncheck();

@@ -1,6 +1,6 @@
 {{define "content"}}
 <h1>Actions</h1>
-{{if and .Admin .Data.Broken}}<p class="warn">{{.Data.Broken}} action file(s) failed validation. <a href="/admin#validation">Details</a></p>{{end}}
+{{if and .Admin .Data.Broken}}<p class="warn">{{template "mrib" "note"}}{{.Data.Broken}} action file(s) failed validation. <a href="/admin#validation">Details</a></p>{{end}}
 {{range .Data.Groups}}
 {{with .Name}}<h2>{{.}}</h2>{{end}}
 <div class="grid">
