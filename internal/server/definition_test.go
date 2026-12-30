@@ -323,3 +323,58 @@ func TestDefinitionIsShownWithoutSecretDefault(t *testing.T) {
 		t.Error("a page of the run shows the secret default")
 	}
 }
+
+// The storage review and the action page show the rate limit and the cooldown
+// that are set, and nothing for the ones that are not. The approval of a run
+// does not: they were applied when the run was created.
+func TestDefinitionIsShownLimitsForNewRuns(t *testing.T) {
+	const (
+		rate     = `<dt>Rate limit</dt><dd>at most 6 runs per 1h0m0s, per client and in total</dd>`
+		cooldown = `<dt>Cooldown</dt><dd>2m0s between two runs, per client and in total</dd>`
+	)
+	limit := func(n int) *action.RateLimit { return &action.RateLimit{Max: n, Per: action.Duration(time.Hour)} }
+	wait := action.Duration(2 * time.Minute)
+	for _, c := range []struct {
+		name         string
+		mod          func(a *action.Action)
+		want, absent []string
+	}{
+		{"both", func(a *action.Action) { a.RateLimit, a.Cooldown = limit(6), wait }, []string{rate, cooldown}, nil},
+		{"one run", func(a *action.Action) { a.RateLimit = limit(1) }, []string{"<dd>at most 1 run per 1h0m0s,"}, []string{"<dt>Cooldown</dt>"}},
+		{"rate limit only", func(a *action.Action) { a.RateLimit = limit(6) }, []string{rate}, []string{"<dt>Cooldown</dt>"}},
+		{"cooldown only", func(a *action.Action) { a.Cooldown = wait }, []string{cooldown}, []string{"<dt>Rate limit</dt>"}},
+		{"none", func(*action.Action) {}, nil, []string{"<dt>Rate limit</dt>", "<dt>Cooldown</dt>"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			pages := definitionPages(t, c.mod)
+			for _, name := range []string{"review", "action"} {
+				contains(t, pages[name], c.want...)
+				lacks(t, pages[name], c.absent...)
+			}
+			lacks(t, pages["approval"], "<dt>Rate limit</dt>", "<dt>Cooldown</dt>")
+		})
+	}
+}
+
+// Every script of a revert and of a backup is shown with its own timeout, the
+// tests also with their tries.
+func TestDefinitionIsShownLimitsOfRevertAndBackup(t *testing.T) {
+	step := func(name string, timeout, tries, every, testTimeout int) *action.Step {
+		sec := func(n int) action.Duration { return action.Duration(time.Duration(n) * time.Second) }
+		return &action.Step{Run: "echo " + name, Timeout: sec(timeout),
+			Test: &action.Script{Run: "echo " + name + "-TEST", Retries: tries, Interval: sec(every), Timeout: sec(testTimeout)}}
+	}
+	pages := definitionPages(t, func(a *action.Action) {
+		a.Parts[0].Category = action.Reversible
+		a.Parts[0].Revert = step("REVERT", 45, 3, 2, 10)
+		a.Parts[0].Backup = step("BACKUP", 50, 4, 3, 11)
+	})
+	for label, want := range map[string][2]string{
+		"Revert":      {"timeout 45s", "echo REVERT"},
+		"Revert test": {"tries: 3, every 2s, timeout 10s", "echo REVERT-TEST"},
+		"Backup":      {"timeout 50s", "echo BACKUP"},
+		"Backup test": {"tries: 4, every 3s, timeout 11s", "echo BACKUP-TEST"},
+	} {
+		wantOn(t, pages, label, "<summary>"+label+` <small class="muted">`+want[0]+`</small></summary><pre class="code">`+want[1]+"</pre>")
+	}
+}

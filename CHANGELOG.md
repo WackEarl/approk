@@ -33,6 +33,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A docker `exec` that approk stopped waiting for (timeout, cancel, broken connection) may still run in its container. The run now keeps the locks of that part until a person releases them; it released them before, and the next run could work next to the command. The message of the run and the audit entry `exec_may_still_run` name the container (Vikunja 566).
 - Creating a client checks the list of actions like changing its rights does: an empty or repeated entry is refused, and spaces around an entry are removed.
 - `locks.wait_timeout` counts only the time a run waits for a lock, not the time it waits for a slot, and `limits.queued_max_age` applies to every wait for a slot, also between two attempts to take the locks (Vikunja 564).
+- The sign-in field for the authenticator or recovery code no longer forces the digit keyboard, and a failed sign-in keeps the username. Errors and notices are announced by screen readers, and the error page has a heading with the status and a link back to the inbox (Vikunja 568).
+- The storage review and the action page show `rate_limit` and `cooldown`, and every page with the parts of an action shows the timeouts of `revert` and `backup` and of their tests (Vikunja 715).
 
 ### Fixed
 
