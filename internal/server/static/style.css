@@ -325,7 +325,7 @@ h2.section { font-size: 1.05rem; margin: 1.4rem 0 .2rem; color: var(--muted); te
 /* Similar earlier approvals, under the title: a link to the box with the diff.
    The chip is a sentence, so it wraps. */
 .similarlink { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .6rem; min-height: 2.75rem; color: var(--fg); text-decoration: none; }
-.similarlink .chip { display: inline-block; white-space: normal; }
+.similarlink .chip { display: inline-block; min-height: 0; padding-block: .2rem; white-space: normal; }
 .similarlink .go { font-size: .9rem; text-decoration: underline; }
 #similar { scroll-margin-top: .75rem; }
 /* A text preview is a scroll box; a document with pictures is shown in full

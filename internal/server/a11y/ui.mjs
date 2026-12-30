@@ -923,6 +923,33 @@ async function similarTagSuite() {
       check(!!m.link && m.link.top >= 0 && m.link.bottom <= floor && m.link.left >= 0 && m.link.right <= width, `${tag} the tag "${m.text}" is in view (${JSON.stringify(m.link)}, up to ${floor})`);
       check(!!m.link && m.link.h >= 44, `${tag} it is at least 44 px high (${m.link?.h})`);
       check(!!m.chip && !!m.link && m.chip.left >= m.link.left && m.chip.right <= m.link.right, `${tag} the chip is inside of the link (${JSON.stringify(m.chip)})`);
+      // Room above the first and below the last line of the text. Two empty
+      // marks sit on these edges: the box of the text itself is rounded by the
+      // browser, up to a pixel, in every chip.
+      const room = (maxWidth) => page.evaluate((maxWidth) => {
+        const chip = document.querySelector(".summary .similarlink .chip");
+        if (!chip) return null;
+        const mark = (edge) => {
+          const m = document.createElement("span");
+          m.style.cssText = `display: inline-block; width: 0; height: 0; vertical-align: ${edge}`;
+          return m;
+        };
+        const first = mark("top");
+        const last = mark("bottom");
+        chip.style.maxWidth = maxWidth;
+        chip.prepend(first);
+        chip.append(last);
+        const outer = chip.getBoundingClientRect();
+        const m = { height: outer.height, top: first.getBoundingClientRect().top - outer.top, bottom: outer.bottom - last.getBoundingClientRect().bottom };
+        first.remove();
+        last.remove();
+        chip.style.maxWidth = "";
+        return m;
+      }, maxWidth);
+      const single = await room("");
+      const wrapped = await room("9rem");
+      check(!!single && Math.abs(single.top - single.bottom) <= 1, `${tag} the text is in the middle of the chip (${JSON.stringify(single)})`);
+      check(!!wrapped && wrapped.height > single.height && Math.abs(wrapped.top - wrapped.bottom) <= 1, `${tag} also when it wraps (${JSON.stringify(wrapped)})`);
       await noScroll(tag);
       await shot(page, `similar-tag-${name}-${scheme}-${width}${js ? "" : "-nojs"}`);
       if (shots) await page.screenshot({ path: join(shots, `similar-tag-${name}-${scheme}-${width}${js ? "" : "-nojs"}-view.png`) });
