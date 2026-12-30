@@ -190,7 +190,7 @@ All times are UTC in the database and shown in the user's time zone. IDs are ULI
 | `id`, `title`, `purpose` | heading and broadly defined purpose, one sentence |
 | `category` | `reversible`, `irreversible`, `safe` |
 | `executor` | name of a configured executor alias |
-| `language` | `bash`, `sh`, `python`; `docker` for parts on a `docker` executor (10.3) |
+| `language` | `bash`, `sh`, `python`; `docker`, `http` or `mcp` for parts on an executor of that type (10.3). It alone decides what runs the script, a shebang does not (6.5) |
 | `code` | script of the part. Length limited in characters (section 6.3) |
 | `targets[]` | lock keys, e.g. `container:<NAME>`. `${…}` with parameter and `env` values is resolved before locking (only here, never in code) |
 | `inputs[]`, `outputs[]` | declared values from or for other parts (section 6.4) |
@@ -381,6 +381,8 @@ The service only passes on declared values (`limits.max_value_bytes`, default 64
 ### 6.5 Lint
 
 On load or submission: syntax check (`bash -n`, `sh -n`, parsing with `python3`). In addition `shellcheck` on shell scripts when it is available and enabled (`lint.shellcheck`). Result: syntax error = refusal, lint findings = warning in the validation and in the approval view. Lint findings never block; they stay warnings.
+
+Two more findings are warnings, both named in the risk line: a **shebang that contradicts `language`** (the first line is never read to choose the interpreter; versions and the options of `env` do not count, `#!/bin/sh` with `bash` is fine, `#!/bin/bash` with `sh` is not, an unknown interpreter is a contradiction), and what `bash -n` reports as `warning:` with exit 0, above all a **here-document without its end marker**. Saved actions with such a finding still load.
 
 **Risk line (against approval fatigue).** The approval view condenses all warnings of a run into one line at the top of the summary, for example "2 warnings: rm, protected path"; the details are folded away. Each warning is shown in plain words (what it means for the person who approves) with the part it belongs to; what approk does not know is shown with its own text. The patterns `ui.safe_patterns` (defaults: `rm`, `mv`, `dd`, `sed -i`, `docker rm`/`rmi`/`prune`, a redirection `>` to a file other than `/dev/null` and `>&N`, `>>`, `tee`, `shred`, `truncate`, `find -delete`, `rsync --delete`, `chmod`/`chown`/`chgrp`, `systemctl start|stop|restart|…`, `mkfs`, `kill -9`; full-line comments are left out) are checked in the code of every part, not only of safe parts: in a safe part a hit contradicts the category ("marked safe but deletes files"), in other parts it names what the code does. The patterns are hints and not a parser: no warning does not mean harmless. Warnings stay a list of texts in the API (`warnings`); nothing in a hash changes.
 
@@ -720,13 +722,19 @@ Mobile-first, as a **PWA** (manifest, installable), large buttons, light and dar
 | Sign in | user name, password, TOTP |
 | **Inbox** | what waits for the user: open approvals (sorted by age, client, action, category chips; also open storage reviews, marked as "storage review"; for approvers the number of similar earlier approvals of an ad-hoc run, 3.3), open decisions (oldest first) and new documents; the counter counts approvals and open decisions; then the active runs |
 | **Storage review** | submitting client, action ID, version number, approval mode, `rate_limit` and `cooldown` when set, parameter definitions, every part with category, executor and target, **complete code** (with `precheck`, `test`, `revert`, `backup` and the timeouts of their tests and scripts) and `files:`, lint notes, the active version number when a version is already active. Buttons **Save** and **Deny** (with reason) |
-| **Approval view** | client, reason, ticket, parameters, every part with title, purpose, category chip (proposed by the bot, changeable by the human), executor and target, **complete code** (wrapping, with syntax highlighting, test, revert, backup), dry-run plan, lint notes, backup switch (for `irreversible`), binding hash. Buttons **Approve** and **Deny** (with reason). For `irreversible` a second confirmation step; for an ad-hoc run the hint about similar earlier approvals with a diff, and a tag in the head that links to it (3.3) |
+| **Approval view** | client, reason, ticket, parameters, every part with title, purpose, category chip (proposed by the bot, changeable by the human), executor and target, **complete code** (wrapping, test, revert, backup; language and colours, see below), dry-run plan, lint notes, backup switch (for `irreversible`), binding hash. Buttons **Approve** and **Deny** (with reason). For `irreversible` a second confirmation step; for an ad-hoc run the hint about similar earlier approvals with a diff, and a tag in the head that links to it (3.3) |
 | Actions | fixed actions as large buttons, by group, with source (`yaml` or `saved`) and version number. The page of an action shows `rate_limit` and `cooldown` when set and the timeouts of `test`, `revert` and `backup`. Parameter form, dry-run button. Marked "without approval" for `approval: none`, additionally "irreversible, runs without confirmation" for `irreversible` parts. For saved actions: disable, enable, delete (human only). Live status next to the action (10.5) |
 | Runs | active runs with **live log** (Server-Sent Events), progress per part, cancel |
 | History and archive | finished runs, filters, detail page with code, logs per part, tests, revert; for an approved ad-hoc run the form "Save as template" (3.3) |
 | Audit | search and filters |
 | Documents | list of shared documents; document page at its own URL with safely rendered Markdown, plain text or image (3.2) |
 | Administration (admin) | users, TOTP, clients and tokens (create, revoke, permissions, callback), validation list of the actions, server configuration (read only) |
+
+**Scripts on the pages.** The approval view, the storage review, the action page and the run page name the language in the head of every script and colour `bash`, `sh` and `python`; the other languages are plain.
+
+- The server makes the colours (a tokenizer with two embedded lexers), as `<span class="…">` through `html/template`; the colours are in the style sheet, there is no inline style. The spans must add up to exactly the script, otherwise it is shown plain. Hidden characters stay visible as `<U+XXXX>`, and no kind of token is pale or hidden (at least 4.5:1, comments too).
+- The checkbox "Also show formatted code" (off by default, remembered in the cookie `approk_formatted`, for every signed-in role) adds a formatted version below the original, marked "Formatted, not what runs". It exists for `bash` and `sh` when the parser reads the script and the result differs, and never becomes part of an approval, a hash, an archive, the API or a run. The checkbox is a form of its own: it decides nothing. The original is always there.
+- Limits: 20,000 characters per script, 100 ms per regular expression, 500 ms per page for all colours and formatted versions together. What is over a limit or fails is shown plain and without a formatted version; the page never fails because of it.
 
 Push notifications to the phone: **Web Push for the PWA** (12.3). There is no native app; the installed PWA is the phone client.
 

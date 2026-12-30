@@ -635,7 +635,7 @@ func TestWebApprovalFlow(t *testing.T) {
 	}
 	_, view := alice.page("/approvals/" + apID)
 	for _, want := range []string{"echo wiped", "disk full", "client:bot", rr.RunID[:0], "Approve", "Deny", "irreversible"} {
-		if !strings.Contains(view, want) {
+		if !strings.Contains(uncoloured(view), want) {
 			t.Errorf("approval view lacks %q", want)
 		}
 	}
@@ -713,7 +713,7 @@ func TestWebActionsAndSubmissions(t *testing.T) {
 	}
 	_, page := alice.page("/submissions/" + id)
 	for _, want := range []string{"echo level=", "no approval", "irreversible, runs without confirmation", "Save action"} {
-		if !strings.Contains(page, want) {
+		if !strings.Contains(uncoloured(page), want) {
 			t.Errorf("submission page lacks %q", want)
 		}
 	}

@@ -117,7 +117,7 @@ func TestApprovalPageStructure(t *testing.T) {
 		}
 	}
 	for _, code := range []string{"echo probe", "echo tweak", "echo wipe"} {
-		if !strings.Contains(page, code) {
+		if !strings.Contains(uncoloured(page), code) {
 			t.Errorf("full code %q is not in the page", code)
 		}
 	}
@@ -166,7 +166,7 @@ func TestRunPageOpensOnlyIrreversibleParts(t *testing.T) {
 				t.Errorf("part %s: open=%v, want %v", id, m[1] == " open", wantOpen)
 			}
 		}
-		if !strings.Contains(parts[id].body, "echo "+id) {
+		if !strings.Contains(uncoloured(parts[id].body), "echo "+id) {
 			t.Errorf("part %s: code is not in the page, even when collapsed", id)
 		}
 	}
@@ -414,10 +414,10 @@ func TestScriptLineCountPluralization(t *testing.T) {
 	alice := webLogin(t, en, "alice")
 	_, page := alice.page("/approvals/" + approvalID(t, rr.ApprovalURL))
 	parts := partsOf(t, page)
-	if !strings.Contains(parts["solo"].body, ">1 line<") {
+	if !strings.Contains(parts["solo"].body, " · 1 line<") {
 		t.Errorf("one-line script is not labelled \"1 line\": %s", parts["solo"].body)
 	}
-	if !strings.Contains(parts["trio"].body, ">3 lines<") {
+	if !strings.Contains(parts["trio"].body, " · 3 lines<") {
 		t.Errorf("three-line script is not labelled \"3 lines\"")
 	}
 }

@@ -18,6 +18,9 @@ const (
 	kindParam   = "parameter"
 	kindBinary  = "binary file"
 	kindDryRun  = "dry run"
+	kindShebang = "shebang"
+	kindHeredoc = "open here-document"
+	kindBash    = "bash warning"
 	kindOther   = "note"
 )
 
@@ -126,7 +129,12 @@ var (
 	binaryRE    = regexp.MustCompile(`^(file .+?): binary content, `)
 	secretRE    = regexp.MustCompile(`^parameter (".*"): secret with a default, `)
 	dryRunRE    = regexp.MustCompile(`^(.+?): dry_run: true, but the code never reads APPROK_DRY_RUN`)
-	shellRE     = regexp.MustCompile(`^(.+?): shellcheck: (.*)$`)
+	// The next three are written by internal/lint. They quote the script, so
+	// the label is matched exactly and they are tried first.
+	shebangRE = regexp.MustCompile(`^([^:]+: [^:]+): shebang: the first line (".*") names (".*"), but the language is (\w+); `)
+	heredocRE = regexp.MustCompile("^([^:]+: [^:]+): line \\d+: warning: here-document at line (\\d+) delimited by end-of-file \\(wanted `(.+)'\\)$")
+	bashRE    = regexp.MustCompile(`^([^:]+: [^:]+): line (\d+): warning: (.+)$`)
+	shellRE   = regexp.MustCompile(`^(.+?): shellcheck: (.*)$`)
 )
 
 // WarningItem is one warning in plain language.
@@ -178,6 +186,18 @@ func DescribeWarnings(ws []string) WarningDigest {
 func describeWarning(w string) WarningItem {
 	it := WarningItem{Kind: kindOther, Text: w, Raw: w}
 	switch {
+	case shebangRE.MatchString(w):
+		m := shebangRE.FindStringSubmatch(w)
+		it.Part, it.Kind = m[1], kindShebang
+		it.Text = fmt.Sprintf("The first line %s names %s, but the language of this part is %s. The language decides: approk runs the script with %s and ignores the first line.", m[2], m[3], m[4], m[4])
+	case heredocRE.MatchString(w):
+		m := heredocRE.FindStringSubmatch(w)
+		it.Part, it.Kind = m[1], kindHeredoc
+		it.Text = fmt.Sprintf("The here-document that starts in line %s has no end line \u201c%s\u201d. Everything after it is text and does not run.", m[2], m[3])
+	case bashRE.MatchString(w):
+		m := bashRE.FindStringSubmatch(w)
+		it.Part, it.Kind = m[1], kindBash
+		it.Text = fmt.Sprintf("bash can read the script, but warns about line %s: %s", m[2], m[3])
 	case containsRE.MatchString(w):
 		m := containsRE.FindStringSubmatch(w)
 		it.Part, it.Kind = m[1], shortKind(m[3])

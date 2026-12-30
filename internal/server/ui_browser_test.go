@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/admin"
 	"github.com/WackEarl/approk/internal/auth"
 	"github.com/WackEarl/approk/internal/store"
@@ -421,5 +422,30 @@ func TestDisplayBrowser(t *testing.T) {
 			paths = append(paths, "/approvals/"+approvalID(t, rr.ApprovalURL), "/runs/"+rr.RunID)
 		}
 		return append(paths, "/", "/runs")
+	})
+}
+
+// TestCodeViewBrowser: on the approval, review, action and run page every script
+// names its language and is coloured, and the checkbox "Also show formatted
+// code" (a 44 px row) shows the formatted versions without a reload, so a
+// comment, a chosen category and the backup tick stay; without JavaScript a
+// button does it. Enter on it decides nothing (390 px and 1280 px, light and
+// dark, axe).
+func TestCodeViewBrowser(t *testing.T) {
+	uiBrowserWith(t, "code-view", func(en *env) []string {
+		paths := definitionPaths(t, en, func(a *action.Action) {
+			bash := part("wipe", action.Irreversible, "set -eu\nif [ -d \"$HOME/cache\" ];then\nrm -rf \"$HOME/cache\" # "+strings.Repeat("a long comment ", 20)+"\necho 7 >out\nfi\n")
+			bash.Backup = &action.Step{Run: "true", Test: script("true")}
+			sh := part("tweak", action.Reversible, "for x in 1 2;do echo \"$x\"\ndone\n")
+			sh.Language = "sh"
+			python := part("probe", action.Safe, "def f(x):\n    return 'a' * 3  # "+strings.Repeat("x", 200)+"\n\n\nprint(f(1))\n")
+			python.Language = "python"
+			a.Parts = []action.Part{bash, sh, python}
+		})
+		var out []string
+		for _, name := range []string{"approval", "review", "action", "run"} {
+			out = append(out, paths[name]+"?page="+name)
+		}
+		return out
 	})
 }

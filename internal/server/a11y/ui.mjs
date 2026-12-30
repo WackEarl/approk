@@ -4,7 +4,7 @@
 // and the closed "Save as template…" box of the run page.
 // Called by TestThemeToggleBrowser, TestUsersTableMobile,
 // TestArgumentsViewBrowser, TestStatusPageBrowser and TestSaveAsTemplateBrowser:
-//   node ui.mjs <base url> <theme|users|args|status|template|decision|review-form|review-status|similar-tag|display|multiple|other|undo> [path]
+//   node ui.mjs <base url> <theme|users|args|status|template|decision|review-form|review-status|similar-tag|display|multiple|other|undo|code-view> [path]
 // Needs APPROK_UI_USER and APPROK_UI_PASSWORD: an admin to sign in as.
 // Exit code 1 when a check fails. Screenshots go to APPROK_UI_SHOTS when set.
 import { chromium } from "playwright";
@@ -14,8 +14,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { newContext } from "./signin.mjs";
 
 const [base, suite, suitePath, nestedPath, decidedPath] = process.argv.slice(2);
-if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status", "similar-tag", "display", "multiple", "other", "undo", "nav"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status" || suite === "similar-tag" || suite === "display" || suite === "multiple" || suite === "other" || suite === "undo" || suite === "nav") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
-  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]|review-status [approval paths]|similar-tag [approval paths]|display [paths]|multiple [single, open, answered, one more open path]|nav [user name]|other [path without a text field, then three per size: single, single, multiple]|undo [open path, then 13 to answer]>");
+if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status", "similar-tag", "display", "multiple", "other", "undo", "code-view", "nav"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status" || suite === "similar-tag" || suite === "display" || suite === "multiple" || suite === "other" || suite === "undo" || suite === "code-view" || suite === "nav") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
+  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]|review-status [approval paths]|similar-tag [approval paths]|display [paths]|multiple [single, open, answered, one more open path]|nav [user name]|other [path without a text field, then three per size: single, single, multiple]|undo [open path, then 13 to answer]|code-view [paths]>");
   process.exit(2);
 }
 if (!process.env.APPROK_UI_USER) {
@@ -1176,6 +1176,20 @@ async function axeChecks(page, tag) {
   check(results.violations.length === 0, `${tag} axe finds nothing (${results.violations.map((v) => `${v.id}: ${v.nodes[0].target}`).join(", ")})`);
 }
 
+// axe is a script itself, so it cannot check a context without JavaScript. This
+// checks the same page, with the same cookies, while the scripts of approk are
+// blocked: the page is then the one that a browser without JavaScript shows.
+async function axeWithoutScripts(ctx, url, options, tag) {
+  const bare = await browser.newContext(options);
+  await bare.addCookies(await ctx.cookies());
+  await bare.route("**/*.js", (route) => route.abort());
+  const page = await bare.newPage();
+  await page.goto(url, { waitUntil: "load" });
+  await page.evaluate(() => { for (const d of document.querySelectorAll("details.code")) d.open = true; });
+  await axeChecks(page, tag);
+  await bare.close();
+}
+
 const commentIsFirst = (page) => page.evaluate(() => {
   const c = document.querySelector('form.answer-form [name="comment"]');
   const k = document.querySelector('form.answer-form [name="key"]');
@@ -1615,6 +1629,101 @@ async function undoSuite() {
   }
 }
 
+// The scripts of the four pages: their language, their colours, and the
+// formatted version below the original, which the checkbox shows without a
+// reload; without JavaScript a button does. Paths have ?page=approval, review,
+// action or run.
+async function codeViewSuite() {
+  for (const js of [true, false]) for (const scheme of ["light", "dark"]) for (const width of [1280, 390]) {
+    const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width, height: width < 500 ? 844 : 800 }, javaScriptEnabled: js });
+    const page = await ctx.newPage();
+    const posts = [];
+    page.on("request", (rq) => { if (rq.method() !== "GET") posts.push(new URL(rq.url()).pathname); });
+    let loads = 0;
+    page.on("load", () => loads++);
+    const box = page.locator('#code-view input[name="formatted"]');
+    const formatted = page.locator(".formatted");
+    for (const path of process.argv.slice(4)) {
+      const url = new URL(path, base);
+      const name = url.searchParams.get("page");
+      const tag = `[code-view ${name} ${scheme}, ${width}px${js ? "" : ", no JavaScript"}]`;
+      const looks = async (what) => {
+        const w = await page.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+        check(w.scroll <= w.client, `${tag} ${what}: no sideways scrolling (${w.scroll} vs ${w.client})`);
+        await (js ? axeChecks(page, `${tag} ${what}:`) : axeWithoutScripts(ctx, page.url(), { colorScheme: scheme, viewport: page.viewportSize() }, `${tag} ${what}:`));
+        await shot(page, `code-view-${name}-${what}-${scheme}-${width}${js ? "" : "-nojs"}`);
+      };
+      const shown = async () => ({ n: await formatted.count(), visible: await formatted.evaluateAll((els) => els.filter((e) => e.checkVisibility()).length) });
+      await page.goto(url.href, { waitUntil: "load" });
+      // Every script open, so that everything below is about what is visible.
+      await page.evaluate(() => { for (const d of document.querySelectorAll("details.code")) d.open = true; });
+
+      const heads = await page.locator("details.code > summary", { hasText: /^Code/ }).allTextContents();
+      check(heads.length === 3 && ["bash", "sh", "python"].every((l, i) => heads[i].startsWith(`Code · ${l} · `)), `${tag} the head of a script names its language (${JSON.stringify(heads)})`);
+      const colors = await page.evaluate(() => {
+        const pre = document.querySelector("details.code pre.code");
+        return [...new Set([...pre.querySelectorAll("span")].map((s) => getComputedStyle(s).color)), getComputedStyle(pre).color];
+      });
+      check(new Set(colors).size >= 4, `${tag} the script is coloured (${colors})`);
+      let s = await shown();
+      check(s.n === 2 && s.visible === 0 && !(await box.isChecked()), `${tag} the formatted versions are off by default (${JSON.stringify(s)})`);
+      const row = await page.locator("#code-view label.check").boundingBox();
+      check(row.height >= 44, `${tag} the row of the checkbox is at least 44 px high (${row.height})`);
+      check((await page.locator("#code-view button").isVisible()) === !js, `${tag} the button Apply is ${js ? "hidden" : "visible"}`);
+      await looks("off");
+
+      const fields = page.locator('[name="comment"][form="approve"], select[name^="cat_"], [name="backup"]');
+      const values = () => fields.evaluateAll((els) => els.map((e) => `${e.name}=${e.type === "checkbox" ? e.checked : e.value}`));
+      if (name === "approval") {
+        await page.evaluate(() => { for (const d of document.querySelectorAll("details.info")) d.open = true; });
+        await page.locator('[name="comment"][form="approve"]').fill("kept text");
+        await page.locator('select[name^="cat_"]').first().selectOption("irreversible");
+        await page.locator('[name="backup"]').uncheck();
+      }
+      const before = await values();
+      check(name !== "approval" || (before.length === 5 && before.includes("backup=false") && before.includes("comment=kept text")), `${tag} the fields are filled in (${before})`);
+      posts.length = 0;
+      loads = 0;
+
+      if (js) {
+        const saved = () => page.waitForResponse((r) => new URL(r.url()).pathname === "/formatted");
+        await box.focus();
+        let answer = saved();
+        await page.keyboard.press("Space");
+        await answer;
+        s = await shown();
+        check(s.visible === 2 && loads === 0, `${tag} the checkbox shows the formatted versions without a reload (${JSON.stringify(s)}, ${loads} loads)`);
+        await page.keyboard.press("Enter");
+        await page.waitForTimeout(200);
+        check(posts.join() === "/formatted" && loads === 0, `${tag} Enter on the checkbox sends nothing (${posts})`);
+        check((await values()).join() === before.join(), `${tag} what was entered stays (${await values()})`);
+        await looks("on");
+        await page.reload({ waitUntil: "load" });
+        check((await box.isChecked()) && (await page.locator(".formatted[hidden]").count()) === 0, `${tag} the choice is remembered`);
+        answer = saved();
+        await box.uncheck();
+        await answer;
+        check((await shown()).visible === 0, `${tag} the checkbox hides them again`);
+      } else {
+        // Enter sends the form of the checkbox, never the one that approves.
+        await box.check();
+        await box.focus();
+        await Promise.all([page.waitForEvent("load"), page.keyboard.press("Enter")]);
+        check(posts.join() === "/formatted", `${tag} Enter on the checkbox decides nothing (${posts})`);
+        check(new URL(page.url()).pathname === url.pathname && (await box.isChecked()) && (await page.locator(".formatted[hidden]").count()) === 0, `${tag} back on the page with the formatted versions (${page.url()})`);
+        await page.evaluate(() => { for (const d of document.querySelectorAll("details.code")) d.open = true; });
+        check((await shown()).visible === 2, `${tag} they are visible`);
+        await looks("on");
+        await box.uncheck();
+        await Promise.all([page.waitForEvent("load"), page.locator("#code-view button").click()]);
+        check(!(await box.isChecked()) && (await page.locator(".formatted[hidden]").count()) === 2, `${tag} Apply turns them off again`);
+      }
+      if (name === "approval") check((await page.locator("button[form=approve]").count()) >= 2, `${tag} the request is still open`);
+    }
+    await ctx.close();
+  }
+}
+
 if (suite === "theme") await themeSuite();
 else if (suite === "inbox") await inboxSuite();
 else if (suite === "next") await nextSuite();
@@ -1625,6 +1734,7 @@ else if (suite === "display") await displaySuite();
 else if (suite === "multiple") await multipleSuite();
 else if (suite === "other") await otherSuite();
 else if (suite === "undo") await undoSuite();
+else if (suite === "code-view") await codeViewSuite();
 else if (suite === "status") await statusSuite();
 else if (suite === "template") await templateSuite();
 else if (suite === "decision") {

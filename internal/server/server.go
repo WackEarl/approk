@@ -28,6 +28,7 @@ import (
 	"github.com/WackEarl/approk/internal/config"
 	"github.com/WackEarl/approk/internal/docs"
 	"github.com/WackEarl/approk/internal/engine"
+	"github.com/WackEarl/approk/internal/highlight"
 	"github.com/WackEarl/approk/internal/secretbox"
 	"github.com/WackEarl/approk/internal/store"
 )
@@ -70,7 +71,10 @@ type Server struct {
 	// run. Like StreamPoll it is read by request goroutines without
 	// locking, so change it only before the server serves.
 	MCPWaitPoll time.Duration
-	pages       *pages
+	// codeBudget is the time for the colours and the formatted versions of all
+	// scripts of one page (codeview.go).
+	codeBudget time.Duration
+	pages      *pages
 
 	// closing is closed by BeginShutdown; long-lived responses (the live
 	// log, MCP calls that wait for a run) end when it is.
@@ -100,6 +104,10 @@ func New(e *engine.Engine, version string, log *slog.Logger) (*Server, error) {
 
 		StreamPoll:  250 * time.Millisecond,
 		MCPWaitPoll: 500 * time.Millisecond,
+		codeBudget:  500 * time.Millisecond,
+	}
+	if err := highlight.Load(); err != nil {
+		return nil, fmt.Errorf("code colours: %w", err)
 	}
 	p, err := loadPages(e.Plan)
 	if err != nil {

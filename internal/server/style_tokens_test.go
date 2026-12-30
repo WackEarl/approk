@@ -81,6 +81,9 @@ func TestStyleTokensMeetWCAGAA(t *testing.T) {
 		{"--chip-fg", "--chip-bg"},
 		{"--danger", "--bg"}, {"--danger", "--card"},
 		{"--on-accent", "--accent"}, {"--on-danger", "--danger"},
+		// Every colour of a script, comments too: nothing is pale.
+		{"--code-keyword", "--surface-2"}, {"--code-string", "--surface-2"}, {"--code-number", "--surface-2"},
+		{"--code-variable", "--surface-2"}, {"--code-name", "--surface-2"}, {"--code-comment", "--surface-2"},
 	}
 	ui := [][2]string{
 		{"--control", "--bg"}, {"--control", "--card"}, // field and neutral button border

@@ -432,3 +432,53 @@ func TestCommentLinesInValidate(t *testing.T) {
 		}
 	}
 }
+
+// A shebang that contradicts the language and an open here-document come from
+// the linter as warnings and are described in plain words, with their own word
+// in the risk line.
+func TestShebangAndHeredocAreDescribed(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is needed for the syntax check")
+	}
+	a := loadExample(t)
+	part := &a.Parts[0]
+	part.Language = "bash"
+	part.Code = "#!/usr/bin/env perl: code contains rm (x)\necho hi\ncat <<EOF\necho never runs\n"
+	res, err := Validate(a, opts())
+	if err != nil {
+		t.Fatalf("a warning must not block: %v", err)
+	}
+	got := map[string]WarningItem{}
+	for _, it := range DescribeWarnings(res.Warnings).Items {
+		got[it.Kind] = it
+	}
+	label := fmt.Sprintf("part 1 (%s): code", part.ID)
+	if it := got[kindShebang]; it.Part != label || !strings.Contains(it.Text, `names "perl:", but the language of this part is bash. The language decides`) {
+		t.Errorf("shebang: %+v", it)
+	}
+	if it := got[kindHeredoc]; it.Part != label || !strings.Contains(it.Text, "starts in line 3 has no end line \u201cEOF\u201d") {
+		t.Errorf("here-document: %+v", it)
+	}
+	if h := DescribeWarnings(res.Warnings).Headline; !strings.Contains(h, "shebang") || !strings.Contains(h, "open here-document") {
+		t.Errorf("risk line: %s", h)
+	}
+	if it := DescribeWarnings([]string{"part 1 (a): code: line 4: warning: something new"}).Items[0]; it.Kind != kindBash || !strings.Contains(it.Text, "line 4: something new") {
+		t.Errorf("another warning of bash: %+v", it)
+	}
+
+	part.Code = "#!/bin/sh\ncat <<EOF\nhi\nEOF\n"
+	if res, err = Validate(a, opts()); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range DescribeWarnings(res.Warnings).Items {
+		if it.Kind == kindShebang || it.Kind == kindHeredoc || it.Kind == kindBash {
+			t.Errorf("unexpected: %+v", it)
+		}
+	}
+
+	// A syntax error still blocks.
+	part.Code = "#!/bin/bash\nif true; then\n"
+	if _, err := Validate(a, opts()); err == nil || !strings.Contains(err.Error(), "syntax error") {
+		t.Errorf("syntax error: %v", err)
+	}
+}

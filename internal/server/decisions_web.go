@@ -267,7 +267,7 @@ func (s *Server) webAnswerDecision(w http.ResponseWriter, r *http.Request, p *pr
 	// The checkbox of this request decides, not the cookie; the cookie only
 	// fills the checkbox the next time.
 	auto := r.PostFormValue("auto_next") == "1"
-	s.setAutoNextCookie(w, r, auto)
+	s.rememberChoice(w, r, autoNextCookie, auto)
 	if auto {
 		open, err := s.openDecisionsInOrder(r.Context())
 		if err != nil {
@@ -349,13 +349,17 @@ func (s *Server) undoRows(ctx context.Context, p *principal) []undoRow {
 // decision" in this browser. Only the value 1 means on.
 const autoNextCookie = "approk_next"
 
-func autoNextOf(r *http.Request) bool {
-	c, err := r.Cookie(autoNextCookie)
+func autoNextOf(r *http.Request) bool { return rememberedChoice(r, autoNextCookie) }
+
+// rememberedChoice reads a checkbox that this browser remembers in a cookie.
+func rememberedChoice(r *http.Request, cookie string) bool {
+	c, err := r.Cookie(cookie)
 	return err == nil && c.Value == "1"
 }
 
-func (s *Server) setAutoNextCookie(w http.ResponseWriter, r *http.Request, on bool) {
-	c := &http.Cookie{Name: autoNextCookie, Path: "/", HttpOnly: true, Secure: s.secureCookie(r), SameSite: http.SameSiteLaxMode} //nolint:gosec // G124: Secure follows the connection (secureCookie) like the session cookie
+// rememberChoice stores a checkbox in a cookie of this browser.
+func (s *Server) rememberChoice(w http.ResponseWriter, r *http.Request, cookie string, on bool) {
+	c := &http.Cookie{Name: cookie, Path: "/", HttpOnly: true, Secure: s.secureCookie(r), SameSite: http.SameSiteLaxMode} //nolint:gosec // G124: Secure follows the connection (secureCookie) like the session cookie
 	if on {
 		c.Value, c.MaxAge = "1", 365*24*60*60
 	} else {

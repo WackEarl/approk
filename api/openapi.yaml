@@ -3484,6 +3484,10 @@ components:
           description: Alias of an executor in the configuration.
         language:
           type: string
+          enum: [bash, sh, python, docker, http, mcp]
+          description: |
+            `bash`, `sh` or `python` on an executor of type script or ssh, otherwise the name of
+            the executor type.
         targets:
           type: array
           items:
