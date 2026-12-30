@@ -72,7 +72,19 @@ func Open(ctx context.Context, path string) (*Store, error) {
 // service may own; Backup makes a copy of it that can be opened and migrated
 // with Open.
 func OpenReadOnly(ctx context.Context, path string) (*Store, error) {
-	db, err := sql.Open("sqlite", "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+	return openRead(ctx, "file:"+path+"?mode=ro&_pragma=busy_timeout(5000)")
+}
+
+// OpenImmutable is OpenReadOnly for a database that nobody has open: it takes
+// no locks, ignores a -wal file and creates no -wal and -shm file. What it
+// reads is only right when the file did not change meanwhile; the caller has
+// to check that.
+func OpenImmutable(ctx context.Context, path string) (*Store, error) {
+	return openRead(ctx, "file:"+path+"?mode=ro&immutable=1")
+}
+
+func openRead(ctx context.Context, dsn string) (*Store, error) {
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}

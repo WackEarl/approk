@@ -56,6 +56,7 @@ func TestServeRestrictsOpenDataDirectory(t *testing.T) {
 	cfg, dir := writeConfig(t, addr)
 	data := filepath.Join(dir, "data")
 	// A real database, created the way an older version or a copy leaves it.
+	createDatabase(t, cfg)
 	if code, _, e := cli(t, "", "-config", cfg, "backup", filepath.Join(dir, "first.db")); code != 0 {
 		t.Fatal(code, e)
 	}
@@ -178,6 +179,7 @@ func TestProtectDataDoesNotFollowLinks(t *testing.T) {
 // approk backup creates a missing directory private and the copy 0600.
 func TestBackupCreatesPrivateDirectory(t *testing.T) {
 	cfg, dir := writeConfig(t, "127.0.0.1:0")
+	createDatabase(t, cfg)
 	target := filepath.Join(dir, "data", "backup", "copy.db")
 	if code, _, e := cli(t, "", "-config", cfg, "backup", target); code != 0 {
 		t.Fatal(code, e)
