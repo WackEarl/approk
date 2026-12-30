@@ -73,6 +73,30 @@ if (live && window.EventSource) {
   window.addEventListener("hashchange", openTarget);
 })();
 
+// "Also show formatted code": the formatted versions are in the page, so the
+// checkbox shows them without a reload and nothing that was entered is lost. The
+// server only remembers the choice for the next page. Without JavaScript the
+// button Apply sends the form.
+(() => {
+  const form = document.getElementById("code-view");
+  if (!form) return;
+  const box = form.elements.formatted;
+  form.querySelector("button").hidden = true;
+  function show() {
+    for (const el of document.querySelectorAll(".formatted")) el.hidden = !box.checked;
+  }
+  let saved = Promise.resolve(); // one after the other: the last choice counts
+  box.addEventListener("change", () => {
+    show();
+    const body = new URLSearchParams(new FormData(form));
+    saved = saved.then(() => fetch("/formatted", { method: "POST", body, redirect: "manual", keepalive: true })).catch(() => {});
+  });
+  form.addEventListener("submit", (e) => e.preventDefault()); // Enter on the checkbox
+  // The browser can restore the checkbox of an earlier visit.
+  show();
+  window.addEventListener("pageshow", show);
+})();
+
 // Answers that can be taken back: count down, and hide a row that is over (its
 // place stays, see style.css). The server says how much time was left when it
 // made the page, so its clock does not matter. Without JavaScript the row stays,

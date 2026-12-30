@@ -514,6 +514,8 @@ func (s *Server) routesWeb() {
 		return nil
 	}))
 
+	m.HandleFunc("POST /formatted", s.web(userOnly, s.webFormatted))
+
 	s.routesDecisionsWeb()
 	m.HandleFunc("GET /audit", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
 		f, err := auditFilter(r)
@@ -795,7 +797,7 @@ func (s *Server) webApproval(w http.ResponseWriter, r *http.Request, p *principa
 		"Document": docView, "DocumentGone": docGone, "Voted": voted, "Own": own, "Reviews": d.Reviews, "ReviewStatus": newReviewStatus(d.Reviews), "Reviewers": reviewers, "Similar": sim,
 		"D": d, "Parts": parts, "Risk": overallRisk(parts, string(d.Action.Category())), "Requester": s.runRequester(r.Context(), d.Run), "Ticket": s.newTicketView(d.Run.Ticket, false),
 		"HasBackup": hasBackup(d.Action), "DryRunLog": dryLog, "DryRunnable": d.Action.AnyDryRun(), "CodeHash": d.Run.CodeHash,
-		"Pending": d.Approval.State == "pending", "Blocked": d.Blocked,
+		"Pending": d.Approval.State == "pending", "Blocked": d.Blocked, "Scripts": s.newCodeView(r, d.Action),
 	})
 	return nil
 }
@@ -908,7 +910,7 @@ func (s *Server) webSubmission(w http.ResponseWriter, r *http.Request, p *princi
 	s.render(w, r, p, 200, "submission", "Storage review", map[string]any{
 		"Votes": votes, "Given": given, "Required": required, "Voted": voted, "Own": own, "Origin": origin, "V": v, "A": a, "Active": active, "Requester": s.requesterName(r.Context(), v.ClientID, ""),
 		"Pending": v.State == store.VersionPending, "NoApproval": a.Approval == action.ApprovalNone,
-		"Irreversible": hasIrreversible(a),
+		"Irreversible": hasIrreversible(a), "Scripts": s.newCodeView(r, a),
 	})
 	return nil
 }
@@ -950,6 +952,7 @@ func (s *Server) webAction(w http.ResponseWriter, r *http.Request, p *principal)
 	if ok {
 		data["A"], data["S"], data["CodeHash"] = a, summarize(a, c), action.CodeHash(a)
 		data["DryRunnable"] = a.AnyDryRun()
+		data["Scripts"] = s.newCodeView(r, a)
 		data["TicketIDs"] = s.cfg.Tickets.BaseURL != ""
 		data["Warnings"] = action.DefinitionWarnings(a)
 		data["Probes"] = s.probeViews(a)
@@ -1042,6 +1045,7 @@ func (s *Server) webRun(w http.ResponseWriter, r *http.Request, p *principal) er
 	} else {
 		parts := s.runPartViews(r.Context(), a, run)
 		data["Parts"] = parts
+		data["Scripts"] = s.newCodeView(r, a)
 		data["Risk"] = overallRisk(parts, run.Category)
 		part := r.URL.Query().Get("part")
 		log, truncated, err := readLog(run, a, part, 1000, false)

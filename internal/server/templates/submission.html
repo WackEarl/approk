@@ -33,8 +33,9 @@
 {{template "displaydef" $a.Display}}
 {{with $a.Params}}<h2 class="section">Parameter definitions</h2>{{template "paramdefs" .}}{{end}}
 <h2 class="section">Parts</h2>
+{{template "formattedform" (dict "Scripts" .Data.Scripts "CSRF" .CSRF)}}
 {{range $i, $p := $a.Parts}}
-{{template "partcard" (dict "P" $p "N" (inc $i) "Total" (len $a.Parts) "Open" (or $pending (eq (str $p.Category) "irreversible")) "Select" false "Run" nil "RunID" "")}}
+{{template "partcard" (dict "P" $p "N" (inc $i) "Total" (len $a.Parts) "Open" (or $pending (eq (str $p.Category) "irreversible")) "Select" false "Run" nil "RunID" "" "Scripts" $.Data.Scripts)}}
 {{end}}
 {{template "environment" $a.Env}}
 {{template "files" (dict "Files" $a.Files "Open" $pending)}}

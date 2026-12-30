@@ -75,7 +75,8 @@
   <form method="post" action="/runs/{{.ID}}/request-again" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="primary again-button">Request again</button></form>
   <p class="muted">Creates a new request for the same action and parameters under the current configuration. It needs a new approval.</p>
 </div>{{end}}
-{{define "code"}}{{if .}}<pre class="code">{{vis .}}</pre>{{end}}{{end}}
+{{/* A script (data: codeText). Every span is written by vis, and together they are exactly the text of the script. */}}
+{{define "code"}}{{if .}}<pre class="code">{{.Lead}}{{range .}}{{if .Class}}<span class="{{.Class}}">{{vis .Text}}</span>{{else}}{{vis .Text}}{{end}}{{end}}</pre>{{end}}{{end}}
 {{define "icon"}}{{if eq . "safe"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 8.5l3 3 7-7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>{{else if eq . "reversible"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 5.5V2.5M3 5.5h3M3.4 5.5A5.2 5.2 0 1 1 3 8" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>{{else if eq . "irreversible"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M8 2l6.5 11.5h-13z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M8 6.5v3M8 11.6v.4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>{{else if eq . "cross"}}<svg class="icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>{{end}}{{end}}
 {{/* The row at the top of every message: done, denied, note, token or error; anything else is done. */}}
 {{define "mrib"}}<span class="mrib">{{if eq . "denied"}}{{template "icon" "cross"}}Denied{{else if eq . "error"}}{{template "icon" "cross"}}Error{{else if eq . "note"}}{{template "icon" "irreversible"}}Note{{else if eq . "token"}}{{template "icon" "irreversible"}}Token{{else}}{{template "icon" "safe"}}Done{{end}}</span>{{end}}
@@ -133,13 +134,19 @@
 {{define "warnings"}}{{with .}}{{$d := digest .}}<div class="warn warnbox">{{template "mrib" "note"}}<p class="warnline"><strong>{{$d.Headline}}</strong></p>
 <details class="warndetails"><summary>Warning details</summary><ul>{{range $d.Items}}<li>{{.Text}}{{with .Part}} <span class="muted">({{.}})</span>{{end}}</li>{{end}}</ul></details></div>{{end}}{{end}}
 
-{{/* One script of a part. The full code is always one click away and, on pages where a decision is made, open. Plan (optional) lists what declarative code (docker) does, resolved from the executor configuration; it is always visible. */}}
-{{define "script"}}{{with .Plan}}<div class="plan"><p class="muted">{{$.Label}} will:</p><ol>{{range .}}<li>{{vis .}}</li>{{end}}</ol></div>{{end}}<details class="code"{{if .Open}} open{{end}}><summary>{{.Label}}{{with .Note}} <small class="muted">{{.}}</small>{{end}}</summary>{{template "code" .Code}}</details>{{end}}
+{{/* One script of a part. The full code is always one click away and, on pages where a decision is made, open. Lang is its language. Plan (optional) lists what declarative code (docker) does, resolved from the executor configuration; it is always visible. Scripts (codeView) has the colours and the formatted version, which is below the original and hidden while the checkbox of "formattedform" is off. */}}
+{{define "script"}}{{with .Plan}}<div class="plan"><p class="muted">{{$.Label}} will:</p><ol>{{range .}}<li>{{vis .}}</li>{{end}}</ol></div>{{end}}<details class="code"{{if .Open}} open{{end}}><summary>{{.Label}} <small class="muted">· {{.Lang}}{{with .Note}} · {{.}}{{end}}</small></summary>{{$s := .Scripts.Of .Lang .Code}}{{template "code" $s.Code}}{{with $s.Formatted}}<div class="formatted"{{if not $.Scripts.Formatted}} hidden{{end}}><p class="formatted-note">Formatted, not what runs</p>{{template "code" .}}</div>{{end}}</details>{{end}}
+{{/* The checkbox for the formatted versions, only when the page has one (data: Scripts, CSRF). A form of its own, outside of the one that approves: Enter on it decides nothing. app.js switches without a reload and hides the button. */}}
+{{define "formattedform"}}{{if and .Scripts .Scripts.Any}}<form method="post" action="/formatted" class="formatted-form" id="code-view">
+  <input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="next" value="{{.Scripts.Back}}">
+  <label class="check"><input type="checkbox" name="formatted" value="1"{{if .Scripts.Formatted}} checked{{end}}> Also show formatted code</label>
+  <button>Apply</button>
+</form>{{end}}{{end}}
 
 {{/* The limits for new runs of an action, as rows of a list; only the ones that are set (data: the action). */}}
 {{define "runlimits"}}{{with .RateLimit}}<dt>Rate limit</dt><dd>at most {{count .Max "run" "runs"}} per {{.Per}}, per client and in total</dd>{{end}}{{if .Cooldown}}<dt>Cooldown</dt><dd>{{.Cooldown}} between two runs, per client and in total</dd>{{end}}{{end}}
-{{/* A part as a card. Data: P (the part), N and Total (position), Open (scripts expanded), Select (category selector, inside Details: the category itself is only shown by the header chip), Run (result of the part, optional), RunID (for the log link, optional). */}}
-{{define "partcard"}}{{$p := .P}}{{$open := .Open}}{{$enforced := .Enforced}}
+{{/* A part as a card. Data: P (the part), N and Total (position), Open (scripts expanded), Select (category selector, inside Details: the category itself is only shown by the header chip), Run (result of the part, optional), RunID (for the log link, optional), Scripts (codeView). */}}
+{{define "partcard"}}{{$p := .P}}{{$open := .Open}}{{$enforced := .Enforced}}{{$scripts := .Scripts}}
 <section class="card part cat-{{str $p.Category}}" id="part-{{$p.ID}}">
   <header class="part-head">
     {{template "ribbon" (dict "Cat" (str $p.Category) "Right" (printf "Part %d of %d" .N .Total))}}
@@ -151,11 +158,11 @@
     {{with $p.Targets}}<p class="targets"><span class="muted">Targets</span> {{range .}}<code>{{vis .}}</code> {{end}}</p>{{end}}
     {{with .Run}}{{if ne .State "pending"}}<p class="runres"><span class="state {{.State}}">{{.State}}</span> <span class="muted">exit {{deref .ExitCode}} · test {{deref .TestPassed}} ({{count .TestAttempts "attempt" "attempts"}}){{if .Reverted}} · reverted{{end}}{{with .Message}} · {{.}}{{end}}</span>{{with $.RunID}} · <a href="/runs/{{.}}?part={{$p.ID}}#log">log</a>{{end}}</p>{{end}}{{end}}
     {{with .Run}}<p class="muted sandbox">Sandbox: {{if .Sandbox}}{{.Sandbox}}{{else if and .Isolation $enforced}}enforced on this host: {{$enforced}}{{else if .Isolation}}configured {{.Isolation}}, not started yet{{else}}none (this executor does not confine scripts){{end}}</p>{{end}}
-    {{template "script" (dict "Label" "Code" "Note" (count (lines $p.Code) "line" "lines") "Code" $p.Code "Open" $open "Plan" (plan $p.Executor $p.Code))}}
-    {{with $p.Precheck}}{{template "script" (dict "Label" "Precheck" "Code" . "Open" $open "Plan" (plan $p.Executor .))}}{{end}}
-    {{with $p.Test}}{{template "script" (dict "Label" "Test" "Note" (printf "tries: %d, every %s, timeout %s" .Retries .Interval .Timeout) "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{end}}
-    {{with $p.Revert}}{{template "script" (dict "Label" "Revert" "Note" (printf "timeout %s" .Timeout) "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{with .Test}}{{template "script" (dict "Label" "Revert test" "Note" (printf "tries: %d, every %s, timeout %s" .Retries .Interval .Timeout) "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{end}}{{end}}
-    {{with $p.Backup}}{{template "script" (dict "Label" "Backup" "Note" (printf "timeout %s" .Timeout) "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{with .Test}}{{template "script" (dict "Label" "Backup test" "Note" (printf "tries: %d, every %s, timeout %s" .Retries .Interval .Timeout) "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{end}}{{end}}
+    {{template "script" (dict "Scripts" $scripts "Lang" $p.Language "Label" "Code" "Note" (count (lines $p.Code) "line" "lines") "Code" $p.Code "Open" $open "Plan" (plan $p.Executor $p.Code))}}
+    {{with $p.Precheck}}{{template "script" (dict "Scripts" $scripts "Lang" $p.Language "Label" "Precheck" "Code" . "Open" $open "Plan" (plan $p.Executor .))}}{{end}}
+    {{with $p.Test}}{{template "script" (dict "Scripts" $scripts "Lang" $p.Language "Label" "Test" "Note" (printf "tries: %d, every %s, timeout %s" .Retries .Interval .Timeout) "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{end}}
+    {{with $p.Revert}}{{template "script" (dict "Scripts" $scripts "Lang" $p.Language "Label" "Revert" "Note" (printf "timeout %s" .Timeout) "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{with .Test}}{{template "script" (dict "Scripts" $scripts "Lang" $p.Language "Label" "Revert test" "Note" (printf "tries: %d, every %s, timeout %s" .Retries .Interval .Timeout) "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{end}}{{end}}
+    {{with $p.Backup}}{{template "script" (dict "Scripts" $scripts "Lang" $p.Language "Label" "Backup" "Note" (printf "timeout %s" .Timeout) "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{with .Test}}{{template "script" (dict "Scripts" $scripts "Lang" $p.Language "Label" "Backup test" "Note" (printf "tries: %d, every %s, timeout %s" .Retries .Interval .Timeout) "Code" .Run "Open" $open "Plan" (plan $p.Executor .Run))}}{{end}}{{end}}
     <details class="info">
       <summary>{{template "infoicon"}} Details</summary>
       <dl class="kv">
