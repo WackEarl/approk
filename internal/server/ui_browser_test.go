@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"database/sql"
+	"fmt"
 	"net/url"
 	"os"
 	"os/exec"
@@ -330,6 +332,61 @@ func TestReviewStatusBrowser(t *testing.T) {
 		}
 		return paths
 	})
+}
+
+// TestSimilarTagBrowser: the tag about similar earlier approvals is visible
+// without scrolling, is a 44 px link to the box also without JavaScript, and
+// nothing scrolls sideways on the approval page and in the inbox, with three
+// digits in every number.
+func TestSimilarTagBrowser(t *testing.T) {
+	uiBrowserWith(t, "similar-tag", func(en *env) []string {
+		bot, alice := en.bearer(en.client("runner", store.Permissions{SubmitAdhoc: true})), en.session("alice")
+		lines := func(word string) map[string]any {
+			sub := deploy(1, word)
+			sub["title"] = "Deploy the shop"
+			sub["parts"].([]any)[0].(map[string]any)["code"] = "# --- main ---\n" + strings.Repeat("echo \""+word+"\"\n", 120)
+			return sub
+		}
+		copyApproval(t, en, approvedAdhoc(t, en, bot, alice, lines("old")), 122)
+		var paths []string
+		add := func(name string, sub map[string]any) {
+			var rr runResponse
+			if st := bot.do("POST", "/api/v1/runs", sub, &rr); st != 201 {
+				t.Fatalf("ad-hoc run %s: %d", name, st)
+			}
+			paths = append(paths, "/approvals/"+approvalID(t, rr.ApprovalURL)+"?case="+name)
+		}
+		add("lines", lines("new"))
+		same := lines("old")
+		same["title"] = "Deploy the shop again"
+		add("same", same)
+		return paths
+	})
+}
+
+// copyApproval stores n older copies of an approved ad-hoc run with its
+// fingerprint.
+func copyApproval(t *testing.T, en *env, runID string, n int) {
+	t.Helper()
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(en.cfg.Paths.Data, "approk.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	var cols string
+	if err := db.QueryRowContext(t.Context(), `SELECT group_concat('"' || name || '"') FROM pragma_table_info('runs') WHERE name != 'id'`).Scan(&cols); err != nil {
+		t.Fatal(err)
+	}
+	for i := range n {
+		id := fmt.Sprintf("copy-%04d", i)
+		if _, err := db.ExecContext(t.Context(), `INSERT INTO runs (id, `+cols+`) SELECT ?, `+cols+` FROM runs WHERE id = ?`, id, runID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.ExecContext(t.Context(), `INSERT INTO run_fingerprints (run_id, requester, executors, languages, simhash, code_hash, approved_at)
+			SELECT ?, requester, executors, languages, simhash, code_hash, '2020-01-01T00:00:00.000Z' FROM run_fingerprints WHERE run_id = ?`, id, runID); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // TestDisplayBrowser: the pages of a run with a display block and the longest

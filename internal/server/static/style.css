@@ -322,6 +322,12 @@ h2.section { font-size: 1.05rem; margin: 1.4rem 0 .2rem; color: var(--muted); te
 .reviewcomment { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; margin: 0 0 .5rem; font-size: .9rem; overflow-wrap: anywhere; }
 #reviews { scroll-margin-top: .75rem; }
 .reviews { overflow-wrap: anywhere; }
+/* Similar earlier approvals, under the title: a link to the box with the diff.
+   The chip is a sentence, so it wraps. */
+.similarlink { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .6rem; min-height: 2.75rem; color: var(--fg); text-decoration: none; }
+.similarlink .chip { display: inline-block; min-height: 0; padding-block: .2rem; white-space: normal; }
+.similarlink .go { font-size: .9rem; text-decoration: underline; }
+#similar { scroll-margin-top: .75rem; }
 /* A text preview is a scroll box; a document with pictures is shown in full
    (the page scrolls), so no picture is cut off. */
 .docpreview .doc:not(:has(img)), .docpreview .doc-text { max-height: 28rem; overflow: auto; }

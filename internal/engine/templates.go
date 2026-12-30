@@ -30,6 +30,10 @@ import (
 // candidateLimit is how many earlier approvals are compared per hint.
 const candidateLimit = 500
 
+// similarCountLimit is how many runs SimilarCounts looks at: each one means
+// reading an archive.
+const similarCountLimit = 50
+
 // backfillLimit is how many approved runs without a fingerprint one
 // janitor pass catches up on.
 const backfillLimit = 200
@@ -66,6 +70,25 @@ type Similar struct {
 	// to show (limits.diff_max_lines, limits.diff_max_bytes, or too many
 	// differing lines to compute). Never part of a hash or a binding.
 	DiffSummary *DiffSummary `json:"diff_summary,omitempty"`
+}
+
+// LineChange is the number of lines that differ from the closest earlier run.
+type LineChange struct{ Added, Removed int }
+
+// Changed counts the lines that differ from Best. It is nil when the two were
+// not compared. It never goes by the hash: Identical does not cover targets,
+// executor and time limit, the diff does.
+func (out *Similar) Changed() *LineChange {
+	switch {
+	case out.Same:
+		return &LineChange{}
+	case len(out.Diff) > 0:
+		added, removed := similar.Changes(out.Diff)
+		return &LineChange{added, removed}
+	case out.DiffSummary != nil && out.DiffSummary.Added != nil && out.DiffSummary.Removed != nil:
+		return &LineChange{*out.DiffSummary.Added, *out.DiffSummary.Removed}
+	}
+	return nil
 }
 
 // OldShort and NewShort are the first 12 characters of the code hashes, for
@@ -205,27 +228,11 @@ func (e *Engine) SimilarApprovals(ctx context.Context, r *store.Run, a *action.A
 	if err != nil {
 		return nil, err
 	}
-	out := &Similar{}
-	var best *store.Fingerprint
-	bestDist := 65
-	for _, c := range cands { // newest first: on a tie the first (newest) stays
-		ch, err := similar.ParseHex(c.SimHash)
-		if err != nil {
-			continue
-		}
-		d := similar.Distance(h, ch)
-		if d > e.cfg.Templates.MaxDistance {
-			continue
-		}
-		out.Count++
-		if d < bestDist {
-			best, bestDist = c, d
-		}
-	}
+	count, best, bestDist := e.matches(h, r.ID, cands)
 	if best == nil {
 		return nil, nil
 	}
-	out.Suggest = out.Count >= e.cfg.Templates.MinSimilar
+	out := &Similar{Count: count, Suggest: count >= e.cfg.Templates.MinSimilar}
 	old, err := e.store.GetRun(ctx, best.RunID)
 	if err != nil {
 		return nil, err
@@ -245,6 +252,89 @@ func (e *Engine) SimilarApprovals(ctx context.Context, r *store.Run, a *action.A
 		out.compare(e, r, old, oa, a)
 	}
 	return out, nil
+}
+
+// matches counts the candidates (newest first) within templates.max_distance
+// of h and returns the closest one, on a tie the newest. The run itself does
+// not count, and at most candidateLimit others are compared.
+func (e *Engine) matches(h uint64, runID string, cands []*store.Fingerprint) (count int, best *store.Fingerprint, bestDist int) {
+	bestDist = 65
+	compared := 0
+	for _, c := range cands {
+		if c.RunID == runID {
+			continue
+		}
+		if compared++; compared > candidateLimit {
+			break
+		}
+		ch, err := similar.ParseHex(c.SimHash)
+		if err != nil {
+			continue
+		}
+		d := similar.Distance(h, ch)
+		if d > e.cfg.Templates.MaxDistance {
+			continue
+		}
+		count++
+		if d < bestDist {
+			best, bestDist = c, d
+		}
+	}
+	return count, best, bestDist
+}
+
+// SimilarCounts is the Count of SimilarApprovals for several runs, by run ID,
+// for the cards of the inbox. A run without a similar approval has no entry.
+// It reads the archives of these runs, not those of the earlier ones, makes no
+// diff, and looks at the first similarCountLimit ad-hoc runs only. A run that
+// cannot be read has no entry either; the error names all of them and comes
+// with the counts of the others.
+func (e *Engine) SimilarCounts(ctx context.Context, runIDs []string) (map[string]int, error) {
+	if !e.cfg.TemplateHintsEnabled() {
+		return nil, nil
+	}
+	type group struct{ requester, executors, languages string }
+	cands := map[group][]*store.Fingerprint{} // also of a group whose query failed
+	out := map[string]int{}
+	var errs []error
+	seen := 0
+	for _, id := range runIDs {
+		r, err := e.store.GetRun(ctx, id)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("run %s: %w", id, err))
+			continue
+		}
+		if r.Kind != action.KindAdhoc {
+			continue
+		}
+		if seen++; seen > similarCountLimit {
+			break
+		}
+		a, err := LoadArchivedAction(r)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("run %s: %w", id, err))
+			continue
+		}
+		h, ok := similar.SimHash(a)
+		if !ok {
+			continue
+		}
+		g := group{requester: requesterKey(r)}
+		g.executors, g.languages = similar.Group(a)
+		list, loaded := cands[g]
+		if !loaded {
+			// One more than are compared: a run of the list may be in it.
+			list, err = e.store.FingerprintCandidates(ctx, g.requester, g.executors, g.languages, "", candidateLimit+1)
+			if err != nil {
+				errs = append(errs, err)
+			}
+			cands[g] = list
+		}
+		if n, _, _ := e.matches(h, r.ID, list); n > 0 {
+			out[r.ID] = n
+		}
+	}
+	return out, errors.Join(errs...)
 }
 
 // compare sets the diff of the earlier run (oa) against this one (a), or,

@@ -635,7 +635,7 @@ func (s *Server) webInbox(w http.ResponseWriter, r *http.Request, p *principal) 
 		documents = append(documents, documentRow{Document: d, Client: requesterOf(names, d.ClientID)})
 	}
 	s.render(w, r, p, 200, "inbox", "Inbox", map[string]any{"Items": items, "Decisions": decisions, "Documents": documents, "Active": active,
-		"ReviewStatus": s.inboxReviews(r.Context(), items)})
+		"ReviewStatus": s.inboxReviews(r.Context(), items), "Similar": s.inboxSimilar(r.Context(), p, items)})
 	return nil
 }
 
