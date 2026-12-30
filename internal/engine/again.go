@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/auth"
@@ -56,7 +57,7 @@ func (e *Engine) RequestAgain(ctx context.Context, runID string, u *store.User) 
 	if docGone {
 		note = " (requested again from run " + r.ID + "; its document is gone)"
 	}
-	if len(reason)+len(note) <= 2000 {
+	if utf8.RuneCountInString(reason+note) <= maxRunText {
 		reason += note
 	}
 
