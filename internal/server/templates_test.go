@@ -1,12 +1,15 @@
 package server
 
 import (
+	"encoding/json"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/WackEarl/approk/internal/config"
 	"github.com/WackEarl/approk/internal/engine"
 	"github.com/WackEarl/approk/internal/store"
 )
@@ -317,5 +320,188 @@ func TestSaveAsTemplateForm(t *testing.T) {
 	}
 	if _, err := en.st.PendingSavedVersion(t.Context(), "other-id"); err == nil {
 		t.Fatal("a template was created without a valid CSRF token")
+	}
+}
+
+// similarTag is the link in the head of the approval page, or "".
+func similarTag(t *testing.T, page string) string {
+	t.Helper()
+	tag := similarTagRe.FindString(page)
+	if n := strings.Count(page, "similarlink"); (tag == "") != (n == 0) || n > 1 {
+		t.Fatalf("%d tags, found %q", n, tag)
+	}
+	return tag
+}
+
+var similarTagRe = regexp.MustCompile(`(?s)<a class="similarlink" href="#similar">.*?</a>`)
+
+// checkSimilarTag checks the tag of an approval page: its text, that it is a
+// line of its own in the head, and that nothing about it says "safe".
+func checkSimilarTag(t *testing.T, page, text string) {
+	t.Helper()
+	tag := similarTag(t, page)
+	contains(t, tag, `<span class="chip">`+text)
+	inOrder(t, page, `<section class="summary`, `<h1>`, `<a class="similarlink"`, `<dl class="kv">`, `</section>`, `<h2 class="section">Parts</h2>`, `<h2 class="section" id="similar">`)
+	lacks(t, strings.ToLower(tag), "safe", "reversible", "ok", "approved", "known", "trusted", "identical", "succeeded", "<svg")
+}
+
+// The tag names the number of similar approvals and what the diff to the
+// closest one says, never what the hash says.
+func TestSimilarTagOnApprovalPage(t *testing.T) {
+	big := func(word string) map[string]any {
+		sub := deploy(1, word)
+		sub["parts"].([]any)[0].(map[string]any)["code"] = "# --- main ---\n" + strings.Repeat("echo \""+word+"\"\n", 2100)
+		return sub
+	}
+	const lines = `3 similar before, closest: <span aria-hidden="true">+2 &minus;2 lines</span><span class="sr-only">2 lines added, 2 removed</span></span>`
+	for _, tc := range []struct {
+		name    string
+		earlier func(i int) map[string]any
+		now     map[string]any
+		prepare func(en *env, last string)
+		text    string
+	}{
+		{"diff", nil, deploy(7, "delta"), nil, lines},
+		{"too many lines", nil, deploy(7, "delta"), func(en *env, _ string) { en.cfg.Limits.DiffMaxLines = 1 }, lines},
+		{"too many bytes", nil, deploy(7, "delta"), func(en *env, _ string) { en.cfg.Limits.DiffMaxBytes = 1 }, lines},
+		{"same", nil, deploy(3, "gamma"), nil, "3 similar before, closest: no line differs</span>"},
+		{"too different", func(int) map[string]any { return big("old") }, big("new"), nil, "3 similar before, closest: not compared</span>"},
+		{"archive gone", nil, deploy(3, "gamma"), func(en *env, last string) {
+			r, err := en.st.GetRun(t.Context(), last)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(r.ArchivePath); err != nil {
+				t.Fatal(err)
+			}
+		}, "3 similar before, closest: not compared</span>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configure = func(c *config.Config) {
+				c.Limits.Parts.SoftLimitChars, c.Limits.Parts.HardLimitChars = 100_000, 100_000
+			}
+			defer func() { configure = nil }()
+			en := newEnv(t)
+			bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
+			alice := en.session("alice")
+			last := ""
+			for i, w := range []string{"alpha", "beta", "gamma"} {
+				sub := deploy(i+1, w)
+				if tc.earlier != nil {
+					sub = tc.earlier(i)
+				}
+				last = approvedAdhoc(t, en, bot, alice, sub)
+			}
+			if tc.prepare != nil {
+				tc.prepare(en, last)
+			}
+			var rr runResponse
+			if st := bot.do("POST", "/api/v1/runs", tc.now, &rr); st != 201 {
+				t.Fatal(st)
+			}
+			st, page := webLogin(t, en, "alice").page("/approvals/" + approvalID(t, rr.ApprovalURL))
+			if st != 200 {
+				t.Fatal(st)
+			}
+			// Three are min_similar: the box is a warning, the tag is not. A
+			// single safe part has no line about the risk, but the tag.
+			contains(t, page, "approved 3 times before")
+			head, _, _ := strings.Cut(page, `<h1>`)
+			lacks(t, head, `class="ribbon`)
+			checkSimilarTag(t, page, tc.text)
+		})
+	}
+}
+
+// The code hash does not cover the targets: the same code for another target
+// is "identical", but a line differs.
+func TestSimilarTagOtherTarget(t *testing.T) {
+	en := newEnv(t)
+	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
+	approvedAdhoc(t, en, bot, en.session("alice"), deploy(1, "alpha"))
+	sub := deploy(1, "alpha")
+	sub["parts"].([]any)[0].(map[string]any)["targets"] = []string{"prod"}
+	var rr runResponse
+	if st := bot.do("POST", "/api/v1/runs", sub, &rr); st != 201 {
+		t.Fatal(st)
+	}
+	_, page := webLogin(t, en, "alice").page("/approvals/" + approvalID(t, rr.ApprovalURL))
+	contains(t, page, "with exactly this code")
+	checkSimilarTag(t, page, `1 similar before, closest: <span aria-hidden="true">+1 &minus;1 lines</span><span class="sr-only">1 line added, 1 removed</span></span>`)
+}
+
+// No tag without a similar approval, for a viewer, with the hints off and
+// after the decision; the API has no new field.
+func TestSimilarTagOnlyForOpenApprovalsOfApprovers(t *testing.T) {
+	en := newEnv(t, hello())
+	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true, Actions: []string{"*"}}))
+	alice, web := en.session("alice"), webLogin(t, en, "alice")
+	approvedAdhoc(t, en, bot, alice, deploy(1, "alpha"))
+	var rr runResponse
+	if st := bot.do("POST", "/api/v1/runs", deploy(2, "beta"), &rr); st != 201 {
+		t.Fatal(st)
+	}
+	apID := approvalID(t, rr.ApprovalURL)
+	tagOf := func(c *caller, id string) string {
+		t.Helper()
+		st, page := c.page("/approvals/" + id)
+		if st != 200 {
+			t.Fatalf("approval page: %d", st)
+		}
+		return similarTag(t, page)
+	}
+	if tagOf(web, apID) == "" {
+		t.Error("the approver has no tag")
+	}
+	if got := tagOf(webLogin(t, en, "victor"), apID); got != "" {
+		t.Errorf("a viewer sees %q", got)
+	}
+	_, fixed := requestHello(t, bot)
+	if got := tagOf(web, fixed); got != "" {
+		t.Errorf("a fixed action has %q", got)
+	}
+	var other runResponse
+	if st := en.bearer(en.client("other", store.Permissions{SubmitAdhoc: true})).do("POST", "/api/v1/runs", deploy(1, "alpha"), &other); st != 201 {
+		t.Fatal(st)
+	}
+	if got := tagOf(web, approvalID(t, other.ApprovalURL)); got != "" {
+		t.Errorf("the run of another client has %q", got)
+	}
+
+	// The approvals are not for clients at all.
+	for _, tc := range []struct {
+		c    *caller
+		path string
+		want int
+	}{
+		{alice, "/api/v1/approvals", 200},
+		{alice, "/api/v1/approvals/" + apID, 200},
+		{alice, "/api/v1/runs/" + rr.RunID, 200},
+		{bot, "/api/v1/approvals", 403},
+		{bot, "/api/v1/approvals/" + apID, 403},
+		{bot, "/api/v1/runs/" + rr.RunID, 200},
+	} {
+		var got any
+		if st := tc.c.do("GET", tc.path, nil, &got); st != tc.want || got == nil {
+			t.Errorf("%s: %d %v, want %d", tc.path, st, got, tc.want)
+		}
+		b, err := json.Marshal(got)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lacks(t, strings.ToLower(string(b)), "similar")
+	}
+
+	off := false
+	en.cfg.Templates.Hints = &off
+	if got := tagOf(web, apID); got != "" {
+		t.Errorf("hints off: %q", got)
+	}
+	en.cfg.Templates.Hints = nil
+	if st := alice.do("POST", "/api/v1/approvals/"+apID+"/deny", map[string]any{}, nil); st != 200 {
+		t.Fatalf("deny: %d", st)
+	}
+	if got := tagOf(web, apID); got != "" {
+		t.Errorf("after the decision: %q", got)
 	}
 }
