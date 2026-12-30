@@ -18,9 +18,9 @@ func TestDecisionsOpenAreComplete(t *testing.T) {
 	}
 	alice := webLogin(t, en, "alice")
 	_, inbox := alice.page("/")
-	contains(t, inbox, "Still waiting?", "/decisions/"+id, `Decisions <span class="count">1<span class="sr-only"> open</span>`)
+	contains(t, inbox, "Still waiting?", "/decisions/"+id, `Decisions <span class="count">1<`)
 	_, list := alice.page("/decisions")
-	contains(t, list, "Still waiting?", "/decisions/"+id, `<span class="state open">open</span>`, `<span class="state expired">expired</span>`)
+	contains(t, list, "Still waiting?", "/decisions/"+id, `<span class="state open">open</span>`, `<span class="state expired">expired</span>`, `Decisions <span class="count">1<span class="sr-only"> open</span>`)
 	lacks(t, list, "No open decisions")
 
 	var got struct {

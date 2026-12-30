@@ -1,5 +1,5 @@
 {{define "content"}}
-<h1>Decisions {{with .Data.Open}}<span class="count">{{len .}}<span class="sr-only"> open</span></span>{{end}}</h1>
+{{template "archivetabs" .}}
 <p class="muted">Questions that clients ask a person. Open ones come first.</p>
 {{if or .Data.Open .Data.Done}}
 <table class="decisions"><tr><th scope="col">Question</th><th scope="col">Requested by</th><th scope="col">Status</th><th scope="col">Deadline / answer</th></tr>
