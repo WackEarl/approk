@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -689,7 +690,7 @@ func TestSimilarCountsLimit(t *testing.T) {
 	en.approved(bot, scriptOf(1, "a"))
 	var ids []string
 	for i := range similarCountLimit + 1 {
-		ids = append(ids, en.adhocAs(bot, fmt.Sprintf("deploy %d", i), scriptOf(2, fmt.Sprint(i))).ID)
+		ids = append(ids, en.adhocAs(bot, fmt.Sprintf("deploy %d", i), scriptOf(2, strconv.Itoa(i))).ID)
 	}
 	got, err := en.e.SimilarCounts(t.Context(), ids)
 	if err != nil || len(got) != 50 || got[ids[49]] != 1 || got[ids[50]] != 0 {
