@@ -58,38 +58,10 @@ func (s *Server) openDecisionsInOrder(ctx context.Context) ([]*store.Decision, e
 	return ds, nil
 }
 
-// decisionRow is a line of the list.
+// decisionRow is a decision with the name of who asked, for the inbox.
 type decisionRow struct {
 	*store.Decision
 	Requester string
-}
-
-func (s *Server) webDecisions(w http.ResponseWriter, r *http.Request, p *principal) error {
-	// The open ones have their own query: in the list of all states newer
-	// decisions would push them out.
-	waiting, err := s.e.UserDecisions(r.Context(), store.DecisionOpen)
-	if err != nil {
-		return err
-	}
-	all, err := s.e.UserDecisions(r.Context(), "")
-	if err != nil {
-		return err
-	}
-	names := s.clientNames(r.Context())
-	var open, done []decisionRow
-	shown := map[string]bool{}
-	for _, d := range waiting {
-		shown[d.ID] = true
-		open = append(open, decisionRow{Decision: d, Requester: requesterOf(names, d.ClientID)})
-	}
-	for _, d := range all {
-		// One that was closed between the two queries is in both.
-		if d.State != store.DecisionOpen && !shown[d.ID] && len(done) < decisionListDone {
-			done = append(done, decisionRow{Decision: d, Requester: requesterOf(names, d.ClientID)})
-		}
-	}
-	s.render(w, r, p, http.StatusOK, "decisions", "Decisions", map[string]any{"Open": open, "Done": done})
-	return nil
 }
 
 func requesterOf(names map[string]string, id string) string {

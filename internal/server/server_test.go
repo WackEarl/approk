@@ -721,7 +721,7 @@ func TestWebActionsAndSubmissions(t *testing.T) {
 		t.Fatal(st)
 	}
 	_, actions := alice.page("/actions")
-	if !strings.Contains(actions, "Auto restart") || !strings.Contains(actions, "saved · v1") || !strings.Contains(actions, "runs without confirmation") {
+	if !strings.Contains(actions, "Auto restart") || !strings.Contains(actions, "Saved · v1") || !strings.Contains(actions, "runs without confirmation") {
 		t.Fatal("actions page lacks saved action badges")
 	}
 	st, loc, _ := alice.form("/actions/auto-restart/run", url.Values{"p_level": {"b"}})

@@ -1,13 +1,8 @@
 {{define "content"}}
 {{template "archivetabs" .}}
 <p class="muted">Questions that clients ask a person. Open ones come first.</p>
-{{if or .Data.Open .Data.Done}}
-<table class="decisions"><tr><th scope="col">Question</th><th scope="col">Requested by</th><th scope="col">Status</th><th scope="col">Deadline / answer</th></tr>
-{{range .Data.Open}}<tr><td class="decision-q"><a href="/decisions/{{.ID}}">{{.Question}}</a></td><td data-label="Requested by">{{.Requester}}</td><td data-label="Status"><span class="state open">open</span></td><td data-label="Deadline">{{left .ExpiresAt}}</td></tr>
-{{end}}
-{{range .Data.Done}}<tr><td class="decision-q"><a href="/decisions/{{.ID}}">{{.Question}}</a></td><td data-label="Requested by">{{.Requester}}</td><td data-label="Status"><span class="state {{.State}}">{{.State}}</span></td><td data-label="{{if eq .State "answered"}}Answer{{else}}Deadline{{end}}">{{if eq .State "answered"}}{{if .AnsweredOther}}None of these{{else}}<span class="answer-keys">{{join .AnswerKeys ", "}}</span>{{end}}, {{when .AnsweredAt}}{{else}}{{when .ExpiresAt}}{{end}}</td></tr>
-{{end}}
-</table>
-{{end}}
-{{if not .Data.Open}}<p>No open decisions</p>{{end}}
+{{template "listsearch" (dict "Search" .Data.Search "Hidden" .Data.Hidden "Label" "Search by question")}}
+{{template "listgroups" .Data.Groups}}
+{{if .Data.Search}}{{if not .Data.Groups}}<p>No decisions found.</p>{{end}}{{else if not .Data.Open}}<p>No open decisions</p>{{end}}
+{{if .Data.More}}{{template "listcut" .Data.Limit}}{{end}}
 {{end}}

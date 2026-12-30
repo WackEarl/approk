@@ -600,16 +600,15 @@ html:has(.undo-bar) { scroll-padding-bottom: 40vh; }
 .undo-row p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .undo-question { display: block; font-size: .85rem; line-height: 1.35; color: var(--muted); }
 .undo-row button { flex: none; min-width: 2.75rem; min-height: 2.75rem; padding: .5rem 1rem; }
-table.decisions td.decision-q { overflow-wrap: anywhere; }
+table.versions td { overflow-wrap: anywhere; }
 .answer-text { font-size: 1.1rem; }
 @media (max-width: 40rem) {
   .send button { width: 100%; }
-  table.decisions, table.decisions tbody { display: block; }
-  table.decisions tr:first-child { display: none; }
-  table.decisions tr { display: grid; grid-template-columns: minmax(0, 1fr); gap: .15rem; padding: .75rem 1rem; margin: 0 0 .6rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
-  table.decisions td { display: block; border: 0; border-radius: 0; background: transparent; padding: .1rem 0; }
-  table.decisions td.decision-q { font-weight: 600; }
-  table.decisions td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+  table.versions, table.versions tbody { display: block; }
+  table.versions tr:first-child { display: none; }
+  table.versions tr { display: grid; grid-template-columns: minmax(0, 1fr); gap: .15rem; padding: .75rem 1rem; margin: 0 0 .6rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+  table.versions td { display: block; border: 0; border-radius: 0; background: transparent; padding: .1rem 0; }
+  table.versions td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
 }
 
 /* Edit rights (#548): every checkbox row and every button is a 44 px touch target. */

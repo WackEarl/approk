@@ -38,6 +38,12 @@ func uiBrowser(t *testing.T, suite string) {
 // instance is up and returns the paths the suite opens.
 func uiBrowserWith(t *testing.T, suite string, setup func(en *env) []string) {
 	t.Helper()
+	uiBrowserOn(t, []action.Action{mixedAction(), hello(), argsAction(), unlockAction()}, suite, setup)
+}
+
+// uiBrowserOn is uiBrowserWith for a suite that needs its own actions.
+func uiBrowserOn(t *testing.T, actions []action.Action, suite string, setup func(en *env) []string) {
+	t.Helper()
 	dir, err := filepath.Abs("a11y")
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +62,7 @@ func uiBrowserWith(t *testing.T, suite string, setup func(en *env) []string) {
 	if _, err := os.Stat(filepath.Join(dir, "node_modules", "playwright")); err != nil {
 		skip("run `npm ci` in internal/server/a11y first")
 	}
-	en := newEnv(t, mixedAction(), hello(), argsAction(), unlockAction())
+	en := newEnv(t, actions...)
 	// newEnv already has the users admin, alice and victor.
 	if _, err := admin.CreateUser(t.Context(), en.st, "test", "carol", password, auth.RoleAdmin); err != nil {
 		t.Fatal(err)
@@ -447,5 +453,49 @@ func TestCodeViewBrowser(t *testing.T) {
 			out = append(out, paths[name]+"?page="+name)
 		}
 		return out
+	})
+}
+
+// TestListsBrowser: the lists of actions, runs, documents and decisions as
+// compact rows, and the versions of an action, with long titles, words and
+// client names.
+func TestListsBrowser(t *testing.T) {
+	long := "Back up the document archive and rotate the old copies " + strings.Repeat("longword", 20)
+	actions := []action.Action{hello(), {ID: "long", Title: long, Description: long, Group: strings.Repeat("group", 20),
+		Parts: []action.Part{part("p", action.Irreversible, "echo")}}, {ID: "loose", Title: "No group", Parts: []action.Part{part("p", action.Safe, "echo")}}}
+	uiBrowserOn(t, actions, "lists", func(en *env) []string {
+		name := "client-" + strings.Repeat("x", 57)
+		bot := en.bearer(en.client(name, store.Permissions{SubmitAction: true, AskDecision: true}))
+		def := map[string]any{"id": "saved-long", "title": long, "parts": []any{map[string]any{"id": "a", "title": "a", "purpose": "p",
+			"category": "safe", "executor": "local", "language": "bash", "code": "true", "test": map[string]any{"run": "true"}}}}
+		var sub map[string]any
+		if st := bot.do("POST", "/api/v1/action-submissions", def, &sub); st != 201 {
+			t.Fatal(st, sub)
+		}
+		submission := "/submissions/" + sub["submission_id"].(string)
+		alice := webLogin(t, en, "alice")
+		if st, _, _ := alice.form(submission+"/approve", nil); st != 303 {
+			t.Fatalf("approve: %d", st)
+		}
+		cs, err := en.st.Clients(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, state := range []string{store.StatePendingApproval, store.StateSucceeded, store.StateHalted} {
+			err := en.st.CreateRun(t.Context(), &store.Run{ID: fmt.Sprintf("r%d", i), ActionID: "hello", Kind: "fixed", Title: long, State: state,
+				Message: long, ClientID: cs[0].ID, CreatedAt: time.Now().Add(-time.Duration(i) * 30 * time.Hour)}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		listDoc(t, en, long, "text", time.Now())
+		storeDecision(t, en, name, func(d *store.Decision) { d.Question = long })
+		id := storeDecision(t, en, name, func(d *store.Decision) {
+			d.Question, d.Options = long, []store.DecisionOption{{Key: "a", Label: long}, {Key: "b", Label: "B"}}
+		})
+		if st, _, _ := alice.form("/decisions/"+id+"/answer", url.Values{"key": {"a"}}); st != 303 {
+			t.Fatalf("answer: %d", st)
+		}
+		return []string{"/actions", "/runs", "/documents", "/decisions", "/actions/saved-long", "/runs/r0"}
 	})
 }

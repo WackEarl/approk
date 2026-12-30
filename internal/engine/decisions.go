@@ -764,6 +764,27 @@ func (e *Engine) ListDecisions(ctx context.Context, in DecisionSearch) ([]*store
 	return ds, more, nil
 }
 
+// DecisionPage is what the page of the decisions lists for a search: the open
+// ones (at most MaxDecisionList, the oldest stay) and, apart from them, the
+// newest closed ones, at most limit; more says that there are older closed
+// ones. Newer closed ones never push out an open one.
+func (e *Engine) DecisionPage(ctx context.Context, query string, limit int) (open, closed []*store.Decision, more bool, err error) {
+	open, err = e.store.UserOpenDecisions(ctx, query, MaxDecisionList)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	closed, err = e.store.ListDecisions(ctx, store.DecisionFilter{User: true, Closed: true, Query: query, Limit: limit + 1})
+	if err != nil {
+		return nil, nil, false, err
+	}
+	if more = len(closed) > limit; more {
+		closed = closed[:limit]
+	}
+	showDecisions(true, open...)
+	showDecisions(true, closed...)
+	return open, closed, more, nil
+}
+
 // showDecisions turns decisions as they are stored into what a user or a
 // client sees. It is the one place that decides who sees a provisional answer:
 // a user sees it as answered, a client an open decision without a trace of it,

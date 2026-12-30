@@ -270,3 +270,96 @@ func (s *Server) webRuns(w http.ResponseWriter, r *http.Request, p *principal) e
 			store.StateInterrupted, store.StateCancelled}})
 	return nil
 }
+
+// documentsMax is the number of documents the page lists at most.
+const documentsMax = 200
+
+// webDocuments lists the documents by day: those shared on their own, or with
+// view=all also the texts of decisions and runs.
+func (s *Server) webDocuments(w http.ResponseWriter, r *http.Request, p *principal) error {
+	search, view := r.URL.Query().Get("q"), r.URL.Query().Get("view")
+	if view != "all" {
+		view = "shared"
+	}
+	ds, err := s.st.ListDocuments(r.Context(), view == "shared", search, documentsMax+1)
+	if err != nil {
+		return err
+	}
+	more := len(ds) > documentsMax
+	if more {
+		ds = ds[:documentsMax]
+	}
+	var ofDecision, ofRun map[string]bool
+	if view == "all" {
+		if ofDecision, ofRun, err = s.st.DocumentUses(r.Context()); err != nil {
+			return err
+		}
+	}
+	names := s.clientNames(r.Context())
+	var groups []listGroup
+	now := time.Now()
+	for _, d := range ds {
+		row := listRow{Href: "/documents/" + d.ID, Title: d.Title, Meta: requesterOf(names, d.ClientID), At: d.CreatedAt}
+		if d.Format == "text" || d.Format == "image" {
+			row.Chips = append(row.Chips, listChip{Text: d.Format})
+		}
+		if ofDecision[d.ID] {
+			row.Chips = append(row.Chips, listChip{Text: "decision"})
+		}
+		if ofRun[d.ID] {
+			row.Chips = append(row.Chips, listChip{Text: "run"})
+		}
+		groups = addToDay(groups, row, now)
+	}
+	hidden := url.Values{}
+	if view == "all" {
+		hidden.Set("view", view)
+	}
+	s.render(w, r, p, 200, "documents", "Documents", map[string]any{
+		"Groups": groups, "More": more, "Limit": documentsMax, "Search": search, "Hidden": hidden,
+		"Views": filterLinks("/documents", view, search, [2]string{"shared", "Shared"}, [2]string{"all", "All"})})
+	return nil
+}
+
+// decisionAnswer is the answer of a decision in the words of its options.
+func decisionAnswer(d *store.Decision) string {
+	if d.AnsweredOther() {
+		return "None of these"
+	}
+	return strings.Join(d.AnswerLabels(), ", ")
+}
+
+// webDecisions lists the open decisions and below them the closed ones by day.
+func (s *Server) webDecisions(w http.ResponseWriter, r *http.Request, p *principal) error {
+	search := r.URL.Query().Get("q")
+	open, closed, more, err := s.e.DecisionPage(r.Context(), search, decisionListDone)
+	if err != nil {
+		return err
+	}
+	names := s.clientNames(r.Context())
+	var groups []listGroup
+	if len(open) > 0 {
+		g := listGroup{Name: "Open"}
+		for _, d := range open {
+			g.Rows = append(g.Rows, listRow{Href: "/decisions/" + d.ID, Title: d.Question,
+				Meta: requesterOf(names, d.ClientID) + " · " + untilText(d.ExpiresAt)})
+		}
+		groups = append(groups, g)
+	}
+	now := time.Now()
+	for _, d := range closed {
+		row := listRow{Href: "/decisions/" + d.ID, Title: d.Question, Meta: requesterOf(names, d.ClientID), At: d.CreatedAt,
+			State: d.State, StateLabel: d.State}
+		switch d.State {
+		case store.DecisionAnswered:
+			row.Quiet = true
+			row.Extra = &listExtra{Label: "Answer:", Value: decisionAnswer(d)}
+		case store.DecisionCancelled:
+			row.StateLabel = "withdrawn"
+		}
+		groups = addToDay(groups, row, now)
+	}
+	s.render(w, r, p, http.StatusOK, "decisions", "Decisions", map[string]any{
+		"Groups": groups, "Open": len(open), "More": more, "Limit": decisionListDone, "Search": search, "Hidden": url.Values{}})
+	return nil
+}

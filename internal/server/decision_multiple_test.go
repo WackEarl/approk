@@ -230,7 +230,7 @@ func TestDecisionMultiplePage(t *testing.T) {
 	_, body = alice.page(path)
 	contains(t, body, `<ul class="answers"><li><strong>Clean up, then test</strong></li><li><strong>Back up</strong></li></ul>`)
 	_, list := alice.page("/decisions")
-	contains(t, list, `<span class="answer-keys">a, c</span>, `)
+	contains(t, list, `<span>Answer: <strong>Clean up, then test, Back up</strong></span>`)
 }
 
 func TestDecisionMultipleHint(t *testing.T) {

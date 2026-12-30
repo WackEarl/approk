@@ -13,6 +13,7 @@ import (
 
 	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/store"
+	"github.com/WackEarl/approk/internal/ulid"
 )
 
 func TestActionsList(t *testing.T) {
@@ -163,4 +164,96 @@ func TestRunsListLimit(t *testing.T) {
 	lacks(t, page, "Needle")
 	_, found := web.page("/runs?limit=2&q=needle")
 	contains(t, found, `href="/runs/r-old"`)
+}
+
+// listDoc stores a document of a client that does not exist.
+func listDoc(t *testing.T, en *env, title, format string, at time.Time) string {
+	t.Helper()
+	d := &store.Document{ID: ulid.New(), ClientID: "gone", Title: title, Format: format, CreatedAt: at}
+	if err := en.st.CreateDocument(t.Context(), d); err != nil {
+		t.Fatal(err)
+	}
+	return d.ID
+}
+
+func TestDocumentsList(t *testing.T) {
+	en := newEnv(t, hello())
+	web := webLogin(t, en, "alice")
+	_, empty := web.page("/documents")
+	contains(t, empty, "No documents yet.")
+	now := time.Now()
+	own := listDoc(t, en, `Report <b> 100% a_b c\d`, "markdown", now)
+	text := listDoc(t, en, "Plain text", "text", now.Add(-time.Second))
+	ofRun := listDoc(t, en, "Attached", "text", now.Add(-2*time.Second))
+	if err := en.st.CreateRun(t.Context(), &store.Run{ID: "r1", Title: "x", State: store.StateSucceeded, DocumentID: ofRun, CreatedAt: now}, nil); err != nil {
+		t.Fatal(err)
+	}
+	en.client("bot", store.Permissions{AskDecision: true})
+	ofDecision := listDoc(t, en, "Context", "markdown", now.Add(-48*time.Hour))
+	storeDecision(t, en, "bot", func(d *store.Decision) { d.DocumentID = ofDecision })
+
+	_, shared := web.page("/documents")
+	contains(t, shared, own, text, "Report &lt;b&gt;", ">Today</h2>", `<span class="chip">text</span>`, `aria-current="true">Shared</a>`)
+	lacks(t, shared, ofRun, ofDecision, ">markdown<", "<table")
+	_, all := web.page("/documents?view=all")
+	contains(t, all, own, ofRun, ofDecision, `<span class="chip">run</span>`, `<span class="chip">decision</span>`, `aria-current="true">All</a>`)
+	for _, q := range []string{"0% a", "a_b", `c\d`} {
+		_, page := web.page("/documents?q=" + url.QueryEscape(q))
+		contains(t, page, own)
+		lacks(t, page, text)
+	}
+	_, both := web.page("/documents?view=all&q=attached")
+	contains(t, both, ofRun, `name="view" value="all"`, `href="/documents?q=attached"`)
+	_, none := web.page("/documents?q=nothing")
+	contains(t, none, "No documents found.")
+}
+
+// The newest documentsMax are listed; the search looks behind them.
+func TestDocumentsListLimit(t *testing.T) {
+	en := newEnv(t)
+	web := webLogin(t, en, "alice")
+	old := listDoc(t, en, "Needle", "text", time.Now().Add(-time.Hour))
+	for range documentsMax {
+		listDoc(t, en, "Hay", "text", time.Now())
+	}
+	_, page := web.page("/documents")
+	contains(t, page, "Only the newest 200 are listed. Search to find older ones.")
+	lacks(t, page, old)
+	_, found := web.page("/documents?q=needle")
+	contains(t, found, old)
+}
+
+func TestDecisionsList(t *testing.T) {
+	en := newEnv(t)
+	en.client("bot", store.Permissions{AskDecision: true})
+	open := storeDecision(t, en, "bot", func(d *store.Decision) {
+		d.Question, d.CreatedAt = `Open <b> 100% a_b c\d`, time.Now().Add(-72*time.Hour)
+	})
+	gone := storeDecision(t, en, "bot", func(d *store.Decision) {
+		d.Question, d.ExpiresAt = "Past", time.Now().Add(-time.Minute)
+	})
+	withdrawn := storeDecision(t, en, "bot", func(d *store.Decision) { d.Question = "Taken back" })
+	if ok, err := en.st.CancelDecision(t.Context(), withdrawn, storedDecision(t, en, withdrawn).ClientID); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	for range decisionListDone {
+		storeDecision(t, en, "bot", func(d *store.Decision) { d.ExpiresAt = time.Now().Add(-time.Minute) })
+	}
+	web := webLogin(t, en, "alice")
+	// Newer closed ones do not push out an open one, also not in a search.
+	_, page := web.page("/decisions")
+	contains(t, page, `<h2 class="day">Open</h2>`, open, "Open &lt;b&gt;", "bot · in ", "Only the newest 50 are listed.")
+	for _, q := range []string{"0% a", "a_b", `c\d`} {
+		_, found := web.page("/decisions?q=" + url.QueryEscape(q))
+		contains(t, found, open)
+		lacks(t, found, gone, "Only the newest")
+	}
+	_, past := web.page("/decisions?q=past")
+	contains(t, past, gone, `<span class="state expired">expired</span>`)
+	lacks(t, past, open)
+	_, back := web.page("/decisions?q=taken")
+	contains(t, back, withdrawn, `<span class="state cancelled">withdrawn</span>`)
+	_, none := web.page("/decisions?q=nothing")
+	contains(t, none, "No decisions found.")
+	lacks(t, none, "No open decisions")
 }
