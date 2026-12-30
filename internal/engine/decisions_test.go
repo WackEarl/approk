@@ -372,3 +372,29 @@ func TestDecisionTicketLimitRunes(t *testing.T) {
 		t.Errorf("%d characters: %v, want a validation error", maxRunText+1, err)
 	}
 }
+
+// The closed ones of the page are those that are not open: an open decision
+// neither shows twice nor takes a place of a closed one.
+func TestDecisionPageSeparatesOpenAndClosed(t *testing.T) {
+	en := newEnv(t, nil)
+	c := en.decisionClient("c", true)
+	old, err := en.ask(c, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := en.st.CancelDecision(t.Context(), old.ID, c.ID); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	waiting, err := en.ask(c, func(in *DecisionRequest) { in.Question = "Still open?" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	open, closed, more, err := en.e.DecisionPage(t.Context(), "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(open) != 1 || open[0].ID != waiting.ID || len(closed) != 1 || closed[0].ID != old.ID || more {
+		t.Fatalf("open %v, closed %v, more %v", open, closed, more)
+	}
+}

@@ -58,7 +58,7 @@ func TestDocumentTextOldTitle(t *testing.T) {
 		want []string
 	}{
 		"document": {"/documents/" + old.ID, []string{"<h1>" + shown + "</h1>", `alt="` + shown + `"`}},
-		"list":     {"/documents", []string{`/documents/` + old.ID + `">` + shown + "</a>"}},
+		"list":     {"/documents?view=all", []string{`/documents/` + old.ID + `"><strong class="item-title">` + shown + "</strong>"}},
 		"approval": {"/approvals/" + approvalID(t, run["approval_url"].(string)), []string{`/documents/` + old.ID + `">` + shown + "</a>", `alt="` + shown + `"`}},
 	} {
 		st, page := alice.page(c.path)

@@ -261,7 +261,7 @@ func TestDecisionUndoNotice(t *testing.T) {
 	lacks(t, inbox, `<strong class="item-title">Long question`)
 	_, list := alice.page("/decisions")
 	contains(t, list, `Decisions <span class="count">1<`)
-	if n := strings.Count(list, `<span class="state answered">`); n != 3 {
+	if n := strings.Count(list, `<span class="state answered quiet">`); n != 3 {
 		t.Errorf("the list has %d answered decisions, want 3", n)
 	}
 	_, page = alice.page("/decisions/" + one)

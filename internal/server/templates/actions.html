@@ -1,18 +1,5 @@
 {{define "content"}}
 <h1>Actions</h1>
 {{if and .Admin .Data.Broken}}<p class="warn">{{template "mrib" "note"}}{{.Data.Broken}} action file(s) failed validation. <a href="/admin#validation">Details</a></p>{{end}}
-{{range .Data.Groups}}
-{{with .Name}}<h2>{{.}}</h2>{{end}}
-<div class="grid">
-{{range .Actions}}
-<a class="card action" href="/actions/{{.ID}}">
-  <strong>{{vis .Title}}</strong>
-  <div class="muted">{{.Source}}{{with .VersionNo}} · v{{.}}{{end}}</div>
-  <div>{{range .Categories}}{{template "chip" .}} {{end}}</div>
-  {{with index $.Data.Probes .ID}}<div class="probes">{{range .}}{{template "probe" .}}{{end}}</div>{{end}}
-  <div>{{if .NoApproval}}<span class="chip irreversible">no approval{{with .ApprovalUntil}} until {{when .}}{{end}}</span>{{end}}{{if or (eq .Standing "expired") (eq .Standing "revoked")}}<span class="chip">approval required again</span>{{end}}{{if .IrreversibleRun}} <span class="chip irreversible">irreversible, runs without confirmation</span>{{end}}{{if or (eq .Approval "disabled") (ne .State "active")}} <span class="chip">disabled</span>{{end}}{{if .PendingReview}} <span class="chip">review pending</span>{{end}}</div>
-</a>
-{{end}}
-</div>
-{{else}}<p class="muted">No actions.</p>{{end}}
+{{if .Data.Groups}}{{template "listgroups" .Data.Groups}}{{else}}<p class="muted">No actions.</p>{{end}}
 {{end}}

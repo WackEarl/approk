@@ -1,9 +1,9 @@
 {{define "content"}}
 {{template "archivetabs" .}}
 <p class="muted">Read-only documents shared by clients. Nothing here is executed.</p>
-{{if .Data.Docs}}
-<table><tr><th scope="col">Title</th><th scope="col">Format</th><th scope="col">Client</th><th scope="col">Shared</th></tr>
-{{range .Data.Docs}}<tr><td><a href="/documents/{{.ID}}">{{vis .Title}}</a></td><td>{{.Format}}</td><td>{{index $.Data.Clients .ClientID}}</td><td>{{when .CreatedAt}}</td></tr>{{end}}
-</table>
-{{else}}<p>No documents yet.</p>{{end}}
+{{template "listsearch" (dict "Search" .Data.Search "Hidden" .Data.Hidden "Label" "Search by title")}}
+{{template "quickfilters" .Data.Views}}
+{{template "listgroups" .Data.Groups}}
+{{if not .Data.Groups}}<p>{{if .Data.Search}}No documents found.{{else}}No documents yet.{{end}}</p>{{end}}
+{{if .Data.More}}{{template "listcut" .Data.Limit}}{{end}}
 {{end}}

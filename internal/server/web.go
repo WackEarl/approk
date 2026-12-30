@@ -50,6 +50,9 @@ var funcs = template.FuncMap{
 		return s
 	},
 	"join": strings.Join,
+	// rfc3339 and clock are the time of a list row (lists.go).
+	"rfc3339": func(t time.Time) string { return t.Local().Format(time.RFC3339) },
+	"clock":   func(t time.Time) string { return t.Local().Format("15:04") },
 	// initial is the first character of a user name, for the round mark.
 	"initial": initial,
 	// people turns "user:ben,user:cleo" (who decided an approval) into
@@ -925,35 +928,6 @@ func (s *Server) webSubmission(w http.ResponseWriter, r *http.Request, p *princi
 	return nil
 }
 
-func (s *Server) webActions(w http.ResponseWriter, r *http.Request, p *principal) error {
-	c := s.e.Catalog()
-	type group struct {
-		Name    string
-		Actions []actionSummary
-	}
-	probes := map[string][]probeView{}
-	var groups []*group
-	idx := map[string]*group{}
-	for _, a := range visibleActions(p, c) {
-		g := idx[a.Group]
-		if g == nil {
-			g = &group{Name: a.Group}
-			idx[a.Group] = g
-			groups = append(groups, g)
-		}
-		g.Actions = append(g.Actions, summarize(a, c))
-		probes[a.ID] = s.probeViews(a)
-	}
-	var broken int
-	for _, l := range c.Loaded {
-		if l.Err != nil {
-			broken++
-		}
-	}
-	s.render(w, r, p, 200, "actions", "Actions", map[string]any{"Groups": groups, "Broken": broken, "Probes": probes})
-	return nil
-}
-
 func (s *Server) webAction(w http.ResponseWriter, r *http.Request, p *principal) error {
 	id := r.PathValue("id")
 	c := s.e.Catalog()
@@ -1024,22 +998,6 @@ func (s *Server) webRunAction(w http.ResponseWriter, r *http.Request, p *princip
 	} else {
 		redirect(w, r, "/runs/"+c.Run.ID, "Run started.")
 	}
-	return nil
-}
-
-func (s *Server) webRuns(w http.ResponseWriter, r *http.Request, p *principal) error {
-	f := store.RunFilter{ActionID: r.URL.Query().Get("action"), Limit: atoi(r.URL.Query().Get("limit"), 100)}
-	if st := r.URL.Query().Get("state"); st != "" {
-		f.States = []string{st}
-	}
-	runs, err := s.st.ListRuns(r.Context(), f)
-	if err != nil {
-		return err
-	}
-	s.render(w, r, p, 200, "runs", "Runs", map[string]any{"Runs": runs, "Q": r.URL.Query(), "States": []string{
-		store.StatePendingApproval, store.StateDryRun, store.StateQueued, store.StateRunning, store.StateRestarting, store.StateReverting, store.StateSucceeded,
-		store.StateReverted, store.StateHalted, store.StateHaltedReverted, store.StateDenied, store.StateExpired, store.StateStale, store.StateQueuedTimeout,
-		store.StateInterrupted, store.StateCancelled}})
 	return nil
 }
 

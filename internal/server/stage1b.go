@@ -59,14 +59,7 @@ func (s *Server) routesStage1b() {
 		return nil
 	}))
 
-	m.HandleFunc("GET /documents", s.web(userOnly, func(w http.ResponseWriter, r *http.Request, p *principal) error {
-		ds, err := s.st.Documents(r.Context(), 200)
-		if err != nil {
-			return err
-		}
-		s.render(w, r, p, 200, "documents", "Documents", map[string]any{"Docs": ds, "Clients": s.clientNames(r.Context())})
-		return nil
-	}))
+	m.HandleFunc("GET /documents", s.web(userOnly, s.webDocuments))
 	m.HandleFunc("GET /documents/{id}", s.web(userOnly, s.webDocument))
 	m.HandleFunc("GET /documents/{id}/raw", s.web(userOnly, s.webDocumentRaw))
 	m.HandleFunc("GET /documents/{id}/files/{name}", s.web(userOnly, s.webDocumentFile))

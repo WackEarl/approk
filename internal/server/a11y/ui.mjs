@@ -14,7 +14,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { newContext } from "./signin.mjs";
 
 const [base, suite, suitePath, nestedPath, decidedPath] = process.argv.slice(2);
-if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status", "similar-tag", "display", "multiple", "other", "undo", "code-view", "nav"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status" || suite === "similar-tag" || suite === "display" || suite === "multiple" || suite === "other" || suite === "undo" || suite === "code-view" || suite === "nav") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
+if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status", "similar-tag", "display", "multiple", "other", "undo", "code-view", "nav", "lists"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status" || suite === "similar-tag" || suite === "display" || suite === "multiple" || suite === "other" || suite === "undo" || suite === "code-view" || suite === "nav") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
   console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]|review-status [approval paths]|similar-tag [approval paths]|display [paths]|multiple [single, open, answered, one more open path]|nav [user name]|other [path without a text field, then three per size: single, single, multiple]|undo [open path, then 13 to answer]|code-view [paths]>");
   process.exit(2);
 }
@@ -60,6 +60,55 @@ async function openNav(page, selector) {
   if (await page.locator(selector).isVisible()) return;
   const panel = await page.evaluate((s) => document.querySelector(s)?.closest(".dd-panel")?.id ?? "", selector);
   if (panel) await page.click(`[aria-controls="${panel}"]`);
+}
+
+// The compact rows of the lists: no sideways scrolling, 44 px targets, axe
+// finds nothing and the keyboard reaches every row and filter; with and
+// without JavaScript. Arguments: the paths of the lists, then of an action
+// with versions and of an open run.
+async function listsSuite() {
+  const paths = process.argv.slice(4);
+  const targets = ".rows a, .quickf a, input.search, .morefilters > summary, .cancel-row button";
+  for (const js of [true, false]) for (const scheme of ["light", "dark"]) for (const width of [1280, 390]) {
+    const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width, height: 844 }, javaScriptEnabled: js });
+    const page = await ctx.newPage();
+    for (const path of paths) {
+      const tag = `[lists ${path}, ${scheme}, ${width}px${js ? "" : ", no JavaScript"}]`;
+      await page.goto(new URL(path, base).href, { waitUntil: "load" });
+      const m = await page.evaluate((sel) => {
+        const els = [...document.querySelectorAll(sel)];
+        return {
+          scroll: document.documentElement.scrollWidth,
+          client: document.documentElement.clientWidth,
+          count: els.length,
+          small: els.filter((e) => e.getBoundingClientRect().height < 44).map((e) => `${e.tagName} ${e.textContent.trim().slice(0, 30)} ${e.getBoundingClientRect().height}`),
+        };
+      }, targets);
+      check(m.scroll <= m.client, `${tag} no sideways scrolling (${m.scroll} vs ${m.client})`);
+      const list = !path.startsWith("/actions/") && !path.startsWith("/runs/");
+      if (list) check(m.count > 0, `${tag} has rows (${m.count})`);
+      check(m.small.length === 0, `${tag} rows and filters are at least 44 px high (${m.small.join(", ")})`);
+      // axe is a script itself and cannot run in a page without JavaScript; the
+      // markup of these pages is the same with it.
+      if (js) {
+        const results = await new AxeBuilder({ page }).analyze();
+        check(results.violations.length === 0, `${tag} axe finds nothing (${results.violations.map((v) => `${v.id}: ${v.nodes[0].target}`).join(", ")})`);
+      }
+      for (let i = 0; i < 80; i++) {
+        await page.keyboard.press("Tab");
+        await page.evaluate(() => document.activeElement?.setAttribute("data-reached", ""));
+      }
+      const missed = await page.evaluate((sel) => [...document.querySelectorAll(sel)].filter((e) => !e.hasAttribute("data-reached")).length, targets);
+      check(missed === 0, `${tag} the keyboard reaches every row and filter (${missed} missed)`);
+      await shot(page, `lists${path.replaceAll("/", "-")}-${scheme}-${width}${js ? "" : "-nojs"}`);
+    }
+    // Enter sends the search, also without JavaScript.
+    await page.goto(new URL("/runs?view=done", base).href, { waitUntil: "load" });
+    await page.fill("input.search", "archive");
+    await Promise.all([page.waitForURL(/q=archive/), page.press("input.search", "Enter")]);
+    check(page.url().includes("view=done"), `[lists search, ${scheme}, ${width}px${js ? "" : ", no JavaScript"}] keeps the quick filter (${page.url()})`);
+    await ctx.close();
+  }
 }
 
 async function themeState(page) {
@@ -1724,7 +1773,8 @@ async function codeViewSuite() {
   }
 }
 
-if (suite === "theme") await themeSuite();
+if (suite === "lists") await listsSuite();
+else if (suite === "theme") await themeSuite();
 else if (suite === "inbox") await inboxSuite();
 else if (suite === "next") await nextSuite();
 else if (suite === "review-form") await reviewFormSuite();

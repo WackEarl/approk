@@ -292,7 +292,10 @@ type RunFilter struct {
 	ClientID string
 	ActionID string
 	States   []string
-	Limit    int
+	// Query is a part of the title, taken literally. Only the letters A to Z
+	// match in both cases.
+	Query string
+	Limit int
 }
 
 // ListRuns returns runs (without parts), newest first.
@@ -331,6 +334,10 @@ func runListQuery(f RunFilter) (string, []any) {
 		for _, st := range f.States {
 			args = append(args, st)
 		}
+	}
+	if f.Query != "" {
+		q += ` AND title LIKE ? ESCAPE '\'`
+		args = append(args, "%"+likeLiteral.Replace(f.Query)+"%")
 	}
 	if f.Limit <= 0 || f.Limit > 1000 {
 		f.Limit = 100

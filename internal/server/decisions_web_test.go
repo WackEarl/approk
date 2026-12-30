@@ -189,7 +189,7 @@ func TestDecisionWebListIsEmptyAndOrdered(t *testing.T) {
 	first := webDecision(t, bot, func(m map[string]any) { m["question"] = "First open" })
 	second := webDecision(t, bot, func(m map[string]any) { m["question"] = "Second open" })
 	_, list := alice.page("/decisions")
-	contains(t, list, `<span class="state answered">answered</span>`, `<span class="state open">open</span>`)
+	contains(t, list, `<span class="state answered quiet">answered</span>`, `<h2 class="day">Open</h2>`)
 	lacks(t, list, "No open decisions")
 	i1, i2, i3 := strings.Index(list, first), strings.Index(list, second), strings.Index(list, done)
 	if i1 < 0 || i2 < 0 || i3 < 0 || i2 >= i1 || i1 >= i3 {

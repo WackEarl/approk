@@ -98,8 +98,8 @@
 {{end}}
 {{with .Data.Versions}}
 <h2>Versions</h2>
-<table><tr><th scope="col">Version</th><th scope="col">State</th><th scope="col">Submitted</th><th scope="col">Decided by</th></tr>
-{{range .}}<tr><td><a href="/submissions/{{.ID}}">v{{.VersionNo}}</a></td><td>{{.State}}</td><td>{{when .SubmittedAt}}</td><td>{{.DecidedBy}}</td></tr>{{end}}
+<table class="versions"><tr><th scope="col">Version</th><th scope="col">State</th><th scope="col">Submitted</th><th scope="col">Decided by</th></tr>
+{{range .}}<tr><td><a href="/submissions/{{.ID}}">v{{.VersionNo}}</a></td><td data-label="State">{{.State}}</td><td data-label="Submitted">{{when .SubmittedAt}}</td><td data-label="Decided by">{{.DecidedBy}}</td></tr>{{end}}
 </table>
 {{end}}
 {{end}}

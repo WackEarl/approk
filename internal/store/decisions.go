@@ -206,22 +206,33 @@ func decisionStateSQL(state string, t time.Time, user bool) (string, []any) {
 // oldest, so that newer questions never push out one that waits; otherwise
 // they are the newest. The state is the one a client sees.
 func (s *Store) Decisions(ctx context.Context, clientID, state string, limit int) ([]*Decision, error) {
-	return s.decisions(ctx, clientID, state, false, limit)
+	return s.decisions(ctx, clientID, state, "", false, limit)
 }
 
 // UserDecisions is Decisions of all clients with the state a user sees.
 func (s *Store) UserDecisions(ctx context.Context, state string, limit int) ([]*Decision, error) {
-	return s.decisions(ctx, "", state, true, limit)
+	return s.decisions(ctx, "", state, "", true, limit)
 }
 
-func (s *Store) decisions(ctx context.Context, clientID, state string, user bool, limit int) ([]*Decision, error) {
+// UserOpenDecisions is UserDecisions of the open ones whose question contains
+// query (see DecisionFilter.Query).
+func (s *Store) UserOpenDecisions(ctx context.Context, query string, limit int) ([]*Decision, error) {
+	return s.decisions(ctx, "", DecisionOpen, query, true, limit)
+}
+
+func (s *Store) decisions(ctx context.Context, clientID, state, query string, user bool, limit int) ([]*Decision, error) {
 	q, args := `SELECT `+decisionCols+` FROM decisions WHERE 1 = 1`, []any{}
 	if clientID != "" {
 		q += ` AND client_id = ?`
 		args = append(args, clientID)
 	}
 	cond, condArgs := decisionStateSQL(state, now(), user)
-	args = append(append(args, condArgs...), limit)
+	args = append(args, condArgs...)
+	if query != "" {
+		cond += ` AND question LIKE ? ESCAPE '\'`
+		args = append(args, "%"+likeLiteral.Replace(query)+"%")
+	}
+	args = append(args, limit)
 	if state != DecisionOpen {
 		return s.queryDecisions(ctx, q+cond+` ORDER BY created_at DESC, id DESC LIMIT ?`, args...)
 	}
@@ -244,6 +255,9 @@ type DecisionFilter struct {
 	Query string
 	// Tickets are the exact values of ticket_url to look for, any of them.
 	Tickets []string
+	// Closed leaves out the decisions that are open for a user (no answer,
+	// not expired).
+	Closed bool
 	// Before lists only what comes after this decision in the list.
 	Before *Decision
 	Limit  int
@@ -262,6 +276,10 @@ func (s *Store) ListDecisions(ctx context.Context, f DecisionFilter) ([]*Decisio
 	cond, condArgs := decisionStateSQL(f.State, now(), f.User)
 	q += cond
 	args = append(args, condArgs...)
+	if f.Closed {
+		q += ` AND NOT (state = ? AND answer_final_at = '' AND expires_at > ?)`
+		args = append(args, DecisionOpen, ts(now()))
+	}
 	if f.Query != "" {
 		q += ` AND question LIKE ? ESCAPE '\'`
 		args = append(args, "%"+likeLiteral.Replace(f.Query)+"%")

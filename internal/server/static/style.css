@@ -600,16 +600,15 @@ html:has(.undo-bar) { scroll-padding-bottom: 40vh; }
 .undo-row p { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .undo-question { display: block; font-size: .85rem; line-height: 1.35; color: var(--muted); }
 .undo-row button { flex: none; min-width: 2.75rem; min-height: 2.75rem; padding: .5rem 1rem; }
-table.decisions td.decision-q { overflow-wrap: anywhere; }
+table.versions td { overflow-wrap: anywhere; }
 .answer-text { font-size: 1.1rem; }
 @media (max-width: 40rem) {
   .send button { width: 100%; }
-  table.decisions, table.decisions tbody { display: block; }
-  table.decisions tr:first-child { display: none; }
-  table.decisions tr { display: grid; grid-template-columns: minmax(0, 1fr); gap: .15rem; padding: .75rem 1rem; margin: 0 0 .6rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
-  table.decisions td { display: block; border: 0; border-radius: 0; background: transparent; padding: .1rem 0; }
-  table.decisions td.decision-q { font-weight: 600; }
-  table.decisions td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+  table.versions, table.versions tbody { display: block; }
+  table.versions tr:first-child { display: none; }
+  table.versions tr { display: grid; grid-template-columns: minmax(0, 1fr); gap: .15rem; padding: .75rem 1rem; margin: 0 0 .6rem; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); }
+  table.versions td { display: block; border: 0; border-radius: 0; background: transparent; padding: .1rem 0; }
+  table.versions td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
 }
 
 /* Edit rights (#548): every checkbox row and every button is a 44 px touch target. */
@@ -680,7 +679,27 @@ details.reason-more > summary { display: inline-flex; align-items: center; min-h
 details.reason-more > summary::-webkit-details-marker { display: none; }
 details.reason-more > summary .more-open, details.reason-more[open] > summary .more-closed { display: none; }
 details.reason-more[open] > summary .more-open { display: inline; }
-/* The button that cancels a run is a 44 px touch target. */
-.cancel-row button { min-height: 2.75rem; }
 /* A title without a space to break at, such as a long server name, does not widen the list of runs. */
 .card.item > .row > strong { min-width: 0; overflow-wrap: anywhere; }
+
+/* Lists as compact rows (#707): one block per group, the whole row is the link. */
+h2.day { font-size: .95rem; color: var(--muted); margin: 1.2rem 0 .4rem; overflow-wrap: anywhere; }
+.rows { padding: 0; overflow: hidden; }
+.rows a { display: block; color: inherit; padding: .65rem 1rem; min-height: 3.5rem; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.rows a:first-child { border-top: 0; }
+.rows a:hover { background: var(--surface-2); text-decoration: none; }
+.rows a:focus-visible { outline-offset: -3px; }
+.meta { color: var(--muted); font-size: .82rem; margin-top: .1rem; overflow-wrap: anywhere; }
+.ml { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .55rem; }
+.rows .chip { white-space: normal; max-width: 100%; }
+/* Search and quick filters of a list (#708). */
+.rows .state.quiet { background: transparent; padding-left: 0; padding-right: 0; color: var(--muted); font-weight: 500; }
+input.search { min-height: 2.75rem; margin: 0 0 .5rem; }
+.quickf { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
+.quickf a { display: inline-flex; align-items: center; justify-content: center; min-height: 2.75rem; min-width: 2.75rem; padding: 0 .85rem; border: 1px solid var(--control); border-radius: var(--radius); color: var(--fg); background: var(--card); font-weight: 500; }
+.quickf a:hover { text-decoration: none; background: var(--surface-2); }
+.quickf a[aria-current] { background: var(--accent-soft); color: var(--accent-soft-fg); border-color: var(--accent); font-weight: 600; text-decoration: underline; text-underline-offset: .25em; }
+.morefilters > summary { color: var(--muted); font-size: .9rem; }
+.morefilters input, .morefilters select, .morefilters button { min-height: 2.75rem; max-width: 100%; }
+/* The buttons of a run that waits or runs are 44 px targets. */
+.cancel-row button, form[action$="/dry-run"] button { min-height: 2.75rem; }

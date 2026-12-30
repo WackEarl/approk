@@ -240,7 +240,7 @@ func TestInvisiblePagesShowTheCharacter(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, list := alice.page("/actions")
-		wantMarked(t, list, "actions", "<strong>SAVED"+hiddenMarker+"end</strong>")
+		wantMarked(t, list, "actions", `<strong class="item-title">SAVED`+hiddenMarker+"end</strong>")
 		_, one := alice.page("/actions/saved-hidden")
 		wantMarked(t, one, "action", "<h1>SAVED"+hiddenMarker+"end</h1>")
 	})
