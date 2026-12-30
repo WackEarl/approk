@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"encoding/json"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -9,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/config"
 	"github.com/WackEarl/approk/internal/engine"
 	"github.com/WackEarl/approk/internal/store"
@@ -504,4 +507,82 @@ func TestSimilarTagOnlyForOpenApprovalsOfApprovers(t *testing.T) {
 	if got := tagOf(web, apID); got != "" {
 		t.Errorf("after the decision: %q", got)
 	}
+}
+
+// The card of an ad-hoc run in the inbox has the number of similar approvals,
+// the same as its approval page, and no other card has one.
+func TestSimilarTagInInbox(t *testing.T) {
+	var logged bytes.Buffer
+	en := newEnv(t, hello())
+	en.s.log = slog.New(slog.NewTextHandler(&logged, nil))
+	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true, SubmitAction: true, Actions: []string{"*"}}))
+	alice, web := en.session("alice"), webLogin(t, en, "alice")
+	for i, w := range []string{"alpha", "beta", "gamma"} {
+		approvedAdhoc(t, en, bot, alice, deploy(i+1, w))
+	}
+	submit := func(c *caller, title string) (runID, path string) {
+		t.Helper()
+		sub := deploy(7, title)
+		sub["title"] = title
+		var rr runResponse
+		if st := c.do("POST", "/api/v1/runs", sub, &rr); st != 201 {
+			t.Fatal(st)
+		}
+		return rr.RunID, "/approvals/" + approvalID(t, rr.ApprovalURL)
+	}
+	runID, hit := submit(bot, "first")
+	_, second := submit(bot, "second")
+	_, none := submit(en.bearer(en.client("other", store.Permissions{SubmitAdhoc: true})), "other")
+	_, fixed := requestHello(t, bot)
+	review := storeVersion(t, en, "saved", false, func(*action.Action) {})
+
+	const chip = `<span class="chip">3 similar before</span>`
+	st, page := web.page("/")
+	if st != 200 {
+		t.Fatal(st)
+	}
+	for _, path := range []string{hit, second} {
+		contains(t, cardOf(t, page, path), chip)
+		_, approval := web.page(path)
+		contains(t, similarTag(t, approval), `<span class="chip">3 similar before, `)
+	}
+	for _, path := range []string{none, "/approvals/" + fixed, "/submissions/" + review.ID} {
+		lacks(t, cardOf(t, page, path), "similar before")
+	}
+	st, page = webLogin(t, en, "victor").page("/")
+	if st != 200 {
+		t.Fatal(st)
+	}
+	cardOf(t, page, hit)
+	lacks(t, page, "similar before")
+
+	// A run that cannot be read: the inbox works, its card has no chip. The
+	// warning in the log says who computes: only the inbox page of an approver.
+	r, err := en.st.GetRun(t.Context(), runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(r.ArchivePath); err != nil {
+		t.Fatal(err)
+	}
+	logged.Reset()
+	for _, path := range []string{"/runs", "/actions", "/decisions"} {
+		if st, _ := web.page(path); st != 200 {
+			t.Errorf("%s: %d", path, st)
+		}
+	}
+	if st := alice.do("GET", "/api/v1/approvals", nil, nil); st != 200 {
+		t.Errorf("approvals: %d", st)
+	}
+	if st, _ := webLogin(t, en, "victor").page("/"); st != 200 {
+		t.Errorf("inbox of a viewer: %d", st)
+	}
+	lacks(t, logged.String(), "similar")
+	st, page = web.page("/")
+	if st != 200 {
+		t.Fatalf("inbox: %d", st)
+	}
+	lacks(t, cardOf(t, page, hit), "similar before")
+	contains(t, cardOf(t, page, second), chip)
+	contains(t, logged.String(), "inbox: similar approvals", runID)
 }

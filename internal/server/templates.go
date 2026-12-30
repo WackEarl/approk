@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/engine"
 	"github.com/WackEarl/approk/internal/store"
 )
@@ -55,6 +56,27 @@ func (s *Server) apiSimilar(w http.ResponseWriter, r *http.Request, _ *principal
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"similar": sim})
 	return nil
+}
+
+// inboxSimilar is the number of similar earlier approvals of the ad-hoc runs of
+// the inbox page, by run ID. Like the hint on the approval page it is for
+// approvers. It is not part of inbox(), which also feeds the API and the
+// counter of every page. A card whose run cannot be compared has no number.
+func (s *Server) inboxSimilar(ctx context.Context, p *principal, items []approvalItem) map[string]int {
+	if !p.canApprove() {
+		return nil
+	}
+	var ids []string
+	for _, it := range items {
+		if it.Type == "run" && it.Kind == action.KindAdhoc {
+			ids = append(ids, it.RunID)
+		}
+	}
+	counts, err := s.e.SimilarCounts(ctx, ids)
+	if err != nil {
+		s.log.Warn("inbox: similar approvals", "error", err)
+	}
+	return counts
 }
 
 // templateRequest is the body of POST /runs/{id}/template.
