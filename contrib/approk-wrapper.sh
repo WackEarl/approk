@@ -24,6 +24,9 @@ MAX_SECONDS="${APPROK_WRAPPER_MAX_SECONDS:-3600}"
 MAX_BYTES="${APPROK_WRAPPER_MAX_BYTES:-2097152}"
 MAX_GET="${APPROK_WRAPPER_MAX_GET:-65536}"
 KILL_GRACE="${APPROK_WRAPPER_KILL_GRACE:-10}"
+# How long a kill waits for a start that has not come yet, in seconds. approk
+# waits for the answer for its own kill grace plus 5 seconds.
+START_WAIT=3
 
 die() { echo "approk-wrapper: $*" >&2; exit 254; }
 valid_name() { [[ ${#1} -le 128 && $1 =~ ^[A-Za-z0-9_-][A-Za-z0-9._-]*$ ]]; }
@@ -123,38 +126,89 @@ run | test | revert | backup | precheck | dryrun)
 	export APPROK_WORKDIR="$wd" APPROK_OUT="$wd/out"
 	log="$wd/logs/$part.log"
 	pidf="$wd/pids/$part.pid"
+	mark="$wd/pids/$part.kill"
 	no_symlink "$log"
 	no_symlink "$pidf"
+	no_symlink "$pidf.tmp"
+	no_symlink "$mark"
+	rm -f "$pidf" # left behind by an attempt whose wrapper was killed
 	: >"$log"
 	cd "$wd" || die "cd failed"
 	# New session: the script and all its children share one process group,
 	# so a kill reaches everything. Output goes to a file, so the script
 	# survives a dropped connection; tail streams it to approk.
-	setsid timeout -k "$KILL_GRACE" "$MAX_SECONDS" "$interp" "$code" </dev/null >>"$log" 2>&1 &
+	#
+	# The leader of the session writes the pid file, then looks for the mark
+	# of a kill, and only then becomes the script. A kill sets its mark first
+	# and then reads the pid file, so at least one of them sees the other. A
+	# mark counts only while the kill that set it still runs: approk starts
+	# the next attempt with the same name after the kill has answered.
+	# shellcheck disable=SC2016 # expanded by the inner bash
+	setsid bash -c '
+		pidf=$1 mark=$2
+		shift 2
+		if ! { echo "$$" >"$pidf.tmp" && mv -f "$pidf.tmp" "$pidf"; }; then
+			echo "approk-wrapper: cannot write the pid file" >&2
+			exit 254
+		fi
+		if [ -f "$mark" ]; then
+			killer=$(cat "$mark" 2>/dev/null)
+			if [[ $killer =~ ^[1-9][0-9]*$ ]] && kill -0 "$killer" 2>/dev/null; then
+				# Only now: the kill takes a missing mark for the answer.
+				rm -f "$mark"
+				echo "approk-wrapper: killed before the start" >&2
+				exit 254
+			fi
+			rm -f "$mark"
+		fi
+		exec "$@"
+	' approk-wrapper "$pidf" "$mark" \
+		timeout -k "$KILL_GRACE" "$MAX_SECONDS" "$interp" "$code" </dev/null >>"$log" 2>&1 &
 	pid=$!
-	echo "$pid" >"$pidf"
 	tail -n +1 -s 0.1 --pid="$pid" -f "$log" &
 	tailpid=$!
 	wait "$pid"
 	rc=$?
 	wait "$tailpid" 2>/dev/null
-	rm -f "$pidf"
+	rm -f "$pidf" "$mark" # a kill that still waits sees that this step is over
 	exit "$rc"
 	;;
 kill)
 	valid_name "$name" || die "invalid name"
+	[ -d "$wd/pids" ] || exit 0 # without it nothing runs and nothing can start
+	no_symlink "$wd/pids"
 	pidf="$wd/pids/$name.pid"
-	[ -f "$pidf" ] || exit 0
-	pid=$(cat "$pidf")
-	[[ $pid =~ ^[0-9]+$ ]] || die "invalid pid file"
-	[ "$pid" -gt 1 ] || die "invalid pid file"
-	kill -TERM -- "-$pid" 2>/dev/null || exit 0
-	for _ in $(seq $((KILL_GRACE * 10))); do
-		kill -0 -- "-$pid" 2>/dev/null || exit 0
+	mark="$wd/pids/$name.kill"
+	no_symlink "$mark"
+	no_symlink "$mark.tmp"
+	my_mark() { [ "$(cat "$mark" 2>/dev/null)" = "$$" ]; }
+	trap 'my_mark && rm -f "$mark"' EXIT
+	# See the start of a script for the order. Without a mark (disk full) a
+	# script that already runs is still killed.
+	marked=""
+	echo "$$" >"$mark.tmp" && mv -f "$mark.tmp" "$mark" && marked=1
+	for _ in $(seq $((START_WAIT * 10))); do
+		pid=$(cat "$pidf" 2>/dev/null)
+		if [ -n "$pid" ]; then
+			[[ $pid =~ ^[0-9]+$ ]] || die "invalid pid file"
+			[ "$pid" -gt 1 ] || die "invalid pid file"
+			if kill -TERM -- "-$pid" 2>/dev/null; then
+				for _ in $(seq $((KILL_GRACE * 10))); do
+					kill -0 -- "-$pid" 2>/dev/null || exit 0
+					sleep 0.1
+				done
+				kill -KILL -- "-$pid" 2>/dev/null
+				exit 0
+			fi
+		fi
+		# The mark is gone: the start has seen it, or the step has ended.
+		[ -n "$marked" ] && ! my_mark && exit 0
 		sleep 0.1
 	done
-	kill -KILL -- "-$pid" 2>/dev/null
-	exit 0
+	# The step ended before this kill, or its start is still on the way. That
+	# looks the same from here, so this is no confirmation; approk goes by the
+	# exit status of the step.
+	die "nothing to kill"
 	;;
 status)
 	[ -d "$wd/pids" ] || { echo "no work directory"; exit 0; }
