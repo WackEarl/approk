@@ -372,7 +372,7 @@ field and `U+XXXX`.
 The answer is `{document_id, view_url}` (HTTP 201). The text of a document
 larger than `documents.max_bytes` (default 1 MiB) and an image larger than
 `documents.max_image_bytes` are refused with HTTP 413. A request body over 4 MiB
-is refused with `400` (`bad_request`) before that check. Only signed-in users can
+is refused with HTTP 413 (`too_large`) before that check. Only signed-in users can
 view documents; nothing in a document is executed and no run or approval is
 created.
 
@@ -408,7 +408,7 @@ that come as `attachments`, each
   at most `documents.max_image_bytes` (default 2 MiB, 64 KiB to 16 MiB). A
   larger image is `413` on `POST /documents`, but `400` as the attachment of a
   decision (`POST /decisions` answers every problem of its `context` with
-  `400`); a request body over 4 MiB is `400` (`bad_request`) on both.
+  `400`); a request body over 4 MiB is `413` (`too_large`) on `POST /documents` and `400` (`bad_request`) on `POST /decisions`.
   The bytes are stored and served unchanged (no resizing, no EXIF removal).
 - **Alt text is required** for every image the Markdown shows: `![alt](name)`
   with 1 to 200 characters, else `400` with `image <name>: alt text is

@@ -132,3 +132,13 @@ func TestEmptyChunkedBody(t *testing.T) {
 		}
 	}
 }
+
+func TestDocumentTooLarge(t *testing.T) {
+	en := newEnv(t)
+	bot := en.bearer(en.client("bot", store.Permissions{ShareDocument: true}))
+	var e struct{ Code string }
+	body := []byte(`{"title":"Big","format":"text","content":"` + strings.Repeat("x", maxBodyBytes) + `"}`)
+	if st := bot.do("POST", "/api/v1/documents", body, &e); st != 413 || e.Code != "too_large" {
+		t.Fatalf("%d %+v", st, e)
+	}
+}

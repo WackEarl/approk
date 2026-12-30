@@ -581,9 +581,12 @@ type apiError struct {
 	code    string
 	msg     string
 	details any
+	cause   error
 }
 
 func (e *apiError) Error() string { return e.msg }
+
+func (e *apiError) Unwrap() error { return e.cause }
 
 func errf(status int, code, msg string) *apiError {
 	return &apiError{status: status, code: code, msg: msg}
@@ -652,7 +655,7 @@ func decodeJSON(r *http.Request, v any) error {
 	dec.DisallowUnknownFields()
 	dec.UseNumber() // a float64 would round large integers in parameter values
 	if err := dec.Decode(v); err != nil {
-		return &apiError{status: http.StatusBadRequest, code: "bad_request", msg: "invalid JSON body", details: err.Error()}
+		return &apiError{status: http.StatusBadRequest, code: "bad_request", msg: "invalid JSON body", details: err.Error(), cause: err}
 	}
 	return nil
 }

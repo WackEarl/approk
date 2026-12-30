@@ -361,8 +361,7 @@ func (s *Server) apiShareDocument(w http.ResponseWriter, r *http.Request, p *pri
 	}
 	var in docs.Input
 	if err := decodeJSON(r, &in); err != nil {
-		var mbe *http.MaxBytesError
-		if errors.As(err, &mbe) || strings.Contains(fmt.Sprint(err), "too large") {
+		if _, ok := errors.AsType[*http.MaxBytesError](err); ok {
 			return errf(http.StatusRequestEntityTooLarge, "too_large", "request body too large")
 		}
 		return err
