@@ -1,5 +1,5 @@
 {{define "content"}}
-<h1>Documents</h1>
+{{template "archivetabs" .}}
 <p class="muted">Read-only documents shared by clients. Nothing here is executed.</p>
 {{if .Data.Docs}}
 <table><tr><th scope="col">Title</th><th scope="col">Format</th><th scope="col">Client</th><th scope="col">Shared</th></tr>

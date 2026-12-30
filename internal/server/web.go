@@ -50,6 +50,8 @@ var funcs = template.FuncMap{
 		return s
 	},
 	"join": strings.Join,
+	// initial is the first character of a user name, for the round mark.
+	"initial": initial,
 	// people turns "user:ben,user:cleo" (who decided an approval) into
 	// "ben, cleo".
 	"people": func(s string) string {
@@ -235,6 +237,14 @@ type view struct {
 	// Section is the part of the site the page belongs to ("inbox", "runs",
 	// ...); the header marks its link with aria-current.
 	Section string
+}
+
+// initial returns the first character of s in upper case.
+func initial(s string) string {
+	for _, c := range s {
+		return string(unicode.ToUpper(c))
+	}
+	return ""
 }
 
 // navSection maps a request path to the header link that stands for it. The

@@ -14,8 +14,8 @@ import AxeBuilder from "@axe-core/playwright";
 import { newContext } from "./signin.mjs";
 
 const [base, suite, suitePath, nestedPath, decidedPath] = process.argv.slice(2);
-if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status", "similar-tag", "display", "multiple", "other", "undo"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status" || suite === "similar-tag" || suite === "display" || suite === "multiple" || suite === "other" || suite === "undo") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
-  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]|review-status [approval paths]|similar-tag [approval paths]|display [paths]|multiple [single, open, answered, one more open path]|other [path without a text field, then three per size: single, single, multiple]|undo [open path, then 13 to answer]>");
+if (!base || !["theme", "users", "clients", "args", "status", "template", "decision", "next", "inbox", "review-form", "review-status", "similar-tag", "display", "multiple", "other", "undo", "nav"].includes(suite) || ((suite === "args" || suite === "decision") && (!suitePath || !nestedPath || !decidedPath)) || (suite === "next" && (!suitePath || !nestedPath)) || ((suite === "inbox" || suite === "review-form" || suite === "review-status" || suite === "similar-tag" || suite === "display" || suite === "multiple" || suite === "other" || suite === "undo" || suite === "nav") && !suitePath) || (suite === "template" && (!suitePath || !nestedPath)) || (suite === "clients" && !suitePath)) {
+  console.error("usage: node ui.mjs <base url> <theme|users|clients|args [approval path]|status|template [approval path] [run path]|decision [open path] [answered path] [expired path]|next [open path] [answered path]|inbox [path]|review-form [approval path]|review-status [approval paths]|similar-tag [approval paths]|display [paths]|multiple [single, open, answered, one more open path]|nav [user name]|other [path without a text field, then three per size: single, single, multiple]|undo [open path, then 13 to answer]>");
   process.exit(2);
 }
 if (!process.env.APPROK_UI_USER) {
@@ -49,6 +49,19 @@ async function click(page, selector, tag) {
 
 // State of the theme: the stored value, data-theme on <html>, the page
 // background and the toggle's label and visible icon.
+// openNav opens what hides an entry of the navigation: the menu on a narrow
+// screen, else the drop-down it is in.
+async function openNav(page, selector) {
+  const toggle = page.locator("#menu-toggle");
+  if (await toggle.isVisible()) {
+    if ((await toggle.getAttribute("aria-expanded")) !== "true") await toggle.click();
+    return;
+  }
+  if (await page.locator(selector).isVisible()) return;
+  const panel = await page.evaluate((s) => document.querySelector(s)?.closest(".dd-panel")?.id ?? "", selector);
+  if (panel) await page.click(`[aria-controls="${panel}"]`);
+}
+
 async function themeState(page) {
   return page.evaluate(() => {
     const b = document.getElementById("theme-toggle");
@@ -60,7 +73,7 @@ async function themeState(page) {
       stored: localStorage.getItem("approk-theme"),
       dataTheme: document.documentElement.dataset.theme ?? "",
       bg: getComputedStyle(document.body).backgroundColor,
-      label: b ? b.getAttribute("aria-label") : null,
+      label: b ? b.getAttribute("aria-label") ?? b.textContent.trim() : null,
       sun: shown(".theme-icon-sun"),
       moon: shown(".theme-icon-moon"),
       select: !!document.getElementById("theme-select"),
@@ -70,22 +83,28 @@ async function themeState(page) {
 }
 
 async function themeSuite() {
-  for (const [scheme, width] of [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]]) {
-    const tag = `[${scheme} system, ${width}px]`;
-    const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width, height: width < 500 ? 844 : 800 } });
+  // Signed out the header has the icon button, signed in the user menu has the
+  // entry: both are checked.
+  const cases = [false, true].flatMap((guest) => [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]].map(([s, w]) => [s, w, guest]));
+  for (const [scheme, width, guest] of cases) {
+    const tag = `[${scheme} system, ${width}px${guest ? ", signed out" : ""}]`;
+    const options = { colorScheme: scheme, viewport: { width, height: width < 500 ? 844 : 800 } };
+    const ctx = guest ? await browser.newContext(options) : await newContext(browser, base, options);
+    const labelFor = (to) => guest ? `Switch to ${to} theme` : `${to[0].toUpperCase()}${to.slice(1)} theme`;
+    const open = async (p) => { if (!guest) await openNav(p, "#theme-toggle"); };
     const page = await ctx.newPage();
-    await page.goto(base + "/admin", { waitUntil: "load" });
+    await page.goto(base + (guest ? "/" : "/admin"), { waitUntil: "load" });
 
+    if (!guest) check(!(await themeState(page)).visible, `${tag} the theme entry is inside the closed menu`);
+    await open(page);
     let s = await themeState(page);
     check(!s.select, `${tag} no theme dropdown`);
-    check(s.visible, `${tag} theme toggle visible without opening the menu`);
+    check(s.visible, `${tag} theme toggle visible ${guest ? "without opening a menu" : "in the open menu"}`);
     check(s.stored === null && s.dataTheme === "", `${tag} first visit follows the browser (stored ${s.stored}, data-theme "${s.dataTheme}")`);
     const firstBg = s.bg;
-    if (scheme === "light") {
-      check(s.moon && !s.sun && s.label === "Switch to dark theme", `${tag} light: moon shown, label "${s.label}"`);
-    } else {
-      check(s.sun && !s.moon && s.label === "Switch to light theme", `${tag} dark: sun shown, label "${s.label}"`);
-    }
+    const next = scheme === "light" ? "dark" : "light";
+    check(s.label === labelFor(next), `${tag} ${scheme}: label "${s.label}"`);
+    if (guest) check(scheme === "light" ? s.moon && !s.sun : s.sun && !s.moon, `${tag} ${scheme}: ${scheme === "light" ? "moon" : "sun"} shown`);
     await shot(page, `theme-${scheme}-${width}-before`);
 
     // Click with the mouse.
@@ -94,7 +113,8 @@ async function themeSuite() {
     const other = scheme === "light" ? "dark" : "light";
     check(s.stored === other && s.dataTheme === other, `${tag} click switches to ${other} (stored ${s.stored}, data-theme "${s.dataTheme}")`);
     check(s.bg !== firstBg, `${tag} click changes the colours (${firstBg} -> ${s.bg})`);
-    check(s.label === `Switch to ${scheme} theme`, `${tag} label after click "${s.label}"`);
+    check(s.label === labelFor(scheme), `${tag} label after click "${s.label}"`);
+    if (!guest) check(s.visible, `${tag} switching the theme leaves the menu open`);
     await shot(page, `theme-${scheme}-${width}-after`);
 
     // Keyboard: focus the toggle and press Enter, then Space.
@@ -123,6 +143,7 @@ async function themeSuite() {
 
     // Reload keeps the choice.
     await page.reload({ waitUntil: "load" });
+    await open(page);
     s = await themeState(page);
     check(s.dataTheme === other, `${tag} reload keeps ${other} (data-theme "${s.dataTheme}")`);
     await ctx.close();
@@ -134,10 +155,11 @@ async function themeSuite() {
     await ctx.addInitScript(() => localStorage.setItem("approk-theme", "system"));
     const page = await ctx.newPage();
     await page.goto(base + "/admin", { waitUntil: "load" });
+    await openNav(page, "#theme-toggle");
     let s = await themeState(page);
     check(s.dataTheme === "", `[stored system, ${scheme} system] follows the browser (data-theme "${s.dataTheme}")`);
     const want = scheme === "light" ? "dark" : "light";
-    check(s.label === `Switch to ${want} theme`, `[stored system, ${scheme} system] label "${s.label}"`);
+    check(s.label === `${want[0].toUpperCase()}${want.slice(1)} theme`, `[stored system, ${scheme} system] label "${s.label}"`);
     await click(page, "#theme-toggle", `[stored system, ${scheme} system]`);
     s = await themeState(page);
     check(s.stored === want && s.dataTheme === want, `[stored system, ${scheme} system] click stores ${want} (stored ${s.stored})`);
@@ -151,10 +173,11 @@ async function themeSuite() {
     const b = await ctx.newPage();
     await a.goto(base + "/admin", { waitUntil: "load" });
     await b.goto(base + "/admin", { waitUntil: "load" });
+    await openNav(b, "#theme-toggle");
     await click(b, "#theme-toggle", "[two tabs]");
     await a.waitForFunction(() => document.documentElement.dataset.theme === "dark", null, { timeout: 3000 }).catch(() => {});
     const s = await themeState(a);
-    check(s.dataTheme === "dark" && s.label === "Switch to light theme" && s.sun, `[two tabs] other tab switches to dark: this tab data-theme "${s.dataTheme}", label "${s.label}"`);
+    check(s.dataTheme === "dark" && s.label === "Light theme", `[two tabs] other tab switches to dark: this tab data-theme "${s.dataTheme}", label "${s.label}"`);
     await ctx.close();
   }
 }
@@ -428,8 +451,7 @@ async function statusSuite() {
     const page = await ctx.newPage();
     for (const path of ["/", "/actions", "/status"]) {
       await page.goto(base + path, { waitUntil: "load" });
-      const toggle = page.locator("#menu-toggle");
-      if (await toggle.isVisible()) await toggle.click();
+      await openNav(page, 'nav[aria-label="Main"] a[href="/status"]');
       const f = await page.evaluate(() => {
         const a = document.querySelector('nav[aria-label="Main"] a[href="/status"]');
         if (!a) return null;
@@ -446,8 +468,7 @@ async function statusSuite() {
       check(f.scrollWidth <= f.innerWidth, `${tag} ${path}: no horizontal page scroll (${f.scrollWidth} > ${f.innerWidth})`);
     }
     await page.goto(base + "/", { waitUntil: "load" });
-    const toggle = page.locator("#menu-toggle");
-    if (await toggle.isVisible()) await toggle.click();
+    await openNav(page, 'nav[aria-label="Main"] a[href="/status"]');
     await page.click('nav[aria-label="Main"] a[href="/status"]');
     await page.waitForURL("**/status");
     const info = await page.evaluate(() => {
@@ -1163,6 +1184,115 @@ const commentIsFirst = (page) => page.evaluate(() => {
 
 const rowColors = (page) => page.evaluate(() => [...document.querySelectorAll(".choices label.choice")].map((r) => getComputedStyle(r).backgroundColor));
 
+// The grouped navigation: 390, 641, 768 and 1280 px, light and dark, with and
+// without JavaScript, signed in as an administrator with the longest user name
+// there is (suitePath). No sideways scrolling, targets of at least 44 px, axe
+// with the menus closed and open, the Tab order, Enter, and Escape with the
+// focus back on its button.
+async function navSuite() {
+  process.env.APPROK_UI_USER = suitePath;
+  const entries = ["Inbox", "Actions", "Runs", "Archive"];
+  const system = ["Status", "Audit", "Admin"];
+  const name = (s) => s.replace(/\s*\d.*$/, "").trim();
+  for (const scheme of ["light", "dark"]) {
+    for (const width of [390, 641, 768, 1280]) {
+      for (const js of [true, false]) {
+        const tag = `[${scheme}, ${width}px${js ? "" : ", no JavaScript"}]`;
+        const narrow = width <= 640;
+        const ctx = await newContext(browser, base, { colorScheme: scheme, javaScriptEnabled: js, viewport: { width, height: 800 } });
+        const page = await ctx.newPage();
+        await page.goto(base + "/status", { waitUntil: "load" });
+
+        const fits = async (what) => {
+          const w = await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+          check(w[0] <= w[1], `${tag} ${what}: no sideways scrolling (${w[0]} <= ${w[1]})`);
+        };
+        const targets = async (what) => {
+          const small = await page.evaluate(() => [...document.querySelectorAll(".topbar nav a, .topbar nav button, .topbar .menu-toggle, .topbar .inbox-badge, .tabs a")]
+            .filter((el) => el.checkVisibility()).map((el) => [el.textContent.trim().slice(0, 20), el.getBoundingClientRect()])
+            .filter(([, r]) => r.width < 43.5 || r.height < 43.5).map(([t, r]) => `${t} ${Math.round(r.width)}x${Math.round(r.height)}`));
+          check(small.length === 0, `${tag} ${what}: targets are at least 44 px (${small.join(", ")})`);
+        };
+        const axe = async (what) => { if (js) await axeChecks(page, `${tag} ${what}:`); };
+        const look = async (what) => { await fits(what); await targets(what); await axe(what); };
+        const shown = () => page.evaluate(() => [...document.querySelectorAll('nav[aria-label="Main"] a, nav[aria-label="Main"] button')]
+          .filter((el) => el.checkVisibility()).map((el) => el.textContent.trim()));
+        const fromStart = () => page.evaluate(() => { document.body.tabIndex = -1; document.body.focus(); document.body.removeAttribute("tabindex"); });
+        // The next n stops of the Tab key inside the navigation.
+        const tabbed = async (n) => {
+          const out = [];
+          for (let i = 0; i < 12 + n && out.length < n; i++) {
+            await page.keyboard.press("Tab");
+            const t = await page.evaluate(() => document.activeElement.closest('nav[aria-label="Main"]') ? document.activeElement.textContent.trim() : null);
+            if (t !== null) out.push(name(t));
+          }
+          return out;
+        };
+        const focused = () => page.evaluate(() => document.activeElement.getAttribute("aria-controls") ?? document.activeElement.id);
+        const expanded = () => page.evaluate(() => [...document.querySelectorAll("[aria-expanded=true]")].map((b) => b.getAttribute("aria-controls")).join());
+
+        await look("closed");
+        await shot(page, `nav-${scheme}-${width}-${js ? "js" : "plain"}-closed`);
+        const theme = `${scheme === "light" ? "Dark" : "Light"} theme`;
+        const all = [...entries, ...system, "Account", ...(js ? [theme] : []), "Sign out"];
+        if (!js) {
+          const got = (await shown()).map(name);
+          check(got.join() === all.join(), `${tag} all groups are shown (${got.join(", ")})`);
+          await fromStart();
+          const order = await tabbed(all.length);
+          check(order.join() === all.join(), `${tag} Tab order ${order.join(", ")}`);
+        } else if (narrow) {
+          check((await shown()).length === 0, `${tag} the menu is closed at first`);
+          await page.focus("#menu-toggle");
+          await page.keyboard.press("Enter");
+          const got = (await shown()).map(name);
+          check(got.join() === all.join(), `${tag} Enter opens one menu with all groups (${got.join(", ")})`);
+          const order = await tabbed(all.length);
+          check(order.join() === all.join(), `${tag} Tab order ${order.join(", ")}`);
+          await look("open menu");
+          await shot(page, `nav-${scheme}-${width}-open`);
+          await page.click("#theme-toggle");
+          check((await expanded()) === "site-menu", `${tag} switching the theme leaves the menu open`);
+          await page.click("#theme-toggle");
+          await page.keyboard.press("Escape");
+          check((await expanded()) === "" && (await focused()) === "site-menu", `${tag} Escape closes the menu and gives its button the focus`);
+        } else {
+          const closed = (await shown()).map((t) => name(t));
+          check(closed.slice(0, 5).join() === [...entries, "System"].join() && closed.length === 6, `${tag} closed: ${closed.join(", ")}`);
+          await fromStart();
+          const order = await tabbed(6);
+          check(order.slice(0, 5).join() === [...entries, "System"].join(), `${tag} Tab order ${order.join(", ")}`);
+          for (const [id, inside] of [["nav-system", system], ["nav-user", ["Account", theme, "Sign out"]]]) {
+            const button = `[aria-controls="${id}"]`;
+            await page.focus(button);
+            await page.keyboard.press("Enter");
+            check((await expanded()) === id, `${tag} Enter opens ${id}`);
+            const got = await tabbed(inside.length);
+            check(got.join() === inside.join(), `${tag} Tab goes into ${id} (${got.join(", ")})`);
+            await look(`open ${id}`);
+            await shot(page, `nav-${scheme}-${width}-${id}`);
+            await page.keyboard.press("Escape");
+            check((await expanded()) === "" && (await focused()) === id, `${tag} Escape closes ${id} and gives its button the focus`);
+          }
+          await page.click('[aria-controls="nav-system"]');
+          // The open panel may lie over the other button when the header wraps.
+          await page.locator('[aria-controls="nav-user"]').dispatchEvent("click");
+          check((await expanded()) === "nav-user", `${tag} at most one group is open (${await expanded()})`);
+          await page.click("#theme-toggle");
+          check((await expanded()) === "nav-user", `${tag} switching the theme leaves the group open`);
+          await page.click("#theme-toggle");
+          await page.mouse.click(5, 790);
+          check((await expanded()) === "", `${tag} a click beside the group closes it`);
+        }
+        await page.goto(base + "/decisions", { waitUntil: "load" });
+        await look("Archive");
+        await shot(page, `nav-${scheme}-${width}-${js ? "js" : "plain"}-archive`);
+        await ctx.close();
+      }
+    }
+  }
+}
+
 // A decision that takes several answers: checkboxes in rows of at least 56 px
 // that are tappable as a whole, the comment above the options as with one
 // answer, nothing sent by Enter, and wrong input comes back filled in with the
@@ -1499,6 +1629,7 @@ else if (suite === "decision") {
   await plainCssSuite();
 }
 else if (suite === "clients") await clientsSuite();
+else if (suite === "nav") await navSuite();
 else if (suite === "args") {
   await argsSuite();
   await nestedSuite();

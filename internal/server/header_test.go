@@ -81,7 +81,8 @@ func TestDarkModeLogoKeepsBrandGreen(t *testing.T) {
 
 // TestMobileHeaderMenuToggle: narrow screens get a menu button that controls
 // the navigation, with the ARIA state a screen reader needs. The sun/moon
-// theme toggle stays in the top row, outside the menu.
+// theme toggle of the sign-in page stays in the top row, outside the menu; a
+// signed-in person has it in the user group of the navigation.
 func TestMobileHeaderMenuToggle(t *testing.T) {
 	layout := readFile(t, "templates/layout.html")
 	css := readFile(t, "static/style.css")
@@ -104,18 +105,18 @@ func TestMobileHeaderMenuToggle(t *testing.T) {
 	if !ok {
 		t.Fatal("layout.html has no #site-menu")
 	}
-	menu, _, ok = strings.Cut(menu, "</div>") // #site-menu has no nested div
+	menu, _, ok = strings.Cut(menu, "{{if not .User}}") // what follows belongs to the sign-in page
 	if !ok {
 		t.Fatal("#site-menu is not closed")
 	}
 	if !strings.Contains(menu, "<nav") {
 		t.Error("navigation must be inside #site-menu")
 	}
-	if strings.Contains(menu, `id="theme-toggle"`) {
-		t.Error("the theme toggle must be outside #site-menu, so it is reachable without opening the menu")
+	if strings.Contains(menu, `class="theme-toggle"`) || !strings.Contains(menu, `class="nav-theme" id="theme-toggle"`) {
+		t.Error("the menu must hold the theme entry, not the icon button of the sign-in page")
 	}
-	if !strings.Contains(layout, `id="theme-toggle"`) {
-		t.Error("layout.html has no theme toggle #theme-toggle")
+	if !strings.Contains(layout, `class="theme-toggle" id="theme-toggle"`) {
+		t.Error("layout.html has no theme toggle #theme-toggle for the sign-in page")
 	}
 	if !strings.Contains(layout, `class="inbox-badge"`) {
 		t.Error("layout.html has no inbox badge for the narrow header")

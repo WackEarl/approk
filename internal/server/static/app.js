@@ -57,6 +57,47 @@ if (live && window.EventSource) {
   narrow.addEventListener("change", () => setOpen(false));
 })();
 
+// Wide screens: "System" and the user name open their group of the navigation,
+// at most one at a time. Escape closes it and returns the focus to its button, a
+// click beside it closes it. On narrow screens the buttons are hidden and the
+// groups are always open (see style.css).
+(() => {
+  const groups = [...document.querySelectorAll(".topbar .dd")];
+  if (!groups.length) return;
+  const button = (g) => g.querySelector(".dd-btn");
+  const isOpen = (g) => button(g).getAttribute("aria-expanded") === "true";
+
+  function setOpen(group) {
+    for (const g of groups) {
+      button(g).setAttribute("aria-expanded", String(g === group));
+      g.classList.toggle("is-open", g === group);
+      g.classList.remove("flip");
+    }
+    // A panel that would leave the window on the right opens to the left.
+    if (group && group.querySelector(".dd-panel").getBoundingClientRect().right > document.documentElement.clientWidth) {
+      group.classList.add("flip");
+    }
+  }
+
+  for (const g of groups) {
+    button(g).addEventListener("click", () => setOpen(isOpen(g) ? null : g));
+  }
+
+  document.addEventListener("keydown", (e) => {
+    const open = e.key === "Escape" && groups.find(isOpen);
+    if (!open) return;
+    setOpen(null);
+    button(open).focus();
+  });
+
+  document.addEventListener("click", (e) => {
+    const open = groups.find(isOpen);
+    if (open && !open.contains(e.target)) setOpen(null);
+  });
+
+  window.matchMedia("(max-width: 40rem)").addEventListener("change", () => setOpen(null));
+})();
+
 // A link to a closed <details> (for example #template on the run page, from the
 // hint on the approval page) opens it and scrolls to it, also when the hash
 // changes on the page. Without JavaScript the link ends at the closed box.

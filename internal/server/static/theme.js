@@ -1,5 +1,6 @@
-// Applies the colour theme before the first paint and runs the sun/moon
-// toggle in the header. Loaded without defer in <head>, so it must not touch
+// Applies the colour theme before the first paint and runs the theme switch:
+// the sun/moon button in the header of the sign-in page, the entry in the user
+// menu otherwise. Loaded without defer in <head>, so it must not touch
 // the body.
 "use strict";
 (() => {
@@ -53,13 +54,18 @@
     }
   }
 
-  // The toggle shows the theme a click switches to: a moon in the light
-  // theme, a sun in the dark theme. The icons themselves follow CSS; the
-  // label tells assistive technology what the click does.
+  // The toggle shows the theme a click switches to. The icon button shows a
+  // moon in the light theme and a sun in the dark theme (the icons follow CSS)
+  // and its label tells assistive technology what the click does; the menu
+  // entry says it in its text.
   function syncToggle() {
     const button = document.getElementById("theme-toggle");
     if (!button) return;
     const next = effective() === "dark" ? "light" : "dark";
+    if (!button.classList.contains("theme-toggle")) {
+      button.textContent = next === "dark" ? "Dark theme" : "Light theme";
+      return;
+    }
     const label = "Switch to " + next + " theme";
     button.setAttribute("aria-label", label);
     button.setAttribute("title", label);

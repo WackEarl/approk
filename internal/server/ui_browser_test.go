@@ -175,6 +175,23 @@ func TestDecisionPageBrowser(t *testing.T) {
 	})
 }
 
+// TestNavBrowser: the grouped navigation on a phone, on both sides of the
+// break point and on a desktop, light and dark, with and without JavaScript,
+// for an administrator with the longest user name: no sideways scrolling,
+// targets of at least 44 px, axe with closed and open menus, the Tab order,
+// Enter, and Escape with the focus back on its button.
+func TestNavBrowser(t *testing.T) {
+	uiBrowserWith(t, "nav", func(en *env) []string {
+		long := strings.Repeat("longname", 8)
+		if _, err := admin.CreateUser(t.Context(), en.st, "test", long, password, auth.RoleAdmin); err != nil {
+			t.Fatal(err)
+		}
+		bot := en.bearer(en.client("asker", store.Permissions{AskDecision: true}))
+		webDecision(t, bot, nil)
+		return []string{long}
+	})
+}
+
 // longOptions are six options with the longest keys and labels there are; the
 // last one is recommended.
 func longOptions() []map[string]any {
