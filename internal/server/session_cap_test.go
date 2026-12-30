@@ -57,7 +57,7 @@ func TestOverlongSecondFactorCodeIsRefused(t *testing.T) {
 	en := newEnv(t)
 	alice := en.session("alice")
 	var setup totpSetup
-	if st := alice.do("POST", "/api/v1/me/totp", map[string]any{}, &setup); st != 200 {
+	if st := alice.do("POST", "/api/v1/me/totp", map[string]string{"password": password}, &setup); st != 200 {
 		t.Fatal(st)
 	}
 	var conf struct {

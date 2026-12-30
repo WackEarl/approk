@@ -30,7 +30,11 @@
 {{else}}
 <p>TOTP is <strong>off</strong>.</p>
 {{if .Data.NoKey}}<p class="muted">The server has no APPROK_SECRET_KEY, so TOTP cannot be turned on.</p>{{else}}
-<form method="post" action="/account/totp"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="primary">Set up TOTP</button></form>{{end}}
+<form method="post" action="/account/totp" class="card">
+  <input type="hidden" name="csrf" value="{{.CSRF}}">
+  <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+  <button class="primary">Set up TOTP</button>
+</form>{{end}}
 {{end}}{{end}}{{end}}
 
 <h2 id="notifications">Notifications</h2>

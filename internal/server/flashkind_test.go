@@ -77,7 +77,7 @@ func TestFlashKindOfAnswers(t *testing.T) {
 	follow("/runs/"+runID+"/request-revert", url.Values{"reason": {"undo"}}, "flash", "Done")
 	follow("/runs/"+runID+"/request-revert", url.Values{"reason": {"undo"}}, "flash note", "Note")
 
-	_, _, body := alice.form("/account/totp", nil)
+	_, _, body := alice.form("/account/totp", url.Values{"password": {password}})
 	if !totpKeyRe.MatchString(body) {
 		t.Fatal("no TOTP setup")
 	}
