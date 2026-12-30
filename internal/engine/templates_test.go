@@ -2,8 +2,12 @@ package engine
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
+	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -531,5 +535,164 @@ func TestSaveRunAsActionDefaults(t *testing.T) {
 	}
 	if a, _ = SubmissionAction(v); a.Description != "mine" {
 		t.Fatalf("description %q", a.Description)
+	}
+}
+
+// changedLines is Changed as text.
+func changedLines(s *Similar) string {
+	if s == nil {
+		return "no hint"
+	}
+	c := s.Changed()
+	if c == nil {
+		return "not compared"
+	}
+	return fmt.Sprintf("+%d -%d", c.Added, c.Removed)
+}
+
+// The number of differing lines comes from the diff, also from one that is too
+// long to show, and is unknown when there was none.
+func TestSimilarChangedLines(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		tweak func(*config.Config)
+	}{{"shown", nil}, {"too many lines", diffLimits(1, 100_000)}, {"too many bytes", diffLimits(100_000, 1)}} {
+		en, _, r := similarFixture(t, tc.tweak) // echo, docker pull and sleep differ
+		s := en.similarTo(r)
+		if got := changedLines(s); got != "+3 -3" || (s.DiffSummary != nil) != (tc.tweak != nil) {
+			t.Errorf("%s: %s, %+v", tc.name, got, s)
+		}
+	}
+
+	en := newEnv(t, nil)
+	first := en.approved(bot, scriptOf(1, "a"))
+	r := en.adhoc(bot, scriptOf(1, "a"))
+	if s := en.similarTo(r); changedLines(s) != "+0 -0" || !s.Same {
+		t.Errorf("same: %s", changedLines(s))
+	}
+	// The same code for another target: the code hash cannot tell, the diff can.
+	a, err := LoadArchivedAction(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Parts[0].Targets = []string{"prod"}
+	s, err := en.e.SimilarApprovals(t.Context(), r, a)
+	if err != nil || s == nil || !s.Best.Identical || s.Same || changedLines(s) != "+1 -1" {
+		t.Errorf("other target: %s, %+v %v", changedLines(s), s, err)
+	}
+	if err := os.RemoveAll(first.ArchivePath); err != nil {
+		t.Fatal(err)
+	}
+	if s := en.similarTo(r); changedLines(s) != "not compared" {
+		t.Errorf("archive gone: %s", changedLines(s))
+	}
+	if s := (&Similar{DiffSummary: &DiffSummary{Reason: similar.OmitCells}}); changedLines(s) != "not compared" {
+		t.Errorf("cells: %s", changedLines(s))
+	}
+}
+
+// The numbers of the inbox are those of the approval page, without reading
+// the archives of the earlier runs.
+func TestSimilarCountsMatchTheHint(t *testing.T) {
+	en := newEnv(t, nil)
+	ctx := t.Context()
+	other := "tar cf /b/x.tar /srv\nscp /b/x.tar host:/\nrm -rf /srv/data\nshutdown -r now\n"
+	var earlier []*store.Run
+	for i := range 3 {
+		earlier = append(earlier, en.approved(bot, scriptOf(i+1, "a")))
+	}
+	earlier = append(earlier, en.approved(bot, other), en.approved(otherBot, scriptOf(1, "a")))
+	en.addAction(action.Action{ID: "fixed", Title: "t", Parts: []action.Part{part("a", action.Safe, scriptOf(1, "a"))}})
+
+	want := map[string]int{}
+	var ids []string
+	for _, tc := range []struct {
+		req         Requester
+		title, code string
+		count       int
+	}{
+		{bot, "one", scriptOf(5, "b"), 3},
+		{bot, "two", scriptOf(1, "a"), 3},
+		{bot, "three", other, 1},
+		{bot, "four", "useradd backup\npasswd -l backup\nchage -E 0 backup\nid backup\n", 0},
+		{otherBot, "five", scriptOf(6, "c"), 1},
+		{otherBot, "six", other, 0},
+	} {
+		r := en.adhocAs(tc.req, tc.title, tc.code)
+		ids = append(ids, r.ID)
+		n := 0
+		if s := en.similarTo(r); s != nil {
+			n = s.Count
+		}
+		if n != tc.count {
+			t.Errorf("%s: the hint counts %d, want %d", tc.title, n, tc.count)
+		}
+		if n > 0 {
+			want[r.ID] = n
+		}
+	}
+	// A fixed action has no hint. An approved run is not similar to itself.
+	ids = append(ids, en.request("fixed", nil).ID, earlier[0].ID)
+	want[earlier[0].ID] = 2
+	for _, r := range earlier[1:] {
+		if err := os.RemoveAll(r.ArchivePath); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := en.e.SimilarCounts(ctx, ids)
+	if err != nil || !maps.Equal(got, want) {
+		t.Fatalf("counts %v (%v), want %v", got, err, want)
+	}
+
+	// One run that cannot be read does not take the others with it.
+	r, err := en.st.GetRun(ctx, ids[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(r.ArchivePath); err != nil {
+		t.Fatal(err)
+	}
+	delete(want, ids[0])
+	got, err = en.e.SimilarCounts(ctx, ids)
+	if err == nil || !strings.Contains(err.Error(), ids[0]) || !maps.Equal(got, want) {
+		t.Fatalf("one archive gone: %v (%v), want %v", got, err, want)
+	}
+
+	off := false
+	en.cfg.Templates.Hints = &off
+	if got, err := en.e.SimilarCounts(ctx, ids); err != nil || len(got) != 0 {
+		t.Fatalf("hints off: %v %v", got, err)
+	}
+}
+
+// A revert of an ad-hoc run has no hint.
+func TestSimilarCountsNotForReverts(t *testing.T) {
+	en := newEnv(t, nil)
+	r := en.approved(bot, scriptOf(1, "a"))
+	pending := en.adhoc(bot, scriptOf(1, "a"))
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(en.dbDir, "approk.db")+"?_pragma=busy_timeout(5000)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.ExecContext(t.Context(), `UPDATE runs SET kind = 'revert' WHERE id = ?`, pending.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := en.e.SimilarCounts(t.Context(), []string{pending.ID}); err != nil || len(got) != 0 {
+		t.Fatalf("counts %v %v (approved %s)", got, err, r.ID)
+	}
+}
+
+// Only the first 50 ad-hoc runs are looked at; more are no error.
+func TestSimilarCountsLimit(t *testing.T) {
+	en := newEnv(t, func(c *config.Config) { c.Limits.MaxPendingPerClient = 100 })
+	en.approved(bot, scriptOf(1, "a"))
+	var ids []string
+	for i := range similarCountLimit + 1 {
+		ids = append(ids, en.adhocAs(bot, fmt.Sprintf("deploy %d", i), scriptOf(2, fmt.Sprint(i))).ID)
+	}
+	got, err := en.e.SimilarCounts(t.Context(), ids)
+	if err != nil || len(got) != 50 || got[ids[49]] != 1 || got[ids[50]] != 0 {
+		t.Fatalf("%d counts, %v", len(got), err)
 	}
 }
