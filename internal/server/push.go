@@ -267,10 +267,8 @@ func (s *Server) apiPushTest(w http.ResponseWriter, r *http.Request, p *principa
 	var in struct {
 		Endpoint string `json:"endpoint"`
 	}
-	if r.ContentLength != 0 {
-		if err := decodeJSON(r, &in); err != nil {
-			return err
-		}
+	if err := decodeOptionalJSON(r, &in); err != nil {
+		return err
 	}
 	n, err := s.pusher.SendTest(r.Context(), p.user.ID, in.Endpoint)
 	switch {

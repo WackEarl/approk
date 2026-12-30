@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An empty request body sent with chunked encoding is treated like no body where the body is optional (Vikunja 604).
 - The state filter of `/runs` offers `stale` and `dry_run` (Vikunja 604).
 - `GET /api/v1/audit` and the audit page refuse an invalid `from` or `to` with an error instead of showing unfiltered entries (Vikunja 604).
 - A script part that the sandbox refuses because signals cannot be scoped shows the full sandbox line on the run page, like the preview before the run. Before, the line had no profile and `uid 0:0` (Vikunja 777).

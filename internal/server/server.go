@@ -2,11 +2,13 @@
 package server
 
 import (
+	"bufio"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -632,6 +634,17 @@ func writeError(w http.ResponseWriter, e *apiError) {
 		body["details"] = e.details
 	}
 	writeJSON(w, e.status, body)
+}
+
+// decodeOptionalJSON is decodeJSON for a body that may be left out. The
+// length of a chunked body is unknown, so it looks for the first byte.
+func decodeOptionalJSON(r *http.Request, v any) error {
+	br := bufio.NewReader(r.Body)
+	if _, err := br.Peek(1); errors.Is(err, io.EOF) {
+		return nil
+	}
+	r.Body = io.NopCloser(br)
+	return decodeJSON(r, v)
 }
 
 func decodeJSON(r *http.Request, v any) error {

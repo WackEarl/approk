@@ -415,10 +415,8 @@ func (s *Server) apiStanding(revoke bool) apiHandler {
 			var in struct {
 				Version string `json:"version"`
 			}
-			if r.ContentLength != 0 {
-				if err := decodeJSON(r, &in); err != nil {
-					return err
-				}
+			if err := decodeOptionalJSON(r, &in); err != nil {
+				return err
 			}
 			if err := s.e.RestoreStanding(r.Context(), id, p.user, in.Version); err != nil {
 				return err
@@ -481,10 +479,8 @@ func (s *Server) apiSubmissionDecide(approve bool) apiHandler {
 			Reason string `json:"reason"`
 		}
 		// Approving needed no body before the comment: an empty one is fine.
-		if r.ContentLength != 0 {
-			if err := decodeJSON(r, &in); err != nil {
-				return err
-			}
+		if err := decodeOptionalJSON(r, &in); err != nil {
+			return err
 		}
 		if approve {
 			if err := s.e.ApproveSubmission(r.Context(), id, p.user, in.Comment); err != nil {

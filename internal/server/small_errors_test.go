@@ -4,11 +4,14 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/WackEarl/approk/internal/action"
 	"github.com/WackEarl/approk/internal/store"
 )
 
@@ -65,6 +68,67 @@ func TestRunsFilterStates(t *testing.T) {
 	for _, s := range states {
 		if !strings.Contains(page, ">"+s+"</option>") {
 			t.Errorf("state %s is not offered", s)
+		}
+	}
+}
+
+// chunked sends a POST with chunked encoding, so the length is unknown.
+func chunked(c *caller, path, body string) int {
+	c.en.t.Helper()
+	r, err := http.NewRequest(http.MethodPost, c.en.srv.URL+path, io.NopCloser(strings.NewReader(body)))
+	if err != nil {
+		c.en.t.Fatal(err)
+	}
+	r.ContentLength, r.TransferEncoding = -1, []string{"chunked"}
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-CSRF-Token", c.csrf)
+	resp, err := c.hc.Do(r)
+	if err != nil {
+		c.en.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestEmptyChunkedBody(t *testing.T) {
+	fp := &fakePusher{key: "KEY", n: 1}
+	withPusher(t, fp)
+	en := newEnv(t, action.Action{ID: "auto", Title: "Auto", Approval: action.ApprovalNone,
+		Parts: []action.Part{part("a", action.Safe, "echo ok")}})
+	alice := en.session("alice")
+	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}, SubmitAction: true}))
+	submit := func(id string) string {
+		def := map[string]any{"id": id, "title": id, "parts": []any{map[string]any{
+			"id": "a", "title": "a", "purpose": "p", "category": "safe", "executor": "local", "language": "bash",
+			"code": "# --- a ---\necho " + id, "test": map[string]any{"run": "true"}}}}
+		var sub struct {
+			ID string `json:"submission_id"`
+		}
+		if st := bot.do("POST", "/api/v1/action-submissions", def, &sub); st != 201 {
+			t.Fatal(st)
+		}
+		return sub.ID
+	}
+
+	if st := chunked(alice, "/api/v1/action-submissions/"+submit("one")+"/approve", ""); st != 200 {
+		t.Errorf("approve: %d", st)
+	}
+	if st := chunked(alice, "/api/v1/action-submissions/"+submit("two")+"/deny", ""); st != 200 {
+		t.Errorf("deny: %d", st)
+	}
+	if st := chunked(alice, "/api/v1/me/push/test", ""); st != 202 {
+		t.Errorf("push test: %d", st)
+	}
+	if st := alice.do("POST", "/api/v1/actions/auto/standing/revoke", nil, nil); st != 200 {
+		t.Fatalf("revoke: %d", st)
+	}
+	if st := chunked(alice, "/api/v1/actions/auto/standing/restore", ""); st != 200 {
+		t.Errorf("restore: %d", st)
+	}
+	// Invalid JSON stays refused.
+	for _, body := range []string{"{", " "} {
+		if st := chunked(alice, "/api/v1/me/push/test", body); st != 400 {
+			t.Errorf("body %q: %d", body, st)
 		}
 	}
 }
