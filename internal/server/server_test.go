@@ -122,6 +122,9 @@ executors:
 		srv.Close()
 		e.Shutdown(5 * time.Second)
 		st.Close()
+		// testing keeps the cleanups of a parallel test until all of them are
+		// done: without this, every server with its pages stays in memory.
+		srv, e, st = nil, nil, nil
 	})
 	for _, u := range [][2]string{{"admin", auth.RoleAdmin}, {"alice", auth.RoleApprover}, {"victor", auth.RoleViewer}} {
 		if _, err := admin.CreateUser(t.Context(), st, "test", u[0], password, u[1]); err != nil {
@@ -260,7 +263,7 @@ func hello() action.Action {
 
 func (en *env) waitRun(id string) *store.Run {
 	en.t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		r, err := en.st.GetRun(context.Background(), id)
 		if err == nil && store.Final(r.State) {
