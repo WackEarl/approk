@@ -21,6 +21,9 @@ var (
 	scriptRe  = regexp.MustCompile(`(?s)<summary>([A-Z][a-z ]+) <small class="muted">· ([^<]*)</small></summary>(<pre class="code">.*?</pre>)`)
 )
 
+// uncoloured returns a page without the spans of its scripts.
+func uncoloured(page string) string { return codeTagRe.ReplaceAllString(page, "") }
+
 // preText is the text a browser shows for a <pre> with a script. Any markup in
 // it besides the coloured spans is an error.
 func preText(t *testing.T, pre string) string {
@@ -29,7 +32,7 @@ func preText(t *testing.T, pre string) string {
 	if m == nil {
 		t.Fatalf("no script in %.200q", pre)
 	}
-	s := codeTagRe.ReplaceAllString(strings.TrimPrefix(m[1], "\n"), "")
+	s := uncoloured(strings.TrimPrefix(m[1], "\n"))
 	if strings.Contains(s, "<") {
 		t.Errorf("markup in a script: %.300q", s)
 	}
@@ -163,7 +166,7 @@ func TestHighlightNestedOnThePages(t *testing.T) {
 			start := time.Now()
 			st, page := alice.page(path)
 			slowest = max(slowest, time.Since(start))
-			if st != 200 || !strings.Contains(html.UnescapeString(codeTagRe.ReplaceAllString(page, "")), code[:len(code)-4]+"Code") {
+			if st != 200 || !strings.Contains(html.UnescapeString(uncoloured(page)), code[:len(code)-4]+"Code") {
 				t.Errorf("%s, %q: status %d or not the text", name, open, st)
 			}
 		}
