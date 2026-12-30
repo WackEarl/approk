@@ -27,6 +27,7 @@ import (
 	"github.com/WackEarl/approk/internal/sandbox"
 	"github.com/WackEarl/approk/internal/secretbox"
 	"github.com/WackEarl/approk/internal/store"
+	"github.com/WackEarl/approk/internal/store/storetest"
 	"gopkg.in/yaml.v3"
 )
 
@@ -86,10 +87,7 @@ executors:
 		b, _ := yaml.Marshal(a)
 		os.WriteFile(filepath.Join(cfg.Paths.Actions, a.ID+".yaml"), b, 0o600)
 	}
-	st, err := store.Open(t.Context(), filepath.Join(cfg.Paths.Data, "approk.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := storetest.Open(t, filepath.Join(cfg.Paths.Data, "approk.db"))
 	ex, err := executor.New("local", cfg.Executors["local"], executor.Options{DataDir: cfg.Paths.Data, KillGrace: time.Second})
 	if err != nil {
 		t.Fatal(err)
