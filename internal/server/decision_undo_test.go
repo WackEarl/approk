@@ -18,9 +18,9 @@ import (
 // undoEnv is newEnv where an answer can be taken back for the time window.
 func undoEnv(t *testing.T, window time.Duration) *env {
 	t.Helper()
-	configure = func(c *config.Config) { c.Decisions.UndoWindow = new(config.Duration(window)) }
-	defer func() { configure = nil }()
-	return newEnv(t)
+	var opts envOptions
+	opts.configure = func(c *config.Config) { c.Decisions.UndoWindow = new(config.Duration(window)) }
+	return newEnvWith(t, opts)
 }
 
 // While an answer can be taken back every client sees an open decision, over
@@ -322,9 +322,9 @@ const undoBrowserWindow = 20 * time.Second
 // without JavaScript: it covers no control at the end of the page, nothing
 // moves when it ends, and Undo is large enough and never covered.
 func TestDecisionUndoBrowser(t *testing.T) {
-	configure = func(c *config.Config) { c.Decisions.UndoWindow = new(config.Duration(undoBrowserWindow)) }
-	t.Cleanup(func() { configure = nil })
-	uiBrowserWith(t, "undo", func(en *env) []string {
+	var opts envOptions
+	opts.configure = func(c *config.Config) { c.Decisions.UndoWindow = new(config.Duration(undoBrowserWindow)) }
+	uiBrowserOn(t, opts, browserActions(), "undo", func(en *env) []string {
 		bot := en.bearer(en.client("browser-bot", store.Permissions{AskDecision: true}))
 		paths := []string{"/decisions/" + webDecision(t, bot, func(m map[string]any) {
 			multipleOf(1, 3)(m)

@@ -482,9 +482,9 @@ func TestStepUpThrottleParallel(t *testing.T) {
 // The lock ends by itself.
 func TestStepUpThrottleParallelLockEnds(t *testing.T) {
 	const lockout = 3 * time.Second
-	afterNew = func(s *Server) { s.limiter = auth.NewLimiter(5, lockout) }
-	defer func() { afterNew = nil }()
-	en := newEnv(t)
+	var opts envOptions
+	opts.afterNew = func(s *Server) { s.limiter = auth.NewLimiter(5, lockout) }
+	en := newEnvWith(t, opts)
 	adm := en.session("admin")
 	c, _ := en.clientRow("bot", store.Permissions{})
 	rotate := func(pw string) int {

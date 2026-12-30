@@ -17,16 +17,17 @@ const testCommit = "0123456789abcdef0123456789abcdef01234567"
 
 // withBuild makes the servers of the test report the given build, and an
 // update check against the given release server when upd is not empty.
-func withBuild(t *testing.T, b Build, upd string) {
+func withBuild(t *testing.T, b Build, upd string) envOptions {
 	t.Helper()
-	afterNew = func(s *Server) {
+	var opts envOptions
+	opts.afterNew = func(s *Server) {
 		s.SetBuild(b)
 		if upd != "" {
 			s.update = &updateChecker{url: upd, client: http.DefaultClient, now: time.Now}
 			s.update.refresh() // fill the cache now, not in the background
 		}
 	}
-	t.Cleanup(func() { afterNew = nil })
+	return opts
 }
 
 // releaseServer answers like the GitHub API for the latest release.
@@ -41,8 +42,7 @@ func releaseServer(t *testing.T, body string, status int) *httptest.Server {
 }
 
 func TestStatusPageShowsBuildAndChecks(t *testing.T) {
-	withBuild(t, Build{Version: "v1.2.3", Commit: testCommit, Date: "2026-12-13T10:20:30Z"}, "")
-	en := newEnv(t, hello())
+	en := newEnvWith(t, withBuild(t, Build{Version: "v1.2.3", Commit: testCommit, Date: "2026-12-13T10:20:30Z"}, ""), hello())
 	alice := webLogin(t, en, "alice")
 	st, body := alice.page("/status")
 	if st != http.StatusOK {
@@ -85,8 +85,7 @@ func TestStatusPageNeedsSignIn(t *testing.T) {
 
 // The version is shown on the status page only: no page has a footer with it.
 func TestVersionOnlyOnTheStatusPage(t *testing.T) {
-	withBuild(t, Build{Version: "v7.6.5"}, "")
-	en := newEnv(t, hello())
+	en := newEnvWith(t, withBuild(t, Build{Version: "v7.6.5"}, ""), hello())
 	alice := webLogin(t, en, "alice")
 	anon := &caller{en: en, hc: &http.Client{}}
 	for _, path := range []string{"/", "/actions", "/runs", "/documents", "/audit", "/account", "/runs/no-such-run"} {
@@ -151,8 +150,7 @@ func between(s, start, end string) string {
 }
 
 func TestStatusVersionIsEscaped(t *testing.T) {
-	withBuild(t, Build{Version: "<script>alert(1)</script>", Commit: "<b>x</b>", Date: "<i>"}, "")
-	en := newEnv(t, hello())
+	en := newEnvWith(t, withBuild(t, Build{Version: "<script>alert(1)</script>", Commit: "<b>x</b>", Date: "<i>"}, ""), hello())
 	_, body := webLogin(t, en, "alice").page("/status")
 	if strings.Contains(body, "<script>alert(1)</script>") || strings.Contains(body, "<b>x</b>") || strings.Contains(body, "<i>") {
 		t.Error("build values are not escaped")
@@ -175,8 +173,7 @@ func TestStatusPageWithoutBuildInfo(t *testing.T) {
 
 func TestStatusPageLights(t *testing.T) {
 	t.Run("push on", func(t *testing.T) {
-		withPusher(t, &fakePusher{key: "k"})
-		en := newEnv(t, hello())
+		en := newEnvWith(t, withPusher(t, &fakePusher{key: "k"}), hello())
 		_, body := webLogin(t, en, "alice").page("/status")
 		if !strings.Contains(body, `light ok"><span class="probe-mark" aria-hidden="true"></span>on`) {
 			t.Error("Web Push should show as on")
@@ -208,8 +205,7 @@ func TestStatusPageUpdateHint(t *testing.T) {
 		{"unreachable", broken.URL, "The latest release is not known yet."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			withBuild(t, Build{Version: "v1.2.3"}, tc.url)
-			en := newEnv(t, hello())
+			en := newEnvWith(t, withBuild(t, Build{Version: "v1.2.3"}, tc.url), hello())
 			st, body := webLogin(t, en, "alice").page("/status")
 			if st != http.StatusOK || !strings.Contains(body, tc.want) {
 				t.Errorf("%d, want %q in\n%s", st, tc.want, body)

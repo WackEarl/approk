@@ -380,11 +380,11 @@ func TestSimilarTagOnApprovalPage(t *testing.T) {
 		}, "3 similar before, closest: not compared</span>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			configure = func(c *config.Config) {
+			var opts envOptions
+			opts.configure = func(c *config.Config) {
 				c.Limits.Parts.SoftLimitChars, c.Limits.Parts.HardLimitChars = 100_000, 100_000
 			}
-			defer func() { configure = nil }()
-			en := newEnv(t)
+			en := newEnvWith(t, opts)
 			bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
 			alice := en.session("alice")
 			last := ""

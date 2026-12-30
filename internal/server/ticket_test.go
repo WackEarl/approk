@@ -20,9 +20,9 @@ const ticketBase = "https://tracker.example.com/tasks/"
 // ticketEnv is a server with the base URL of the tickets.
 func ticketEnv(t *testing.T, base string) *env {
 	t.Helper()
-	configure = func(c *config.Config) { c.Tickets.BaseURL = base }
-	defer func() { configure = nil }()
-	return newEnv(t, hello())
+	var opts envOptions
+	opts.configure = func(c *config.Config) { c.Tickets.BaseURL = base }
+	return newEnvWith(t, opts, hello())
 }
 
 var ticketRow = regexp.MustCompile(`(?s)<dt>Ticket</dt><dd>(.*?)</dd>`)

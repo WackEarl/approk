@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/WackEarl/approk/internal/action"
@@ -195,12 +196,11 @@ func TestDisplayHidesNothingBeforeTheApproval(t *testing.T) {
 	wantAll(t, "plain arguments", infoRe.ReplaceAllString(getPage(t, alice, "/approvals/"+approvalID(t, rr.ApprovalURL)), ""), plainParam("arguments", "plain"))
 }
 
-var portals int
+var portals atomic.Int32
 
 // portal2 is one more client.
 func portal2(en *env) *caller {
-	portals++
-	return en.bearer(en.client("portal-"+strings.Repeat("i", portals), store.Permissions{Actions: []string{"*"}}))
+	return en.bearer(en.client("portal-"+strings.Repeat("i", int(portals.Add(1))), store.Permissions{Actions: []string{"*"}}))
 }
 
 func TestDisplayInboxCard(t *testing.T) {

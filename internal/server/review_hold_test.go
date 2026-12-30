@@ -16,15 +16,16 @@ import (
 )
 
 // holdPolicy asks the client "second" for a review of every run of hello (the
-// hold is on, as by default). Call it before newEnv.
-func holdPolicy(t *testing.T, hold *bool) {
+// hold is on, as by default). Pass the result to newEnvWith.
+func holdPolicy(t *testing.T, hold *bool) envOptions {
 	t.Helper()
-	beforeStart = func(_ *engine.Engine, cfg *config.Config, _ *store.Store) {
+	var opts envOptions
+	opts.beforeStart = func(_ *engine.Engine, cfg *config.Config, _ *store.Store) {
 		cfg.Review.RequiredFor = []string{"hello"}
 		cfg.Review.Reviewers = []string{"second"}
 		cfg.Review.HoldUntilAnswered = hold
 	}
-	t.Cleanup(func() { beforeStart = nil })
+	return opts
 }
 
 type holdSetup struct {
@@ -39,8 +40,7 @@ type holdSetup struct {
 
 func newHoldSetup(t *testing.T, hold *bool) *holdSetup {
 	t.Helper()
-	holdPolicy(t, hold)
-	h := &holdSetup{en: newEnv(t, hello())}
+	h := &holdSetup{en: newEnvWith(t, holdPolicy(t, hold), hello())}
 	en := h.en
 	h.bot = en.bearer(en.client("bot", store.Permissions{Actions: []string{"hello"}}))
 	h.second = en.bearer(en.client("second", store.Permissions{Review: true}))
@@ -162,8 +162,7 @@ func TestHeldApprovalCanBeDecided(t *testing.T) {
 // The requester reads the hold in approk_get_approval and in the answer to
 // its own request, until the hold ends.
 func TestHoldIsVisibleToTheRequesterOverMCP(t *testing.T) {
-	holdPolicy(t, nil)
-	en := newEnv(t, hello())
+	en := newEnvWith(t, holdPolicy(t, nil), hello())
 	botTok := en.client("bot", store.Permissions{Actions: []string{"hello"}})
 	en.client("second", store.Permissions{Review: true})
 	cs := en.mcp(botTok)

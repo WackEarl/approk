@@ -154,7 +154,8 @@ func TestApprovalShowsSandboxRefusal(t *testing.T) {
 				sandbox.RequireLandlockABI(t, tc.abi)
 			}
 			t.Setenv(sandbox.TestABIEnv, strconv.Itoa(tc.abi))
-			extraExecutors = func(t *testing.T, cfg *config.Config) map[string]executor.Executor {
+			var opts envOptions
+			opts.extraExecutors = func(t *testing.T, cfg *config.Config) map[string]executor.Executor {
 				t.Helper()
 				c := cfg.Executors["local"]
 				c.Network = tc.network
@@ -165,8 +166,7 @@ func TestApprovalShowsSandboxRefusal(t *testing.T) {
 				}
 				return map[string]executor.Executor{"local": ex}
 			}
-			t.Cleanup(func() { extraExecutors = nil })
-			en := newEnv(t, hello())
+			en := newEnvWith(t, opts, hello())
 			bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 			var rr runResponse
 			bot.do("POST", "/api/v1/actions/hello/runs", map[string]any{}, &rr)

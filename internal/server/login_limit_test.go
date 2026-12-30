@@ -314,8 +314,7 @@ func TestWrongCodeKeepsItsSlot(t *testing.T) {
 // produce that key, or somebody could lock out a real user by sending
 // invalid names from many addresses.
 func TestInvalidNamesDoNotLockARealUserNamedInvalid(t *testing.T) {
-	trustProxy(t, "127.0.0.0/8", "::1/128")
-	en := newEnv(t)
+	en := newEnvWith(t, trustProxy(t, "127.0.0.0/8", "::1/128"))
 	if _, err := admin.CreateUser(t.Context(), en.st, "test", "invalid", password, auth.RoleApprover); err != nil {
 		t.Fatal(err)
 	}

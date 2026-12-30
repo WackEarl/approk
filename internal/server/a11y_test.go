@@ -43,8 +43,8 @@ func TestAccessibilityAxe(t *testing.T) {
 
 	// The status page with its update hint.
 	rel := releaseServer(t, `{"tag_name":"v99.0.0"}`, 200)
-	withBuild(t, Build{Version: "v1.0.0", Commit: testCommit, Date: "2026-12-13T10:20:30Z"}, rel.URL)
-	en := newEnv(t, mixedAction(), hello(), argsAction(), cleanAction(), windowAction(time.Now().Add(30*24*time.Hour)))
+	opts := withBuild(t, Build{Version: "v1.0.0", Commit: testCommit, Date: "2026-12-13T10:20:30Z"}, rel.URL)
+	en := newEnvWith(t, opts, mixedAction(), hello(), argsAction(), cleanAction(), windowAction(time.Now().Add(30*24*time.Hour)))
 	runID, apID := requestMixed(t, en)
 	// The approval page with a failed review and the form to ask for another.
 	addFailedReview(t, en, runID, apID)
@@ -177,7 +177,7 @@ func TestAccessibilityAxe(t *testing.T) {
 
 	// The decision page without another open decision ("No more open
 	// decisions.") and the empty inbox.
-	empty := newEnv(t, hello())
+	empty := newEnvWith(t, opts, hello())
 	last := webDecision(t, empty.bearer(empty.client("decider", store.Permissions{AskDecision: true})), nil)
 	if st, _, _ := webLogin(t, empty, "alice").form("/decisions/"+last+"/answer", url.Values{"key": {"a"}}); st != 303 {
 		t.Fatalf("answer the last decision: %d", st)
@@ -185,6 +185,6 @@ func TestAccessibilityAxe(t *testing.T) {
 	run(empty.srv.URL, signInEnv("admin"), "/decisions/"+last, "/")
 
 	// The sign-in page is for visitors without a session.
-	plain := newEnv(t, hello())
+	plain := newEnvWith(t, opts, hello())
 	run(plain.srv.URL, nil, "/login")
 }

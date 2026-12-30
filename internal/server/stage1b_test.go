@@ -724,7 +724,8 @@ func TestCallbacksEndToEnd(t *testing.T) {
 	}))
 	defer hook.Close()
 	var d *callback.Dispatcher
-	beforeStart = func(e *engine.Engine, cfg *config.Config, st *store.Store) {
+	var opts envOptions
+	opts.beforeStart = func(e *engine.Engine, cfg *config.Config, st *store.Store) {
 		cfg.Callbacks.AllowLoopback = true
 		var err error
 		if d, err = callback.New(st, cfg, e.Box(), slog.New(slog.DiscardHandler), "test"); err != nil {
@@ -734,8 +735,7 @@ func TestCallbacksEndToEnd(t *testing.T) {
 		e.OnEvent(d.Notify)
 		d.Start(t.Context())
 	}
-	defer func() { beforeStart = nil }()
-	en := newEnv(t, hello())
+	en := newEnvWith(t, opts, hello())
 	defer d.Stop(time.Second)
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"hello"}}))
 	cs, _ := en.st.Clients(t.Context())

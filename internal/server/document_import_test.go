@@ -20,14 +20,14 @@ import (
 func importEnv(t *testing.T, imageBytes int) (*env, string) {
 	t.Helper()
 	dir := t.TempDir()
-	configure = func(c *config.Config) {
+	var opts envOptions
+	opts.configure = func(c *config.Config) {
 		c.Documents.ImportDir = dir
 		if imageBytes > 0 {
 			c.Documents.MaxImageBytes = imageBytes
 		}
 	}
-	t.Cleanup(func() { configure = nil })
-	return newEnv(t), dir
+	return newEnvWith(t, opts), dir
 }
 
 func put(t *testing.T, path string, b []byte) {

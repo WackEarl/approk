@@ -30,22 +30,22 @@ func loginFrom(t *testing.T, en *env, xff, user, pass string) int {
 	return resp.StatusCode
 }
 
-func trustProxy(t *testing.T, nets ...string) {
+func trustProxy(t *testing.T, nets ...string) envOptions {
 	t.Helper()
-	beforeStart = func(_ *engine.Engine, cfg *config.Config, _ *store.Store) {
+	var opts envOptions
+	opts.beforeStart = func(_ *engine.Engine, cfg *config.Config, _ *store.Store) {
 		for _, n := range nets {
 			cfg.TrustedProxyNets = append(cfg.TrustedProxyNets, netip.MustParsePrefix(n))
 		}
 	}
-	t.Cleanup(func() { beforeStart = nil })
+	return opts
 }
 
 // Behind a trusted reverse proxy, the per-IP login throttle applies to the
 // client address from X-Forwarded-For, so failures of one client do not
 // lock out everybody else.
 func TestLoginThrottlePerClientBehindProxy(t *testing.T) {
-	trustProxy(t, "127.0.0.0/8", "::1/128")
-	en := newEnv(t)
+	en := newEnvWith(t, trustProxy(t, "127.0.0.0/8", "::1/128"))
 	for i := range 50 {
 		if st := loginFrom(t, en, "203.0.113.5", fmt.Sprintf("nobody%d", i), "wrong password!"); st != 401 {
 			t.Fatalf("attempt %d: %d", i, st)
@@ -124,10 +124,11 @@ func TestLoginThrottleCountsAttemptsOnLockedAccount(t *testing.T) {
 		"direct":                 {xff: func(string) string { return "" }},
 	} {
 		t.Run(name, func(t *testing.T) {
+			var opts envOptions
 			if len(tc.trusted) > 0 {
-				trustProxy(t, tc.trusted...)
+				opts = trustProxy(t, tc.trusted...)
 			}
-			en := newEnv(t)
+			en := newEnvWith(t, opts)
 			attacker := tc.xff("203.0.113.5")
 			for i := range 130 {
 				if st := loginFrom(t, en, attacker, "alice", "wrong password!"); st != 401 && st != 429 {
@@ -159,8 +160,7 @@ func TestLoginAuditNamesClientAddress(t *testing.T) {
 		return es[0].Details
 	}
 	t.Run("behind a trusted proxy", func(t *testing.T) {
-		trustProxy(t, "127.0.0.0/8", "::1/128")
-		en := newEnv(t)
+		en := newEnvWith(t, trustProxy(t, "127.0.0.0/8", "::1/128"))
 		loginFrom(t, en, "203.0.113.5", "alice", "wrong password!")
 		loginFrom(t, en, "203.0.113.6", "alice", password)
 		if d := audited(t, en, "login_failed"); !strings.Contains(d, "client=203.0.113.5") {

@@ -16,14 +16,14 @@ import (
 // cookieEnv starts a server with the given base_url and trusted proxies.
 func cookieEnv(t *testing.T, baseURL string, trusted ...string) *env {
 	t.Helper()
-	beforeStart = func(_ *engine.Engine, cfg *config.Config, _ *store.Store) {
+	var opts envOptions
+	opts.beforeStart = func(_ *engine.Engine, cfg *config.Config, _ *store.Store) {
 		cfg.Server.BaseURL = baseURL
 		for _, n := range trusted {
 			cfg.TrustedProxyNets = append(cfg.TrustedProxyNets, netip.MustParsePrefix(n))
 		}
 	}
-	t.Cleanup(func() { beforeStart = nil })
-	return newEnv(t)
+	return newEnvWith(t, opts)
 }
 
 // signInAndOut signs in through the API with the given X-Forwarded-Proto and

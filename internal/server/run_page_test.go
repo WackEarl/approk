@@ -155,13 +155,13 @@ func (h heldExecutor) Exec(_ context.Context, req executor.ExecRequest, _ io.Wri
 
 func TestRunPageCancel(t *testing.T) {
 	h := heldExecutor{started: make(chan struct{}), release: make(chan struct{})}
-	extraExecutors = func(*testing.T, *config.Config) map[string]executor.Executor {
+	var opts envOptions
+	opts.extraExecutors = func(*testing.T, *config.Config) map[string]executor.Executor {
 		return map[string]executor.Executor{"local": h}
 	}
-	t.Cleanup(func() { extraExecutors = nil })
 	a := haltingAction("hold")
 	a.Parts[0].Targets = []string{"container:web"}
-	en := newEnv(t, a, hello())
+	en := newEnvWith(t, opts, a, hello())
 	alice, victor := webLogin(t, en, "alice"), webLogin(t, en, "victor")
 	check := func(what, id string, button bool, note string) {
 		t.Helper()

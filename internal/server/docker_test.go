@@ -15,7 +15,8 @@ import (
 // details (container, operation, argv, user), not only the short code.
 func TestApprovalShowsDockerPlan(t *testing.T) {
 	f := dockerfake.New(t)
-	extraExecutors = func(t *testing.T, cfg *config.Config) map[string]executor.Executor {
+	var opts envOptions
+	opts.extraExecutors = func(t *testing.T, cfg *config.Config) map[string]executor.Executor {
 		t.Helper()
 		c := config.Executor{Type: "docker", Endpoint: "tcp://" + strings.TrimPrefix(f.URL, "http://"),
 			Containers: map[string][]string{"web": {"restart", "status"}},
@@ -27,10 +28,9 @@ func TestApprovalShowsDockerPlan(t *testing.T) {
 		}
 		return map[string]executor.Executor{"dock": ex}
 	}
-	t.Cleanup(func() { extraExecutors = nil })
 	p := action.Part{ID: "bounce", Title: "Bounce web", Purpose: "reload and restart", Category: action.Safe, Executor: "dock",
 		Language: "docker", Targets: []string{"container:web"}, Code: "exec reload\nrestart web\n", Test: script("healthy web")}
-	en := newEnv(t, action.Action{ID: "bounce", Title: "Bounce", Parts: []action.Part{p}})
+	en := newEnvWith(t, opts, action.Action{ID: "bounce", Title: "Bounce", Parts: []action.Part{p}})
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	var rr runResponse
 	if st := bot.do("POST", "/api/v1/actions/bounce/runs", map[string]any{"reason": "new config"}, &rr); st != 201 && st != 202 {

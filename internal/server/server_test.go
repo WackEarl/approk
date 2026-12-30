@@ -41,19 +41,19 @@ func needLandlock(t *testing.T) {
 	sandbox.RequireLandlock(t)
 }
 
-// extraExecutors, when set, adds executor aliases to the configuration and
-// returns their executors.
-var extraExecutors func(t *testing.T, cfg *config.Config) map[string]executor.Executor
-
-// configure, when set, changes the configuration before the engine is made
-// (settings that are read once, such as documents.import_dir).
-var configure func(*config.Config)
-
-// beforeStart, when set, runs before the engine starts (to add listeners).
-var beforeStart func(*engine.Engine, *config.Config, *store.Store)
-
-// afterNew, when set, runs on the server before it serves (SetPusher).
-var afterNew func(*Server)
+// envOptions changes how newEnvWith builds one environment.
+type envOptions struct {
+	// extraExecutors adds executor aliases to the configuration and returns
+	// their executors.
+	extraExecutors func(t *testing.T, cfg *config.Config) map[string]executor.Executor
+	// configure changes the configuration before the engine is made (settings
+	// that are read once, such as documents.import_dir).
+	configure func(*config.Config)
+	// beforeStart runs before the engine starts (to add listeners).
+	beforeStart func(*engine.Engine, *config.Config, *store.Store)
+	// afterNew runs on the server before it serves (SetPusher).
+	afterNew func(*Server)
+}
 
 type env struct {
 	t   *testing.T
@@ -66,6 +66,11 @@ type env struct {
 
 func newEnv(t *testing.T, actions ...action.Action) *env {
 	t.Helper()
+	return newEnvWith(t, envOptions{}, actions...)
+}
+
+func newEnvWith(t *testing.T, opts envOptions, actions ...action.Action) *env {
+	t.Helper()
 	dir := t.TempDir()
 	cfg, err := config.Parse([]byte(`
 server: { base_url: "https://approk.example" }
@@ -77,8 +82,8 @@ executors:
 	}
 	cfg.Paths.Data, cfg.Paths.Actions, cfg.Paths.Archive = dir+"/data", dir+"/actions", dir+"/archive"
 	cfg.Decisions.UndoWindow = new(config.Duration) // an answer is final at once; the tests of the undo set it
-	if configure != nil {
-		configure(cfg)
+	if opts.configure != nil {
+		opts.configure(cfg)
 	}
 	for _, d := range []string{cfg.Paths.Data, cfg.Paths.Actions} {
 		os.MkdirAll(d, 0o700)
@@ -94,13 +99,13 @@ executors:
 	}
 	log := slog.New(slog.DiscardHandler)
 	execs := map[string]executor.Executor{"local": ex}
-	if extraExecutors != nil {
-		maps.Copy(execs, extraExecutors(t, cfg))
+	if opts.extraExecutors != nil {
+		maps.Copy(execs, opts.extraExecutors(t, cfg))
 	}
 	e := engine.New(cfg, st, execs, nil, secretbox.New("k"), log)
 	e.SweepInterval, e.ReloadPoll = time.Hour, time.Hour
-	if beforeStart != nil {
-		beforeStart(e, cfg, st)
+	if opts.beforeStart != nil {
+		opts.beforeStart(e, cfg, st)
 	}
 	if err := e.Start(t.Context()); err != nil {
 		t.Fatal(err)
@@ -109,8 +114,8 @@ executors:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if afterNew != nil {
-		afterNew(s)
+	if opts.afterNew != nil {
+		opts.afterNew(s)
 	}
 	srv := httptest.NewServer(s)
 	t.Cleanup(func() {

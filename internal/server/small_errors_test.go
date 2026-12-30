@@ -96,8 +96,7 @@ func chunked(c *caller, path, body string) int {
 
 func TestEmptyChunkedBody(t *testing.T) {
 	fp := &fakePusher{key: "KEY", n: 1}
-	withPusher(t, fp)
-	en := newEnv(t, action.Action{ID: "auto", Title: "Auto", Approval: action.ApprovalNone,
+	en := newEnvWith(t, withPusher(t, fp), action.Action{ID: "auto", Title: "Auto", Approval: action.ApprovalNone,
 		Parts: []action.Part{part("a", action.Safe, "echo ok")}})
 	alice := en.session("alice")
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}, SubmitAction: true}))

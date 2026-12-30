@@ -38,11 +38,16 @@ func uiBrowser(t *testing.T, suite string) {
 // instance is up and returns the paths the suite opens.
 func uiBrowserWith(t *testing.T, suite string, setup func(en *env) []string) {
 	t.Helper()
-	uiBrowserOn(t, []action.Action{mixedAction(), hello(), argsAction(), unlockAction()}, suite, setup)
+	uiBrowserOn(t, envOptions{}, browserActions(), suite, setup)
+}
+
+// browserActions are the actions of an instance of uiBrowser.
+func browserActions() []action.Action {
+	return []action.Action{mixedAction(), hello(), argsAction(), unlockAction()}
 }
 
 // uiBrowserOn is uiBrowserWith for a suite that needs its own actions.
-func uiBrowserOn(t *testing.T, actions []action.Action, suite string, setup func(en *env) []string) {
+func uiBrowserOn(t *testing.T, opts envOptions, actions []action.Action, suite string, setup func(en *env) []string) {
 	t.Helper()
 	dir, err := filepath.Abs("a11y")
 	if err != nil {
@@ -62,7 +67,7 @@ func uiBrowserOn(t *testing.T, actions []action.Action, suite string, setup func
 	if _, err := os.Stat(filepath.Join(dir, "node_modules", "playwright")); err != nil {
 		skip("run `npm ci` in internal/server/a11y first")
 	}
-	en := newEnv(t, actions...)
+	en := newEnvWith(t, opts, actions...)
 	// newEnv already has the users admin, alice and victor.
 	if _, err := admin.CreateUser(t.Context(), en.st, "test", "carol", password, auth.RoleAdmin); err != nil {
 		t.Fatal(err)
@@ -113,8 +118,7 @@ func TestClientsTableBrowser(t *testing.T) {
 // and the update hint, on a phone and on a desktop, without sideways scrolling.
 func TestStatusPageBrowser(t *testing.T) {
 	rel := releaseServer(t, `{"tag_name":"v99.0.0"}`, 200)
-	withBuild(t, Build{Version: "v9.8.7", Commit: testCommit, Date: "2026-12-13T10:20:30Z"}, rel.URL)
-	uiBrowser(t, "status")
+	uiBrowserOn(t, withBuild(t, Build{Version: "v9.8.7", Commit: testCommit, Date: "2026-12-13T10:20:30Z"}, rel.URL), browserActions(), "status", nil)
 }
 
 // TestArgumentsViewBrowser: the arguments of a call with long scripts are
@@ -463,7 +467,7 @@ func TestListsBrowser(t *testing.T) {
 	long := "Back up the document archive and rotate the old copies " + strings.Repeat("longword", 20)
 	actions := []action.Action{hello(), {ID: "long", Title: long, Description: long, Group: strings.Repeat("group", 20),
 		Parts: []action.Part{part("p", action.Irreversible, "echo")}}, {ID: "loose", Title: "No group", Parts: []action.Part{part("p", action.Safe, "echo")}}}
-	uiBrowserOn(t, actions, "lists", func(en *env) []string {
+	uiBrowserOn(t, envOptions{}, actions, "lists", func(en *env) []string {
 		name := "client-" + strings.Repeat("x", 57)
 		bot := en.bearer(en.client(name, store.Permissions{SubmitAction: true, AskDecision: true}))
 		def := map[string]any{"id": "saved-long", "title": long, "parts": []any{map[string]any{"id": "a", "title": "a", "purpose": "p",

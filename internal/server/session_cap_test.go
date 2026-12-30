@@ -143,8 +143,7 @@ func jsonLoginFrom(t *testing.T, en *env, xff, user, pass string) int {
 // characters, in all three entries that carry the raw name (failed, throttled,
 // password too long).
 func TestLoginAuditActorHasNoControlCharacters(t *testing.T) {
-	trustProxy(t, "127.0.0.0/8", "::1/128")
-	en := newEnv(t)
+	en := newEnvWith(t, trustProxy(t, "127.0.0.0/8", "::1/128"))
 	hostile := "evil\n2026-01-01 login user:admin\x1b[2J\x00"
 	if st := jsonLoginFrom(t, en, "203.0.113.1", hostile, "wrong password!"); st != 401 {
 		t.Fatalf("hostile name: %d, want 401", st)

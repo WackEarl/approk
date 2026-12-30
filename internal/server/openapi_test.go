@@ -701,8 +701,7 @@ func TestOpenAPIResponsesMatchServer(t *testing.T) {
 // endpoints with probes configured, match the description.
 func TestOpenAPIPushAndProbesMatchServer(t *testing.T) {
 	pusher := &fakePusher{key: "public-key"}
-	withPusher(t, pusher)
-	en, _ := statusEnv(t)
+	en, _ := statusEnv(t, withPusher(t, pusher))
 	k := newContract(t, en)
 	alice, viewer := en.session("alice"), en.session("victor")
 	id := func(v string) map[string]string { return map[string]string{"id": v} }
