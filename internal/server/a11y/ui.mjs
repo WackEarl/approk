@@ -934,6 +934,12 @@ async function reviewStatusSuite() {
         return {
           upper: box(document.querySelector(".summary .reviewbox")),
           upperClass: document.querySelector(".summary .reviewbox")?.className,
+          warning: box(document.querySelector(".summary .warnbox")),
+          content: (() => {
+            const s = document.querySelector(".summary");
+            const st = getComputedStyle(s);
+            return s.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight);
+          })(),
           upperLink: box(document.querySelector(".summary .reviewlink")),
           lower: box(document.querySelector(".actionbar .reviewlink")),
           upperRoom: room(document.querySelector(".summary .reviewbox")),
@@ -947,15 +953,15 @@ async function reviewStatusSuite() {
         };
       });
       const inView = (b) => !!b && b.top >= 0 && b.bottom <= m.height && b.left >= 0 && b.right <= m.inner;
-      check(inView(m.upper) && m.upperClass === `reviewbox ${state}`, `${tag} the line under the title is in view (${JSON.stringify(m.upper)}, ${m.upperClass})`);
+      check(!!m.upper && !!m.warning && m.upper.top >= m.warning.bottom && Math.abs(m.upper.w - m.content) <= 1 && m.upperClass === `reviewbox ${state}`, `${tag} the review card follows the warning over the full width (${JSON.stringify(m.upper)}, ${JSON.stringify(m.warning)}, ${m.content}, ${m.upperClass})`);
       check(!!m.upperLink && m.upperLink.h >= 44, `${tag} its link is at least 44 px high (${m.upperLink?.h})`);
       const roomy = (r) => !!r && r.top >= 4 && r.bottom >= 4;
-      check(roomy(m.upperRoom), `${tag} the text under the title is at least 4 px from the edges (${JSON.stringify(m.upperRoom)})`);
+      check(roomy(m.upperRoom), `${tag} the text of the review card is at least 4 px from the edges (${JSON.stringify(m.upperRoom)})`);
       if (state !== "succeeded") check(roomy(m.lowerRoom), `${tag} the text at the buttons is at least 4 px from the edges (${JSON.stringify(m.lowerRoom)})`);
       if (state === "succeeded") {
         check(m.lower === null, `${tag} no line at the buttons`);
       } else {
-        check(!!m.lower && m.lower.h >= 44, `${tag} the link at the buttons is at least 44 px high (${m.lower?.h})`);
+        check(!!m.lower && m.lower.h >= 44 && m.lower.h <= 47, `${tag} the line at the buttons keeps its height of one 44 px row (${m.lower?.h})`);
         check(!!m.lower && m.lower.bottom <= m.deny.top, `${tag} it is above the buttons`);
         if (phone) check(inView(m.lower), `${tag} the line at the buttons is in view (${JSON.stringify(m.lower)})`);
       }

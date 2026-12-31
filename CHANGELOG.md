@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The menu entry "Archive" is now called "Decisions", as is the heading of its two tabs; addresses stay the same (Vikunja 828).
 - "Admin" moved from the "System" group of the menu to the user menu, after Account; it is still shown to administrators only (Vikunja 828).
 - The theme switch of a signed-in person moved from the user menu to the new card "Appearance" on the account page; the sign-in page keeps its button (Vikunja 828).
+- On the approval page the warnings and the reviews follow the request data (requester, deadline, status); what the reviews say is a card like "Note", with a top row in the colour of the result. The line at the buttons is unchanged (Vikunja 828).
 
 ### Fixed
 
