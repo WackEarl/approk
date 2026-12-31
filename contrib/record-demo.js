@@ -1,7 +1,9 @@
-// Records the README demo (docs/assets/demo.gif) as PNG frames from a
+// Records the README demo (docs/assets/demo.gif and
+// demo-decision.gif) as PNG frames from a
 // running approk with demo data: a bot requests a run through the API, a
 // human reviews and approves it in the web UI, and the run executes while
-// its log appears live. contrib/record-demo.sh sets everything up and turns
+// its log appears live. Then a bot asks a question and the human answers it
+// with one tap. contrib/record-demo.sh sets everything up and turns
 // the frames into the GIF.
 //
 // Environment:
@@ -21,18 +23,23 @@ const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
 const U = process.env.DEMO_URL || 'http://127.0.0.1:18195';
 const token = fs.readFileSync(process.env.DEMO_TOKEN_FILE, 'utf8').trim();
-const user = process.env.DEMO_USER || 'demo-admin';
+const user = process.env.DEMO_USER || 'Robin';
 const password = fs.readFileSync(process.env.DEMO_PASSWORD_FILE, 'utf8').trim();
 const actionID = process.env.DEMO_ACTION || 'deploy-status-page';
 const actionTitle = process.env.DEMO_ACTION_TITLE || 'Deploy the status page';
-const out = process.argv[2];
-if (!out) {
+const base = process.argv[2];
+if (!base) {
   console.error('usage: node contrib/record-demo.js <frames-dir>');
   process.exit(2);
 }
 const FPS = 10;
-fs.rmSync(out, { recursive: true, force: true });
-fs.mkdirSync(out, { recursive: true });
+let out;
+function record(name) {
+  out = path.join(base, name);
+  fs.rmSync(out, { recursive: true, force: true });
+  fs.mkdirSync(out, { recursive: true });
+  n = 0;
+}
 
 let n = 0;
 let page;
@@ -121,6 +128,7 @@ async function click() {
   await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle' }), page.click('button[type=submit], button.primary')]);
   if (new URL(page.url()).pathname === '/login') throw new Error('sign-in failed');
 
+  record('demo');
   // 1. The approver sees the empty inbox.
   await page.goto(U + '/', { waitUntil: 'networkidle' });
   await page.mouse.move(mouse.x, mouse.y);
@@ -187,6 +195,52 @@ async function click() {
   await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
   await hold(2.5);
   console.log(`frames: ${n}, run: ${body.run_id}`);
+
+  // The second recording: a bot asks, the approver answers with one tap.
+  record('demo-decision');
+  await page.goto(U + '/', { waitUntil: 'networkidle' });
+  await page.mouse.move(mouse.x, mouse.y);
+  await caption('1 · Nothing waits for an answer');
+  await hold(1.6);
+  await caption('2 · A bot asks a question via the API');
+  await hold(1);
+  const asked = await fetch(U + '/api/v1/decisions', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      question: 'When should the database upgrade run?',
+      options: [
+        { key: 'tonight', label: 'Tonight at 02:00', recommended: true },
+        { key: 'weekend', label: 'On the weekend' },
+        { key: 'now', label: 'Right now' },
+      ],
+      allow_other: true,
+    }),
+  });
+  const decision = await asked.json();
+  if (decision.state !== 'open') throw new Error('unexpected state ' + decision.state);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.mouse.move(mouse.x, mouse.y);
+  await caption('2 · A bot asks a question via the API');
+  await hold(2.2);
+  await moveTo(page.locator('a.card.item', { hasText: 'database upgrade' }).first());
+  await hold(0.4);
+  await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle' }), click()]);
+  await page.mouse.move(mouse.x, mouse.y);
+  await caption('3 · A human picks an answer');
+  await hold(2);
+  await moveTo(page.locator('button[name=key][value=tonight]'));
+  await hold(0.6);
+  await Promise.all([page.waitForNavigation({ waitUntil: 'networkidle' }), click()]);
+  await page.mouse.move(mouse.x, mouse.y);
+  await caption('4 · 10 seconds to undo');
+  await hold(4);
+  await page.waitForTimeout(7000);
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.mouse.move(mouse.x, mouse.y);
+  await caption('5 · Done: the bot gets the answer');
+  await hold(2.5);
+  console.log(`frames: ${n}, decision: ${decision.decision_id}`);
   await browser.close();
 })().catch((e) => {
   console.error(e);

@@ -5,18 +5,18 @@
   </picture>
 </p>
 
-<h3 align="center">Bots request actions. A human approves before risky ones run.</h3>
+<h3 align="center">Decide. Unlock. Execute.</h3>
 
 <p align="center">
-  A self-hosted action service for bots and scripts, with human approval in a mobile-first web UI.<br>
-  Written in Go, shipped as a single static binary and a small container image.
+  Your bots ask, a person answers. A self-hosted service where bots get decisions, access to locked tools and approval for the actions they want to run.<br>
+  Mobile-first web UI. Written in Go, shipped as a single static binary and a small container image.
 </p>
 
 <p align="center">
   <a href="#quick-start">Quick start</a> ·
   <a href="#mcp">MCP</a> ·
   <a href="#documentation">Docs</a> ·
-  <a href="#security-model">Security</a> ·
+  <a href="#security">Security</a> ·
   <a href="#roadmap">Roadmap</a>
 </p>
 
@@ -24,76 +24,145 @@
   <a href="https://github.com/WackEarl/approk/actions/workflows/ci.yml"><img src="https://github.com/WackEarl/approk/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
   <a href="https://github.com/WackEarl/approk/releases"><img src="https://img.shields.io/github/v/release/WackEarl/approk?include_prereleases" alt="Latest release"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/WackEarl/approk" alt="License: MIT"></a>
-  <a href="go.mod"><img src="https://img.shields.io/github/go-mod/go-version/WackEarl/approk" alt="Go version"></a>
-  <img src="https://img.shields.io/badge/MCP-Streamable%20HTTP-6f42c1" alt="MCP over Streamable HTTP">
-  <a href="https://github.com/WackEarl/approk/actions/workflows/ci.yml"><img src="https://raw.githubusercontent.com/WackEarl/approk/badges/coverage.svg" alt="Test coverage"></a>
-  <a href="https://scorecard.dev/viewer/?uri=github.com/WackEarl/approk"><img src="https://api.scorecard.dev/projects/github.com/WackEarl/approk/badge" alt="OpenSSF Scorecard"></a>
   <a href="https://github.com/WackEarl/approk/pkgs/container/approk"><img src="https://img.shields.io/badge/ghcr.io-wackearl%2Fapprok-2496ED?logo=docker&logoColor=white" alt="Container image on ghcr.io"></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/WackEarl/approk"><img src="https://api.scorecard.dev/projects/github.com/WackEarl/approk/badge" alt="OpenSSF Scorecard"></a>
 </p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/approval-view-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/approval-view.png">
-    <img src="docs/assets/approval-view.png" alt="approk approval view: a summary at the top shows the overall risk, who requested the run, why and the deadline; each part is a card coloured by category (safe, reversible, irreversible) with its complete code and a line about the sandbox; Approve and Deny sit in a bar at the bottom; the theme switch is in the header" width="900">
-  </picture>
-</p>
+<table align="center">
+<tr>
+<td width="50%" align="center" valign="top">
 
-<p align="center">
-  <img src="docs/assets/demo.gif" alt="Animated demo: a bot requests a run of the action deploy-status-page through the API and it appears in the empty inbox; an approver opens it, reviews the complete code of both parts and approves; the run executes and its log appears live on the run page until the run succeeds" width="900">
-</p>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/approval-phone-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/approval-phone.png">
+  <img src="docs/assets/approval-phone.png" alt="The approval page of a run on a phone: who asked, why and the deadline, then the parts with their code, and Approve and Deny at the bottom">
+</picture>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/runs-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/runs.png">
-    <img src="docs/assets/runs.png" alt="approk runs page: a filter by state and action id above the list of runs, each with its title, action id, time and state (succeeded, pending_approval or denied)" width="900">
-  </picture>
-</p>
+**Approve an action**
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/action-set-log-level-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="docs/assets/action-set-log-level.png">
-    <img src="docs/assets/action-set-log-level.png" alt="approk action page: the action Set the log level of a service with its overall risk, a form with the parameter log_level, a reason and a ticket and a Request run button; below it the reversible part with its code, test, revert and revert test" width="900">
-  </picture>
-</p>
+</td>
+<td width="50%" align="center" valign="top">
 
-## 💡 Why approk?
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/decision-phone-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/decision-phone.png">
+  <img src="docs/assets/decision-phone.png" alt="A decision on a phone: the question When should the database upgrade run, who asked, the deadline and one big button per answer">
+</picture>
 
-Giving an automated client the keys to your servers is convenient and risky.
-approk sits in between: clients **request** actions over MCP or REST, and a
-person **reviews the complete code** on a phone or desktop and approves or
-denies it. The approval is bound to exactly the code and parameters that were
-submitted, so nothing can be swapped in afterwards.
+**Answer a decision**
+
+</td>
+</tr>
+</table>
+
+## Why approk?
+
+Giving an automated client the keys to your servers is convenient and risky, and a bot that is unsure should not guess.
+approk sits in between: clients **request** actions over MCP or REST and a person **reviews the complete code** before anything runs, or clients **ask a question** and a person picks the answer, both on a phone or desktop. The approval is bound to exactly the code and parameters that were submitted, so nothing can be swapped in afterwards.
+
+### Decide, unlock, execute
+
+| Step | What happens | Example |
+|---|---|---|
+| **Decide** | The bot asks a question, a person picks the answer. | "Upgrade the database tonight or on the weekend?" Tonight. |
+| **Unlock** | The bot needs a locked tool. A person grants access to it, for a few minutes or for one call. | `backup` on the database server, one call |
+| **Execute** | The bot submits the script. A person reviews the complete code, then approk runs it with its tests and can revert the parts marked as reversible. | the upgrade script, with a test that the database answers |
+
+Each step works on its own. Unlock needs [MCPortal](https://github.com/WackEarl/MCPortal), which keeps the tools locked. Once it is [connected to approk](https://github.com/WackEarl/MCPortal/blob/main/docs/approk.md), its requests arrive here as approvals; without that, they are decided in MCPortal.
+
+| | Approval | Decision |
+|---|---|---|
+| The bot sends | an action with parameters, or a script | a question with 2 to 6 options |
+| The person | reviews the code, then approves or denies | picks an answer |
+| Then | approk runs the parts and their tests | the bot gets the answer, nothing is run |
+| Example | deploy the status page | when should the upgrade run? |
 
 - **One small service** instead of a workflow platform: no branches, no loops, no replacement for configuration management.
 - **Fixed actions** you define in YAML, **saved actions** that clients submit for a one-time storage review, and one-time **ad-hoc scripts**.
 - **Built-in accounts** with optional TOTP, and per-client API tokens with their own permissions. No dependency on an external authentication proxy.
 - **Sandboxed local scripts:** scripts of the `script` executor can run as a separate unprivileged user and under Landlock, which limits what they can read and write, for example approk's database, keys or archive.
-- **Works with [MCPortal](https://github.com/WackEarl/MCPortal)**, an MCP hub that can use approk to approve unlocks of locked MCP servers. approk works just as well on its own.
+- **Works with [MCPortal](https://github.com/WackEarl/MCPortal)**, an MCP hub for your bots. approk works just as well on its own.
 
-## 🔁 How it works
+## How it works
 
-```mermaid
-flowchart TD
-    B["Bot or script submits an action over MCP or REST"] --> A["approk validates it and queues the approval"]
-    A --> H{"Human reviews the full code"}
-    H -- "approve" --> E["Executor runs the parts and their tests"]
-    H -- "deny" --> D["Denied"]
-    E -- "part failed" --> R["Revert, or halted"]
-    E -- "all parts ok" --> C["Signed callback to the client"]
-    D --> C
-    R --> C
-```
+### Approve an action
 
 1. A client submits a fixed or saved action with parameters, or an ad-hoc script.
-2. approk validates the request, lints the code and puts it in the approval inbox.
+2. approk validates it, lints the code and puts it in the approval inbox.
 3. A person sees every part with its code, test, revert and backup, then approves or denies.
-4. The executor runs the parts in order, each with its own test. If a part fails, approk reverts backwards until it reaches an irreversible part.
-5. The client learns the outcome by polling, through the live log, or through a signed callback.
+4. The executor runs the parts in order, each with its test; a failure reverts backwards up to an irreversible part.
+5. The client learns the outcome by polling, the live log or a signed callback.
 
-## ✨ Features
+<p align="center">
+  <img src="docs/assets/demo.gif" alt="Animated demo: a bot requests a run of the action deploy-status-page through the API, an approver opens it in the inbox, reviews the complete code and approves, and the run executes with its log appearing live until it succeeds" width="900">
+</p>
+
+### Ask for a decision
+
+1. A client asks a question with 2 to 6 options over MCP or REST, with optional context and images.
+2. approk puts it in the inbox and sends the approvers a push notification.
+3. A person taps one option, or, where the client allows it, picks several or "None of these" and writes what should happen instead.
+4. For 10 seconds by default the person can undo; until then no client learns the answer.
+5. The client gets a signed callback or reads the decision. Nothing is executed. Details: [REST API](docs/api.md#decisions).
+
+<p align="center">
+  <img src="docs/assets/demo-decision.gif" alt="Animated demo: a bot asks when the database upgrade should run, the approver opens the question in the inbox, taps an answer, can undo it for ten seconds and then sees it as answered" width="900">
+</p>
+
+## Screenshots
+
+<table>
+<tr>
+<td width="50%" align="center" valign="top">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/inbox-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/inbox.png">
+  <img src="docs/assets/inbox.png" alt="The inbox with two approvals and two decisions waiting">
+</picture>
+
+Inbox
+
+</td>
+<td width="50%" align="center" valign="top">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/decisions-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/decisions.png">
+  <img src="docs/assets/decisions.png" alt="The list of decisions with their state, open ones first">
+</picture>
+
+Decisions
+
+</td>
+</tr>
+<tr>
+<td width="50%" align="center" valign="top">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/runs-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/runs.png">
+  <img src="docs/assets/runs.png" alt="The list of runs with their title, time and state">
+</picture>
+
+Runs
+
+</td>
+<td width="50%" align="center" valign="top">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/action-set-log-level-dark.png">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/action-set-log-level.png">
+  <img src="docs/assets/action-set-log-level.png" alt="The page of the action Set the log level of a service with its risk and a form to request a run">
+</picture>
+
+Action page
+
+</td>
+</tr>
+</table>
+
+## Features
 
 <table>
 <tr>
@@ -108,83 +177,86 @@ flowchart TD
 </td>
 <td width="50%" valign="top">
 
-**🧩 Actions in parts**
-- A few short parts per action (limit configurable with `limits.parts.max_count`)
-- Categories `safe`, `reversible`, `irreversible`
-- Test, revert and backup per part
-- Code in bash, sh or Python, allowlisted container operations for the `docker` executor, configured requests for the `http` executor, or configured tool calls for the `mcp` executor
+**❓ Decisions**
+- A question with 2 to 6 options, one tap to answer ([REST API](docs/api.md#decisions))
+- Multiple choice and "None of these" with an own answer, where the client allows it
+- Context as a document with images
+- Undo, withdraw and search
 
 </td>
 </tr>
 <tr>
-<td valign="top">
+<td width="50%" valign="top">
+
+**🧩 Actions in parts**
+- A few short parts per action (limit: `limits.parts.max_count`)
+- Categories `safe`, `reversible`, `irreversible`
+- Test, revert and backup per part
+- bash, sh or Python, or the `docker`, `http` and `mcp` executors
+
+</td>
+<td width="50%" valign="top">
 
 **📚 Three kinds of actions**
 - Fixed actions from YAML files, reloaded automatically
-- Saved actions submitted by clients and stored after a storage review, with versions
+- Saved actions from clients, stored after a storage review, with versions
 - Ad-hoc scripts for one-time jobs, always approved
 
 </td>
-<td valign="top">
+</tr>
+<tr>
+<td width="50%" valign="top">
 
 **🔌 MCP and REST**
-- MCP server over Streamable HTTP with client-token authentication
-- One typed tool per fixed or saved action (`action_<id>`)
-- REST API under `/api/v1`, described as OpenAPI 3.1 in [`api/openapi.yaml`](api/openapi.yaml) (also served at `/api/v1/openapi.yaml`)
-- Clients (tokens) and MCP can never approve; approving needs a signed-in user with the role `approver` or `admin`
-- A client can cancel its own run (`POST /api/v1/runs/{id}/cancel`, permission `cancel`, see [REST API](docs/api.md#cancelling-a-run-from-a-client))
+- MCP server over Streamable HTTP, one typed tool per fixed or saved action
+- REST API under `/api/v1` with an [OpenAPI 3.1 description](api/openapi.yaml), also served at `/api/v1/openapi.yaml`
+- Clients and MCP can never approve; that takes a signed-in `approver` or `admin`
+- A client can [cancel its own run](docs/api.md#cancelling-a-run-from-a-client)
 
 </td>
-</tr>
-<tr>
-<td valign="top">
+<td width="50%" valign="top">
 
 **📡 Live log and callbacks**
-- Live run log as Server-Sent Events, also shown on the run page
-- Signed webhook callbacks per client (`t=…,v1=HMAC-SHA256`)
-- Optional per client: an [event filter](docs/callbacks.md#event-filter), a [bearer token](docs/callbacks.md#bearer-token) and a [log excerpt](docs/callbacks.md#log-excerpt) (`log_tail`, `log_lines`)
-- Retries with exponential backoff, no redirects, SSRF guard
-
-</td>
-<td valign="top">
-
-**🛡️ Safety rails**
-- Dry runs as a separate mode
-- Locks per target, timeouts, retries, rate limits and cooldowns
-- A request can ask for a shorter approval time (`approval_ttl`, see [REST API](docs/api.md#shorter-approval-time-per-request))
-- A succeeded run can be reverted later with its own approval (see [REST API](docs/api.md#request-the-revert-of-a-finished-run))
-- Linting with shellcheck (warnings only)
-- Configurable path warnings in the approval view
+- Live run log as Server-Sent Events, also on the run page
+- Signed webhook callbacks per client, with retries and an SSRF guard
+- Optional [event filter](docs/callbacks.md#event-filter), [bearer token](docs/callbacks.md#bearer-token) and [log excerpt](docs/callbacks.md#log-excerpt)
 
 </td>
 </tr>
 <tr>
-<td valign="top">
+<td width="50%" valign="top">
+
+**🛡️ Safety rails**
+- Dry runs, locks per target, timeouts, retries, rate limits and cooldowns
+- A request can ask for a [shorter approval time](docs/api.md#shorter-approval-time-per-request)
+- A succeeded run can be [reverted later](docs/api.md#request-the-revert-of-a-finished-run) with its own approval
+- shellcheck warnings and configurable path warnings
+
+</td>
+<td width="50%" valign="top">
 
 **👤 Accounts and clients**
-- Local users with roles `admin`, `approver`, `viewer`
-- Optional TOTP with single-use recovery codes
+- Local users with roles `admin`, `approver`, `viewer`, optional TOTP with recovery codes
 - Per-client API tokens, stored hashed and revocable
 - Sign-in throttle per user name and client address
 - Users can be disabled and deleted; password reset only on the command line
 
 </td>
-<td valign="top">
+</tr>
+<tr>
+<td width="50%" valign="top">
 
 **📄 Documents, audit and archive**
-- Read-only document view for Markdown, text and images, with sanitized rendering
+- Read-only view for Markdown, text and images, sanitized
 - Searchable audit log
 - Per-run archive with code and logs
-- Mobile-first web UI, installable as a PWA (offline page, update prompt)
-- Decisions: a client asks a person a question with a few options; the person answers with one tap on a big button on `/decisions/<id>`, or, where the client allows it, picks several options or rejects them all and writes what should happen instead (see [REST API](docs/api.md#decisions))
+- Mobile-first web UI, installable as a PWA
 
 </td>
 </tr>
 </table>
 
-<a id="quick-start"></a>
-
-## 🚀 Quick start
+## Quick start
 
 ### From source
 
@@ -335,6 +407,14 @@ Formats, restart behavior and checks (`approk validate`, `approk doctor`): [Depl
 
 For health checks, `GET /livez` answers 200 while the process runs, and `GET /readyz` answers 200 when startup has finished and the database responds (otherwise 503). Both need no sign-in and reveal no details. `/healthz` is a deprecated alias of `/livez`, and `/version` returns the version. For Prometheus, `GET /metrics` can be turned on with `APPROK_METRICS_TOKEN` (or `APPROK_METRICS_TOKEN_FILE`) or served on a separate address with `APPROK_METRICS_LISTEN`; it is off by default ([Deployment, Metrics](docs/deployment.md#metrics)).
 
+### Upgrading
+
+Read the [CHANGELOG](CHANGELOG.md) for the versions in between, take a backup (`approk backup <file>`), pull the new image tag or replace the binary, and restart. Database migrations run at start and only go forward, so a downgrade means restoring the backup from before the upgrade. [Deployment, Upgrade](docs/deployment.md#upgrade) has the steps and [Stability](docs/stability.md) says what stays compatible.
+
+## Configuration
+
+All options are in [`examples/config.yaml`](examples/config.yaml), the actions are described in the [action reference](docs/actions.md).
+
 ### Command line
 
 `approk help` (or `--help` on any command) prints the usage to standard output and exits with 0. The global option `-config <path>` (or `APPROK_CONFIG`) selects the configuration file.
@@ -369,13 +449,7 @@ For health checks, `GET /livez` answers 200 while the process runs, and `GET /re
 
 Logs go to standard error. All variables are described in [Deployment](docs/deployment.md#environment-variables).
 
-### Upgrading
-
-Read the [CHANGELOG](CHANGELOG.md) for the versions in between, take a backup (`approk backup <file>`), pull the new image tag or replace the binary, and restart. Database migrations run at start and only go forward, so a downgrade means restoring the backup from before the upgrade. [Deployment, Upgrade](docs/deployment.md#upgrade) has the steps and [Stability](docs/stability.md) says what stays compatible.
-
-<a id="mcp"></a>
-
-## 🔌 MCP
+## MCP
 
 approk is an MCP server over Streamable HTTP at `/mcp` (configurable with `server.mcp_path`). Clients authenticate with their API token. Example client configuration:
 
@@ -393,11 +467,16 @@ approk is an MCP server over Streamable HTTP at `/mcp` (configurable with `serve
 }
 ```
 
-The tool list follows the client's permissions: `approk_list_actions`, one typed `action_<id>` tool per fixed or saved action, `approk_run_action`, `approk_submit_script`, `approk_submit_action`, `approk_get_run`, `approk_get_logs`, `approk_list_runs`, `approk_get_approval`, `approk_get_action_submission`, `approk_list_reviews`, `approk_get_review`, `approk_answer_review`, `approk_cancel_run`, `approk_search_audit`, `approk_share_document`, `approk_ask_decision`, `approk_cancel_decision`, `approk_get_decision` and `approk_list_decisions`. No MCP tool can approve or deny. See [MCP server](docs/mcp.md).
+The tool list follows the client's permissions:
 
-<a id="security-model"></a>
+- **Actions and runs:** `approk_list_actions`, one typed `action_<id>` tool per fixed or saved action, `approk_run_action`, `approk_submit_script`, `approk_submit_action`, `approk_get_run`, `approk_get_logs`, `approk_list_runs`, `approk_get_approval`, `approk_get_action_submission`, `approk_cancel_run`
+- **Decisions:** `approk_ask_decision`, `approk_get_decision`, `approk_list_decisions`, `approk_cancel_decision`
+- **Reviews:** `approk_list_reviews`, `approk_get_review`, `approk_answer_review`
+- **Documents and audit:** `approk_share_document`, `approk_search_audit`
 
-## 🛡️ Security model
+No MCP tool can approve or deny. See [MCP server](docs/mcp.md).
+
+## Security
 
 - **Approval is the main control.** Ad-hoc code runs with the rights of the executor, so the person approving sees the complete code, the categories and the plan first.
 - **Bound to the code.** approk executes only from the archived copy and checks the hash before every part.
@@ -416,9 +495,7 @@ The tool list follows the client's permissions: `approk_list_actions`, one typed
 
 Details: [docs/security.md](docs/security.md) (what approk protects against and what it does not) and [SPEC.md, section 16](SPEC.md#16-security). To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
-<a id="documentation"></a>
-
-## 📚 Documentation
+## Documentation
 
 | Document | Contents |
 |---|---|
@@ -448,16 +525,14 @@ Details: [docs/security.md](docs/security.md) (what approk protects against and 
 | [Ad-hoc submission](examples/adhoc.json) | JSON body for `POST /api/v1/runs` |
 | [Example configuration](examples/config.yaml) | Every configuration option |
 
-<a id="roadmap"></a>
-
-## 🗺️ Roadmap
+## Roadmap
 
 **Possible later additions:**
 - **Webhook triggers for fixed actions:** one signed endpoint per fixed action that accepts calls from outside.
 - **File sharing:** upload and download with expiring share links, size limits and sign-in, building on the document view.
 - OIDC sign-in and passkeys (WebAuthn).
 
-## 🧑‍💻 Development
+## Development
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the full guide (build, tests, style, pull requests), [docs/stability.md](docs/stability.md) for what stays compatible between versions, and the [Code of Conduct](CODE_OF_CONDUCT.md).
 
@@ -468,10 +543,10 @@ go test -race ./...
 
 The ssh executor tests start a throwaway `sshd` on `127.0.0.1` when one is installed; set `APPROK_REQUIRE_SSHD=1` to make them mandatory. The docker executor runs against a fake Docker API in the unit tests; `TestDockerIntegration` runs against a real engine behind a socket proxy when `APPROK_DOCKER_ENDPOINT` and `APPROK_DOCKER_CONTAINER` are set (CI does this). The tests that run a script need Landlock (or root with a separate script user): on a kernel without it they skip, and in CI (`CI=true`) or with `APPROK_REQUIRE_LANDLOCK=1` they fail instead, see [CONTRIBUTING.md](CONTRIBUTING.md#tests-that-need-landlock).
 
-## 🤝 Contributing
+## Contributing
 
 Security problems: please do not open an issue, see [SECURITY.md](SECURITY.md). Bug reports and ideas are welcome as [issues](https://github.com/WackEarl/approk/issues). For larger changes, please open an issue first to discuss the design. Pull requests should keep `gofmt`, `go vet` and the tests (with `-race`) green and add tests for new behaviour.
 
-## 📄 License
+## License
 
 [MIT](LICENSE)
