@@ -53,7 +53,7 @@ func TestNavGroups(t *testing.T) {
 			t.Errorf("%s: links %v, want %v", who, got, want)
 		}
 		contains(t, nav, `class="grp grp-main"`, `aria-controls="nav-system"`, `id="nav-system"`, `aria-controls="nav-user"`, `id="nav-user"`,
-			`>Archive</a>`, `id="theme-toggle">Dark theme</button>`, `>Sign out</button>`, `Signed in as <span class="uname">`+who+`</span>`)
+			`>Decisions</a>`, `id="theme-toggle">Dark theme</button>`, `>Sign out</button>`, `Signed in as <span class="uname">`+who+`</span>`)
 		if strings.Contains(nav, `role="menu`) {
 			t.Errorf("%s: the groups are lists of links, not menus", who)
 		}
@@ -101,10 +101,10 @@ func TestNavGroups(t *testing.T) {
 	}
 }
 
-// TestArchiveTabs: both lists are headed "Archive" with the tabs Decisions and
+// TestDecisionTabs: both lists are headed "Decisions" with the tabs Decisions and
 // Documents, the number of open decisions stands at its tab and not at the menu
 // entry, and the pages below the lists answer as before.
-func TestArchiveTabs(t *testing.T) {
+func TestDecisionTabs(t *testing.T) {
 	en := newEnv(t)
 	bot := en.bearer(en.client("asker", store.Permissions{AskDecision: true, ShareDocument: true}))
 	decID := webDecision(t, bot, nil)
@@ -117,8 +117,8 @@ func TestArchiveTabs(t *testing.T) {
 		if st != 200 {
 			t.Fatalf("%s: %d", path, st)
 		}
-		contains(t, body, `<h1>Archive</h1>`, `<title>`+map[string]string{"/decisions": "Decisions", "/documents": "Documents"}[path]+` · approk</title>`)
-		tabs := between(body, `<nav aria-label="Archive" class="tabs">`, `</nav>`)
+		contains(t, body, `<h1>Decisions</h1>`, `<title>`+map[string]string{"/decisions": "Decisions", "/documents": "Documents"}[path]+` · approk</title>`)
+		tabs := between(body, `<nav aria-label="Decisions" class="tabs">`, `</nav>`)
 		if got := submatches(navHref, tabs); !slices.Equal(got, []string{"/decisions", "/documents"}) {
 			t.Errorf("%s: tabs %v", path, got)
 		}
@@ -126,10 +126,10 @@ func TestArchiveTabs(t *testing.T) {
 			t.Errorf("%s: current tab %v", path, got)
 		}
 		contains(t, tabs, `>Decisions <span class="count">2<span class="sr-only"> open</span></span></a>`, `>Documents</a>`)
-		contains(t, mainNav(t, body), `>Archive</a>`, `Inbox <span class="count">2<`)
+		contains(t, mainNav(t, body), `>Decisions</a>`, `Inbox <span class="count">2<`)
 	}
 	for _, path := range []string{"/decisions/" + decID, "/documents/" + docID} {
-		if st, body := alice.page(path); st != 200 || strings.Contains(body, `aria-label="Archive"`) {
+		if st, body := alice.page(path); st != 200 || strings.Contains(body, `aria-label="Decisions"`) {
 			t.Errorf("%s: %d, or it has the tabs of the lists", path, st)
 		}
 	}

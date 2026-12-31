@@ -1275,7 +1275,7 @@ const rowColors = (page) => page.evaluate(() => [...document.querySelectorAll(".
 // focus back on its button.
 async function navSuite() {
   process.env.APPROK_UI_USER = suitePath;
-  const entries = ["Inbox", "Actions", "Runs", "Archive"];
+  const entries = ["Inbox", "Actions", "Runs", "Decisions"];
   const system = ["Status", "Audit", "Admin"];
   const name = (s) => s.replace(/\s*\d.*$/, "").trim();
   for (const scheme of ["light", "dark"]) {
@@ -1373,8 +1373,8 @@ async function navSuite() {
         await look("Account");
         await shot(page, `nav-${scheme}-${width}-${js ? "js" : "plain"}-account`);
         await page.goto(base + "/decisions", { waitUntil: "load" });
-        await look("Archive");
-        await shot(page, `nav-${scheme}-${width}-${js ? "js" : "plain"}-archive`);
+        await look("Decisions");
+        await shot(page, `nav-${scheme}-${width}-${js ? "js" : "plain"}-decisions`);
         await ctx.close();
       }
     }

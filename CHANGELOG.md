@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The menu entry "Archive" is now called "Decisions", as is the heading of its two tabs; addresses stay the same (Vikunja 828).
+
 ### Fixed
 
 - On narrow screens the menu button is at the right end of the header also when the inbox is empty (Vikunja 827).
