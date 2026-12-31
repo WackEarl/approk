@@ -66,9 +66,9 @@ approk sits in between: clients **request** actions over MCP or REST and a perso
 |---|---|---|
 | **Decide** | The bot asks a question, a person picks the answer. | "Upgrade the database tonight or on the weekend?" Tonight. |
 | **Unlock** | The bot needs a locked tool. A person grants access to it, for a few minutes or for one call. | `backup` on the database server, one call |
-| **Execute** | The bot submits the script. A person reviews the complete code, then approk runs it, tests it and can revert it. | the upgrade script |
+| **Execute** | The bot submits the script. A person reviews the complete code, then approk runs it with its tests and can revert the parts marked as reversible. | the upgrade script, with a test that the database answers |
 
-Each step works on its own. Unlock needs [MCPortal](https://github.com/WackEarl/MCPortal), which keeps the tools locked; its requests arrive in approk as approvals.
+Each step works on its own. Unlock needs [MCPortal](https://github.com/WackEarl/MCPortal), which keeps the tools locked. Once it is [connected to approk](https://github.com/WackEarl/MCPortal/blob/main/docs/approk.md), its requests arrive here as approvals; without that, they are decided in MCPortal.
 
 | | Approval | Decision |
 |---|---|---|
