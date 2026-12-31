@@ -22,6 +22,7 @@ func wantFlash(t *testing.T, c *caller, loc, class, word string) {
 }
 
 func TestFlashKindFromTheAddress(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	alice := webLogin(t, en, "alice")
 	wantFlash(t, alice, "/?msg=x&kind=denied", "flash denied", "Denied")
@@ -39,6 +40,8 @@ func TestFlashKindFromTheAddress(t *testing.T) {
 }
 
 func TestFlashKindOfAnswers(t *testing.T) {
+	t.Parallel()
+	needLandlock(t)
 	en := newEnv(t, hello(), action.Action{ID: "back", Title: "back", Parts: []action.Part{part("a", action.Reversible, "true")}})
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}, SubmitAction: true}))
 	alice := webLogin(t, en, "alice")

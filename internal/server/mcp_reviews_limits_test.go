@@ -16,6 +16,7 @@ import (
 // dry run for real (a script, so it needs Landlock like the other tests that
 // run scripts): the reviewer sees *** and never the value.
 func TestMCPReviewDryRunLogHasNoSecretAfterARealDryRun(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	m := newMCPReviews(t)
 	if st := m.en.session("alice").do("POST", "/api/v1/runs/"+m.runID+"/dry-run", nil, nil); st != 200 && st != 202 {
@@ -43,6 +44,7 @@ func TestMCPReviewDryRunLogHasNoSecretAfterARealDryRun(t *testing.T) {
 // The reviewer gets the last 300 lines of the dry-run log, and
 // dry_run_log_truncated says whether older lines were left out.
 func TestMCPReviewDryRunLogLimit(t *testing.T) {
+	t.Parallel()
 	m := newMCPReviews(t)
 	run, err := m.en.st.GetRun(t.Context(), m.runID)
 	if err != nil {
@@ -81,6 +83,7 @@ func TestMCPReviewDryRunLogLimit(t *testing.T) {
 // The limit of a comment is in characters (runes), not bytes: 2000 letters
 // with two or four bytes each are fine, one more is refused.
 func TestMCPReviewCommentLimitCountsCharacters(t *testing.T) {
+	t.Parallel()
 	m := newMCPReviews(t)
 	for _, c := range []struct {
 		name, char string
@@ -110,6 +113,7 @@ func TestMCPReviewCommentLimitCountsCharacters(t *testing.T) {
 // part of the query, so it finds an old review beyond the newest 100. The
 // REST list is the same as before.
 func TestMCPReviewListOrderLimitAndState(t *testing.T) {
+	t.Parallel()
 	const total = 105
 	m := newMCPReviews(t)
 	m.en.cfg.Limits.MaxPendingPerClient = total // 100 reviews need as many open runs of the client

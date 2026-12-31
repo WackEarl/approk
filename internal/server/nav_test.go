@@ -35,6 +35,7 @@ func submatches(re *regexp.Regexp, s string) []string {
 // TestNavGroups: the navigation has the sections, "System" and the user in this
 // order, Admin (in the user group) only for administrators, and marks the link of the page.
 func TestNavGroups(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction(), hello())
 	runID, apID := requestMixed(t, en)
 	bot := en.bearer(en.client("asker", store.Permissions{AskDecision: true, ShareDocument: true}))
@@ -108,6 +109,7 @@ func TestNavGroups(t *testing.T) {
 // Documents, the number of open decisions stands at its tab and not at the menu
 // entry, and the pages below the lists answer as before.
 func TestDecisionTabs(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("asker", store.Permissions{AskDecision: true, ShareDocument: true}))
 	decID := webDecision(t, bot, nil)

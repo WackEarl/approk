@@ -28,6 +28,7 @@ func requestMixed(t *testing.T, en *env) (runID, apID string) {
 // redirects to the sign-in page, and the probes carry the status and
 // nothing else.
 func TestAnonymousRequestsAreRefused(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction(), hello())
 	anon := en.bearer("")
 	if st := anon.do("GET", "/api/v1/me", nil, nil); st != 401 {
@@ -73,6 +74,7 @@ func TestAnonymousRequestsAreRefused(t *testing.T) {
 
 // Signed-in pages offer Sign out.
 func TestSignedInPagesOfferSignOut(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	if _, page := en.session("alice").page("/"); !strings.Contains(page, `action="/logout"`) {
 		t.Error("the page has no Sign out form")
@@ -81,6 +83,7 @@ func TestSignedInPagesOfferSignOut(t *testing.T) {
 
 // The second confirmation for irreversible parts still applies.
 func TestApprovalNeedsSecondConfirmation(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	en := newEnv(t, mixedAction(), hello())
 	tc := en.session("alice")
@@ -114,6 +117,7 @@ func TestApprovalNeedsSecondConfirmation(t *testing.T) {
 
 // CSRF protection applies to a signed-in approver.
 func TestApprovalNeedsCSRFToken(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction(), hello())
 	alice := en.session("alice")
 	token := alice.csrf
@@ -133,6 +137,7 @@ func TestApprovalNeedsCSRFToken(t *testing.T) {
 
 // An expired approval cannot be approved.
 func TestExpiredApprovalCannotBeApproved(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction(), hello())
 	en.cfg.Approvals.TTL = action.Duration(time.Millisecond)
 	tc := en.session("alice")
@@ -150,6 +155,7 @@ func TestExpiredApprovalCannotBeApproved(t *testing.T) {
 // An approval whose sandbox configuration changed is stale and
 // cannot be approved.
 func TestStaleApprovalCannotBeApproved(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction(), hello())
 	tc := en.session("alice")
 	runID, apID := requestMixed(t, en)
@@ -166,6 +172,7 @@ func TestStaleApprovalCannotBeApproved(t *testing.T) {
 // The approval is bound to the code: code changed after the request is not
 // approved.
 func TestApprovalIsBoundToTheCode(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction(), hello())
 	tc := en.session("alice")
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))

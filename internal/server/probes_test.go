@@ -25,6 +25,7 @@ func getProbe(t *testing.T, url string) (int, map[string]string) {
 }
 
 func TestProbes(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	for _, path := range []string{"/livez", "/healthz"} {
 		if st, body := getProbe(t, en.srv.URL+path); st != http.StatusOK || body["status"] != "ok" {
@@ -46,6 +47,7 @@ func TestProbes(t *testing.T) {
 }
 
 func TestReadyzDatabaseClosed(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	if err := en.st.Close(); err != nil {
 		t.Fatal(err)

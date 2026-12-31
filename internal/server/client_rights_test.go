@@ -46,6 +46,7 @@ type patchReply struct {
 
 // PATCH /api/v1/admin/clients/{id}: only the rights that are named change.
 func TestAPIPatchClient(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	c, tok := en.clientRow("bot", store.Permissions{Actions: []string{"a", "b"}, Cancel: true, AskDecision: true, SubmitAdhoc: true})
 	adm := en.session("admin")
@@ -139,6 +140,7 @@ func TestAPIPatchClient(t *testing.T) {
 // Nobody but a user session of an admin can change rights: not a client
 // token with every right (no self-service), not an approver or a viewer.
 func TestAPIPatchClientOnlyAnAdminSession(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	victim, _ := en.clientRow("victim", store.Permissions{})
 	all := store.Permissions{Actions: []string{"*"}, SubmitAdhoc: true, SubmitAction: true, ShareDocument: true, ReadAllRuns: true, ReadAudit: true,
@@ -178,6 +180,7 @@ func TestAPIPatchClientOnlyAnAdminSession(t *testing.T) {
 // No MCP tool changes a client, its rights or its token, whatever the rights
 // of the caller are.
 func TestMCPHasNoClientAdminTool(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	_, tok := en.clientRow("strong", store.Permissions{Actions: []string{"*"}, SubmitAdhoc: true, SubmitAction: true, ShareDocument: true,
 		ReadAllRuns: true, ReadAudit: true, Cancel: true, RequestRevert: true, Review: true, AskDecision: true, ReadAllDecisions: true})
@@ -198,6 +201,7 @@ func TestMCPHasNoClientAdminTool(t *testing.T) {
 // The change applies to the next request with the same token: ask, take the
 // right away (the open decision stays), give it back.
 func TestRightsChangeAppliesNextRequest(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	c, tok := en.clientRow("bot", store.Permissions{AskDecision: true})
 	bot := en.bearer(tok)
@@ -249,6 +253,7 @@ func TestRightsChangeAppliesNextRequest(t *testing.T) {
 // ask_decision is on for a new client unless it is switched off: REST and the
 // form of the admin page.
 func TestAskDecisionDefaultServer(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := en.session("admin")
 	var made struct {
@@ -293,6 +298,7 @@ func TestAskDecisionDefaultServer(t *testing.T) {
 
 // The page "Edit rights" of the admin pages.
 func TestAdminClientRights(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	c, tok := en.clientRow("bot", store.Permissions{Actions: []string{"a", "group:g"}, Cancel: true, AskDecision: true})
 	web := webLogin(t, en, "admin")
@@ -367,6 +373,7 @@ func TestAdminClientRights(t *testing.T) {
 }
 
 func TestAdminClientRightsRefusals(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	c, tok := en.clientRow("bot", store.Permissions{Actions: []string{"a"}})
 	rev, _ := en.clientRow("gone", store.Permissions{})
@@ -450,6 +457,7 @@ func TestAdminClientRightsRefusals(t *testing.T) {
 
 // The admin page and the API: read_all_decisions is off unless it is given.
 func TestReadAllDecisionsRightServer(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	web := webLogin(t, en, "admin")
 	_, page := web.page("/admin")

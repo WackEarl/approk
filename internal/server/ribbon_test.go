@@ -13,6 +13,7 @@ func ribbonOf(cat string) string {
 }
 
 func TestRibbonOverviewCards(t *testing.T) {
+	t.Parallel()
 	one := func(id string, parts ...action.Part) action.Action {
 		return action.Action{ID: id, Title: id, Parts: parts}
 	}
@@ -57,6 +58,7 @@ func TestRibbonOverviewCards(t *testing.T) {
 }
 
 func TestRibbonPartHeadAndHint(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction())
 	bot, alice := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}})), webLogin(t, en, "alice")
 	var rr runResponse
@@ -79,6 +81,7 @@ func TestRibbonPartHeadAndHint(t *testing.T) {
 }
 
 func TestRibbonDecisionIsNeutral(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}, AskDecision: true}))
 	id := webDecision(t, bot, nil)
@@ -88,6 +91,7 @@ func TestRibbonDecisionIsNeutral(t *testing.T) {
 }
 
 func TestRibbonArgumentParts(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, argsAction())
 	_, apID := requestCall(t, en, map[string]any{"arguments": `{"parts":[{"category":"safe","code":"echo 1\n"},{"category":"mystery","code":"echo 2\n"},{"code":"echo 3\n"}]}`})
 	_, page := webLogin(t, en, "alice").page("/approvals/" + apID)

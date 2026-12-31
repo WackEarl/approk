@@ -13,6 +13,7 @@ import (
 // that show an indentation or a quote are wider than 1 px. Every message in
 // the templates has its row.
 func TestNoLeftStripe(t *testing.T) {
+	t.Parallel()
 	width := regexp.MustCompile(`(\d*\.?\d+)px`)
 	for _, bl := range cssBlocks(readFile(t, "static/style.css")) {
 		for k, v := range cssDecls(bl[1]) {

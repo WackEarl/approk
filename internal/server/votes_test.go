@@ -22,6 +22,7 @@ func requestHello(t *testing.T, c *caller) (runID, apID string) {
 // approvals.min_approvals 2: one approval leaves the run waiting, the page
 // and the API say how many are in, the second user's approval starts it.
 func TestMinApprovalsWebAndAPI(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	en := newEnv(t, hello())
 	en.cfg.Approvals.MinApprovals = 2
@@ -91,6 +92,7 @@ func TestMinApprovalsWebAndAPI(t *testing.T) {
 
 // The first approval in the UI keeps the person on the approval page.
 func TestMinApprovalsWebRedirectAfterFirstApproval(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	en.cfg.Approvals.MinApprovals = 2
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
@@ -104,6 +106,7 @@ func TestMinApprovalsWebRedirectAfterFirstApproval(t *testing.T) {
 // Whoever requested a run cannot approve it when two approvals are needed,
 // and the page does not offer it.
 func TestMinApprovalsRequesterCannotApproveOwnRun(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	en.cfg.Approvals.MinApprovals = 2
 	alice := en.session("alice")
@@ -121,6 +124,7 @@ func TestMinApprovalsRequesterCannotApproveOwnRun(t *testing.T) {
 
 // A storage review shows its approvals and activates with the last one.
 func TestMinApprovalsStorageReviewPage(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	en.cfg.Approvals.MinApprovals = 2
 	def := map[string]any{"id": "saved-x", "title": "Saved", "parts": []any{map[string]any{
@@ -160,6 +164,7 @@ func TestMinApprovalsStorageReviewPage(t *testing.T) {
 // A vote of a user who is disabled afterwards does not count: the progress
 // goes back, the page says so, and the next approval does not complete it.
 func TestMinApprovalsDisabledVoterDoesNotCount(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	en.cfg.Approvals.MinApprovals = 2
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))

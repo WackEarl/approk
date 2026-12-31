@@ -47,10 +47,11 @@ func doUA(c *caller, ua, path string, in, out any) int {
 
 const chrome = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36"
 
-func withPusher(t *testing.T, p Pusher) {
+func withPusher(t *testing.T, p Pusher) envOptions {
 	t.Helper()
-	afterNew = func(s *Server) { s.SetPusher(p) }
-	t.Cleanup(func() { afterNew = nil })
+	var opts envOptions
+	opts.afterNew = func(s *Server) { s.SetPusher(p) }
+	return opts
 }
 
 func subscription(t *testing.T, endpoint string) map[string]any {
@@ -84,6 +85,7 @@ func auditOf(t *testing.T, en *env, event string) []store.AuditEntry {
 }
 
 func TestPushIsOffWithoutAPusher(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	alice := webLogin(t, en, "alice")
 	var st pushState
@@ -110,8 +112,8 @@ func TestPushIsOffWithoutAPusher(t *testing.T) {
 }
 
 func TestPushEndpointsNeedAUserSession(t *testing.T) {
-	withPusher(t, &fakePusher{key: "KEY"})
-	en := newEnv(t)
+	t.Parallel()
+	en := newEnvWith(t, withPusher(t, &fakePusher{key: "KEY"}))
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	var e struct{ Code string }
 	if code := bot.do("GET", "/api/v1/me/push", nil, &e); code != 403 || e.Code != "user_session_required" {
@@ -138,8 +140,8 @@ func TestPushEndpointsNeedAUserSession(t *testing.T) {
 }
 
 func TestPushViewersGetNothing(t *testing.T) {
-	withPusher(t, &fakePusher{key: "KEY"})
-	en := newEnv(t)
+	t.Parallel()
+	en := newEnvWith(t, withPusher(t, &fakePusher{key: "KEY"}))
 	victor := webLogin(t, en, "victor")
 	var st pushState
 	if code := victor.do("GET", "/api/v1/me/push", nil, &st); code != 200 || st.Enabled || !strings.Contains(st.Reason, "approvers") {
@@ -156,8 +158,8 @@ func TestPushViewersGetNothing(t *testing.T) {
 }
 
 func TestAccountPageOffersNotifications(t *testing.T) {
-	withPusher(t, &fakePusher{key: "BASE64URLKEY"})
-	en := newEnv(t)
+	t.Parallel()
+	en := newEnvWith(t, withPusher(t, &fakePusher{key: "BASE64URLKEY"}))
 	alice := webLogin(t, en, "alice")
 	_, body := alice.page("/account")
 	for _, want := range []string{
@@ -190,8 +192,8 @@ func TestAccountPageOffersNotifications(t *testing.T) {
 }
 
 func TestPushSubscribeListAndUnsubscribe(t *testing.T) {
-	withPusher(t, &fakePusher{key: "KEY"})
-	en := newEnv(t)
+	t.Parallel()
+	en := newEnvWith(t, withPusher(t, &fakePusher{key: "KEY"}))
 	alice, admin := webLogin(t, en, "alice"), webLogin(t, en, "admin")
 	aid := userID(t, en, "alice")
 	ep := "https://fcm.googleapis.com/fcm/send/SECRET-TOKEN-PART"
@@ -294,8 +296,8 @@ func TestPushSubscribeListAndUnsubscribe(t *testing.T) {
 }
 
 func TestPushSubscribeValidation(t *testing.T) {
-	withPusher(t, &fakePusher{key: "KEY"})
-	en := newEnv(t)
+	t.Parallel()
+	en := newEnvWith(t, withPusher(t, &fakePusher{key: "KEY"}))
 	alice := webLogin(t, en, "alice")
 	good := subscription(t, "https://push.example/a")
 	bad := func(mut func(m map[string]any)) map[string]any {
@@ -337,8 +339,8 @@ func TestPushSubscribeValidation(t *testing.T) {
 }
 
 func TestPushDeviceMovesToTheLatestUser(t *testing.T) {
-	withPusher(t, &fakePusher{key: "KEY"})
-	en := newEnv(t)
+	t.Parallel()
+	en := newEnvWith(t, withPusher(t, &fakePusher{key: "KEY"}))
 	alice, admin := webLogin(t, en, "alice"), webLogin(t, en, "admin")
 	sub := subscription(t, "https://push.example/shared-browser")
 	if code := alice.do("POST", "/api/v1/me/push/subscriptions", sub, nil); code != 201 {
@@ -356,9 +358,9 @@ func TestPushDeviceMovesToTheLatestUser(t *testing.T) {
 }
 
 func TestPushTestAndPrefs(t *testing.T) {
+	t.Parallel()
 	fp := &fakePusher{key: "KEY", n: 2}
-	withPusher(t, fp)
-	en := newEnv(t)
+	en := newEnvWith(t, withPusher(t, fp))
 	alice := webLogin(t, en, "alice")
 	aid := userID(t, en, "alice")
 
@@ -414,6 +416,7 @@ func TestPushTestAndPrefs(t *testing.T) {
 }
 
 func TestDeviceLabel(t *testing.T) {
+	t.Parallel()
 	for ua, want := range map[string]string{
 		chrome: "Chrome on Android",
 		"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1": "Safari on iPhone",
@@ -448,7 +451,8 @@ func newPushRig(t *testing.T) *pushRig {
 		t.Fatal(err)
 	}
 	var svc *push.Service
-	beforeStart = func(e *engine.Engine, _ *config.Config, st *store.Store) {
+	var opts envOptions
+	opts.beforeStart = func(e *engine.Engine, _ *config.Config, st *store.Store) {
 		svc, err = push.New(st, slog.New(slog.DiscardHandler), push.Options{Keys: keys, Subject: "mailto:ops@example.org",
 			Attempts: 1, Timeout: 5 * time.Second, Client: fake.Client()})
 		if err != nil {
@@ -457,10 +461,8 @@ func newPushRig(t *testing.T) *pushRig {
 		e.OnEvent(svc.Notify)
 		svc.Start(t.Context())
 	}
-	t.Cleanup(func() { beforeStart = nil })
-	afterNew = func(s *Server) { s.SetPusher(svc) } // the service exists once newEnv ran beforeStart
-	t.Cleanup(func() { afterNew = nil })
-	en := newEnv(t, mixedAction())
+	opts.afterNew = func(s *Server) { s.SetPusher(svc) } // the service exists once newEnv ran beforeStart
+	en := newEnvWith(t, opts, mixedAction())
 	t.Cleanup(func() { svc.Stop(5 * time.Second) })
 
 	alice := webLogin(t, en, "alice")
@@ -476,6 +478,7 @@ func newPushRig(t *testing.T) *pushRig {
 // push service of the approver's browser; its link opens the approval page
 // (behind the login), and nothing is approved by the notification.
 func TestPushEndToEndFromApprovalToPage(t *testing.T) {
+	t.Parallel()
 	rig := newPushRig(t)
 	fake, keys, en, alice, ep := rig.fake, rig.keys, rig.en, rig.alice, rig.ep
 	var tst struct{ Queued int }
@@ -527,6 +530,7 @@ func TestPushEndToEndFromApprovalToPage(t *testing.T) {
 // withdraws the notification of the approver's browser: a close message with
 // the tag and the Topic of the announcement arrives at the push service.
 func TestPushDecisionWithdrawsTheNotification(t *testing.T) {
+	t.Parallel()
 	for _, how := range []string{"deny", "approve", "cancel"} {
 		t.Run(how, func(t *testing.T) {
 			rig := newPushRig(t)
@@ -573,8 +577,8 @@ func TestPushDecisionWithdrawsTheNotification(t *testing.T) {
 // When the browser replaces its subscription, the service worker
 // hands the new one to the server and the device keeps its identity.
 func TestPushResubscribeKeepsTheDevice(t *testing.T) {
-	withPusher(t, &fakePusher{key: "KEY"})
-	en := newEnv(t)
+	t.Parallel()
+	en := newEnvWith(t, withPusher(t, &fakePusher{key: "KEY"}))
 	alice, admin := webLogin(t, en, "alice"), webLogin(t, en, "admin")
 	aid := userID(t, en, "alice")
 	old := "https://fcm.googleapis.com/fcm/send/OLD-SECRET"

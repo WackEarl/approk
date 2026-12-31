@@ -28,6 +28,7 @@ func requestClean(t *testing.T, en *env) string {
 }
 
 func TestApprovalCondensesWarningsToOneLine(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, cleanAction())
 	id := requestClean(t, en)
 	_, page := webLogin(t, en, "alice").page("/approvals/" + id)

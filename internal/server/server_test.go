@@ -27,6 +27,7 @@ import (
 	"github.com/WackEarl/approk/internal/sandbox"
 	"github.com/WackEarl/approk/internal/secretbox"
 	"github.com/WackEarl/approk/internal/store"
+	"github.com/WackEarl/approk/internal/store/storetest"
 	"gopkg.in/yaml.v3"
 )
 
@@ -40,19 +41,19 @@ func needLandlock(t *testing.T) {
 	sandbox.RequireLandlock(t)
 }
 
-// extraExecutors, when set, adds executor aliases to the configuration and
-// returns their executors.
-var extraExecutors func(t *testing.T, cfg *config.Config) map[string]executor.Executor
-
-// configure, when set, changes the configuration before the engine is made
-// (settings that are read once, such as documents.import_dir).
-var configure func(*config.Config)
-
-// beforeStart, when set, runs before the engine starts (to add listeners).
-var beforeStart func(*engine.Engine, *config.Config, *store.Store)
-
-// afterNew, when set, runs on the server before it serves (SetPusher).
-var afterNew func(*Server)
+// envOptions changes how newEnvWith builds one environment.
+type envOptions struct {
+	// extraExecutors adds executor aliases to the configuration and returns
+	// their executors.
+	extraExecutors func(t *testing.T, cfg *config.Config) map[string]executor.Executor
+	// configure changes the configuration before the engine is made (settings
+	// that are read once, such as documents.import_dir).
+	configure func(*config.Config)
+	// beforeStart runs before the engine starts (to add listeners).
+	beforeStart func(*engine.Engine, *config.Config, *store.Store)
+	// afterNew runs on the server before it serves (SetPusher).
+	afterNew func(*Server)
+}
 
 type env struct {
 	t   *testing.T
@@ -65,6 +66,11 @@ type env struct {
 
 func newEnv(t *testing.T, actions ...action.Action) *env {
 	t.Helper()
+	return newEnvWith(t, envOptions{}, actions...)
+}
+
+func newEnvWith(t *testing.T, opts envOptions, actions ...action.Action) *env {
+	t.Helper()
 	dir := t.TempDir()
 	cfg, err := config.Parse([]byte(`
 server: { base_url: "https://approk.example" }
@@ -76,8 +82,8 @@ executors:
 	}
 	cfg.Paths.Data, cfg.Paths.Actions, cfg.Paths.Archive = dir+"/data", dir+"/actions", dir+"/archive"
 	cfg.Decisions.UndoWindow = new(config.Duration) // an answer is final at once; the tests of the undo set it
-	if configure != nil {
-		configure(cfg)
+	if opts.configure != nil {
+		opts.configure(cfg)
 	}
 	for _, d := range []string{cfg.Paths.Data, cfg.Paths.Actions} {
 		os.MkdirAll(d, 0o700)
@@ -86,23 +92,20 @@ executors:
 		b, _ := yaml.Marshal(a)
 		os.WriteFile(filepath.Join(cfg.Paths.Actions, a.ID+".yaml"), b, 0o600)
 	}
-	st, err := store.Open(t.Context(), filepath.Join(cfg.Paths.Data, "approk.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	st := storetest.Open(t, filepath.Join(cfg.Paths.Data, "approk.db"))
 	ex, err := executor.New("local", cfg.Executors["local"], executor.Options{DataDir: cfg.Paths.Data, KillGrace: time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
 	log := slog.New(slog.DiscardHandler)
 	execs := map[string]executor.Executor{"local": ex}
-	if extraExecutors != nil {
-		maps.Copy(execs, extraExecutors(t, cfg))
+	if opts.extraExecutors != nil {
+		maps.Copy(execs, opts.extraExecutors(t, cfg))
 	}
 	e := engine.New(cfg, st, execs, nil, secretbox.New("k"), log)
 	e.SweepInterval, e.ReloadPoll = time.Hour, time.Hour
-	if beforeStart != nil {
-		beforeStart(e, cfg, st)
+	if opts.beforeStart != nil {
+		opts.beforeStart(e, cfg, st)
 	}
 	if err := e.Start(t.Context()); err != nil {
 		t.Fatal(err)
@@ -111,14 +114,17 @@ executors:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if afterNew != nil {
-		afterNew(s)
+	if opts.afterNew != nil {
+		opts.afterNew(s)
 	}
 	srv := httptest.NewServer(s)
 	t.Cleanup(func() {
 		srv.Close()
 		e.Shutdown(5 * time.Second)
 		st.Close()
+		// testing keeps the cleanups of a parallel test until all of them are
+		// done: without this, every server with its pages stays in memory.
+		srv, e, st = nil, nil, nil
 	})
 	for _, u := range [][2]string{{"admin", auth.RoleAdmin}, {"alice", auth.RoleApprover}, {"victor", auth.RoleViewer}} {
 		if _, err := admin.CreateUser(t.Context(), st, "test", u[0], password, u[1]); err != nil {
@@ -257,7 +263,7 @@ func hello() action.Action {
 
 func (en *env) waitRun(id string) *store.Run {
 	en.t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(30 * time.Second)
 	for time.Now().Before(deadline) {
 		r, err := en.st.GetRun(context.Background(), id)
 		if err == nil && store.Final(r.State) {
@@ -279,6 +285,7 @@ func approvalID(t *testing.T, u string) string {
 }
 
 func TestPublicEndpointsAndHeaders(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	resp, err := http.Get(en.srv.URL + "/healthz")
 	if err != nil {
@@ -314,6 +321,7 @@ func TestPublicEndpointsAndHeaders(t *testing.T) {
 }
 
 func TestLogoMatchesAssets(t *testing.T) {
+	t.Parallel()
 	a, _ := os.ReadFile("../../assets/logo.svg")
 	b, _ := os.ReadFile("static/logo.svg")
 	if len(a) == 0 || !bytes.Equal(a, b) {
@@ -322,6 +330,7 @@ func TestLogoMatchesAssets(t *testing.T) {
 }
 
 func TestClientFlow(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	other := hello()
 	other.ID, other.Title = "other", "Other"
@@ -435,6 +444,7 @@ func TestClientFlow(t *testing.T) {
 }
 
 func TestAdhocAndRateLimit(t *testing.T) {
+	t.Parallel()
 	limited := hello()
 	limited.ID, limited.RateLimit = "limited", &action.RateLimit{Max: 1, Per: action.Duration(time.Hour)}
 	en := newEnv(t, limited)
@@ -466,6 +476,7 @@ func TestAdhocAndRateLimit(t *testing.T) {
 }
 
 func TestLoginThrottling(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	c := en.bearer("")
 	for range 5 {
@@ -479,6 +490,7 @@ func TestLoginThrottling(t *testing.T) {
 }
 
 func TestSavedActionAPI(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	def := map[string]any{"id": "saved-hello", "title": "Saved hello", "parts": []any{map[string]any{
 		"id": "a", "title": "a", "purpose": "p", "category": "safe", "executor": "local", "language": "bash",
@@ -544,6 +556,7 @@ func TestSavedActionAPI(t *testing.T) {
 }
 
 func TestAdminAPI(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	adm := en.session("admin")
 	if st := en.session("alice").do("GET", "/api/v1/admin/users", nil, nil); st != 403 {
@@ -608,6 +621,7 @@ func webLogin(t *testing.T, en *env, user string) *caller {
 }
 
 func TestWebApprovalFlow(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	irr := action.Action{ID: "wipe", Title: "Wipe cache", Parts: []action.Part{part("wipe", action.Irreversible, "echo wiped")}}
 	en := newEnv(t, hello(), irr)
@@ -694,6 +708,7 @@ func TestWebApprovalFlow(t *testing.T) {
 }
 
 func TestWebActionsAndSubmissions(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAction: true}))
@@ -751,6 +766,7 @@ func TestWebActionsAndSubmissions(t *testing.T) {
 }
 
 func TestWebAdmin(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	adm := webLogin(t, en, "admin")
 	st, _, body := adm.form("/admin/clients", url.Values{"confirm_password": {password}, "name": {"web-bot"}, "actions": {"hello, group:demo"}, "read_audit": {"on"}})
@@ -783,6 +799,7 @@ func TestWebAdmin(t *testing.T) {
 }
 
 func TestSafeNext(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ in, want string }{
 		{"", "/"},
 		{"/", "/"},
@@ -819,6 +836,7 @@ func TestSafeNext(t *testing.T) {
 }
 
 func TestThemeSwitchControl(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	anon, admin := en.bearer(""), en.session("admin")
 	if st, login := anon.page("/"); st != 200 || !strings.Contains(login, `action="/login"`) {

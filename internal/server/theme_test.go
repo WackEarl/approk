@@ -117,6 +117,7 @@ func selectorMatches(prelude, want string) bool {
 // White labels on the light-blue and light-red buttons in
 // the dark theme had 2.27:1 and 2.52:1.
 func TestThemeTextContrastWCAGAA(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("static/style.css")
 	if err != nil {
 		t.Fatal(err)
@@ -242,6 +243,7 @@ func jsBlock(t *testing.T, js, marker string) string {
 // TestThemeSyncAcrossTabs: when another tab changes the stored
 // theme, this tab updates both the colours and the label of the theme toggle.
 func TestThemeSyncAcrossTabs(t *testing.T) {
+	t.Parallel()
 	b, err := os.ReadFile("static/theme.js")
 	if err != nil {
 		t.Fatal(err)
@@ -263,6 +265,7 @@ var themeColorMeta = regexp.MustCompile(`<meta name="theme-color" content="(#[0-
 // via one theme-color tag per colour scheme, and theme.js overrides the media
 // attributes when the user picks a theme manually.
 func TestThemeColorMeta(t *testing.T) {
+	t.Parallel()
 	css, err := os.ReadFile("static/style.css")
 	if err != nil {
 		t.Fatal(err)

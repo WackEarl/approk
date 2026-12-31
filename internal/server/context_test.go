@@ -17,6 +17,7 @@ import (
 // Handlers pass the request context down to the engine and the store: a
 // request whose client is already gone creates no run.
 func TestCancelledRequestContextReachesStore(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	tok := en.client("bot", store.Permissions{Actions: []string{"hello"}})
 	ctx, cancel := context.WithCancel(t.Context())
@@ -49,6 +50,7 @@ func TestCancelledRequestContextReachesStore(t *testing.T) {
 // store return context.Canceled; this is not a server failure: it is not
 // logged as an error and does not answer 500.
 func TestCancelledRequestIsNotAServerError(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	var logged bytes.Buffer
 	en.s.log = slog.New(slog.NewTextHandler(&logged, nil))
@@ -67,6 +69,7 @@ func TestCancelledRequestIsNotAServerError(t *testing.T) {
 
 // The audit entry of a failed login survives a client that goes away.
 func TestAuditSurvivesCancelledContext(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()

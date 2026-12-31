@@ -65,6 +65,7 @@ func totpSession(t *testing.T, en *env, confirm bool) (*caller, totpSetup, []str
 }
 
 func TestTOTPThrottleParallel(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, method, path string
 		enabled            bool
@@ -88,6 +89,7 @@ func TestTOTPThrottleParallel(t *testing.T) {
 
 // The password clears the count, at the setup and at the removal.
 func TestTOTPThrottleParallelSuccessClearsTheCount(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	c, setup, _ := totpSession(t, en, false)
 	var e map[string]any
@@ -132,6 +134,7 @@ func TestTOTPThrottleParallelSuccessClearsTheCount(t *testing.T) {
 
 // Requests that end before a password or code is checked are not counted.
 func TestTOTPThrottleParallelUncheckedRequestsAreNotCounted(t *testing.T) {
+	t.Parallel()
 	repeat := func(t *testing.T, c *caller, method, path string, in map[string]string, want int) {
 		t.Helper()
 		for i := range 10 {
@@ -181,6 +184,7 @@ func noFailedLoginAudit(t *testing.T, en *env) {
 
 // A store error is not a failed login: it answers 500 and locks nobody out.
 func TestLoginStoreErrorIsNotAFailedLogin(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	execDB(t, en, `ALTER TABLE users RENAME TO users_gone`)
 	for i := range 10 {
@@ -204,6 +208,7 @@ func TestLoginStoreErrorIsNotAFailedLogin(t *testing.T) {
 
 // The same for an error while the second factor is checked.
 func TestLoginStoreErrorInTheSecondFactor(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	_, _, codes := totpSession(t, en, true)
 	execDB(t, en, `ALTER TABLE recovery_codes RENAME TO recovery_codes_gone`)

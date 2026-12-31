@@ -156,6 +156,7 @@ func routeProblems(patterns []string, spec map[string]*openapi3.Operation, webUI
 // Every route is in the description, every operation of the description is a
 // route, and the description is a valid OpenAPI 3.1 document.
 func TestOpenAPIMatchesRoutes(t *testing.T) {
+	t.Parallel()
 	doc := loadSpec(t)
 	if !strings.HasPrefix(doc.OpenAPI, "3.1") {
 		t.Fatalf("openapi version %q, want 3.1.x", doc.OpenAPI)
@@ -167,6 +168,7 @@ func TestOpenAPIMatchesRoutes(t *testing.T) {
 }
 
 func TestRouteProblemsFindsDrift(t *testing.T) {
+	t.Parallel()
 	op := &openapi3.Operation{}
 	spec := map[string]*openapi3.Operation{"GET /api/v1/me": op, "POST /mcp": op, "GET /gone": op}
 	got := routeProblems([]string{"GET /api/v1/me", "GET /api/v1/new", "/mcp", "GET /page"}, spec, []string{"GET /page", "GET /stale"})
@@ -181,6 +183,7 @@ func TestRouteProblemsFindsDrift(t *testing.T) {
 }
 
 func TestOpenAPIOperationsAreDocumented(t *testing.T) {
+	t.Parallel()
 	ids := map[string]string{}
 	for key, op := range specOperations(loadSpec(t)) {
 		if op.OperationID == "" || op.Summary == "" || len(op.Tags) == 0 {
@@ -196,6 +199,7 @@ func TestOpenAPIOperationsAreDocumented(t *testing.T) {
 // The security requirements say what the access level of the operation
 // needs: a token, a session, and the CSRF token for changes.
 func TestOpenAPISecurityIsConsistent(t *testing.T) {
+	t.Parallel()
 	doc := loadSpec(t)
 	for key, op := range specOperations(doc) {
 		method, _, _ := strings.Cut(key, " ")
@@ -322,6 +326,7 @@ func pathWithIDs(path string) string {
 // refused with which answer, who gets through to the handler, and when the CSRF
 // token is needed. The requests carry no valid IDs, so no handler does anything.
 func TestOpenAPIAccessMatchesServer(t *testing.T) {
+	t.Parallel()
 	doc := loadSpec(t)
 	en := newEnv(t)
 	anon := en.noRedirects()
@@ -519,6 +524,7 @@ func field(t *testing.T, m map[string]any, key string) string {
 // through the API, with the success and the error answers of every operation
 // that can be called without a push service or a real target.
 func TestOpenAPIResponsesMatchServer(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	k := newContract(t, en)
 	anon := en.noRedirects()
@@ -700,9 +706,9 @@ func TestOpenAPIResponsesMatchServer(t *testing.T) {
 // The answers of the push endpoints with Web Push on, and of the probe
 // endpoints with probes configured, match the description.
 func TestOpenAPIPushAndProbesMatchServer(t *testing.T) {
+	t.Parallel()
 	pusher := &fakePusher{key: "public-key"}
-	withPusher(t, pusher)
-	en, _ := statusEnv(t)
+	en, _ := statusEnv(t, withPusher(t, pusher))
 	k := newContract(t, en)
 	alice, viewer := en.session("alice"), en.session("victor")
 	id := func(v string) map[string]string { return map[string]string{"id": v} }

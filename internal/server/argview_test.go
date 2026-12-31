@@ -26,6 +26,7 @@ func flat(n argNode, prefix string, out *[]string) {
 }
 
 func TestParamViewKeepsOrderAndTypes(t *testing.T) {
+	t.Parallel()
 	v := paramView(map[string]string{
 		"server":    "hub",
 		"tool":      "run",
@@ -59,6 +60,7 @@ func TestParamViewKeepsOrderAndTypes(t *testing.T) {
 }
 
 func TestParamViewPartsAndSummary(t *testing.T) {
+	t.Parallel()
 	args := `{"parts":[{"category":"reversible","code":"set -euo pipefail\numask 077"},{"category":"irreversible","code":"rm x"},{"category":"<b>x</b>","code":"y"}],"note":"n"}`
 	v := paramView(map[string]string{"server": "box", "tool": "exec", "arguments": args})
 	if v == nil || v.Args == nil {
@@ -98,6 +100,7 @@ func TestParamViewPartsAndSummary(t *testing.T) {
 }
 
 func TestParamViewPartsNeedObjects(t *testing.T) {
+	t.Parallel()
 	v := paramView(map[string]string{"arguments": `{"parts":["a","b"]}`})
 	if v.Args == nil || v.Args.Root.Children[0].Kind != "array" {
 		t.Errorf("a parts list without objects is an ordinary list: %+v", v.Args)
@@ -110,6 +113,7 @@ func TestParamViewPartsNeedObjects(t *testing.T) {
 }
 
 func TestParamViewFallsBackToTheRawRow(t *testing.T) {
+	t.Parallel()
 	for name, arguments := range map[string]string{
 		"invalid":       `{"a": `,
 		"truncated":     `{"a": "b"`,
@@ -137,6 +141,7 @@ func TestParamViewFallsBackToTheRawRow(t *testing.T) {
 }
 
 func TestParamViewOnlyStructuresArguments(t *testing.T) {
+	t.Parallel()
 	v := paramView(map[string]string{"payload": `{"a": 1}`})
 	if v.Args != nil || len(v.Rows) != 1 {
 		t.Errorf("only the parameter named arguments is structured: %+v", v)
@@ -144,6 +149,7 @@ func TestParamViewOnlyStructuresArguments(t *testing.T) {
 }
 
 func TestParamViewDeepNestingIsShownAsText(t *testing.T) {
+	t.Parallel()
 	deep := strings.Repeat(`{"k":`, argMaxDepth+3) + "1" + strings.Repeat("}", argMaxDepth+3)
 	v := paramView(map[string]string{"arguments": deep})
 	if v.Args == nil {
@@ -159,6 +165,7 @@ func TestParamViewDeepNestingIsShownAsText(t *testing.T) {
 }
 
 func TestTextNodeFoldsLongValues(t *testing.T) {
+	t.Parallel()
 	lines := func(n int) string {
 		var b strings.Builder
 		for i := 1; i <= n; i++ {
@@ -203,6 +210,7 @@ func TestTextNodeFoldsLongValues(t *testing.T) {
 }
 
 func TestTextNodeCutsOnACharacterBoundary(t *testing.T) {
+	t.Parallel()
 	in := strings.Repeat("ä", argPreviewBytes) // two bytes each, the limit falls inside one
 	n := textNode("code", in)
 	if !utf8.ValidString(n.Preview) || !utf8.ValidString(n.Rest) || n.Preview+n.Rest != in || n.Rest == "" {
@@ -211,6 +219,7 @@ func TestTextNodeCutsOnACharacterBoundary(t *testing.T) {
 }
 
 func TestByteSize(t *testing.T) {
+	t.Parallel()
 	for in, want := range map[int]string{0: "0 bytes", 1023: "1023 bytes", 1024: "1.0 KiB", 5400: "5.3 KiB", 3 << 20: "3.0 MiB"} {
 		if got := byteSize(in); got != want {
 			t.Errorf("byteSize(%d) = %q, want %q", in, got, want)

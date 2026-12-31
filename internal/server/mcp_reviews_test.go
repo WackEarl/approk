@@ -105,6 +105,7 @@ func callErr(t *testing.T, cs *mcp.ClientSession, name string, args any) string 
 var reviewTools = []string{"approk_list_reviews", "approk_get_review", "approk_answer_review"}
 
 func TestMCPReviewToolsFollowTheRight(t *testing.T) {
+	t.Parallel()
 	m := newMCPReviews(t)
 	for name, cs := range map[string]*mcp.ClientSession{"second": m.second, "third": m.third, "bot": m.bot} {
 		tools := toolNames(t, cs)
@@ -144,6 +145,7 @@ func TestMCPReviewToolsFollowTheRight(t *testing.T) {
 // The right is checked in the functions the REST handlers and the tools
 // share, not only by listing the tools.
 func TestReviewFunctionsNeedTheRight(t *testing.T) {
+	t.Parallel()
 	m := newMCPReviews(t)
 	plain, err := m.en.st.ActiveClientByName(t.Context(), "plain")
 	if err != nil {
@@ -179,6 +181,7 @@ func decode(t *testing.T, text string) any {
 }
 
 func TestMCPReviewListAndGetMatchREST(t *testing.T) {
+	t.Parallel()
 	m := newMCPReviews(t)
 
 	out, isErr, text := call(t, m.second, "approk_list_reviews", map[string]any{})
@@ -260,6 +263,7 @@ func TestMCPReviewListAndGetMatchREST(t *testing.T) {
 // A secret parameter never reaches a reviewer: not as the value, not in a
 // hash that could be used to guess it.
 func TestMCPReviewNeverShowsASecret(t *testing.T) {
+	t.Parallel()
 	m := newMCPReviews(t)
 	run, err := m.en.st.GetRun(t.Context(), m.runID)
 	if err != nil {
@@ -290,6 +294,7 @@ func TestMCPReviewNeverShowsASecret(t *testing.T) {
 }
 
 func TestMCPReviewAnswerFlow(t *testing.T) {
+	t.Parallel()
 	m := newMCPReviews(t)
 	approvalState := func() string {
 		ap, err := m.en.st.GetApproval(t.Context(), m.apID)
@@ -360,6 +365,7 @@ func TestMCPReviewAnswerFlow(t *testing.T) {
 }
 
 func TestMCPReviewOfAnotherClientDoesNotExist(t *testing.T) {
+	t.Parallel()
 	m := newMCPReviews(t)
 
 	// "third" has the right, but the review was not asked of it. The same for
@@ -389,6 +395,7 @@ func TestMCPReviewOfAnotherClientDoesNotExist(t *testing.T) {
 }
 
 func TestMCPReviewAnswerRefusals(t *testing.T) {
+	t.Parallel()
 	m := newMCPReviews(t)
 
 	for name, c := range map[string]struct {
@@ -433,6 +440,7 @@ func TestMCPReviewAnswerRefusals(t *testing.T) {
 // or parameters than the run has now is shown as not valid, and an answer is
 // refused even with the hashes of that review.
 func TestMCPReviewOfAChangedRun(t *testing.T) {
+	t.Parallel()
 	m := newMCPReviews(t)
 	third, err := m.en.st.ActiveClientByName(t.Context(), "third")
 	if err != nil {
@@ -458,6 +466,7 @@ func TestMCPReviewOfAChangedRun(t *testing.T) {
 // After the decision the run no longer waits: the review leaves the open
 // list, can still be read, and an answer is refused.
 func TestMCPReviewOfADecidedRun(t *testing.T) {
+	t.Parallel()
 	m := newMCPReviews(t)
 	if st := m.en.session("alice").do("POST", "/api/v1/approvals/"+m.apID+"/deny", map[string]any{"reason": "no"}, nil); st != 200 {
 		t.Fatal(st)

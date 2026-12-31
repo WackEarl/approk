@@ -10,6 +10,7 @@ import (
 // approver any more. After the decision the votes are history: the answer
 // counts every approval that was given.
 func TestMinApprovalsDecidedStorageReviewKeepsItsCount(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	en.cfg.Approvals.MinApprovals = 2
 	def := map[string]any{"id": "saved-z", "title": "Saved", "parts": []any{map[string]any{

@@ -167,6 +167,7 @@ func (v *visibility) noAnswer(tok string) {
 }
 
 func TestDecisionVisibilityOwnOnly(t *testing.T) {
+	t.Parallel()
 	v := newVisibility(t)
 	tok := v.token("one", store.Permissions{AskDecision: true})
 	for _, r := range v.readers(tok) {
@@ -201,6 +202,7 @@ func TestDecisionVisibilityOwnOnly(t *testing.T) {
 }
 
 func TestDecisionVisibilityReadAll(t *testing.T) {
+	t.Parallel()
 	v := newVisibility(t)
 	// The name of a client stays when the client is revoked.
 	two, err := admin.FindClient(t.Context(), v.st, "two")
@@ -258,6 +260,7 @@ func TestDecisionVisibilityReadAll(t *testing.T) {
 }
 
 func TestDecisionVisibilityReadAllWithoutAsking(t *testing.T) {
+	t.Parallel()
 	v := newVisibility(t)
 	tok := v.token("watcher", store.Permissions{ReadAllDecisions: true})
 	for _, r := range v.readers(tok) {
@@ -286,6 +289,7 @@ func TestDecisionVisibilityReadAllWithoutAsking(t *testing.T) {
 }
 
 func TestDecisionVisibilityWithoutRight(t *testing.T) {
+	t.Parallel()
 	v := newVisibility(t)
 	tok := v.token("plain", store.Permissions{SubmitAdhoc: true, ReadAllRuns: true})
 	rest := v.bearer(tok)
@@ -306,6 +310,7 @@ func TestDecisionVisibilityWithoutRight(t *testing.T) {
 }
 
 func TestDecisionVisibilityBadFilters(t *testing.T) {
+	t.Parallel()
 	v := newVisibility(t)
 	tok := v.token("one", store.Permissions{AskDecision: true, ReadAllDecisions: true})
 	for _, r := range v.readers(tok) {
@@ -334,6 +339,7 @@ func TestDecisionVisibilityBadFilters(t *testing.T) {
 
 // A signed-in user sees all, with who answered; own and mine are for clients.
 func TestDecisionVisibilityUser(t *testing.T) {
+	t.Parallel()
 	v := newVisibility(t)
 	user := v.session("victor")
 	r := v.restReader(user)[0]

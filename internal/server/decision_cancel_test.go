@@ -13,6 +13,7 @@ import (
 
 // REST and MCP refuse the same withdrawals for the same reason.
 func TestDecisionCancelRefusedOverRESTAndMCP(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	owner := en.client("bot", store.Permissions{AskDecision: true})
 	reader := en.client("reader", store.Permissions{AskDecision: true, ReadAllDecisions: true})
@@ -52,6 +53,7 @@ func TestDecisionCancelRefusedOverRESTAndMCP(t *testing.T) {
 }
 
 func TestDecisionCancelOverRESTAndMCP(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	tok := en.client("bot", store.Permissions{AskDecision: true})
 	bot, cs, alice := en.bearer(tok), en.mcp(tok), webLogin(t, en, "alice")
@@ -117,6 +119,7 @@ func TestDecisionCancelOverRESTAndMCP(t *testing.T) {
 // A person who still has the page of a withdrawn decision open is told so,
 // whatever was sent.
 func TestDecisionCancelStalePage(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -142,6 +145,7 @@ func TestDecisionCancelStalePage(t *testing.T) {
 
 // The limit of the hour is the same 429 over REST and MCP.
 func TestDecisionCancelDoesNotReopenTheHour(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	en.cfg.Decisions.MaxPerClientPerHour = 2
 	tok := en.client("bot", store.Permissions{AskDecision: true})

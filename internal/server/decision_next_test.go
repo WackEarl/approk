@@ -57,6 +57,7 @@ func answerAndFollow(t *testing.T, c *caller, id string, extra url.Values) strin
 }
 
 func TestDecisionNextAfterAnswer(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -82,6 +83,7 @@ func TestDecisionNextAfterAnswer(t *testing.T) {
 // The chain of Next buttons from the answered pages is the order of the cards
 // in the inbox, and that is the order of submission.
 func TestDecisionNextOrderMatchesInbox(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -108,6 +110,7 @@ func TestDecisionNextOrderMatchesInbox(t *testing.T) {
 }
 
 func TestDecisionNextLastShowsEmptyState(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -120,6 +123,7 @@ func TestDecisionNextLastShowsEmptyState(t *testing.T) {
 }
 
 func TestDecisionNextOnOpenDecision(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -161,6 +165,7 @@ func TestDecisionNextOnOpenDecision(t *testing.T) {
 }
 
 func TestDecisionNextSkipsAnsweredAndExpired(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -188,6 +193,7 @@ func TestDecisionNextSkipsAnsweredAndExpired(t *testing.T) {
 // The order at the same time is the smaller ID first (see also
 // TestOrderDecisionsTieBreaksByID) and a decision is never its own target.
 func TestNextDecisionIDPure(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	open := []*store.Decision{{ID: "a", State: store.DecisionOpen, CreatedAt: at}, {ID: "b", State: store.DecisionOpen, CreatedAt: at}, {ID: "c", State: store.DecisionOpen, CreatedAt: at}}
 	for _, c := range []struct {
@@ -211,6 +217,7 @@ func TestNextDecisionIDPure(t *testing.T) {
 }
 
 func TestDecisionNextViewerAndConflict(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")

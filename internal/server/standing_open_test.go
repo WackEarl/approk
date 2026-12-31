@@ -41,6 +41,7 @@ type revokeAnswer struct {
 // A revocation does not stop a run that is queued or restarting; a run that
 // has finished is none of its business.
 func TestStandingRevocationNamesRestartingRuns(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, windowAction(time.Now().Add(time.Hour)))
 	alice := en.session("alice")
 	q := addRuns(t, en, "queued", store.StateQueued, 1)
@@ -69,6 +70,7 @@ func TestStandingRevocationNamesRestartingRuns(t *testing.T) {
 // At most engine.OpenRunsLimit runs are named; the answer and the page say
 // that there are more.
 func TestStandingRevocationOpenRunsLimit(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		n    int
@@ -98,6 +100,7 @@ func TestStandingRevocationOpenRunsLimit(t *testing.T) {
 
 // The revocation form names the open runs in its message.
 func TestStandingRevocationFormMessage(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, windowAction(time.Now().Add(time.Hour)))
 	alice := en.session("alice")
 	addRuns(t, en, "restart", store.StateRestarting, 2)
@@ -110,6 +113,7 @@ func TestStandingRevocationFormMessage(t *testing.T) {
 // When the open runs cannot be listed the revocation still holds and the
 // answer says that the list is unknown instead of an empty one.
 func TestStandingRevocationOpenRunsUnknown(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, windowAction(time.Now().Add(time.Hour)))
 	alice := en.session("alice")
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(en.cfg.Paths.Data, "approk.db")+"?_pragma=busy_timeout(5000)")

@@ -13,6 +13,7 @@ import (
 // readLog must never read outside the archive of a run, even when the
 // archived definition names a part that points elsewhere.
 func TestReadLogStaysInsideTheArchive(t *testing.T) {
+	t.Parallel()
 	base := t.TempDir()
 	run := filepath.Join(base, "archive", "run")
 	secretDir := filepath.Join(base, "secret")
@@ -33,6 +34,7 @@ func TestReadLogStaysInsideTheArchive(t *testing.T) {
 }
 
 func TestReadLogReadsRunAndPartLogs(t *testing.T) {
+	t.Parallel()
 	run := filepath.Join(t.TempDir(), "run")
 	if err := os.MkdirAll(filepath.Join(run, "parts", "01-first"), 0o700); err != nil {
 		t.Fatal(err)

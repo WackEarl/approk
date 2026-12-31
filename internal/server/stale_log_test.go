@@ -34,6 +34,7 @@ func (s *syncBuffer) String() string {
 // H2: viewing an approval whose isolation changed closes it as stale. That
 // is the normal outcome and must not be logged as a warning.
 func TestStaleApprovalIsNotLoggedAsWarning(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction())
 	var logs syncBuffer
 	en.srv.Config.Handler.(*Server).log = slog.New(slog.NewTextHandler(&logs, nil))
@@ -70,6 +71,7 @@ func TestStaleApprovalIsNotLoggedAsWarning(t *testing.T) {
 // offer Approve or Start dry run then (every click would answer 409); it says
 // why. The API detail carries the reason as well.
 func TestApprovalPageOffersNoButtonsWhenStaleCannotBeSaved(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	var rr runResponse
