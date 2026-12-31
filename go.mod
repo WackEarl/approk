@@ -13,7 +13,7 @@ require (
 	github.com/microcosm-cc/bluemonday v1.0.27
 	github.com/modelcontextprotocol/go-sdk v1.9.1
 	github.com/pquerna/otp v1.5.0
-	github.com/yuin/goldmark/v2 v2.2.0
+	github.com/yuin/goldmark/v2 v2.2.1
 	golang.org/x/crypto v0.62.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.64.0
