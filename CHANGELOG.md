@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.3.0-rc2] - 2026-12-31
+
+Second release candidate of 1.3.0, with changes to the web interface only: the menu, the account page and the order of the approval page (Vikunja 827, 828).
+
+> **Upgrading from 1.3.0-rc1:** replace the binary or the image; there is no migration and no change to the configuration. From 1.2.1 the notes of 1.3.0-rc1 below apply. This is a release candidate: test it before you rely on it.
+
 ### Changed
 
 - The menu entry "Archive" is now called "Decisions", as is the heading of its two tabs; addresses stay the same (Vikunja 828).
@@ -982,7 +988,8 @@ First release candidate: version 1.0.0, stage 1 of the specification.
 - If the isolation check fails with a database error, approving and dry runs are refused. (#6)
 - `TMPDIR` and `GODEBUG` are no longer allowed as action environment, and code, inputs and outputs are accessed without following symbolic links. (#6)
 
-[Unreleased]: https://github.com/WackEarl/approk/compare/v1.3.0-rc1...HEAD
+[Unreleased]: https://github.com/WackEarl/approk/compare/v1.3.0-rc2...HEAD
+[1.3.0-rc2]: https://github.com/WackEarl/approk/compare/v1.3.0-rc1...v1.3.0-rc2
 [1.3.0-rc1]: https://github.com/WackEarl/approk/compare/v1.2.1...v1.3.0-rc1
 [1.2.1]: https://github.com/WackEarl/approk/compare/v1.2.0...v1.2.1
 [1.2.1-rc1]: https://github.com/WackEarl/approk/compare/v1.2.0...v1.2.1-rc1
