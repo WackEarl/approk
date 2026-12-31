@@ -59,7 +59,6 @@
         <span class="lbl signed">Signed in as <span class="uname">{{vis .User.Username}}</span> <span class="chip">{{.User.Role}}</span></span>
         <a href="/account"{{if eq .Section "account"}} aria-current="page"{{end}}>Account</a>
         {{if .Admin}}<a href="/admin"{{if eq .Section "admin"}} aria-current="page"{{end}}>Admin</a>{{end}}
-        <button type="button" class="nav-theme" id="theme-toggle">Dark theme</button>
         <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link">Sign out</button></form>
       </div>
     </div>

@@ -53,12 +53,15 @@ func TestNavGroups(t *testing.T) {
 			t.Errorf("%s: links %v, want %v", who, got, want)
 		}
 		contains(t, nav, `class="grp grp-main"`, `aria-controls="nav-system"`, `id="nav-system"`, `aria-controls="nav-user"`, `id="nav-user"`,
-			`>Decisions</a>`, `id="theme-toggle">Dark theme</button>`, `>Sign out</button>`, `Signed in as <span class="uname">`+who+`</span>`)
+			`>Decisions</a>`, `>Sign out</button>`, `Signed in as <span class="uname">`+who+`</span>`)
 		if strings.Contains(nav, `role="menu`) {
 			t.Errorf("%s: the groups are lists of links, not menus", who)
 		}
-		if order := []int{strings.Index(nav, `id="theme-toggle"`), strings.Index(nav, `>Sign out<`)}; order[0] < strings.Index(nav, `href="/account"`) || order[1] < order[0] {
-			t.Errorf("%s: the user group must be Account, theme, Sign out", who)
+		if out := strings.Index(nav, `>Sign out<`); out < strings.Index(nav, `href="/account"`) || out < strings.Index(nav, `href="/admin"`) {
+			t.Errorf("%s: the user group must be Account, Admin, Sign out", who)
+		}
+		if strings.Contains(nav, "theme-toggle") {
+			t.Errorf("%s: the navigation has a theme switch", who)
 		}
 	}
 

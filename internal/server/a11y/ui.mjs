@@ -152,24 +152,25 @@ async function themeState(page) {
 }
 
 async function themeSuite() {
-  // Signed out the header has the icon button, signed in the user menu has the
-  // entry: both are checked.
+  // Signed out the header has the icon button, signed in the account page has
+  // the button: both are checked.
   const cases = [false, true].flatMap((guest) => [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]].map(([s, w]) => [s, w, guest]));
   for (const [scheme, width, guest] of cases) {
     const tag = `[${scheme} system, ${width}px${guest ? ", signed out" : ""}]`;
     const options = { colorScheme: scheme, viewport: { width, height: width < 500 ? 844 : 800 } };
     const ctx = guest ? await browser.newContext(options) : await newContext(browser, base, options);
     const labelFor = (to) => guest ? `Switch to ${to} theme` : `${to[0].toUpperCase()}${to.slice(1)} theme`;
-    const open = async (p) => { if (!guest) await openNav(p, "#theme-toggle"); };
     const page = await ctx.newPage();
     await page.goto(base + (guest ? "/" : "/admin"), { waitUntil: "load" });
 
-    if (!guest) check(!(await themeState(page)).visible, `${tag} the theme entry is inside the closed menu`);
     if (width < 500) await headerEnd(page, tag, guest);
-    await open(page);
+    if (!guest) {
+      check(await page.locator("#theme-toggle").count() === 0, `${tag} only the account page has the theme button`);
+      await page.goto(base + "/account", { waitUntil: "load" });
+    }
     let s = await themeState(page);
     check(!s.select, `${tag} no theme dropdown`);
-    check(s.visible, `${tag} theme toggle visible ${guest ? "without opening a menu" : "in the open menu"}`);
+    check(s.visible, `${tag} theme toggle visible ${guest ? "without opening a menu" : "on the account page"}`);
     check(s.stored === null && s.dataTheme === "", `${tag} first visit follows the browser (stored ${s.stored}, data-theme "${s.dataTheme}")`);
     const firstBg = s.bg;
     const next = scheme === "light" ? "dark" : "light";
@@ -184,7 +185,6 @@ async function themeSuite() {
     check(s.stored === other && s.dataTheme === other, `${tag} click switches to ${other} (stored ${s.stored}, data-theme "${s.dataTheme}")`);
     check(s.bg !== firstBg, `${tag} click changes the colours (${firstBg} -> ${s.bg})`);
     check(s.label === labelFor(scheme), `${tag} label after click "${s.label}"`);
-    if (!guest) check(s.visible, `${tag} switching the theme leaves the menu open`);
     await shot(page, `theme-${scheme}-${width}-after`);
 
     // Keyboard: focus the toggle and press Enter, then Space.
@@ -195,7 +195,7 @@ async function themeSuite() {
       document.body.focus();
       document.body.removeAttribute("tabindex");
     });
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 60; i++) {
       if (await page.evaluate(() => document.activeElement?.id === "theme-toggle")) break;
       await page.keyboard.press("Tab");
     }
@@ -213,7 +213,6 @@ async function themeSuite() {
 
     // Reload keeps the choice.
     await page.reload({ waitUntil: "load" });
-    await open(page);
     s = await themeState(page);
     check(s.dataTheme === other, `${tag} reload keeps ${other} (data-theme "${s.dataTheme}")`);
     await ctx.close();
@@ -224,8 +223,7 @@ async function themeSuite() {
     const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width: 1280, height: 800 } });
     await ctx.addInitScript(() => localStorage.setItem("approk-theme", "system"));
     const page = await ctx.newPage();
-    await page.goto(base + "/admin", { waitUntil: "load" });
-    await openNav(page, "#theme-toggle");
+    await page.goto(base + "/account", { waitUntil: "load" });
     let s = await themeState(page);
     check(s.dataTheme === "", `[stored system, ${scheme} system] follows the browser (data-theme "${s.dataTheme}")`);
     const want = scheme === "light" ? "dark" : "light";
@@ -241,9 +239,8 @@ async function themeSuite() {
     const ctx = await newContext(browser, base, { colorScheme: "light", viewport: { width: 1280, height: 800 } });
     const a = await ctx.newPage();
     const b = await ctx.newPage();
-    await a.goto(base + "/admin", { waitUntil: "load" });
-    await b.goto(base + "/admin", { waitUntil: "load" });
-    await openNav(b, "#theme-toggle");
+    await a.goto(base + "/account", { waitUntil: "load" });
+    await b.goto(base + "/account", { waitUntil: "load" });
     await click(b, "#theme-toggle", "[two tabs]");
     await a.waitForFunction(() => document.documentElement.dataset.theme === "dark", null, { timeout: 3000 }).catch(() => {});
     const s = await themeState(a);
@@ -1317,8 +1314,7 @@ async function navSuite() {
 
         await look("closed");
         await shot(page, `nav-${scheme}-${width}-${js ? "js" : "plain"}-closed`);
-        const theme = `${scheme === "light" ? "Dark" : "Light"} theme`;
-        const all = [...entries, ...system, "Account", "Admin", ...(js ? [theme] : []), "Sign out"];
+        const all = [...entries, ...system, "Account", "Admin", "Sign out"];
         if (!js) {
           const got = (await shown()).map(name);
           check(got.join() === all.join(), `${tag} all groups are shown (${got.join(", ")})`);
@@ -1336,9 +1332,6 @@ async function navSuite() {
           check(order.join() === all.join(), `${tag} Tab order ${order.join(", ")}`);
           await look("open menu");
           await shot(page, `nav-${scheme}-${width}-open`);
-          await page.click("#theme-toggle");
-          check((await expanded()) === "site-menu", `${tag} switching the theme leaves the menu open`);
-          await page.click("#theme-toggle");
           await page.keyboard.press("Escape");
           check((await expanded()) === "" && (await focused()) === "site-menu", `${tag} Escape closes the menu and gives its button the focus`);
         } else {
@@ -1347,7 +1340,7 @@ async function navSuite() {
           await fromStart();
           const order = await tabbed(6);
           check(order.slice(0, 5).join() === [...entries, "System"].join(), `${tag} Tab order ${order.join(", ")}`);
-          for (const [id, inside] of [["nav-system", system], ["nav-user", ["Account", "Admin", theme, "Sign out"]]]) {
+          for (const [id, inside] of [["nav-system", system], ["nav-user", ["Account", "Admin", "Sign out"]]]) {
             const button = `[aria-controls="${id}"]`;
             await page.focus(button);
             await page.keyboard.press("Enter");
@@ -1363,9 +1356,6 @@ async function navSuite() {
           // The open panel may lie over the other button when the header wraps.
           await page.locator('[aria-controls="nav-user"]').dispatchEvent("click");
           check((await expanded()) === "nav-user", `${tag} at most one group is open (${await expanded()})`);
-          await page.click("#theme-toggle");
-          check((await expanded()) === "nav-user", `${tag} switching the theme leaves the group open`);
-          await page.click("#theme-toggle");
           await page.mouse.click(5, 790);
           check((await expanded()) === "", `${tag} a click beside the group closes it`);
         }

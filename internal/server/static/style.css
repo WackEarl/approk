@@ -267,19 +267,19 @@ html.js .theme-toggle { display: inline-flex; }
   :root:not([data-theme="light"]) .theme-toggle .theme-icon-moon { display: none; }
 }
 
-/* Site header. Wide screens: logo, navigation and theme switch in one row.
+/* Site header. Wide screens: logo and navigation in one row (signed out: the theme switch).
    Narrow screens with JavaScript: one row with logo, inbox badge and a menu
-   button; navigation and theme switch open below it (see app.js). Without
+   button; the navigation opens below it (see app.js). Without
    JavaScript the narrow header keeps the wrapped layout. */
 .site-menu { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
 /* The navigation in groups. Without JavaScript all groups are shown and wrap. With it, wide screens fold "System" and the user into a
    drop-down and narrow screens show all groups inside the one menu. */
 .site-menu > nav { flex: 1; min-width: 0; gap: .25rem .5rem; }
 .grp, .dd-panel { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; min-width: 0; max-width: 100%; }
-.site-menu nav a, .site-menu nav button.link, .site-menu nav .nav-theme { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; min-width: 2.75rem; }
-.nav-theme, .dd-btn { border: 0; background: none; color: var(--muted); font: inherit; font-weight: 500; padding: .4rem .7rem; border-radius: var(--radius); }
-.nav-theme:hover, .dd-btn:hover { background: var(--surface-2); color: var(--fg); }
-.dd-btn, html:not(.js) .site-menu nav .nav-theme { display: none; }
+.site-menu nav a, .site-menu nav button.link { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; min-width: 2.75rem; }
+.dd-btn { border: 0; background: none; color: var(--muted); font: inherit; font-weight: 500; padding: .4rem .7rem; border-radius: var(--radius); }
+.dd-btn:hover { background: var(--surface-2); color: var(--fg); }
+.dd-btn { display: none; }
 .lbl { color: var(--muted); font-size: .8rem; font-weight: 600; padding: 0 .25rem; }
 .lbl.signed { display: none; }
 .who { display: flex; align-items: center; gap: .65rem; min-width: 0; max-width: 100%; padding: .25rem; }
@@ -304,10 +304,10 @@ html.js .theme-toggle { display: inline-flex; }
   html.js .dd-system .lbl, html.js .dd-user .who { display: none; }
   html.js .lbl.signed { display: block; padding: .35rem .5rem; }
   html.js .dd-panel form.inline { display: block; }
-  html.js .site-menu nav .dd-panel button.link, html.js .site-menu nav .dd-panel .nav-theme { display: flex; width: 100%; text-align: left; }
+  html.js .site-menu nav .dd-panel button.link { display: flex; width: 100%; text-align: left; }
   /* The entries of a drop-down, in the text colour. */
-  html.js .site-menu nav .dd-panel a, html.js .site-menu nav .dd-panel button.link, html.js .site-menu nav .dd-panel .nav-theme { padding: .3rem .5rem; }
-  html.js .site-menu nav .dd-panel a:not([aria-current="page"]), html.js .site-menu nav .dd-panel button.link, html.js .site-menu nav .dd-panel .nav-theme { color: var(--fg); }
+  html.js .site-menu nav .dd-panel a, html.js .site-menu nav .dd-panel button.link { padding: .3rem .5rem; }
+  html.js .site-menu nav .dd-panel a:not([aria-current="page"]), html.js .site-menu nav .dd-panel button.link { color: var(--fg); }
 }
 /* The account page: the name with its mark, then one card per subject. */
 .account-head { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; }
@@ -316,6 +316,8 @@ html.js .theme-toggle { display: inline-flex; }
 .account > :last-child { margin-bottom: 0; }
 .secstate { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
 .state[hidden] { display: none; }
+/* Without JavaScript the theme button would do nothing. */
+html:not(.js) .account #theme-toggle { display: none; }
 .account button { min-height: 2.75rem; min-width: 2.75rem; }
 .account input:not([type=checkbox]):not([type=hidden]) { min-height: 2.75rem; }
 .account form.card, .account #push { background: none; border: 0; padding: 0; margin: .75rem 0; box-shadow: none; }
@@ -343,8 +345,8 @@ nav.tabs a[aria-current="page"] { color: var(--fg); background: none; border-bot
   html.js .site-menu { display: none; flex: 1 0 100%; flex-direction: column; align-items: stretch; gap: 0; padding-top: .25rem; border-top: 1px solid var(--line); }
   html.js .site-menu.is-open { display: flex; }
   html.js .site-menu nav { flex-direction: column; align-items: stretch; gap: 0; }
-  html.js .site-menu nav a, html.js .site-menu nav button.link, html.js .site-menu nav .nav-theme { display: flex; align-items: center; gap: .4rem; width: 100%; min-height: 2.75rem; padding: .3rem .5rem; text-align: left; }
-  html.js .site-menu nav a:not([aria-current="page"]), html.js .site-menu nav button.link, html.js .site-menu nav .nav-theme { color: var(--fg); }
+  html.js .site-menu nav a, html.js .site-menu nav button.link { display: flex; align-items: center; gap: .4rem; width: 100%; min-height: 2.75rem; padding: .3rem .5rem; text-align: left; }
+  html.js .site-menu nav a:not([aria-current="page"]), html.js .site-menu nav button.link { color: var(--fg); }
   html.js .site-menu nav form.inline { display: block; }
   html.js .site-menu .grp, html.js .site-menu .dd-panel { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 0; }
   html.js .site-menu .grp { padding: .35rem 0; border-top: 1px solid var(--line); }

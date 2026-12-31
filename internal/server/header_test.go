@@ -112,8 +112,8 @@ func TestMobileHeaderMenuToggle(t *testing.T) {
 	if !strings.Contains(menu, "<nav") {
 		t.Error("navigation must be inside #site-menu")
 	}
-	if strings.Contains(menu, `class="theme-toggle"`) || !strings.Contains(menu, `class="nav-theme" id="theme-toggle"`) {
-		t.Error("the menu must hold the theme entry, not the icon button of the sign-in page")
+	if strings.Contains(menu, "theme-toggle") {
+		t.Error("the menu must not hold a theme switch")
 	}
 	if !strings.Contains(layout, `class="theme-toggle" id="theme-toggle"`) {
 		t.Error("layout.html has no theme toggle #theme-toggle for the sign-in page")
