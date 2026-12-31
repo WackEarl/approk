@@ -45,6 +45,7 @@ func themeVars(t *testing.T, css string) map[string]map[string]string {
 }
 
 func TestDarkThemeBlocksDeclareTheSameColours(t *testing.T) {
+	t.Parallel()
 	th := themeVars(t, readStyle(t))
 	media, forced := th["dark(media)"], th["dark(forced)"]
 	if len(media) == 0 {
@@ -71,6 +72,7 @@ func TestDarkThemeBlocksDeclareTheSameColours(t *testing.T) {
 // Text pairs at least 4.5:1 (SC 1.4.3) and the borders of controls at least
 // 3:1 (SC 1.4.11), for the tokens the soft green style introduced.
 func TestStyleTokensMeetWCAGAA(t *testing.T) {
+	t.Parallel()
 	text := [][2]string{
 		{"--fg", "--bg"}, {"--fg", "--card"}, {"--fg", "--surface-2"},
 		{"--muted", "--bg"}, {"--muted", "--card"}, {"--muted", "--surface-2"},
@@ -115,6 +117,7 @@ func TestStyleTokensMeetWCAGAA(t *testing.T) {
 // The accent is the green of the approk logo: same hue family (green is the
 // dominant channel) and the logo colour itself stays available as --brand.
 func TestAccentIsTheLogoGreen(t *testing.T) {
+	t.Parallel()
 	th := themeVars(t, readStyle(t))
 	if got := th["light"]["--brand"]; got != "#28af45" {
 		t.Errorf("--brand = %q, want the logo green #28af45", got)
@@ -148,6 +151,7 @@ func hexByte(s string) int {
 // Buttons and fields share one radius, cards and sections the next larger
 // one, and nothing is a pill.
 func TestRadiusScale(t *testing.T) {
+	t.Parallel()
 	css := readStyle(t)
 	for _, tok := range []string{"--radius-sm: 6px", "--radius: 8px", "--radius-lg: 12px"} {
 		if !strings.Contains(css, tok) {
@@ -197,6 +201,7 @@ func TestRadiusScale(t *testing.T) {
 // Every status that has a colour also has an icon, so the state never relies
 // on colour alone (SC 1.4.1), and every run state of the store is covered.
 func TestStatusBadgesHaveColourAndIcon(t *testing.T) {
+	t.Parallel()
 	css := readStyle(t)
 	if !strings.Contains(css, ".state::before") || !strings.Contains(css, "mask:") {
 		t.Fatal("style.css: .state has no icon pseudo-element")
@@ -233,6 +238,7 @@ func TestStatusBadgesHaveColourAndIcon(t *testing.T) {
 }
 
 func TestAdminShowsUserStateAsBadge(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	_, body := en.session("admin").page("/admin")
 	if !strings.Contains(body, `<span class="state active">`) {
@@ -248,6 +254,7 @@ func TestAdminShowsUserStateAsBadge(t *testing.T) {
 }
 
 func TestNavSection(t *testing.T) {
+	t.Parallel()
 	for path, want := range map[string]string{
 		"/": "inbox", "/approvals/ap1": "inbox", "/submissions/s1": "inbox",
 		"/actions": "actions", "/actions/backup": "actions",
@@ -263,6 +270,7 @@ func TestNavSection(t *testing.T) {
 }
 
 func TestHeaderMarksTheCurrentSection(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction(), hello())
 	admin := en.session("admin")
 	for path, href := range map[string]string{
@@ -282,6 +290,7 @@ func TestHeaderMarksTheCurrentSection(t *testing.T) {
 
 // The fonts come from the server itself (the CSP only allows 'self').
 func TestFontsAreSelfHosted(t *testing.T) {
+	t.Parallel()
 	css := readStyle(t)
 	if strings.Contains(css, "fonts.googleapis") || strings.Contains(css, "fonts.gstatic") || regexp.MustCompile(`url\(["']?https?:`).MatchString(css) {
 		t.Error("style.css loads a resource from another host")
@@ -318,6 +327,7 @@ func TestFontsAreSelfHosted(t *testing.T) {
 }
 
 func TestFontLicensesShipWithTheFonts(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	for _, f := range []string{"OFL-Poppins.txt", "OFL-DMSans.txt", "OFL-JetBrainsMono.txt"} {
 		resp, err := http.Get(en.srv.URL + "/static/fonts/" + f)
@@ -335,6 +345,7 @@ func TestFontLicensesShipWithTheFonts(t *testing.T) {
 // The layout preloads fonts that the style sheet really declares, and the
 // service worker keeps every font for offline use.
 func TestPreloadedAndCachedFontsExist(t *testing.T) {
+	t.Parallel()
 	layout, _ := os.ReadFile("templates/layout.html")
 	sw, _ := os.ReadFile("static/sw.js")
 	css := readStyle(t)

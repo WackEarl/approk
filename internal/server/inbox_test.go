@@ -79,6 +79,7 @@ func adhocApproval(t *testing.T, en *env) {
 }
 
 func TestInboxShowsOpenDecision(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true, ShareDocument: true}))
 	alice := webLogin(t, en, "alice")
@@ -109,6 +110,7 @@ func TestInboxShowsOpenDecision(t *testing.T) {
 }
 
 func TestInboxDecisionAnsweredOrExpiredDisappears(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -132,6 +134,7 @@ func TestInboxDecisionAnsweredOrExpiredDisappears(t *testing.T) {
 // The decisions come in the order they were submitted, whatever their
 // deadlines are.
 func TestInboxDecisionOrder(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -159,6 +162,7 @@ func TestInboxDecisionOrder(t *testing.T) {
 
 // At the same time the smaller ID comes first (the order is a pure function).
 func TestOrderDecisionsTieBreaksByID(t *testing.T) {
+	t.Parallel()
 	at := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	ds := []*store.Decision{
 		{ID: "c", CreatedAt: at.Add(time.Minute), ExpiresAt: at.Add(time.Hour)},
@@ -176,6 +180,7 @@ func TestOrderDecisionsTieBreaksByID(t *testing.T) {
 }
 
 func TestInboxCountsApprovalsAndDecisions(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true, ShareDocument: true}))
 	alice := webLogin(t, en, "alice")
@@ -196,6 +201,7 @@ func TestInboxCountsApprovalsAndDecisions(t *testing.T) {
 }
 
 func TestInboxEmptyState(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	alice := webLogin(t, en, "alice")
 	_, page := alice.page("/")
@@ -207,6 +213,7 @@ func TestInboxEmptyState(t *testing.T) {
 }
 
 func TestInboxNewDocuments(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true, ShareDocument: true, SubmitAdhoc: true, Actions: []string{"*"}}))
 	alice := webLogin(t, en, "alice")
@@ -288,6 +295,7 @@ func TestInboxNewDocuments(t *testing.T) {
 // but documents do not count in the header. With only new documents the inbox
 // does not say that nothing is waiting.
 func TestInboxDocumentsCounterAndLimit(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{ShareDocument: true}))
 	alice := webLogin(t, en, "alice")
@@ -311,6 +319,7 @@ func TestInboxDocumentsCounterAndLimit(t *testing.T) {
 // Invisible and direction-changing characters of a title are shown, not obeyed
 // (values written straight into the store).
 func TestInboxShowsHiddenControls(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	en.client("bot", store.Permissions{})
 	alice := webLogin(t, en, "alice")
@@ -326,6 +335,7 @@ func TestInboxShowsHiddenControls(t *testing.T) {
 
 // The API list of approvals stays a list of approvals.
 func TestInboxApiUnchanged(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true, ShareDocument: true}))
 	adhocApproval(t, en)
@@ -364,6 +374,7 @@ func TestInboxApiUnchanged(t *testing.T) {
 // The card of a run approval says what its reviews say; no other card has the
 // badge.
 func TestInboxReviewBadge(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true, ShareDocument: true, SubmitAdhoc: true, SubmitAction: true}))
 	alice := webLogin(t, en, "alice")

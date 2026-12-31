@@ -17,6 +17,7 @@ import (
 	"github.com/WackEarl/approk/internal/executor"
 	"github.com/WackEarl/approk/internal/secretbox"
 	"github.com/WackEarl/approk/internal/store"
+	"github.com/WackEarl/approk/internal/store/storetest"
 	"gopkg.in/yaml.v3"
 )
 
@@ -78,9 +79,15 @@ executors:
 }
 
 func (en *env) open() {
-	st, err := store.Open(context.Background(), filepath.Join(en.dbDir, "approk.db"))
-	if err != nil {
-		en.t.Fatal(err)
+	// The first open starts from the migrated template, a reopen keeps the data.
+	var st *store.Store
+	if path := filepath.Join(en.dbDir, "approk.db"); len(en.opened) == 0 {
+		st = storetest.Open(en.t, path)
+	} else {
+		var err error
+		if st, err = store.Open(context.Background(), path); err != nil {
+			en.t.Fatal(err)
+		}
 	}
 	en.st = st
 	// The users of the tests exist as rows: a vote only counts while its user

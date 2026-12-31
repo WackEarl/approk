@@ -16,6 +16,7 @@ func submitScriptArgs(code string) string {
 
 // A decided approval says "approved", not "approval approved".
 func TestDecidedApprovalStatusDoesNotRepeatApproval(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, argsAction())
 	_, apID := requestCall(t, en, map[string]any{"server": "box"})
 	alice := webLogin(t, en, "alice")
@@ -33,6 +34,7 @@ func TestDecidedApprovalStatusDoesNotRepeatApproval(t *testing.T) {
 
 // Long values are expanded by default, and the toggle can fold them.
 func TestLongArgumentValuesAreExpandedByDefault(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, argsAction())
 	_, apID := requestCall(t, en, map[string]any{"arguments": callArguments(longScript(40))})
 	_, body := webLogin(t, en, "alice").page("/approvals/" + apID)
@@ -53,6 +55,7 @@ func callToolArguments(inner string) string {
 // A string value that is itself a JSON object is shown as a structure, with
 // the parts of the inner tool as cards, like a direct submission.
 func TestNestedJSONStringIsStructured(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, argsAction())
 	inner := submitScriptArgs("set -e\numask 077\necho hi")
 	runID, apID := requestCall(t, en, map[string]any{"server": "approk", "tool": "call_tool", "arguments": callToolArguments(inner)})
@@ -89,6 +92,7 @@ func TestNestedJSONStringIsStructured(t *testing.T) {
 // A nested JSON array is structured too, and a string that only looks like
 // JSON stays text.
 func TestNestedJSONArrayAndNonJSONStrings(t *testing.T) {
+	t.Parallel()
 	v := paramView(map[string]string{"arguments": `{"list":"[1,{\"a\":2}]","broken":"{not json","plain":"{oops","num":"12","obj":"{}"}`})
 	if v.Args == nil {
 		t.Fatal("no structured arguments")
@@ -112,6 +116,7 @@ func TestNestedJSONArrayAndNonJSONStrings(t *testing.T) {
 
 // Markup inside a nested JSON string is text.
 func TestNestedJSONStringIsEscaped(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, argsAction())
 	evil := `<script>alert(1)</script><img src=x onerror=alert(2)>`
 	inner := `{"parts":[{"category":` + jsonString(evil) + `,"code":` + jsonString("echo\n"+evil) + `}],` + jsonString(evil) + ":" + jsonString(evil) + "}"

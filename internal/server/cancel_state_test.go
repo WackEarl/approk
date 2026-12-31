@@ -12,6 +12,7 @@ import (
 // and so is its approval. Nobody denied it: the API, MCP, the inbox and both
 // pages must not say so.
 func TestCancelledRunApprovalIsNotDenied(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}, Cancel: true}))
 	var run runResponse
@@ -100,6 +101,7 @@ func TestCancelledRunApprovalIsNotDenied(t *testing.T) {
 
 // The refusal of a late approval of a withdrawn run names the state.
 func TestLateApprovalOfACancelledRunIsRefusedAsCancelled(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}, Cancel: true}))
 	var run runResponse

@@ -18,15 +18,16 @@ import (
 // undoEnv is newEnv where an answer can be taken back for the time window.
 func undoEnv(t *testing.T, window time.Duration) *env {
 	t.Helper()
-	configure = func(c *config.Config) { c.Decisions.UndoWindow = new(config.Duration(window)) }
-	defer func() { configure = nil }()
-	return newEnv(t)
+	var opts envOptions
+	opts.configure = func(c *config.Config) { c.Decisions.UndoWindow = new(config.Duration(window)) }
+	return newEnvWith(t, opts)
 }
 
 // While an answer can be taken back every client sees an open decision, over
 // REST and MCP, alone and in lists, also with read_all_decisions; a user sees
 // the answer and until when.
 func TestDecisionUndoWhoSeesTheAnswer(t *testing.T) {
+	t.Parallel()
 	en := undoEnv(t, time.Minute)
 	owner := en.client("bot", store.Permissions{AskDecision: true})
 	reader := en.client("reader", store.Permissions{ReadAllDecisions: true})
@@ -84,6 +85,7 @@ func TestDecisionUndoWhoSeesTheAnswer(t *testing.T) {
 
 // Once the answer is final the client reads it and undo_until is gone.
 func TestDecisionUndoWindowOver(t *testing.T) {
+	t.Parallel()
 	en := undoEnv(t, 300*time.Millisecond)
 	bot, alice := en.bearer(en.client("bot", store.Permissions{AskDecision: true})), en.session("alice")
 	path := "/api/v1/decisions/" + webDecision(t, bot, nil)
@@ -121,6 +123,7 @@ func (c *caller) undo(id string) (int, string, string) {
 }
 
 func TestDecisionUndoRefusedOverREST(t *testing.T) {
+	t.Parallel()
 	en := undoEnv(t, time.Minute)
 	tok := en.client("bot", store.Permissions{AskDecision: true, ReadAllDecisions: true})
 	bot, alice := en.bearer(tok), en.session("alice")
@@ -200,6 +203,7 @@ func undoNotice(page string) (ids, texts []string) {
 // The notice is on the three pages for the person who answered, the newest
 // answer first, and for nobody else. The inbox and the counter go on.
 func TestDecisionUndoNotice(t *testing.T) {
+	t.Parallel()
 	en := undoEnv(t, time.Minute)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -272,6 +276,7 @@ func TestDecisionUndoNotice(t *testing.T) {
 
 // The page after an undo is the form with the answer that was taken back.
 func TestDecisionUndoPrefill(t *testing.T) {
+	t.Parallel()
 	en := undoEnv(t, time.Minute)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -321,10 +326,11 @@ const undoBrowserWindow = 20 * time.Second
 // TestDecisionUndoBrowser: the notice at the bottom at 390 px, with and
 // without JavaScript: it covers no control at the end of the page, nothing
 // moves when it ends, and Undo is large enough and never covered.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestDecisionUndoBrowser(t *testing.T) {
-	configure = func(c *config.Config) { c.Decisions.UndoWindow = new(config.Duration(undoBrowserWindow)) }
-	t.Cleanup(func() { configure = nil })
-	uiBrowserWith(t, "undo", func(en *env) []string {
+	var opts envOptions
+	opts.configure = func(c *config.Config) { c.Decisions.UndoWindow = new(config.Duration(undoBrowserWindow)) }
+	uiBrowserOn(t, opts, browserActions(), "undo", func(en *env) []string {
 		bot := en.bearer(en.client("browser-bot", store.Permissions{AskDecision: true}))
 		paths := []string{"/decisions/" + webDecision(t, bot, func(m map[string]any) {
 			multipleOf(1, 3)(m)

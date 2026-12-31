@@ -3,13 +3,6 @@
   {{template "riskribbon" (dict "Risk" $risk "Parts" (len $parts) "Quiet" true)}}
   <h1>{{vis $d.Run.Title}}</h1>
   {{template "riskhint" (dict "Risk" $risk "Confirm" $pending)}}
-  {{with .Data.ReviewStatus}}<div class="reviewbox {{.Class}}">
-    <a class="reviewlink" href="#reviews"><span class="state {{.Class}}">{{.Head}}</span> {{with .Extra}}<span class="muted">{{vis .}}</span> {{end}}<span class="go">{{.Link}}</span></a>
-    {{with .Comment}}<p class="reviewcomment">{{vis .}}</p>{{end}}
-  </div>{{end}}
-  {{/* Its own line, whatever the risk is: a neutral chip, because similar is not safe. The numbers are those of the diff below. */}}
-  {{with .Data.Similar}}<a class="similarlink" href="#similar"><span class="chip">{{.Count}} similar before, closest: {{with .Changed}}{{if $.Data.Similar.Same}}no line differs{{else}}<span aria-hidden="true">+{{.Added}} &minus;{{.Removed}} lines</span><span class="sr-only">{{.Added}} line{{if ne .Added 1}}s{{end}} added, {{.Removed}} removed</span>{{end}}{{else}}not compared{{end}}</span> <span class="go">Show details</span></a>{{end}}
-  {{template "warnings" $d.Run.Warnings}}
   <dl class="kv">
     <dt>Requested by</dt><dd>{{vis .Data.Requester}}</dd>
     {{template "highlights" $d.Run}}
@@ -20,6 +13,15 @@
     <dt>Status</dt><dd><span class="state {{$d.Run.State}}">{{$d.Run.State}}</span>{{if eq $d.Run.State "stale"}}{{with $d.Run.Message}} – {{.}}{{end}}{{else if and (ne $d.Approval.State "pending") (ne $d.Approval.State "cancelled")}} · {{$d.Approval.State}}{{end}}</dd>
     {{if gt $d.Approval.Required 1}}<dt>Approvals</dt><dd>{{$d.Approval.Given}} of {{$d.Approval.Required}} approved{{range $d.Approval.Votes}}<br>{{.Username}}: {{.Decision}}, {{when .At}}{{with .Comment}}: &ldquo;{{.}}&rdquo;{{end}}{{if and $pending (not .Counts) (eq .Decision "approve")}} <span class="muted">(does not count: not an active approver any more)</span>{{end}}{{with .ConfirmedCategories}} (categories: {{range $k, $v := .}}{{$k}} {{$v}}; {{end}}){{end}}{{end}}</dd>{{end}}
   </dl>
+  {{template "warnings" $d.Run.Warnings}}
+  {{with .Data.ReviewStatus}}<div class="reviewbox {{.Class}}">
+    <span class="mrib">{{if eq .Class "succeeded"}}{{template "icon" "safe"}}{{else if eq .Class "failed"}}{{template "icon" "cross"}}{{else if eq .Class "stale"}}{{template "icon" "irreversible"}}{{else}}{{template "infoicon"}}{{end}}{{.Head}}</span>
+    {{with .Extra}}<p class="muted reviewby">{{vis .}}</p>{{end}}
+    {{with .Comment}}<p class="reviewcomment">{{vis .}}</p>{{end}}
+    <a class="reviewlink" href="#reviews"><span class="go">{{.Link}}</span></a>
+  </div>{{end}}
+  {{/* Its own line, whatever the risk is: a neutral chip, because similar is not safe. The numbers are those of the diff below. */}}
+  {{with .Data.Similar}}<a class="similarlink" href="#similar"><span class="chip">{{.Count}} similar before, closest: {{with .Changed}}{{if $.Data.Similar.Same}}no line differs{{else}}<span aria-hidden="true">+{{.Added}} &minus;{{.Removed}} lines</span><span class="sr-only">{{.Added}} line{{if ne .Added 1}}s{{end}} added, {{.Removed}} removed</span>{{end}}{{else}}not compared{{end}}</span> <span class="go">Show details</span></a>{{end}}
   {{$by := ""}}{{$via := ""}}{{with $d.Run.Display}}{{$by = .RequestedBy}}{{$via = .Via}}{{end}}{{template "reason" (dict "Text" $d.Run.Reason "By" $by "Via" $via "Fold" false)}}
   {{template "params" $d.Run}}
   <details class="info">

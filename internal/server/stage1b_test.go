@@ -94,6 +94,7 @@ func hidden() action.Action {
 }
 
 func TestMCPAuth(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	for name, hdr := range map[string]string{"none": "", "bad token": "Bearer apk_00000000_" + strings.Repeat("0", 48)} {
 		r, _ := http.NewRequest(http.MethodPost, en.srv.URL+"/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
@@ -119,6 +120,7 @@ func TestMCPAuth(t *testing.T) {
 }
 
 func TestMCPToolsFollowRights(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello(), auto(), hidden())
 	narrow := toolNames(t, en.mcp(en.client("narrow", store.Permissions{Actions: []string{"hello", "hidden"}})))
 	for _, want := range []string{"approk_list_actions", "action_hello", "approk_run_action", "approk_get_run", "approk_get_logs", "approk_list_runs", "approk_get_approval"} {
@@ -155,6 +157,7 @@ func TestMCPToolsFollowRights(t *testing.T) {
 }
 
 func TestMCPRunFlow(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	en := newEnv(t, hello(), auto())
 	cs := en.mcp(en.client("bot", store.Permissions{Actions: []string{"*"}}))
@@ -207,6 +210,7 @@ func TestMCPRunFlow(t *testing.T) {
 }
 
 func TestMCPSubmitAndShare(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	cs := en.mcp(en.client("bot", store.Permissions{SubmitAdhoc: true, SubmitAction: true, ShareDocument: true, ReadAudit: true, Cancel: true}))
 	sub := map[string]any{"title": "Check disk", "reason": "test", "parts": []any{map[string]any{
@@ -244,6 +248,7 @@ func TestMCPSubmitAndShare(t *testing.T) {
 // A client has one open ad-hoc request per title: the second one is refused
 // with the run id of the first (MCP and REST), until the first is cancelled.
 func TestMCPSubmitScriptSameTitle(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	tok := en.client("bot", store.Permissions{SubmitAdhoc: true, Cancel: true})
 	cs := en.mcp(tok)
@@ -322,6 +327,7 @@ func readSSE(t *testing.T, body io.Reader) []sseEvent {
 }
 
 func TestLiveLogStream(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	slow := action.Action{ID: "slow", Title: "Slow", Approval: action.ApprovalNone,
 		Parts: []action.Part{part("s", action.Safe, "echo one; sleep 0.6; echo two")}}
@@ -395,6 +401,7 @@ func TestLiveLogStream(t *testing.T) {
 }
 
 func TestReadFromKeepsPartialLines(t *testing.T) {
+	t.Parallel()
 	p := t.TempDir() + "/run.log"
 	writeFile(t, p, "a\r\nb\npart")
 	s, n := readFrom(p, 0, false)
@@ -427,6 +434,7 @@ func (en *env) login(user, pw, code string) (int, map[string]any) {
 // Guessing the password or the code while disabling or confirming TOTP with a
 // valid session is throttled like a login, without locking the real login.
 func TestTOTPChangesAreThrottled(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	alice := en.session("alice")
 	var setup totpSetup
@@ -469,6 +477,7 @@ func TestTOTPChangesAreThrottled(t *testing.T) {
 }
 
 func TestTOTPFlow(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	alice := en.session("alice")
 	var setup totpSetup
@@ -528,6 +537,7 @@ func TestTOTPFlow(t *testing.T) {
 }
 
 func TestTOTPWeb(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	_, login := en.bearer("").page("/login")
 	if !strings.Contains(login, `name="totp"`) {
@@ -566,6 +576,7 @@ func TestTOTPWeb(t *testing.T) {
 // ---- documents ----
 
 func TestDocuments(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	noRight := en.bearer(en.client("plain", store.Permissions{}))
 	var e map[string]any
@@ -654,6 +665,7 @@ func TestDocuments(t *testing.T) {
 }
 
 func TestPruneDocuments(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{ShareDocument: true}))
 	var d map[string]string
@@ -671,6 +683,7 @@ func TestPruneDocuments(t *testing.T) {
 // ---- callbacks ----
 
 func TestCallbackAdmin(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	en.client("bot", store.Permissions{})
 	cs, _ := en.st.Clients(t.Context())
@@ -706,6 +719,7 @@ func TestCallbackAdmin(t *testing.T) {
 }
 
 func TestCallbacksEndToEnd(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	var mu sync.Mutex
 	var got []callback.Payload
@@ -724,7 +738,8 @@ func TestCallbacksEndToEnd(t *testing.T) {
 	}))
 	defer hook.Close()
 	var d *callback.Dispatcher
-	beforeStart = func(e *engine.Engine, cfg *config.Config, st *store.Store) {
+	var opts envOptions
+	opts.beforeStart = func(e *engine.Engine, cfg *config.Config, st *store.Store) {
 		cfg.Callbacks.AllowLoopback = true
 		var err error
 		if d, err = callback.New(st, cfg, e.Box(), slog.New(slog.DiscardHandler), "test"); err != nil {
@@ -734,8 +749,7 @@ func TestCallbacksEndToEnd(t *testing.T) {
 		e.OnEvent(d.Notify)
 		d.Start(t.Context())
 	}
-	defer func() { beforeStart = nil }()
-	en := newEnv(t, hello())
+	en := newEnvWith(t, opts, hello())
 	defer d.Stop(time.Second)
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"hello"}}))
 	cs, _ := en.st.Clients(t.Context())
@@ -789,6 +803,7 @@ func newJarClient() *http.Client {
 }
 
 func TestMCPAuditTimeRange(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	cs := en.mcp(en.client("bot", store.Permissions{ReadAudit: true}))
 	en.st.Audit(t.Context(), "x", "probe", "", "", "")

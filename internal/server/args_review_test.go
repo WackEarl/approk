@@ -26,6 +26,7 @@ func argsOf(t *testing.T, arguments string) *argView {
 // R-A-1: a wide document draws at most argMaxNodes values as a structure;
 // the rest stays JSON text, and nothing is lost.
 func TestArgumentsViewCapsTheNodeCount(t *testing.T) {
+	t.Parallel()
 	// A flat list of about 64 KiB.
 	var b strings.Builder
 	b.WriteString("{\"list\":[")
@@ -76,6 +77,7 @@ func TestArgumentsViewCapsTheNodeCount(t *testing.T) {
 // R-A-2: a JSON document that was passed as a string is marked as such, so
 // that it can be told apart from an object that was passed as an object.
 func TestNestedJSONStringIsMarked(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, argsAction())
 	inner := submitScriptArgs("echo hi")
 	_, apID := requestCall(t, en, map[string]any{"server": "approk", "tool": "call_tool", "arguments": callToolArguments(inner)})
@@ -100,6 +102,7 @@ func TestNestedJSONStringIsMarked(t *testing.T) {
 // R-A-3: bidi controls, zero-width characters and other invisible characters
 // are shown as <U+XXXX>, in values, keys and plain parameters.
 func TestInvisibleCharactersAreVisible(t *testing.T) {
+	t.Parallel()
 	v := paramView(map[string]string{
 		"arguments": "{\"cmd\":\"echo safe\\u202egnp.exe\",\"a\\u200bb\":\"x\\u200by\",\"ctl\":\"a\\u0007b\",\"keep\":\"line\\nbreak\\ttab\",\"deep\":{\"k\":[\"\\ufeffv\"]},\"js\":\"{\\\"s\\\":\\\"\\u2066x\\\"}\"}",
 		"note":      "a\u202db",
@@ -142,6 +145,7 @@ func TestInvisibleCharactersAreVisible(t *testing.T) {
 // R-A-5: the headings of the parameters and the arguments follow the h1
 // without skipping a level.
 func TestParameterHeadingsFollowTheOrder(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, argsAction())
 	runID, apID := requestCall(t, en, map[string]any{"arguments": "{\"cmd\":\"echo hi\"}"})
 	alice := webLogin(t, en, "alice")

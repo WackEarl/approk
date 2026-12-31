@@ -40,6 +40,7 @@ func staleMixedRun(t *testing.T, en *env) (runID, apID string) {
 }
 
 func TestStalePagesOfferRequestAgainToApproversOnly(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction())
 	runID, apID := staleMixedRun(t, en)
 	alice := webLogin(t, en, "alice")
@@ -69,6 +70,7 @@ func TestStalePagesOfferRequestAgainToApproversOnly(t *testing.T) {
 }
 
 func TestRequestAgainWeb(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction())
 	runID, _ := staleMixedRun(t, en)
 	alice := webLogin(t, en, "alice")
@@ -126,6 +128,7 @@ func TestRequestAgainWeb(t *testing.T) {
 }
 
 func TestRequestAgainAPI(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction())
 	runID, _ := staleMixedRun(t, en)
 	path := "/api/v1/runs/" + runID + "/request-again"

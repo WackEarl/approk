@@ -52,6 +52,7 @@ func openAPIPartFields(t *testing.T) map[string]struct {
 // The schema names the fields of a submission and of its parts, the same as the
 // OpenAPI description, and the values of language and category.
 func TestMCPSubmitScriptSchema(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	s := submitSchema(t, en)
 	for _, name := range []string{"title", "reason", "ticket", "params", "parts", "files", "dry_run", "approval_ttl", "document_id", "wait_seconds"} {
@@ -88,6 +89,7 @@ func TestMCPSubmitScriptSchema(t *testing.T) {
 // What was accepted before the schema named the fields still is: a client or a
 // hub that checks the schema lets it pass, and it arrives in full.
 func TestMCPSubmitScriptTakesEveryField(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	s := submitSchema(t, en)
 	resolved, err := s.Resolve(nil)

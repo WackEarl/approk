@@ -26,6 +26,7 @@ func wantAdminLocked(t *testing.T, adm *caller) {
 }
 
 func TestTOTPSetupNeedsPassword(t *testing.T) {
+	t.Parallel()
 	t.Run("api", func(t *testing.T) {
 		en := newEnv(t)
 		adm := en.session("admin")
@@ -102,6 +103,7 @@ func TestTOTPSetupNeedsPassword(t *testing.T) {
 
 // The right code is not counted as an attempt and keeps the earlier ones.
 func TestTOTPConfirmKeepsTheCount(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	c := en.session("alice")
 	var setup totpSetup

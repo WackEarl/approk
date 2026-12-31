@@ -31,6 +31,7 @@ func reviewSetup(t *testing.T) (en *env, bot, second *caller, rr runResponse, ap
 }
 
 func TestReviewAPIFlow(t *testing.T) {
+	t.Parallel()
 	en, bot, second, rr, apID := reviewSetup(t)
 	alice := en.session("alice")
 
@@ -155,6 +156,7 @@ func TestReviewAPIFlow(t *testing.T) {
 }
 
 func TestReviewWebPages(t *testing.T) {
+	t.Parallel()
 	en, _, second, rr, apID := reviewSetup(t)
 	alice := webLogin(t, en, "alice")
 
@@ -199,6 +201,7 @@ func TestReviewWebPages(t *testing.T) {
 // A review that was asked about other code or parameters than the run now
 // has is shown as invalid and does not stop the approval.
 func TestInvalidReviewDoesNotCount(t *testing.T) {
+	t.Parallel()
 	en, _, _, rr, apID := reviewSetup(t)
 	alice := en.session("alice")
 	c, err := en.st.ActiveClientByName(t.Context(), "second")
@@ -258,6 +261,7 @@ func answerFailed(t *testing.T, en *env, tok, runID, comment string) {
 // pages, and the first confirmation covers only the reviews that were on the
 // page: a failed review that arrives later brings the page again.
 func TestReviewConfirmationAndIrreversibleStepInWeb(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction(), hello())
 	botTok := en.client("bot", store.Permissions{Actions: []string{"*"}})
 	secondTok := en.client("second", store.Permissions{Review: true})
@@ -368,6 +372,7 @@ func putReview(t *testing.T, en *env, runID, client, state, comment string, vali
 }
 
 func TestReviewStatus(t *testing.T) {
+	t.Parallel()
 	rev := func(name, state string, valid bool) reviewEntry {
 		v := reviewEntry{ReviewerName: name, State: state, Valid: valid}
 		if state == store.ReviewFailed {
@@ -411,6 +416,7 @@ func TestReviewStatus(t *testing.T) {
 // The approval page says what the reviews say under the title, in every state
 // and for everybody, and again at the buttons while not everything is ok.
 func TestReviewStatusOnApprovalPage(t *testing.T) {
+	t.Parallel()
 	const upper, lower = `<div class="reviewbox `, `<a class="reviewbox reviewlink `
 	// bar is the decision bar of the page, up to the button Deny.
 	bar := func(t *testing.T, page string) string {
@@ -441,9 +447,11 @@ func TestReviewStatusOnApprovalPage(t *testing.T) {
 			lacks(t, page, upper, lower)
 
 			putReview(t, en, rr.RunID, "second", c.state, "<b>bad</b> \u202eidea", c.valid)
-			line := `<a class="reviewlink" href="#reviews"><span class="state ` + c.class + `">` + c.head + `</span> <span class="muted">` + c.extra + `</span> <span class="go">` + c.link + `</span></a>`
+			head := `</svg>` + c.head + `</span>`
+			line := `<a class="reviewlink" href="#reviews"><span class="go">` + c.link + `</span></a>`
+			by := `<p class="muted reviewby">` + c.extra + `</p>`
 			_, page = alice.page("/approvals/" + apID)
-			inOrder(t, page, `<h1>`, upper+c.class+`"`, line, `<dt>Requested by</dt>`, `<h2 class="section">Parts</h2>`, `<h2 class="section" id="reviews">`)
+			inOrder(t, page, `<h1>`, `<dt>Status</dt>`, upper+c.class+`"`, head, by, line, `<h2 class="section">Parts</h2>`, `<h2 class="section" id="reviews">`)
 			if c.atButtons {
 				contains(t, bar(t, page), lower+c.class+`" href="#reviews"><span class="state `+c.class+`">`+c.head+`</span> <span class="go">`+c.link+`</span></a>`)
 			} else {
@@ -459,14 +467,32 @@ func TestReviewStatusOnApprovalPage(t *testing.T) {
 
 			// A viewer cannot decide, and after the decision nobody can.
 			_, page = victor.page("/approvals/" + apID)
-			contains(t, page, line)
+			contains(t, page, head, line)
 			lacks(t, page, lower)
 			if st := en.session("alice").do("POST", "/api/v1/approvals/"+apID+"/deny", map[string]any{}, nil); st != 200 {
 				t.Fatalf("deny: %d", st)
 			}
 			_, page = alice.page("/approvals/" + apID)
-			contains(t, page, line)
+			contains(t, page, head, line)
 			lacks(t, page, lower)
 		})
 	}
+}
+
+// The warnings and the review card stand below the status, in this order, and
+// the reason follows them.
+func TestReviewStatusBelowStatusAndWarnings(t *testing.T) {
+	t.Parallel()
+	en := newEnv(t)
+	bot := en.bearer(en.client("runner", store.Permissions{SubmitAdhoc: true}))
+	run := deploy(1, "order")
+	part := run["parts"].([]any)[0].(map[string]any)
+	part["code"] = part["code"].(string) + "rm -rf ./old\n"
+	var rr runResponse
+	if st := bot.do("POST", "/api/v1/runs", run, &rr); st != 201 {
+		t.Fatal(st)
+	}
+	putReview(t, en, rr.RunID, "second", store.ReviewFailed, "no", true)
+	_, page := en.session("alice").page("/approvals/" + approvalID(t, rr.ApprovalURL))
+	inOrder(t, page, `<dt>Status</dt>`, `</dl>`, `<div class="warn warnbox">`, `<div class="reviewbox failed">`, `<p class="reviewcomment">no</p>`, `<h2 class="section">Parts</h2>`)
 }

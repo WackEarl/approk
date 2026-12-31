@@ -48,6 +48,7 @@ func parallelLogins(t *testing.T, en *env, user, pw string, n int) map[int]int {
 // A-LOGIN: parallel attempts must not all pass the throttle check before any
 // of them is counted.
 func TestParallelLoginsCannotBypassTheThrottle(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	got := parallelLogins(t, en, "alice", "wrong password!", 30)
 	if got[401] > 5 {
@@ -64,6 +65,7 @@ func TestParallelLoginsCannotBypassTheThrottle(t *testing.T) {
 
 // A successful login still clears the count of the account.
 func TestSuccessfulLoginResetsTheThrottle(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	c := en.bearer("")
 	for range 4 {
@@ -83,6 +85,7 @@ func TestSuccessfulLoginResetsTheThrottle(t *testing.T) {
 
 // A-LOGIN: a password longer than the limit is refused without hashing.
 func TestOverlongPasswordIsRefused(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	long := password + strings.Repeat("x", 1024)
 	if st := en.bearer("").do("POST", "/api/v1/auth/login", map[string]string{"username": "alice", "password": long}, nil); st != 401 {
@@ -107,6 +110,7 @@ func TestOverlongPasswordIsRefused(t *testing.T) {
 // N-2: guessing from one address must not lock the user out from the
 // user's own address, but a guess spread over many addresses still stops.
 func TestLoginLockoutIsPerUserAndAddress(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	s := en.srv.Config.Handler.(*Server)
 	const user = "user:admin"
@@ -145,6 +149,7 @@ func TestLoginLockoutIsPerUserAndAddress(t *testing.T) {
 // limiter keys as it is: a client without credentials could otherwise write
 // megabytes per request. The answer is the one for an unknown user.
 func TestOverlongUsernameIsBounded(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	long := strings.Repeat("u", 1<<20)
 	var out map[string]any
@@ -179,6 +184,7 @@ func TestOverlongUsernameIsBounded(t *testing.T) {
 // logins of many users behind one address (a proxy) must not lock it, but a
 // success must not clear the failures somebody else caused either.
 func TestSuccessfulLoginsDoNotFillTheAddressLimit(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	c := en.bearer("")
 	login := func(user, pw string) int {
@@ -212,6 +218,7 @@ func TestSuccessfulLoginsDoNotFillTheAddressLimit(t *testing.T) {
 // The same for the username: successful logins of one user from one address
 // do not lock that user from other addresses (the limit is 50 per name).
 func TestSuccessfulLoginsDoNotFillTheUserLimit(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	s := en.srv.Config.Handler.(*Server)
 	c := en.bearer("")
@@ -233,6 +240,7 @@ func TestSuccessfulLoginsDoNotFillTheUserLimit(t *testing.T) {
 // A login that only lacks the second factor has a right password: it does
 // not count as a failure either.
 func TestLoginsWaitingForTheCodeDoNotFillTheLimit(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	alice := en.session("alice")
 	var setup totpSetup
@@ -268,6 +276,7 @@ func enrollTOTP(t *testing.T, en *env) string {
 // it: somebody who knows the password could otherwise guess codes for ever by
 // putting a request without a code between two guesses.
 func TestRequestWithoutCodeDoesNotResetTheWrongCodes(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	enrollTOTP(t, en)
 	var throttledIn int
@@ -298,6 +307,7 @@ func TestRequestWithoutCodeDoesNotResetTheWrongCodes(t *testing.T) {
 // each: the attempt and the failure) and the third attempt that reaches the
 // limit are checked, the fourth is refused.
 func TestWrongCodeKeepsItsSlot(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	enrollTOTP(t, en)
 	for i := range 3 {
@@ -314,8 +324,8 @@ func TestWrongCodeKeepsItsSlot(t *testing.T) {
 // produce that key, or somebody could lock out a real user by sending
 // invalid names from many addresses.
 func TestInvalidNamesDoNotLockARealUserNamedInvalid(t *testing.T) {
-	trustProxy(t, "127.0.0.0/8", "::1/128")
-	en := newEnv(t)
+	t.Parallel()
+	en := newEnvWith(t, trustProxy(t, "127.0.0.0/8", "::1/128"))
 	if _, err := admin.CreateUser(t.Context(), en.st, "test", "invalid", password, auth.RoleApprover); err != nil {
 		t.Fatal(err)
 	}
@@ -338,6 +348,7 @@ func TestInvalidNamesDoNotLockARealUserNamedInvalid(t *testing.T) {
 // The longest valid name (64 bytes) is a name like any other; one more byte
 // is not a name, is counted under the shared key and is cut in the audit log.
 func TestUsernameLengthBoundary(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	valid := strings.Repeat("a", 64)
 	if _, err := admin.CreateUser(t.Context(), en.st, "test", valid, password, auth.RoleApprover); err != nil {
@@ -359,6 +370,7 @@ func TestUsernameLengthBoundary(t *testing.T) {
 }
 
 func TestAuditName(t *testing.T) {
+	t.Parallel()
 	three := strings.Repeat("\u20ac", 30) // 90 bytes, 3 bytes each
 	for _, c := range []struct{ in, want string }{
 		{"alice", "alice"},

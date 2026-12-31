@@ -11,6 +11,7 @@ import (
 // text: a bad attachment name that happens to contain "the limit is" is a
 // 400, and only the size limit answers 413.
 func TestDocumentRejectStatusFollowsErrorClass(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{ShareDocument: true}))
 	png := base64.StdEncoding.EncodeToString(testPNG(t, 2, 2))

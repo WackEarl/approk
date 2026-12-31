@@ -129,6 +129,7 @@ func decisionButtonsAreQuiet(t *testing.T, body string) {
 // recommended one first and marked by its highlight and screen reader text
 // (not by a visible word), and the comment field.
 func TestDecisionWebPageShowsQuestionAndOptions(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	id := webDecision(t, bot, func(m map[string]any) {
@@ -175,6 +176,7 @@ func TestDecisionWebPageShowsQuestionAndOptions(t *testing.T) {
 }
 
 func TestDecisionWebListIsEmptyAndOrdered(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -199,6 +201,7 @@ func TestDecisionWebListIsEmptyAndOrdered(t *testing.T) {
 
 // Of the finished decisions the list shows the last 50.
 func TestDecisionWebListShowsFiftyFinished(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	en.client("bot", store.Permissions{AskDecision: true})
 	for i := range 55 {
@@ -218,6 +221,7 @@ func TestDecisionWebListShowsFiftyFinished(t *testing.T) {
 // the answer without buttons. The second answer shows "Already answered" and
 // changes nothing.
 func TestDecisionWebAnswerOnceAndSecondShowsNote(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	id := webDecision(t, bot, nil)
@@ -254,6 +258,7 @@ func TestDecisionWebAnswerOnceAndSecondShowsNote(t *testing.T) {
 }
 
 func TestDecisionWebPostNeedsCSRF(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	id := webDecision(t, bot, nil)
@@ -273,6 +278,7 @@ func TestDecisionWebPostNeedsCSRF(t *testing.T) {
 // A viewer reads the page without buttons and cannot answer; a client token
 // is no session and gets the sign-in page.
 func TestDecisionWebRoles(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	tok := en.client("bot", store.Permissions{AskDecision: true})
 	bot := en.bearer(tok)
@@ -300,6 +306,7 @@ func TestDecisionWebRoles(t *testing.T) {
 }
 
 func TestDecisionWebExpiredHasNoButtons(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	en.client("bot", store.Permissions{AskDecision: true})
 	id := storeDecision(t, en, "bot", func(d *store.Decision) { d.ExpiresAt = time.Now().Add(-time.Minute) })
@@ -319,6 +326,7 @@ func TestDecisionWebExpiredHasNoButtons(t *testing.T) {
 
 // Question, labels, comment and the requester are text, never markup.
 func TestDecisionWebEscapesEverything(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	id := webDecision(t, bot, func(m map[string]any) {
@@ -351,6 +359,7 @@ func TestDecisionWebEscapesEverything(t *testing.T) {
 // The ticket is a link only for an https address, whatever the database holds;
 // anything else is text.
 func TestDecisionWebTicketLink(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	en.client("bot", store.Permissions{AskDecision: true})
 	alice := webLogin(t, en, "alice")
@@ -385,6 +394,7 @@ func TestDecisionWebTicketLink(t *testing.T) {
 // The context document is shown as on the approval page, with its own
 // sentence; the approval page keeps its sentence.
 func TestDecisionWebShowsContextDocument(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true, ShareDocument: true, Actions: []string{"hello"}}))
 	id := webDecision(t, bot, func(m map[string]any) { m["context"] = "## Why\n\nBecause of <b>reasons</b>." })
@@ -415,6 +425,7 @@ func TestDecisionWebShowsContextDocument(t *testing.T) {
 }
 
 func TestDecisionWebAdminCanGiveTheRight(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := webLogin(t, en, "admin")
 	_, page := adm.page("/admin")
@@ -453,6 +464,7 @@ func TestDecisionWebAdminCanGiveTheRight(t *testing.T) {
 // implicit submission of the browser has nothing to press. ui.mjs proves it in
 // a real browser; this test keeps the markup in place.
 func TestDecisionWebFormStartsWithAnInertDefaultButton(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	id := webDecision(t, bot, func(m map[string]any) { m["allow_comment"] = true })
@@ -493,6 +505,7 @@ func TestDecisionWebFormStartsWithAnInertDefaultButton(t *testing.T) {
 // A key that is no option and a comment on a decision without comments are
 // refused with 400, and nothing is stored.
 func TestDecisionWebRefusesBadKeyAndComment(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -524,6 +537,7 @@ func TestDecisionWebRefusesBadKeyAndComment(t *testing.T) {
 // The counter in the header counts the open decisions only: an answered and an
 // expired one do not count, and with none open there is no counter at all.
 func TestDecisionWebHeaderCountsOpenOnly(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")

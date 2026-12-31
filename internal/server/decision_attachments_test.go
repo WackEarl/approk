@@ -21,6 +21,7 @@ func imgDecisionBody(context string, atts []map[string]string) map[string]any {
 }
 
 func TestDecisionAttachmentsByPathOverRESTAndMCP(t *testing.T) {
+	t.Parallel()
 	en, dir := importEnv(t, 0)
 	before, after := testPNG(t, 6, 4), testPNG(t, 6, 5)
 	put(t, filepath.Join(dir, "asker", "shots", "before.png"), before)
@@ -75,6 +76,7 @@ func TestDecisionAttachmentsByPathOverRESTAndMCP(t *testing.T) {
 }
 
 func TestDecisionAttachmentsRefusals(t *testing.T) {
+	t.Parallel()
 	en, dir := importEnv(t, 0)
 	put(t, filepath.Join(dir, "asker", "a.png"), testPNG(t, 3, 3))
 	sharer := en.bearer(en.client("asker", store.Permissions{AskDecision: true, ShareDocument: true}))
@@ -156,6 +158,7 @@ func anyStrings(v any) []string {
 // is 413 too_large for a document and 400 bad_request for a decision.
 // docs/api.md says so.
 func TestImageSizeStatuses(t *testing.T) {
+	t.Parallel()
 	en, _ := importEnv(t, 200)
 	c := en.bearer(en.client("asker", store.Permissions{AskDecision: true, ShareDocument: true}))
 	big := b64s(append(testPNG(t, 4, 4), make([]byte, 400)...))

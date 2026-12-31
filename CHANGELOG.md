@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The menu entry "Archive" is now called "Decisions", as is the heading of its two tabs; addresses stay the same (Vikunja 828).
+- "Admin" moved from the "System" group of the menu to the user menu, after Account; it is still shown to administrators only (Vikunja 828).
+- The theme switch of a signed-in person moved from the user menu to the new card "Appearance" on the account page; the sign-in page keeps its button (Vikunja 828).
+- On the approval page the warnings and the reviews follow the request data (requester, deadline, status); what the reviews say is a card like "Note", with a top row in the colour of the result. The line at the buttons is unchanged (Vikunja 828).
+
+### Fixed
+
+- On narrow screens the menu button is at the right end of the header also when the inbox is empty (Vikunja 827).
+
 ## [1.3.0-rc1] - 2026-12-30
 
 First release candidate of 1.3.0. Decisions can take several answers or an own one, be withdrawn, and an answer can be undone for 10 seconds (Vikunja 618, 619, 620, 621). Actions can say what stands at the top of their runs (Vikunja 622), scripts are coloured (Vikunja 744), and similar earlier approvals are pointed out (Vikunja 781). The navigation and the lists of actions, runs, documents and decisions are new (Vikunja 706, 707, 708, 709). Creating or changing access asks for the password again (Vikunja 561, 774), and a part takes part in a dry run only when it says so (Vikunja 553).

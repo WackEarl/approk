@@ -1,5 +1,5 @@
 {{define "content"}}
-{{template "archivetabs" .}}
+{{template "decisiontabs" .}}
 <p class="muted">Read-only documents shared by clients. Nothing here is executed.</p>
 {{template "listsearch" (dict "Search" .Data.Search "Hidden" .Data.Hidden "Label" "Search by title")}}
 {{template "quickfilters" .Data.Views}}

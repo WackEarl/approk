@@ -11,6 +11,7 @@ import (
 )
 
 func TestPasswordTooLongIsAnInputError(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := en.session("admin")
 	create := func(name, pw string) int {
@@ -26,6 +27,7 @@ func TestPasswordTooLongIsAnInputError(t *testing.T) {
 }
 
 func TestCreateClientActionsAreChecked(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := en.session("admin")
 	for _, tc := range []struct {

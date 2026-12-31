@@ -70,6 +70,7 @@ func get(t *testing.T, c *caller, path string) string {
 }
 
 func TestSecretDefaultOutput(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, action.Action{ID: "keyed", Title: "Keyed", Params: secretDefaultParams(),
 		Parts: []action.Part{part("a", action.Safe, "true")}})
 	botTok := en.client("bot", store.Permissions{Actions: []string{"keyed"}})

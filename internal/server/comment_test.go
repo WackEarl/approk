@@ -25,6 +25,7 @@ func shareDoc(t *testing.T, bot *caller, content string) string {
 // A request can name a document: it must exist, the approval shows a link and
 // a preview, and the same request with another document is another request.
 func TestRunRequestWithDocument(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, action.Action{ID: "hello", Title: "Hello", Parts: []action.Part{part("p", action.Safe, "echo hi\n")}})
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}, ShareDocument: true}))
 	alice := webLogin(t, en, "alice")
@@ -101,6 +102,7 @@ func TestRunRequestWithDocument(t *testing.T) {
 // Approve takes an optional comment, like Deny. The requester reads it in the
 // approval of the run; deny_reason stays as the old name for a denial.
 func TestApproveAndDenyWithComment(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, action.Action{ID: "hello", Title: "Hello", Parts: []action.Part{part("p", action.Safe, "echo hi\n")}})
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	alice := en.session("alice")
@@ -187,6 +189,7 @@ func TestApproveAndDenyWithComment(t *testing.T) {
 // The web form has one comment field for both buttons; the second step of an
 // irreversible approval keeps the text.
 func TestWebCommentOnApproveAndDeny(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t,
 		action.Action{ID: "hello", Title: "Hello", Parts: []action.Part{part("p", action.Safe, "echo hi\n")}},
 		action.Action{ID: "wipe", Title: "Wipe", Parts: []action.Part{part("wipe", action.Irreversible, "echo wiped\n")}})
@@ -238,6 +241,7 @@ func TestWebCommentOnApproveAndDeny(t *testing.T) {
 // Reviews of stored actions take the same comment, in the API and in the web
 // form; an approval without a body still works.
 func TestSubmissionDecisionComment(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}, SubmitAction: true}))
 	alice, web := en.session("alice"), webLogin(t, en, "alice")
@@ -308,6 +312,7 @@ func TestSubmissionDecisionComment(t *testing.T) {
 
 // An ad-hoc request and the MCP tools take the document as well.
 func TestAdhocAndMCPRequestsWithDocument(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	tok := en.client("bot", store.Permissions{Actions: []string{"*"}, SubmitAdhoc: true, ShareDocument: true})
 	docID := shareDoc(t, en.bearer(tok), "# Design\n")
@@ -367,6 +372,7 @@ func requestWithDocument(t *testing.T, en *env) string {
 // With two approvals needed the comment of the first approver stays visible:
 // in the votes of the API and on the approval page, after the second one decided.
 func TestCommentOfEarlierVoteIsKept(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	en.cfg.Approvals.MinApprovals = 2
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))

@@ -68,6 +68,7 @@ var argsSectionRe = regexp.MustCompile(`(?s)<section class="args".*?</section>`)
 // on the run page: summary, one card per part with its category and code as
 // real lines, long code folded, and the raw text behind "Show raw".
 func TestArgumentsAreStructuredOnApprovalAndRunPages(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, argsAction())
 	long := longScript(40)
 	arguments := callArguments(long, "echo second")
@@ -122,6 +123,7 @@ func TestArgumentsAreStructuredOnApprovalAndRunPages(t *testing.T) {
 
 // The raw JSON text stays available exactly as it was sent.
 func TestArgumentsRawTextIsKept(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, argsAction())
 	arguments := callArguments("echo \"quoted\" <tag>\necho two")
 	_, apID := requestCall(t, en, map[string]any{"arguments": arguments})
@@ -139,6 +141,7 @@ func TestArgumentsRawTextIsKept(t *testing.T) {
 // The arguments are written by the client, so every character of them is
 // escaped: markup in a script, a key or a category is text.
 func TestArgumentsAreEscaped(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, argsAction())
 	evil := `<script>alert(1)<\/script><img src=x onerror=alert(2)>`
 	arguments := `{"parts":[{"category":"\"><img src=x onerror=alert(3)>","code":` + jsonString("echo hi\n"+evil) + `}],` +
@@ -168,6 +171,7 @@ func TestArgumentsAreEscaped(t *testing.T) {
 // Arguments that are not a JSON object are shown as before, as one value
 // that keeps its line breaks.
 func TestArgumentsThatAreNotAnObjectStayRaw(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, argsAction())
 	for name, arguments := range map[string]string{"invalid": "{\"a\": <b>", "array": "[1,2]", "text": "line one\nline <two>"} {
 		runID, apID := requestCall(t, en, map[string]any{"arguments": arguments})
@@ -188,6 +192,7 @@ func TestArgumentsThatAreNotAnObjectStayRaw(t *testing.T) {
 // A run without arguments, like every run before, shows its parameters as
 // before.
 func TestParametersWithoutArgumentsAreUnchanged(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, argsAction())
 	_, apID := requestCall(t, en, map[string]any{"server": "box", "tool": "exec"})
 	_, body := webLogin(t, en, "alice").page("/approvals/" + apID)

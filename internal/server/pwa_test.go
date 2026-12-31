@@ -72,6 +72,7 @@ func loadManifest(t *testing.T) manifestFile {
 }
 
 func TestManifestIsComplete(t *testing.T) {
+	t.Parallel()
 	m := loadManifest(t)
 	hex := regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 	switch {
@@ -110,6 +111,7 @@ func decodePNG(t *testing.T, name string) image.Image {
 }
 
 func TestManifestIconsExistAndMatchTheirDeclaration(t *testing.T) {
+	t.Parallel()
 	m := loadManifest(t)
 	en := newEnv(t)
 	anon := en.bearer("")
@@ -149,6 +151,7 @@ func TestManifestIconsExistAndMatchTheirDeclaration(t *testing.T) {
 // it must fill the whole square, and everything that matters (the glyph) must
 // lie inside the safe zone, a circle of 80% of the width.
 func TestMaskableIconFillsTheSquareAndKeepsTheGlyphInTheSafeZone(t *testing.T) {
+	t.Parallel()
 	for _, name := range []string{"static/icon-maskable-512.png", "static/apple-touch-icon.png"} {
 		img := decodePNG(t, name)
 		b := img.Bounds()
@@ -191,6 +194,7 @@ func TestMaskableIconFillsTheSquareAndKeepsTheGlyphInTheSafeZone(t *testing.T) {
 // #1f1f1f. The check looks at the colours of the pixels: the brand green
 // #28af45 of the "ok" and the grey #565658 of the old "a".
 func TestIconsShowTheGreenOK(t *testing.T) {
+	t.Parallel()
 	type rgb struct{ r, g, b uint32 }
 	green := func(c rgb) bool { return c.g > c.r+(40<<8) && c.g > c.b+(40<<8) }
 	grey := func(c rgb) bool {
@@ -289,6 +293,7 @@ func TestIconsShowTheGreenOK(t *testing.T) {
 }
 
 func TestPagesCarryTheIOSMetaTags(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	st, page := en.bearer("").page("/login")
 	if st != http.StatusOK {
@@ -317,6 +322,7 @@ var swShellRe = regexp.MustCompile(`(?s)const SHELL = \[(.*?)\];`)
 // Everything the service worker precaches must exist: cache.addAll fails as a
 // whole on one missing file, and then the new version never installs.
 func TestServiceWorkerShellIsServed(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	sw := readFile(t, "static/sw.js")
 	m := swShellRe.FindStringSubmatch(sw)
@@ -347,6 +353,7 @@ var swCacheLineRe = regexp.MustCompile(`(?m)^const CACHE = "approk-ui-([0-9a-f]{
 // The cache name of the service worker follows the UI files: nobody raises it
 // by hand, and a changed file always gives installed clients a new name.
 func TestServiceWorkerCacheVersionFollowsAssets(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 
 	// (a) the served worker has one cache line with a 12 hex digit version and no placeholder.
@@ -432,13 +439,23 @@ func TestServiceWorkerCacheVersionFollowsAssets(t *testing.T) {
 	}
 }
 
-func TestServiceWorkerBehaviour(t *testing.T) { node(t, "sw_test.js", "sw.js") }
+func TestServiceWorkerBehaviour(t *testing.T) {
+	t.Parallel()
+	node(t, "sw_test.js", "sw.js")
+}
 
-func TestUpdatePromptBehaviour(t *testing.T) { node(t, "pwa_test.js", "pwa.js") }
+func TestUpdatePromptBehaviour(t *testing.T) {
+	t.Parallel()
+	node(t, "pwa_test.js", "pwa.js")
+}
 
-func TestNotificationSettingsBehaviour(t *testing.T) { node(t, "push_test.js", "push.js") }
+func TestNotificationSettingsBehaviour(t *testing.T) {
+	t.Parallel()
+	node(t, "push_test.js", "push.js")
+}
 
 func TestServiceWorkerAndManifestAreRevalidated(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	for path, ct := range map[string]string{"/sw.js": "text/javascript; charset=utf-8", "/manifest.webmanifest": "application/manifest+json"} {
 		resp := en.bearer("").req("GET", path, nil, "")
@@ -452,6 +469,7 @@ func TestServiceWorkerAndManifestAreRevalidated(t *testing.T) {
 }
 
 func TestOfflinePage(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	st, page := en.bearer("").page("/static/offline.html")
 	if st != http.StatusOK {
@@ -479,6 +497,7 @@ func TestOfflinePage(t *testing.T) {
 }
 
 func TestPWATouchTargetsAre44px(t *testing.T) {
+	t.Parallel()
 	css := readFile(t, "static/style.css")
 	for _, sel := range []string{".update-banner button {", ".offline .button {", ".again-button {"} {
 		b := cssBlock(t, css, sel)
@@ -494,6 +513,7 @@ func TestPWATouchTargetsAre44px(t *testing.T) {
 // The page script must not hold app.js back and app.js must not register the
 // worker a second time.
 func TestRegistrationLivesInPWAJS(t *testing.T) {
+	t.Parallel()
 	if strings.Contains(readFile(t, "static/app.js"), "serviceWorker") {
 		t.Error("app.js still touches the service worker")
 	}

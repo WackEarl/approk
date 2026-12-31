@@ -16,14 +16,14 @@ import (
 // cookieEnv starts a server with the given base_url and trusted proxies.
 func cookieEnv(t *testing.T, baseURL string, trusted ...string) *env {
 	t.Helper()
-	beforeStart = func(_ *engine.Engine, cfg *config.Config, _ *store.Store) {
+	var opts envOptions
+	opts.beforeStart = func(_ *engine.Engine, cfg *config.Config, _ *store.Store) {
 		cfg.Server.BaseURL = baseURL
 		for _, n := range trusted {
 			cfg.TrustedProxyNets = append(cfg.TrustedProxyNets, netip.MustParsePrefix(n))
 		}
 	}
-	t.Cleanup(func() { beforeStart = nil })
-	return newEnv(t)
+	return newEnvWith(t, opts)
 }
 
 // signInAndOut signs in through the API with the given X-Forwarded-Proto and
@@ -69,6 +69,7 @@ func signInAndOut(t *testing.T, en *env, xfp string) (in, out bool) {
 // when a trusted proxy says X-Forwarded-Proto: https; the header of any other
 // peer is ignored.
 func TestSessionCookieSecure(t *testing.T) {
+	t.Parallel()
 	const (
 		httpURL  = "http://approk.example"
 		httpsURL = "https://approk.example"
@@ -110,6 +111,7 @@ func TestSessionCookieSecure(t *testing.T) {
 // A request that came in over TLS gets Secure cookies although base_url is
 // http://, whatever the proxy settings and headers say.
 func TestSecureCookieOverTLS(t *testing.T) {
+	t.Parallel()
 	en := cookieEnv(t, "http://approk.example")
 	r := httptest.NewRequest(http.MethodPost, "/login", nil)
 	r.RemoteAddr = "203.0.113.9:4000"
