@@ -1276,7 +1276,7 @@ const rowColors = (page) => page.evaluate(() => [...document.querySelectorAll(".
 async function navSuite() {
   process.env.APPROK_UI_USER = suitePath;
   const entries = ["Inbox", "Actions", "Runs", "Decisions"];
-  const system = ["Status", "Audit", "Admin"];
+  const system = ["Status", "Audit"];
   const name = (s) => s.replace(/\s*\d.*$/, "").trim();
   for (const scheme of ["light", "dark"]) {
     for (const width of [390, 641, 768, 1280]) {
@@ -1318,7 +1318,7 @@ async function navSuite() {
         await look("closed");
         await shot(page, `nav-${scheme}-${width}-${js ? "js" : "plain"}-closed`);
         const theme = `${scheme === "light" ? "Dark" : "Light"} theme`;
-        const all = [...entries, ...system, "Account", ...(js ? [theme] : []), "Sign out"];
+        const all = [...entries, ...system, "Account", "Admin", ...(js ? [theme] : []), "Sign out"];
         if (!js) {
           const got = (await shown()).map(name);
           check(got.join() === all.join(), `${tag} all groups are shown (${got.join(", ")})`);
@@ -1347,7 +1347,7 @@ async function navSuite() {
           await fromStart();
           const order = await tabbed(6);
           check(order.slice(0, 5).join() === [...entries, "System"].join(), `${tag} Tab order ${order.join(", ")}`);
-          for (const [id, inside] of [["nav-system", system], ["nav-user", ["Account", theme, "Sign out"]]]) {
+          for (const [id, inside] of [["nav-system", system], ["nav-user", ["Account", "Admin", theme, "Sign out"]]]) {
             const button = `[aria-controls="${id}"]`;
             await page.focus(button);
             await page.keyboard.press("Enter");

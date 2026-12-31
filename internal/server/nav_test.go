@@ -33,7 +33,7 @@ func submatches(re *regexp.Regexp, s string) []string {
 }
 
 // TestNavGroups: the navigation has the sections, "System" and the user in this
-// order, Admin only for administrators, and marks the link of the page.
+// order, Admin (in the user group) only for administrators, and marks the link of the page.
 func TestNavGroups(t *testing.T) {
 	en := newEnv(t, mixedAction(), hello())
 	runID, apID := requestMixed(t, en)
@@ -45,7 +45,7 @@ func TestNavGroups(t *testing.T) {
 	for who, c := range map[string]*caller{"admin": admin, "alice": alice} {
 		_, body := c.page("/")
 		nav := mainNav(t, body)
-		want := []string{"/", "/actions", "/runs", "/decisions", "/status", "/audit", "/admin", "/account"}
+		want := []string{"/", "/actions", "/runs", "/decisions", "/status", "/audit", "/account", "/admin"}
 		if who != "admin" {
 			want = slices.DeleteFunc(want, func(s string) bool { return s == "/admin" })
 		}
@@ -69,7 +69,7 @@ func TestNavGroups(t *testing.T) {
 		"/runs": {"/runs", ""}, "/runs/" + runID: {"/runs", ""},
 		"/decisions": {"/decisions", ""}, "/decisions/" + decID: {"/decisions", ""},
 		"/documents": {"/decisions", ""}, "/documents/" + docID: {"/decisions", ""},
-		"/status": {"/status", "nav-system"}, "/audit": {"/audit", "nav-system"}, "/admin": {"/admin", "nav-system"},
+		"/status": {"/status", "nav-system"}, "/audit": {"/audit", "nav-system"}, "/admin": {"/admin", "nav-user"},
 		"/account": {"/account", "nav-user"},
 	} {
 		st, body := admin.page(path)

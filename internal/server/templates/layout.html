@@ -45,20 +45,20 @@
       <a href="/decisions"{{if or (eq .Section "decisions") (eq .Section "documents")}} aria-current="page"{{end}}>Decisions</a>
     </div>
     <div class="grp dd dd-system">
-      <button type="button" class="dd-btn{{if or (eq .Section "status") (eq .Section "audit") (eq .Section "admin")}} current{{end}}" aria-expanded="false" aria-controls="nav-system">System<span class="caret" aria-hidden="true"></span></button>
+      <button type="button" class="dd-btn{{if or (eq .Section "status") (eq .Section "audit")}} current{{end}}" aria-expanded="false" aria-controls="nav-system">System<span class="caret" aria-hidden="true"></span></button>
       <div class="dd-panel" id="nav-system">
         <span class="lbl">System</span>
         <a href="/status"{{if eq .Section "status"}} aria-current="page"{{end}}>Status</a>
         <a href="/audit"{{if eq .Section "audit"}} aria-current="page"{{end}}>Audit</a>
-        {{if .Admin}}<a href="/admin"{{if eq .Section "admin"}} aria-current="page"{{end}}>Admin</a>{{end}}
       </div>
     </div>
     <div class="grp dd dd-user">
-      <button type="button" class="dd-btn userbtn{{if eq .Section "account"}} current{{end}}" aria-expanded="false" aria-controls="nav-user"><span class="ava" aria-hidden="true">{{initial .User.Username}}</span><span class="uname">{{vis .User.Username}}</span><span class="caret" aria-hidden="true"></span></button>
+      <button type="button" class="dd-btn userbtn{{if or (eq .Section "account") (eq .Section "admin")}} current{{end}}" aria-expanded="false" aria-controls="nav-user"><span class="ava" aria-hidden="true">{{initial .User.Username}}</span><span class="uname">{{vis .User.Username}}</span><span class="caret" aria-hidden="true"></span></button>
       <div class="dd-panel" id="nav-user">
         <div class="who"><span class="ava" aria-hidden="true">{{initial .User.Username}}</span><span class="whoname"><span class="uname">{{vis .User.Username}}</span> <span class="chip">{{.User.Role}}</span></span></div>
         <span class="lbl signed">Signed in as <span class="uname">{{vis .User.Username}}</span> <span class="chip">{{.User.Role}}</span></span>
         <a href="/account"{{if eq .Section "account"}} aria-current="page"{{end}}>Account</a>
+        {{if .Admin}}<a href="/admin"{{if eq .Section "admin"}} aria-current="page"{{end}}>Admin</a>{{end}}
         <button type="button" class="nav-theme" id="theme-toggle">Dark theme</button>
         <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link">Sign out</button></form>
       </div>
