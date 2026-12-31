@@ -5,10 +5,10 @@
   </picture>
 </p>
 
-<h3 align="center">Your bots ask. A person approves the run or answers the question.</h3>
+<h3 align="center">Decide. Unlock. Execute.</h3>
 
 <p align="center">
-  A self-hosted service for bots and scripts with two jobs: approving actions before they run and answering decisions.<br>
+  Your bots ask, a person answers. A self-hosted service where bots get decisions, access to locked tools and approval for the actions they want to run.<br>
   Mobile-first web UI. Written in Go, shipped as a single static binary and a small container image.
 </p>
 
@@ -58,7 +58,17 @@
 ## Why approk?
 
 Giving an automated client the keys to your servers is convenient and risky, and a bot that is unsure should not guess.
-approk sits in between, with two jobs: clients **request** actions over MCP or REST and a person **reviews the complete code** before anything runs, or clients **ask a question** and a person picks the answer, both on a phone or desktop. The approval is bound to exactly the code and parameters that were submitted, so nothing can be swapped in afterwards.
+approk sits in between: clients **request** actions over MCP or REST and a person **reviews the complete code** before anything runs, or clients **ask a question** and a person picks the answer, both on a phone or desktop. The approval is bound to exactly the code and parameters that were submitted, so nothing can be swapped in afterwards.
+
+### Decide, unlock, execute
+
+| Step | What happens | Example |
+|---|---|---|
+| **Decide** | The bot asks a question, a person picks the answer. | "Upgrade the database tonight or on the weekend?" Tonight. |
+| **Unlock** | The bot needs a locked tool. A person grants access to it, for a few minutes or for one call. | `backup` on the database server, one call |
+| **Execute** | The bot submits the script. A person reviews the complete code, then approk runs it, tests it and can revert it. | the upgrade script |
+
+Each step works on its own. Unlock needs [MCPortal](https://github.com/WackEarl/MCPortal), which keeps the tools locked; its requests arrive in approk as approvals.
 
 | | Approval | Decision |
 |---|---|---|
@@ -71,7 +81,7 @@ approk sits in between, with two jobs: clients **request** actions over MCP or R
 - **Fixed actions** you define in YAML, **saved actions** that clients submit for a one-time storage review, and one-time **ad-hoc scripts**.
 - **Built-in accounts** with optional TOTP, and per-client API tokens with their own permissions. No dependency on an external authentication proxy.
 - **Sandboxed local scripts:** scripts of the `script` executor can run as a separate unprivileged user and under Landlock, which limits what they can read and write, for example approk's database, keys or archive.
-- **Works with [MCPortal](https://github.com/WackEarl/MCPortal)**, an MCP hub that can use approk to approve unlocks of locked MCP servers. approk works just as well on its own.
+- **Works with [MCPortal](https://github.com/WackEarl/MCPortal)**, an MCP hub for your bots. approk works just as well on its own.
 
 ## How it works
 
