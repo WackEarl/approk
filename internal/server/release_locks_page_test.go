@@ -10,6 +10,7 @@ import (
 // A finished run whose locks could not be released offers "Release locks"
 // on its page, not only an interrupted one.
 func TestRunPageOffersReleaseOfHeldLocks(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"hello"}}))
 	var rr runResponse
@@ -39,6 +40,7 @@ func TestRunPageOffersReleaseOfHeldLocks(t *testing.T) {
 // with locks it names what was released. The answer used to be "locks
 // released" in both cases.
 func TestReleaseLocksSaysWhenThereAreNone(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"hello"}}))
 	var rr runResponse
@@ -99,6 +101,7 @@ func TestReleaseLocksSaysWhenThereAreNone(t *testing.T) {
 // partly done, the locks are kept) and what to do next. The part about
 // releasing the locks is shown only while the run holds locks.
 func TestRunPageExplainsInterruptedRun(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"hello"}}))
 	alice := webLogin(t, en, "alice")

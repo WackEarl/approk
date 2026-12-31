@@ -9,6 +9,7 @@ import (
 )
 
 func TestDocumentTextRefused(t *testing.T) {
+	t.Parallel()
 	en, dir := importEnv(t, 0)
 	put(t, dir+"/bot/run\n1/a.png", testPNG(t, 2, 2))
 	bot := en.bearer(en.client("bot", store.Permissions{ShareDocument: true}))
@@ -29,6 +30,7 @@ func TestDocumentTextRefused(t *testing.T) {
 // A title stored before the check is shown with its hidden character written
 // out, on every page that names the document.
 func TestDocumentTextOldTitle(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{ShareDocument: true, SubmitAdhoc: true}))
 	var made map[string]string

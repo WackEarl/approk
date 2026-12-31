@@ -14,12 +14,14 @@ import (
 // The approval view spells out which tool an mcp part calls, on which
 // server, with which arguments and expectation; secrets only by source.
 // A request whose arguments the tool's schema refuses gets no approval.
+// Not parallel: sets environment variables of the process.
 func TestApprovalShowsMCPPlan(t *testing.T) {
 	const token = "mcp-plan-token"
 	f := mcpfake.New(token, mcpfake.Options{})
 	t.Cleanup(f.Close)
 	t.Setenv("APPROK_TEST_MCP_TOKEN", token)
-	extraExecutors = func(t *testing.T, cfg *config.Config) map[string]executor.Executor {
+	var opts envOptions
+	opts.extraExecutors = func(t *testing.T, cfg *config.Config) map[string]executor.Executor {
 		t.Helper()
 		c := config.Executor{Type: "mcp", URL: f.URL + "/mcp",
 			Headers: map[string]config.HTTPHeader{"Authorization": {Env: "APPROK_TEST_MCP_TOKEN", Prefix: "Bearer "}},
@@ -34,10 +36,9 @@ func TestApprovalShowsMCPPlan(t *testing.T) {
 		}
 		return map[string]executor.Executor{"ops": ex}
 	}
-	t.Cleanup(func() { extraExecutors = nil })
 	p := action.Part{ID: "pause", Title: "Pause backups", Purpose: "maintenance", Category: action.Safe, Executor: "ops",
 		Language: "mcp", Code: "call pause\n", Test: script("call paused")}
-	en := newEnv(t, action.Action{ID: "pause", Title: "Pause", Params: []action.Param{{Name: "reason", Type: "string", Required: true}}, Parts: []action.Part{p}})
+	en := newEnvWith(t, opts, action.Action{ID: "pause", Title: "Pause", Params: []action.Param{{Name: "reason", Type: "string", Required: true}}, Parts: []action.Part{p}})
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 
 	var refused map[string]any

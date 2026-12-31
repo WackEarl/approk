@@ -35,6 +35,7 @@ func cssRule(css, selector string) (string, bool) {
 // TestDarkModeLogoKeepsBrandGreen: the logo is inline SVG coloured by CSS, so
 // dark mode never inverts it (an inversion turned the green "ok" pink).
 func TestDarkModeLogoKeepsBrandGreen(t *testing.T) {
+	t.Parallel()
 	css := readFile(t, "static/style.css")
 	layout := readFile(t, "templates/layout.html")
 
@@ -84,6 +85,7 @@ func TestDarkModeLogoKeepsBrandGreen(t *testing.T) {
 // theme toggle of the sign-in page stays in the top row, outside the menu; a
 // signed-in person has it in the user group of the navigation.
 func TestMobileHeaderMenuToggle(t *testing.T) {
+	t.Parallel()
 	layout := readFile(t, "templates/layout.html")
 	css := readFile(t, "static/style.css")
 	app := readFile(t, "static/app.js")

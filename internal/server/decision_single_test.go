@@ -13,6 +13,7 @@ import (
 // of a decision sends the same requests and reads the same fields, with the
 // same types and values, over REST and MCP, and a person answers with one tap.
 func TestDecisionSingleUnchanged(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	tok := en.client("bot", store.Permissions{AskDecision: true})
 	bot, cs, alice := en.bearer(tok), en.mcp(tok), webLogin(t, en, "alice")

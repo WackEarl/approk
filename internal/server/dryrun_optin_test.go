@@ -19,6 +19,7 @@ func optInActions() []action.Action {
 // The pages offer a dry run only when a part has dry_run: true, and the
 // details of a part always say whether it takes part.
 func TestDryRunIsOfferedOnlyWithOptIn(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, optInActions()...)
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	alice := webLogin(t, en, "alice")
@@ -50,6 +51,7 @@ func TestDryRunIsOfferedOnlyWithOptIn(t *testing.T) {
 // Without an opt-in the API and the form answer 409 and name the reason. A
 // requested dry run is answered with a warning.
 func TestDryRunWithoutOptInIsRefused(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, optInActions()...)
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	var rr runResponse

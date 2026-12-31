@@ -25,6 +25,7 @@ var (
 // then a quiet meta line without a leading separator. An ad-hoc run has no ID
 // line: its generated ID tells the approver nothing.
 func TestApprovalListCardIsCalm(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
 	sub := map[string]any{"title": "probe", "parts": []any{map[string]any{
@@ -67,6 +68,7 @@ func TestApprovalListCardIsCalm(t *testing.T) {
 // Every card under Approvals says how long it is still open. The ID line stays
 // where the ID means something: fixed actions and storage reviews.
 func TestInboxCardShowsDeadline(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}, SubmitAdhoc: true, SubmitAction: true}))
 	alice := webLogin(t, en, "alice")
@@ -130,6 +132,7 @@ func TestInboxCardShowsDeadline(t *testing.T) {
 // Every label in the templates uses the one chip component: class "chip" plus
 // at most a risk category.
 func TestAllLabelsUseOneChipComponent(t *testing.T) {
+	t.Parallel()
 	entries, err := os.ReadDir("templates")
 	if err != nil {
 		t.Fatal(err)
@@ -176,6 +179,7 @@ func topLevelRule(t *testing.T, css, sel string) string {
 // the neutral chip, the Approve button in the decision bar (label and edge
 // against the page), for the brand green.
 func TestCalmLabelsContrast(t *testing.T) {
+	t.Parallel()
 	css := readFile(t, "static/style.css")
 	blocks := cssBlocks(css)
 	themes := map[string]map[string]string{"light": {}, "dark(system)": {}, "dark(forced)": {}}
@@ -234,6 +238,7 @@ func TestCalmLabelsContrast(t *testing.T) {
 // The risk row on the detail page has no separator character in the markup,
 // so a narrow screen never wraps a lone "·" to the start of a line.
 func TestRibbonHasNoSeparatorCharacter(t *testing.T) {
+	t.Parallel()
 	layout := readFile(t, "templates/layout.html")
 	i := strings.Index(layout, `{{define "ribbon"}}`)
 	if i < 0 {
@@ -247,6 +252,7 @@ func TestRibbonHasNoSeparatorCharacter(t *testing.T) {
 
 // The action ID on an approval card is cut with an ellipsis instead of wrapping.
 func TestApprovalCardIDIsTruncated(t *testing.T) {
+	t.Parallel()
 	rule := topLevelRule(t, readFile(t, "static/style.css"), ".item-id")
 	d := cssDecls(rule)
 	for prop, want := range map[string]string{"white-space": "nowrap", "overflow": "hidden", "text-overflow": "ellipsis"} {

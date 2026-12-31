@@ -106,6 +106,7 @@ var stepUpExempt = []string{
 // confirmation (and a row in stepUpRoutes, whose tests prove it) or a line in
 // stepUpExempt.
 func TestStepUpEveryAdminRouteIsDecided(t *testing.T) {
+	t.Parallel()
 	protected := map[string]bool{}
 	for _, rt := range stepUpRoutes {
 		protected[rt.pattern] = true
@@ -246,6 +247,7 @@ func auditEvents(t *testing.T, en *env, event string) []store.AuditEntry {
 // Every protected route refuses a request without the right confirmation,
 // changes nothing then, and works with it.
 func TestStepUpRoutes(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := en.session("admin")
 	for i, rt := range stepUpRoutes {
@@ -348,6 +350,7 @@ func TestStepUpRoutes(t *testing.T) {
 // the confirmation (invalid input, unknown client) neither count nor use up a
 // code.
 func TestStepUpCounting(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := en.session("admin")
 	c, _ := en.clientRow("bot", store.Permissions{})
@@ -418,6 +421,7 @@ func TestStepUpCounting(t *testing.T) {
 
 // A body that is not JSON is a bad request; no body is not.
 func TestStepUpBody(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := en.session("admin")
 	c, _ := en.clientRow("bot", store.Permissions{})
@@ -435,6 +439,7 @@ func TestStepUpBody(t *testing.T) {
 // 30 parallel guesses over several actions and the removal of TOTP get five
 // checks together; the rest is refused.
 func TestStepUpThrottleParallel(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := en.session("admin")
 	freshTOTP(t, en, "admin")
@@ -480,11 +485,12 @@ func TestStepUpThrottleParallel(t *testing.T) {
 }
 
 // The lock ends by itself.
+// Not parallel: measures how long the lock lasts in real time.
 func TestStepUpThrottleParallelLockEnds(t *testing.T) {
 	const lockout = 3 * time.Second
-	afterNew = func(s *Server) { s.limiter = auth.NewLimiter(5, lockout) }
-	defer func() { afterNew = nil }()
-	en := newEnv(t)
+	var opts envOptions
+	opts.afterNew = func(s *Server) { s.limiter = auth.NewLimiter(5, lockout) }
+	en := newEnvWith(t, opts)
 	adm := en.session("admin")
 	c, _ := en.clientRow("bot", store.Permissions{})
 	rotate := func(pw string) int {
@@ -517,6 +523,7 @@ func TestStepUpThrottleParallelLockEnds(t *testing.T) {
 
 // The pages with a confirmation: a user without TOTP sees no field for a code.
 func TestStepUpPages(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := en.session("admin")
 	c, _ := en.clientRow("bot", store.Permissions{})
@@ -585,6 +592,7 @@ func badCSRF(c *caller, path string, v url.Values) int {
 }
 
 func TestWebTOTPSetup(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	c := en.session("alice")
 	if st := badCSRF(c, "/account/totp", url.Values{}); st != 403 {
@@ -602,6 +610,7 @@ func TestWebTOTPSetup(t *testing.T) {
 }
 
 func TestWebTOTPConfirm(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	c := en.session("alice")
 	enabled := func() bool {
@@ -635,6 +644,7 @@ func TestWebTOTPConfirm(t *testing.T) {
 }
 
 func TestWebTOTPDisable(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	c := en.session("alice")
 	if st, _, _ := c.form("/account/totp/disable", url.Values{"password": {password}, "code": {"123456"}}); st != 409 {
@@ -672,6 +682,7 @@ func TestWebTOTPDisable(t *testing.T) {
 }
 
 func TestWebSetCallback(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := en.session("admin")
 	c, _ := en.clientRow("bot", store.Permissions{})
@@ -709,6 +720,7 @@ func TestWebSetCallback(t *testing.T) {
 
 // Wrong codes at the confirmation of a setup count for the admin actions too.
 func TestWrongConfirmCodesLockAdminActions(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := en.session("admin")
 	if r := adm.send("POST", "/api/v1/me/totp", map[string]string{"password": password}); r.status != 200 {
@@ -727,6 +739,7 @@ func TestWrongConfirmCodesLockAdminActions(t *testing.T) {
 
 // A revoked client is not found before the code is checked.
 func TestRevokedClientUsesNoCode(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := en.session("admin")
 	gone, _ := en.clientRow("gone", store.Permissions{})
@@ -755,6 +768,7 @@ func TestRevokedClientUsesNoCode(t *testing.T) {
 
 // An invalid "New client" form is refused before the code is checked.
 func TestWebNewClientInvalidInputUsesNoCode(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	adm := en.session("admin")
 	otp, _ := freshTOTP(t, en, "admin")

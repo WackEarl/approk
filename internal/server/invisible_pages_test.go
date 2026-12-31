@@ -119,6 +119,7 @@ func savedHiddenVersion(t *testing.T, en *env, id string) *store.SavedVersion {
 // saves a run as a template and the plan of a docker script. Each probe
 // fails when its vis is taken out of the template.
 func TestInvisiblePagesShowTheCharacter(t *testing.T) {
+	t.Parallel()
 	t.Run("similar hint: closest title and diff lines", func(t *testing.T) {
 		en := newEnv(t)
 		bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
@@ -249,7 +250,8 @@ func TestInvisiblePagesShowTheCharacter(t *testing.T) {
 		// The plan of a real executor is made from checked names and quoted
 		// arguments; a plan is text that an executor writes, so a fake one
 		// stands for any text it could carry.
-		extraExecutors = func(t *testing.T, cfg *config.Config) map[string]executor.Executor {
+		var opts envOptions
+		opts.extraExecutors = func(t *testing.T, cfg *config.Config) map[string]executor.Executor {
 			t.Helper()
 			ex, err := executor.New("local", cfg.Executors["local"], executor.Options{DataDir: cfg.Paths.Data, KillGrace: time.Second})
 			if err != nil {
@@ -257,8 +259,7 @@ func TestInvisiblePagesShowTheCharacter(t *testing.T) {
 			}
 			return map[string]executor.Executor{"local": planningExecutor{ex}}
 		}
-		t.Cleanup(func() { extraExecutors = nil })
-		en := newEnv(t, hello())
+		en := newEnvWith(t, opts, hello())
 		bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 		var rr runResponse
 		if st := bot.do("POST", "/api/v1/actions/hello/runs", map[string]any{"reason": "x"}, &rr); st != 201 && st != 202 {

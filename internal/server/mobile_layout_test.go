@@ -19,6 +19,7 @@ func cssHas(t *testing.T, css, rule string) bool {
 // value side by side on narrow screens instead of stacking every value
 // under its name.
 func TestKeyValueListsStayTwoColumnsOnNarrowScreens(t *testing.T) {
+	t.Parallel()
 	css := readStyle(t)
 	if strings.Contains(css, "dl.kv { grid-template-columns: 1fr; }") {
 		t.Error("style.css stacks dl.kv into one column on narrow screens")
@@ -34,6 +35,7 @@ func TestKeyValueListsStayTwoColumnsOnNarrowScreens(t *testing.T) {
 // Every checkbox keeps its size in a flex row, even next to a label that
 // wraps, and sits on the first line of the label.
 func TestCheckboxesKeepTheirSize(t *testing.T) {
+	t.Parallel()
 	css := readStyle(t)
 	if !cssHas(t, css, "input[type=checkbox] { flex: none;") {
 		t.Error("style.css: checkboxes can shrink in a flex row")
@@ -46,6 +48,7 @@ func TestCheckboxesKeepTheirSize(t *testing.T) {
 // The answer buttons of a decision are big and apart (56 px, 12 px) and fill
 // the width; the browser test (TestDecisionPageBrowser) measures them at 390 px.
 func TestDecisionButtonsMobileLayout(t *testing.T) {
+	t.Parallel()
 	css := readStyle(t)
 	for _, want := range []string{
 		".choices { display: flex; flex-direction: column; gap: .75rem;",
@@ -60,12 +63,14 @@ func TestDecisionButtonsMobileLayout(t *testing.T) {
 // The inert default button of the answer form is hidden; the generic button
 // rule (display: inline-block) would override the UA [hidden] and show it.
 func TestHiddenButtonStaysHidden(t *testing.T) {
+	t.Parallel()
 	if !cssHas(t, readStyle(t), "button[hidden] { display: none; }") {
 		t.Error("style.css lacks button[hidden] { display: none; }: the inert dummy button of the decision form is visible")
 	}
 }
 
 func TestParameterMarkupOnRunAndApprovalPages(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	var rr runResponse
@@ -90,6 +95,7 @@ var auditRowRe = regexp.MustCompile(`(?s)<tr><td class="audit-head"><span class=
 // time, actor and event; the table keeps its Actor and Event columns on
 // wide screens.
 func TestAuditRowsCarryCardHeader(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	alice := webLogin(t, en, "alice")
 	st, body := alice.page("/audit")
@@ -120,6 +126,7 @@ func TestAuditRowsCarryCardHeader(t *testing.T) {
 // so columns keep the width of their words instead of collapsing and
 // breaking words in the middle ("user:demo-" / "admin").
 func TestTableCellsDoNotBreakWordsAnywhere(t *testing.T) {
+	t.Parallel()
 	css := readStyle(t)
 	norm := regexp.MustCompile(`\s+`).ReplaceAllString(css, " ")
 	for _, sel := range []string{"th {", "td {"} {
@@ -140,6 +147,7 @@ func TestTableCellsDoNotBreakWordsAnywhere(t *testing.T) {
 // Wide audit tables keep time, actor, event and run / action on one line and
 // give the remaining width to the details.
 func TestAuditTableColumnsOnWideScreens(t *testing.T) {
+	t.Parallel()
 	css := readStyle(t)
 	for _, want := range []string{
 		"table.audit td.audit-head, table.audit td.audit-col, table.audit td.audit-ref { white-space: nowrap; }",
@@ -153,6 +161,7 @@ func TestAuditTableColumnsOnWideScreens(t *testing.T) {
 }
 
 func TestBreaksAddsBreakOpportunitiesAfterSeparators(t *testing.T) {
+	t.Parallel()
 	fn, ok := funcs["breaks"].(func(string) template.HTML)
 	if !ok {
 		t.Fatal("template function breaks is missing")
@@ -170,6 +179,7 @@ func TestBreaksAddsBreakOpportunitiesAfterSeparators(t *testing.T) {
 }
 
 func TestAuditDetailsWrapAtSeparators(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	alice := webLogin(t, en, "alice")
 	st, body := alice.page("/audit")

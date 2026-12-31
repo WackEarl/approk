@@ -13,6 +13,7 @@ import (
 // A saved action with a standing approval: with four eyes the page and the
 // 409 point to a new storage review, not to a file the action does not have.
 func TestStandingRestoreFourEyesOfASavedAction(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	def := map[string]any{"id": "saved-window", "title": "Saved window", "approval": "none",
 		"approval_until": time.Now().Add(time.Hour).UTC().Format(time.RFC3339),

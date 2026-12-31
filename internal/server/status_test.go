@@ -16,11 +16,11 @@ import (
 // statusEnv has a docker alias "dock" with two probes against a fake
 // engine, an alias "dead" whose engine is not reachable, and a probe
 // "hidden" that no action shows.
-func statusEnv(t *testing.T) (*env, *dockerfake.Server) {
+func statusEnv(t *testing.T, opts envOptions) (*env, *dockerfake.Server) {
 	t.Helper()
 	f := dockerfake.New(t)
 	f.Add("web", dockerfake.Container{Image: "nginx:1", Running: true, Health: "healthy"})
-	extraExecutors = func(t *testing.T, cfg *config.Config) map[string]executor.Executor {
+	opts.extraExecutors = func(t *testing.T, cfg *config.Config) map[string]executor.Executor {
 		t.Helper()
 		out := map[string]executor.Executor{}
 		for alias, c := range map[string]config.Executor{
@@ -44,12 +44,11 @@ func statusEnv(t *testing.T) (*env, *dockerfake.Server) {
 		}
 		return out
 	}
-	t.Cleanup(func() { extraExecutors = nil })
 	p := action.Part{ID: "restart", Title: "Restart web", Purpose: "restart", Category: action.Irreversible, Executor: "dock",
 		Language: "docker", Targets: []string{"container:web"}, Code: "restart web", Test: script("healthy web")}
 	show := action.Action{ID: "show-web", Title: "Restart web", Status: []string{"dock/web-healthy", "dock/web-running", "dead/web"}, Parts: []action.Part{p}}
 	plain := action.Action{ID: "plain", Title: "Plain action", Parts: []action.Part{part("p", action.Safe, "echo hi")}}
-	return newEnv(t, show, plain), f
+	return newEnvWith(t, opts, show, plain), f
 }
 
 func gets(f *dockerfake.Server) int {
@@ -63,7 +62,8 @@ func gets(f *dockerfake.Server) int {
 }
 
 func TestActionPagesListTheStatusWithoutProbing(t *testing.T) {
-	en, f := statusEnv(t)
+	t.Parallel()
+	en, f := statusEnv(t, envOptions{})
 	alice := webLogin(t, en, "alice")
 	_, list := alice.page("/actions")
 	for _, want := range []string{
@@ -124,7 +124,8 @@ func probe(t *testing.T, c *caller, path string) (int, probeJSON) {
 }
 
 func TestProbeEndpointStates(t *testing.T) {
-	en, f := statusEnv(t)
+	t.Parallel()
+	en, f := statusEnv(t, envOptions{})
 	alice := webLogin(t, en, "alice")
 	st, r := probe(t, alice, "/probes/dock/web-healthy")
 	if st != 200 || r.State != "ok" || r.Title != "Web container" || r.Cached || !strings.Contains(r.Detail, "web") {
@@ -154,7 +155,8 @@ func TestProbeEndpointStates(t *testing.T) {
 }
 
 func TestProbeEndpointOnlyServesListedProbes(t *testing.T) {
-	en, f := statusEnv(t)
+	t.Parallel()
+	en, f := statusEnv(t, envOptions{})
 	alice := webLogin(t, en, "alice")
 	for _, path := range []string{"/probes/dock/hidden", "/probes/dock/nope", "/probes/nope/web", "/probes/dock/..%2Fweb-healthy", "/probes/dock/web-healthy/extra"} {
 		if st, _ := probe(t, alice, path); st == http.StatusOK {
@@ -181,7 +183,8 @@ func TestProbeEndpointOnlyServesListedProbes(t *testing.T) {
 
 // Many page loads and refresh requests reach the target once.
 func TestProbeEndpointIsCached(t *testing.T) {
-	en, f := statusEnv(t)
+	t.Parallel()
+	en, f := statusEnv(t, envOptions{})
 	alice := webLogin(t, en, "alice")
 	probe(t, alice, "/probes/dock/web-healthy")
 	first := len(f.Requests())
@@ -205,6 +208,7 @@ func TestProbeEndpointIsCached(t *testing.T) {
 }
 
 func TestStatusAssetsAreAccessible(t *testing.T) {
+	t.Parallel()
 	css, js := readFile(t, "static/style.css"), readFile(t, "static/app.js")
 	body, ok := cssRule(css, ".probe-refresh")
 	if !ok || !strings.Contains(body, "min-height: 2.75rem") || !strings.Contains(body, "min-width: 2.75rem") {
@@ -252,7 +256,8 @@ func probeList(t *testing.T, c *caller, path string) (int, probeListJSON) {
 // request per executor alias answers all of that alias's probes that an
 // action lists, with the same fields and the same caching as the single one.
 func TestProbeCollectionEndpoint(t *testing.T) {
-	en, f := statusEnv(t)
+	t.Parallel()
+	en, f := statusEnv(t, envOptions{})
 	alice := webLogin(t, en, "alice")
 	st, list := probeList(t, alice, "/probes/dock")
 	if st != 200 || list.Alias != "dock" || len(list.Probes) != 2 {
@@ -313,8 +318,14 @@ func TestProbeCollectionEndpoint(t *testing.T) {
 
 // The page script asks once per executor alias (not once per probe) and shows
 // what it gets, also when an answer is missing or fails.
-func TestProbeScriptAsksOncePerAlias(t *testing.T) { node(t, "probes_test.js", "app.js") }
+func TestProbeScriptAsksOncePerAlias(t *testing.T) {
+	t.Parallel()
+	node(t, "probes_test.js", "app.js")
+}
 
 // A link to a closed <details> (#template on the run page) opens it, on load
 // and when the address changes, and leaves everything else alone.
-func TestOpenDetailsByHash(t *testing.T) { node(t, "hash_test.js", "app.js") }
+func TestOpenDetailsByHash(t *testing.T) {
+	t.Parallel()
+	node(t, "hash_test.js", "app.js")
+}

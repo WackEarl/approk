@@ -20,6 +20,7 @@ import (
 )
 
 func TestAuditBadRange(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	api := en.session("alice")
 	web := webLogin(t, en, "alice")
@@ -49,6 +50,7 @@ func TestAuditBadRange(t *testing.T) {
 
 // The filter of /runs offers every state constant of the store.
 func TestRunsFilterStates(t *testing.T) {
+	t.Parallel()
 	f, err := parser.ParseFile(token.NewFileSet(), "../store/runs.go", nil, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -95,9 +97,9 @@ func chunked(c *caller, path, body string) int {
 }
 
 func TestEmptyChunkedBody(t *testing.T) {
+	t.Parallel()
 	fp := &fakePusher{key: "KEY", n: 1}
-	withPusher(t, fp)
-	en := newEnv(t, action.Action{ID: "auto", Title: "Auto", Approval: action.ApprovalNone,
+	en := newEnvWith(t, withPusher(t, fp), action.Action{ID: "auto", Title: "Auto", Approval: action.ApprovalNone,
 		Parts: []action.Part{part("a", action.Safe, "echo ok")}})
 	alice := en.session("alice")
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}, SubmitAction: true}))
@@ -138,6 +140,7 @@ func TestEmptyChunkedBody(t *testing.T) {
 }
 
 func TestDocumentTooLarge(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{ShareDocument: true}))
 	var e struct{ Code string }
@@ -148,6 +151,7 @@ func TestDocumentTooLarge(t *testing.T) {
 }
 
 func TestPruneDocumentsContinues(t *testing.T) {
+	t.Parallel()
 	if os.Getuid() == 0 {
 		t.Skip("root can remove anything")
 	}
@@ -210,6 +214,7 @@ func readAll(t *testing.T, content string) []string {
 }
 
 func TestStreamLongTail(t *testing.T) {
+	t.Parallel()
 	lines := strings.Repeat(strings.Repeat("a", 98)+"\n", 6200) // about 600 KiB
 	for name, content := range map[string]string{"ends with newline": lines, "open last line": lines + "tail"} {
 		chunks := readAll(t, content)

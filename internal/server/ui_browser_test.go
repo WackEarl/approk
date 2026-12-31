@@ -38,11 +38,16 @@ func uiBrowser(t *testing.T, suite string) {
 // instance is up and returns the paths the suite opens.
 func uiBrowserWith(t *testing.T, suite string, setup func(en *env) []string) {
 	t.Helper()
-	uiBrowserOn(t, []action.Action{mixedAction(), hello(), argsAction(), unlockAction()}, suite, setup)
+	uiBrowserOn(t, envOptions{}, browserActions(), suite, setup)
+}
+
+// browserActions are the actions of an instance of uiBrowser.
+func browserActions() []action.Action {
+	return []action.Action{mixedAction(), hello(), argsAction(), unlockAction()}
 }
 
 // uiBrowserOn is uiBrowserWith for a suite that needs its own actions.
-func uiBrowserOn(t *testing.T, actions []action.Action, suite string, setup func(en *env) []string) {
+func uiBrowserOn(t *testing.T, opts envOptions, actions []action.Action, suite string, setup func(en *env) []string) {
 	t.Helper()
 	dir, err := filepath.Abs("a11y")
 	if err != nil {
@@ -62,7 +67,7 @@ func uiBrowserOn(t *testing.T, actions []action.Action, suite string, setup func
 	if _, err := os.Stat(filepath.Join(dir, "node_modules", "playwright")); err != nil {
 		skip("run `npm ci` in internal/server/a11y first")
 	}
-	en := newEnv(t, actions...)
+	en := newEnvWith(t, opts, actions...)
 	// newEnv already has the users admin, alice and victor.
 	if _, err := admin.CreateUser(t.Context(), en.st, "test", "carol", password, auth.RoleAdmin); err != nil {
 		t.Fatal(err)
@@ -87,17 +92,20 @@ func uiBrowserOn(t *testing.T, actions []action.Action, suite string, setup func
 // theme dropdown; it works with mouse and keyboard on desktop and at 390 px,
 // follows the browser on the first visit and for a stored "system", keeps
 // the choice across reloads and syncs other tabs.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestThemeToggleBrowser(t *testing.T) { uiBrowser(t, "theme") }
 
 // TestUsersTableMobile: on the admin page every user has a Delete action
 // that is visible and on one line, on desktop and at 390 px, and it opens a
 // confirmation page.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestUsersTableMobile(t *testing.T) { uiBrowser(t, "users") }
 
 // TestClientsTableBrowser: a client with every right keeps a short row on the
 // admin page. The rights are chips that wrap in the full width of the card (at
 // most two lines at 1280 px, light and dark), the page does not scroll
 // sideways, and the phone layout at 390 px stays inside the viewport.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestClientsTableBrowser(t *testing.T) {
 	uiBrowserWith(t, "clients", func(en *env) []string {
 		en.client("all-rights-bot", store.Permissions{
@@ -111,16 +119,17 @@ func TestClientsTableBrowser(t *testing.T) {
 // TestStatusPageBrowser: every page has a Status link in the navigation (no
 // version footer); the status page shows the version, the build, the lights
 // and the update hint, on a phone and on a desktop, without sideways scrolling.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestStatusPageBrowser(t *testing.T) {
 	rel := releaseServer(t, `{"tag_name":"v99.0.0"}`, 200)
-	withBuild(t, Build{Version: "v9.8.7", Commit: testCommit, Date: "2026-12-13T10:20:30Z"}, rel.URL)
-	uiBrowser(t, "status")
+	uiBrowserOn(t, withBuild(t, Build{Version: "v9.8.7", Commit: testCommit, Date: "2026-12-13T10:20:30Z"}, rel.URL), browserActions(), "status", nil)
 }
 
 // TestArgumentsViewBrowser: the arguments of a call with long scripts are
 // readable on a phone and on a desktop: parts as cards, long code folded and
 // opened by a click or the keyboard, the raw text behind "Show raw", markup
 // shown as text, no sideways scrolling, and Approve and Deny in reach.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestArgumentsViewBrowser(t *testing.T) {
 	uiBrowserWith(t, "args", func(en *env) []string {
 		evil := "<img src=x onerror=\"window.__xss=1\">"
@@ -145,6 +154,7 @@ func TestArgumentsViewBrowser(t *testing.T) {
 // link in the hint of the approval page opens it and scrolls to it, a change
 // of the address does the same, the keyboard opens and closes it, and without
 // JavaScript the link ends at the closed box, which still opens on a click.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestSaveAsTemplateBrowser(t *testing.T) {
 	uiBrowserWith(t, "template", func(en *env) []string {
 		bot, alice := en.bearer(en.client("adhoc", store.Permissions{SubmitAdhoc: true})), en.session("alice")
@@ -166,6 +176,7 @@ func TestSaveAsTemplateBrowser(t *testing.T) {
 // screen readers but without the word in its visible text, reachable by the
 // keyboard, in the light and the dark theme; an answered and an expired
 // decision have no buttons.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestDecisionPageBrowser(t *testing.T) {
 	uiBrowserWith(t, "decision", func(en *env) []string {
 		en.client("bot", store.Permissions{AskDecision: true})
@@ -187,6 +198,7 @@ func TestDecisionPageBrowser(t *testing.T) {
 // for an administrator with the longest user name: no sideways scrolling,
 // targets of at least 44 px, axe with closed and open menus, the Tab order,
 // Enter, and Escape with the focus back on its button.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestNavBrowser(t *testing.T) {
 	uiBrowserWith(t, "nav", func(en *env) []string {
 		long := strings.Repeat("longname", 8)
@@ -214,6 +226,7 @@ func longOptions() []map[string]any {
 // comment above its options like every decision, checkboxes in rows of at least
 // 56 px of which only the ticked ones are filled, sends nothing on Enter, and shows wrong input again with the message
 // in view (390 px and 1280 px, light and dark, without JavaScript, axe).
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestDecisionMultipleBrowser(t *testing.T) {
 	uiBrowserWith(t, "multiple", func(en *env) []string {
 		bot := en.bearer(en.client("asker", store.Permissions{AskDecision: true}))
@@ -241,6 +254,7 @@ func TestDecisionMultipleBrowser(t *testing.T) {
 // above its options and the button "None of these" below them; without a text or
 // with ticks the button stores nothing and the page says why, in view (390 px
 // and 1280 px, light and dark, keyboard, without JavaScript, axe).
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestDecisionOtherBrowser(t *testing.T) {
 	uiBrowserWith(t, "other", func(en *env) []string {
 		en.cfg.Decisions.MaxOpenPerClient = 0
@@ -269,6 +283,7 @@ func TestDecisionOtherBrowser(t *testing.T) {
 // TestInboxBrowser: the inbox with approvals, decisions and new documents has
 // no sideways scrolling at 1280 px and 390 px (light and dark), every meta line
 // is one line and "Mark all as read" is a 44 px target.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestInboxBrowser(t *testing.T) {
 	uiBrowserWith(t, "inbox", func(en *env) []string {
 		bot := en.bearer(en.client("asker", store.Permissions{AskDecision: true, ShareDocument: true, SubmitAdhoc: true}))
@@ -303,6 +318,7 @@ func TestInboxBrowser(t *testing.T) {
 // the form) and on an answered one (primary, under the answer card) is a 44 px
 // target at 390 px without sideways scrolling; when no decision is open the
 // page says so and links to the inbox.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestDecisionNextBrowser(t *testing.T) {
 	uiBrowserWith(t, "next", func(en *env) []string {
 		bot := en.bearer(en.client("asker", store.Permissions{AskDecision: true}))
@@ -319,6 +335,7 @@ func TestDecisionNextBrowser(t *testing.T) {
 // TestReviewFormBrowser: the form "Request review" of the approval page is a
 // block as wide as the column at 390 px and 1280 px (light and dark), with the
 // select and the button inside the card.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestReviewFormBrowser(t *testing.T) {
 	uiBrowserWith(t, "review-form", func(en *env) []string {
 		en.client("second", store.Permissions{Review: true})
@@ -331,6 +348,7 @@ func TestReviewFormBrowser(t *testing.T) {
 // under the title of the approval page and, while not everything is ok, at the
 // buttons; the lines are 44 px links to the reviews and nothing scrolls
 // sideways, also with the longest reviewer name.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestReviewStatusBrowser(t *testing.T) {
 	uiBrowserWith(t, "review-status", func(en *env) []string {
 		bot := en.bearer(en.client("runner", store.Permissions{SubmitAdhoc: true}))
@@ -362,6 +380,7 @@ func TestReviewStatusBrowser(t *testing.T) {
 // without scrolling, is a 44 px link to the box also without JavaScript, and
 // nothing scrolls sideways on the approval page and in the inbox, with three
 // digits in every number.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestSimilarTagBrowser(t *testing.T) {
 	uiBrowserWith(t, "similar-tag", func(en *env) []string {
 		bot, alice := en.bearer(en.client("runner", store.Permissions{SubmitAdhoc: true})), en.session("alice")
@@ -418,6 +437,7 @@ func copyApproval(t *testing.T, en *env, runID string, n int) {
 // The reason is as wide as the content of its card; on the run page it takes at
 // most four lines until "Show more" is used, also without JavaScript, and the
 // button is only there while something is cut. Cancel is a 44 px target.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestDisplayBrowser(t *testing.T) {
 	uiBrowserWith(t, "display", func(en *env) []string {
 		bot := portal(en)
@@ -437,6 +457,7 @@ func TestDisplayBrowser(t *testing.T) {
 // comment, a chosen category and the backup tick stay; without JavaScript a
 // button does it. Enter on it decides nothing (390 px and 1280 px, light and
 // dark, axe).
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestCodeViewBrowser(t *testing.T) {
 	uiBrowserWith(t, "code-view", func(en *env) []string {
 		paths := definitionPaths(t, en, func(a *action.Action) {
@@ -459,11 +480,12 @@ func TestCodeViewBrowser(t *testing.T) {
 // TestListsBrowser: the lists of actions, runs, documents and decisions as
 // compact rows, and the versions of an action, with long titles, words and
 // client names.
+// Not parallel: drives a real browser, which needs the machine to itself.
 func TestListsBrowser(t *testing.T) {
 	long := "Back up the document archive and rotate the old copies " + strings.Repeat("longword", 20)
 	actions := []action.Action{hello(), {ID: "long", Title: long, Description: long, Group: strings.Repeat("group", 20),
 		Parts: []action.Part{part("p", action.Irreversible, "echo")}}, {ID: "loose", Title: "No group", Parts: []action.Part{part("p", action.Safe, "echo")}}}
-	uiBrowserOn(t, actions, "lists", func(en *env) []string {
+	uiBrowserOn(t, envOptions{}, actions, "lists", func(en *env) []string {
 		name := "client-" + strings.Repeat("x", 57)
 		bot := en.bearer(en.client(name, store.Permissions{SubmitAction: true, AskDecision: true}))
 		def := map[string]any{"id": "saved-long", "title": long, "parts": []any{map[string]any{"id": "a", "title": "a", "purpose": "p",

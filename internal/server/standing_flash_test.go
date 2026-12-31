@@ -16,6 +16,7 @@ import (
 // than the limit: it says so and points to the run list (the case with a few
 // runs is in TestStandingRevocationFormMessage).
 func TestStandingRevocationFormMessageMoreThanTheLimit(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, windowAction(time.Now().Add(time.Hour)))
 	alice := en.session("alice")
 	addRuns(t, en, "queued", store.StateQueued, engine.OpenRunsLimit+1)
@@ -29,6 +30,7 @@ func TestStandingRevocationFormMessageMoreThanTheLimit(t *testing.T) {
 // The message of the revocation form when the open runs cannot be listed: it
 // says that the list is unknown (not "none") and the revocation holds.
 func TestStandingRevocationFormMessageUnknownList(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, windowAction(time.Now().Add(time.Hour)))
 	alice := en.session("alice")
 	db, err := sql.Open("sqlite", "file:"+filepath.Join(en.cfg.Paths.Data, "approk.db")+"?_pragma=busy_timeout(5000)")

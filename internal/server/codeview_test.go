@@ -72,6 +72,7 @@ func allScripts(language string, code func(place string) string) func(a *action.
 // with colours when the language has some. Hidden characters are visible, and
 // markup in a script is text.
 func TestHighlightOnEveryPage(t *testing.T) {
+	t.Parallel()
 	places := []string{"Code", "Precheck", "Test", "Revert", "Revert test", "Backup", "Backup test"}
 	markup := "\n# <img src=x onerror=alert(1)> </pre></span>\necho   \"a&b\" '&lt;' # end\nif true; then exit 1; fi\n\n"
 	// Only a run or a submission from before the check has these.
@@ -123,6 +124,7 @@ func TestHighlightOnEveryPage(t *testing.T) {
 // What takes too long or is too long is shown plain, never as an error page,
 // and the page does not wait longer than the budget.
 func TestHighlightFallsBackOnThePages(t *testing.T) {
+	t.Parallel()
 	messy := "if true;then\necho   hi\nfi\n"
 	en := newEnv(t, hello())
 	check := func(name, code string, colours bool) {
@@ -156,6 +158,7 @@ func TestHighlightFallsBackOnThePages(t *testing.T) {
 // A page with scripts of the longest size that nest as deeply as they can comes
 // back in time.
 func TestHighlightNestedOnThePages(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	var slowest time.Duration
 	for _, open := range []string{"(", "$(", "(("} {
@@ -230,6 +233,7 @@ func formattedBox(page string) (found, checked bool) {
 // The formatted version is below the original, off by default, and the choice
 // is remembered in a cookie. The original is always there, first.
 func TestFormattedViewCookie(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	paths := definitionPaths(t, en, func(a *action.Action) { a.Parts[0].Code = uglyCode })
 	for _, user := range []string{"victor", "alice", "admin"} {
@@ -274,6 +278,7 @@ func TestFormattedViewCookie(t *testing.T) {
 
 // The attributes of the cookie are those of the other remembered checkbox.
 func TestFormattedViewCookieAttributes(t *testing.T) {
+	t.Parallel()
 	alice := webLogin(t, newEnv(t), "alice")
 	post := func(v url.Values) *http.Cookie {
 		t.Helper()
@@ -298,6 +303,7 @@ func TestFormattedViewCookieAttributes(t *testing.T) {
 // Without the CSRF token or without a session nothing is stored, and the way
 // back never leaves the site.
 func TestFormattedViewPostIsGuarded(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	alice := webLogin(t, en, "alice")
 	resp := alice.req("POST", "/formatted", strings.NewReader("formatted=1&next=%2Fruns"), "application/x-www-form-urlencoded")
@@ -321,6 +327,7 @@ func TestFormattedViewPostIsGuarded(t *testing.T) {
 
 // A page without a formatted version has no checkbox, also when it is on.
 func TestFormattedViewOnlyWhereThereIsOne(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	alice := webLogin(t, en, "alice")
 	if st, _, _ := alice.form("/formatted", url.Values{"formatted": {"1"}}); st != 303 {
@@ -350,6 +357,7 @@ func TestFormattedViewOnlyWhereThereIsOne(t *testing.T) {
 // The checkbox has a form of its own, before the one that approves, and the way
 // back is the page without the message of the last action.
 func TestFormattedViewFormIsSeparate(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	alice := webLogin(t, en, "alice")
 	paths := definitionPaths(t, en, func(a *action.Action) { a.Parts[0].Code = uglyCode })

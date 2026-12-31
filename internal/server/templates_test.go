@@ -40,6 +40,7 @@ func approvedAdhoc(t *testing.T, en *env, bot, alice *caller, sub map[string]any
 }
 
 func TestSimilarHintOnApprovalPage(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
 	alice := en.session("alice")
@@ -109,6 +110,7 @@ func TestSimilarHintOnApprovalPage(t *testing.T) {
 // A viewer may open the approval page, but the hint (it shows the code of
 // earlier runs) is for approvers, like GET /runs/{id}/similar.
 func TestSimilarHintNotForViewers(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
 	alice := en.session("alice")
@@ -139,6 +141,7 @@ func TestSimilarHintNotForViewers(t *testing.T) {
 // After retention.archive the archive of a run is gone: that is an expected
 // state, not a server error.
 func TestSimilarWithoutArchive(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
 	alice := en.session("alice")
@@ -199,6 +202,7 @@ func TestSimilarWithoutArchive(t *testing.T) {
 }
 
 func TestSaveRunAsTemplate(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true, Actions: []string{"*"}}))
 	alice := en.session("alice")
@@ -282,6 +286,7 @@ func TestSaveRunAsTemplate(t *testing.T) {
 }
 
 func TestSaveAsTemplateForm(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true, Actions: []string{"*"}}))
 	alice := en.session("alice")
@@ -351,6 +356,7 @@ func checkSimilarTag(t *testing.T, page, text string) {
 // The tag names the number of similar approvals and what the diff to the
 // closest one says, never what the hash says.
 func TestSimilarTagOnApprovalPage(t *testing.T) {
+	t.Parallel()
 	big := func(word string) map[string]any {
 		sub := deploy(1, word)
 		sub["parts"].([]any)[0].(map[string]any)["code"] = "# --- main ---\n" + strings.Repeat("echo \""+word+"\"\n", 2100)
@@ -380,11 +386,11 @@ func TestSimilarTagOnApprovalPage(t *testing.T) {
 		}, "3 similar before, closest: not compared</span>"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			configure = func(c *config.Config) {
+			var opts envOptions
+			opts.configure = func(c *config.Config) {
 				c.Limits.Parts.SoftLimitChars, c.Limits.Parts.HardLimitChars = 100_000, 100_000
 			}
-			defer func() { configure = nil }()
-			en := newEnv(t)
+			en := newEnvWith(t, opts)
 			bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
 			alice := en.session("alice")
 			last := ""
@@ -419,6 +425,7 @@ func TestSimilarTagOnApprovalPage(t *testing.T) {
 // The code hash does not cover the targets: the same code for another target
 // is "identical", but a line differs.
 func TestSimilarTagOtherTarget(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
 	approvedAdhoc(t, en, bot, en.session("alice"), deploy(1, "alpha"))
@@ -436,6 +443,7 @@ func TestSimilarTagOtherTarget(t *testing.T) {
 // No tag without a similar approval, for a viewer, with the hints off and
 // after the decision; the API has no new field.
 func TestSimilarTagOnlyForOpenApprovalsOfApprovers(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true, Actions: []string{"*"}}))
 	alice, web := en.session("alice"), webLogin(t, en, "alice")
@@ -512,6 +520,7 @@ func TestSimilarTagOnlyForOpenApprovalsOfApprovers(t *testing.T) {
 // The card of an ad-hoc run in the inbox has the number of similar approvals,
 // the same as its approval page, and no other card has one.
 func TestSimilarTagInInbox(t *testing.T) {
+	t.Parallel()
 	var logged bytes.Buffer
 	en := newEnv(t, hello())
 	en.s.log = slog.New(slog.NewTextHandler(&logged, nil))

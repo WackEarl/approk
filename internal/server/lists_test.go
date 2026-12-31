@@ -17,6 +17,7 @@ import (
 )
 
 func TestActionsList(t *testing.T) {
+	t.Parallel()
 	plain := action.Action{ID: "plain", Title: "Plain <b>one</b>", Description: "Does a thing.",
 		Parts: []action.Part{part("p", action.Safe, "echo")}}
 	en := newEnv(t, plain, hello(), mixedAction())
@@ -36,6 +37,7 @@ func TestActionsList(t *testing.T) {
 }
 
 func TestActionsListNoGroups(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, action.Action{ID: "one", Title: "One", Parts: []action.Part{part("p", action.Safe, "echo")}})
 	_, page := webLogin(t, en, "alice").page("/actions")
 	contains(t, page, `<a href="/actions/one">`)
@@ -54,6 +56,7 @@ func listRun(t *testing.T, en *env, id, title, state, message string, at time.Ti
 
 // The night of 29 March 2026 has 23 hours in Berlin: calendar days count.
 func TestRunsListDayBoundary(t *testing.T) {
+	t.Parallel()
 	berlin, err := time.LoadLocation("Europe/Berlin")
 	if err != nil {
 		t.Fatal(err)
@@ -71,6 +74,7 @@ func TestRunsListDayBoundary(t *testing.T) {
 }
 
 func TestRunsListStates(t *testing.T) {
+	t.Parallel()
 	seen := map[string]int{}
 	for _, states := range runViews {
 		for _, s := range states {
@@ -107,6 +111,7 @@ func runStates(t *testing.T) []string {
 }
 
 func TestRunsList(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	web := webLogin(t, en, "alice")
 	_, empty := web.page("/runs")
@@ -152,6 +157,7 @@ func TestRunsList(t *testing.T) {
 
 // The search looks in the database before the list is cut.
 func TestRunsListLimit(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	web := webLogin(t, en, "alice")
 	now := time.Now()
@@ -177,6 +183,7 @@ func listDoc(t *testing.T, en *env, title, format string, at time.Time) string {
 }
 
 func TestDocumentsList(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	web := webLogin(t, en, "alice")
 	_, empty := web.page("/documents")
@@ -210,6 +217,7 @@ func TestDocumentsList(t *testing.T) {
 
 // The newest documentsMax are listed; the search looks behind them.
 func TestDocumentsListLimit(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	web := webLogin(t, en, "alice")
 	old := listDoc(t, en, "Needle", "text", time.Now().Add(-time.Hour))
@@ -224,6 +232,7 @@ func TestDocumentsListLimit(t *testing.T) {
 }
 
 func TestDecisionsList(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	en.client("bot", store.Permissions{AskDecision: true})
 	open := storeDecision(t, en, "bot", func(d *store.Decision) {
@@ -261,6 +270,7 @@ func TestDecisionsList(t *testing.T) {
 // A row of a run names its client and shows invisible characters of the
 // message.
 func TestRunsListNameAndInvisible(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	en.client("atlas", store.Permissions{})
 	cs, err := en.st.Clients(t.Context())

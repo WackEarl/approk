@@ -24,6 +24,7 @@ func withOther(tweak func(map[string]any)) func(map[string]any) {
 }
 
 func TestDecisionOtherReadAndAnswer(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	tok := en.client("bot", store.Permissions{AskDecision: true})
 	bot, cs, alice := en.bearer(tok), en.mcp(tok), en.session("alice")
@@ -102,6 +103,7 @@ func TestDecisionOtherReadAndAnswer(t *testing.T) {
 const noneButton = `<button type="submit" name="other" value="1">None of these</button>`
 
 func TestDecisionOtherPage(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -148,6 +150,7 @@ func TestDecisionOtherPage(t *testing.T) {
 // Wrong input comes back as the form with the text, the ticks and the checkbox
 // as they were sent, and nothing is stored.
 func TestDecisionOtherWrongInputKeepsTheForm(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{AskDecision: true}))
 	alice := webLogin(t, en, "alice")
@@ -197,6 +200,7 @@ func TestDecisionOtherWrongInputKeepsTheForm(t *testing.T) {
 
 // The tools say when to use allow_other and how to read the answer.
 func TestDecisionOtherToolText(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	tools := toolNames(t, en.mcp(en.client("bot", store.Permissions{AskDecision: true})))
 	schema, _ := tools["approk_ask_decision"].InputSchema.(map[string]any)

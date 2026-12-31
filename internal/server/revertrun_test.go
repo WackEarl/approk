@@ -37,6 +37,7 @@ func succeededDeploy(t *testing.T, en *env, perms store.Permissions) (runID stri
 }
 
 func TestRunPageOffersRequestRevertToApproversOnly(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	en := newEnv(t, deployAction(), hello())
 	id, _ := succeededDeploy(t, en, store.Permissions{})
@@ -63,6 +64,7 @@ func TestRunPageOffersRequestRevertToApproversOnly(t *testing.T) {
 }
 
 func TestRequestRevertWeb(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	en := newEnv(t, deployAction())
 	id, _ := succeededDeploy(t, en, store.Permissions{})
@@ -155,6 +157,7 @@ func TestRequestRevertWeb(t *testing.T) {
 }
 
 func TestRequestRevertAPI(t *testing.T) {
+	t.Parallel()
 	needLandlock(t)
 	en := newEnv(t, deployAction())
 	id, owner := succeededDeploy(t, en, store.Permissions{RequestRevert: true})
@@ -241,6 +244,7 @@ func runCount(t *testing.T, en *env) int {
 }
 
 func TestClientPermissionRequestRevertCanBeGranted(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, deployAction())
 	adm := webLogin(t, en, "admin")
 	st, _, _ := adm.form("/admin/clients", url.Values{"confirm_password": {password}, "name": {"reverter"}, "request_revert": {"on"}, "actions": {"*"}})

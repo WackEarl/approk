@@ -11,6 +11,7 @@ import (
 // withdraw its own pending run with POST /runs/{id}/cancel. Afterwards the
 // approval is closed, so a late approval is refused and nothing runs.
 func TestClientCancelsItsPendingRunAndALateApprovalIsRefused(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, mixedAction())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}, Cancel: true}))
 	var run runResponse

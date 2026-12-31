@@ -12,6 +12,7 @@ import (
 // the block display of .card and tears the card apart: an empty shell above
 // the label and a strip behind the button.
 func TestReviewFormIsABlockCard(t *testing.T) {
+	t.Parallel()
 	en, _, _, _, apID := reviewSetup(t)
 	_, view := webLogin(t, en, "alice").page("/approvals/" + apID)
 

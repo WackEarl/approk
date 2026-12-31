@@ -23,6 +23,7 @@ var inputRe = regexp.MustCompile(`<input name="totp"[^>]*>`)
 // The field for the code must take recovery codes, which have letters, so a
 // phone may not offer the digit keyboard only.
 func TestLoginFormTakesRecoveryCodes(t *testing.T) {
+	t.Parallel()
 	_, page := anonymous(newEnv(t)).page("/login")
 	field := inputRe.FindString(page)
 	if strings.Contains(field, "inputmode") {
@@ -38,6 +39,7 @@ func TestLoginFormTakesRecoveryCodes(t *testing.T) {
 
 // A failed sign-in keeps the username, never the password or the code.
 func TestLoginFormKeepsOnlyTheUsername(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	freshTOTP(t, en, "alice")
 	const secret, badCode = "wrong-sentinel-pw", "918273"
@@ -68,6 +70,7 @@ func TestLoginFormKeepsOnlyTheUsername(t *testing.T) {
 }
 
 func TestErrorPageHasHeadingAndWayBack(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	for _, c := range []struct {
 		user, path, heading string
@@ -91,6 +94,7 @@ func TestErrorPageHasHeadingAndWayBack(t *testing.T) {
 }
 
 func TestFlashRolesOnPages(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	adm := webLogin(t, en, "admin")
 	const flash = `</span>Saved.</p>`

@@ -29,6 +29,7 @@ func inOrder(t *testing.T, page string, markers ...string) {
 // The approval page gives the code first: the parts come before the reviews,
 // the hint about similar approvals and the dry run, and the decision is last.
 func TestApprovalPageShowsThePartsBeforeReviewsAndHints(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
 	alice := en.session("alice")
@@ -77,6 +78,7 @@ func TestApprovalPageShowsThePartsBeforeReviewsAndHints(t *testing.T) {
 
 // A diff of scripts that the comparison can tell apart is folded.
 func TestSimilarDiffIsFoldedWhenTheHashesDiffer(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t)
 	bot := en.bearer(en.client("bot", store.Permissions{SubmitAdhoc: true}))
 	alice := en.session("alice")
@@ -110,6 +112,7 @@ func TestSimilarDiffIsFoldedWhenTheHashesDiffer(t *testing.T) {
 // The run page asks for what matters first: cancel while the run is open,
 // then the parts and the log, and only then the tools to manage the run.
 func TestRunPageOrder(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	runID, _ := requestHello(t, bot)
@@ -127,6 +130,7 @@ func TestRunPageOrder(t *testing.T) {
 // The chip about the standing approval is a sentence with a date or a name:
 // it wraps, so that the page is not wider than a phone.
 func TestStandingChipsWrapOnANarrowScreen(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, windowAction(time.Now().Add(30*24*time.Hour)))
 	alice := webLogin(t, en, "alice")
 	for _, path := range []string{"/actions", "/actions/auto"} {
@@ -145,6 +149,7 @@ var regexpDetails = regexp.MustCompile(`(?s)<details.*?</details>`)
 // With two approvers the run page names them ("alice, admin") and gives each
 // comment its own line, muted, below the state.
 func TestRunPageNamesTheApproversAndMutesTheComments(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	en.cfg.Approvals.MinApprovals = 2
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))

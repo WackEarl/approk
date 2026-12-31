@@ -17,6 +17,7 @@ import (
 // page and the run page show the confirmed category in the part card header
 // and in the overall risk, not the category of the archived action.
 func TestDecidedPagesShowConfirmedCategory(t *testing.T) {
+	t.Parallel()
 	headRe := regexp.MustCompile(`(?s)<header class="part-head">.*?</header>`)
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
@@ -60,6 +61,7 @@ func TestDecidedPagesShowConfirmedCategory(t *testing.T) {
 
 // rc2 F1: a denied approval confirms nothing, so the archived category stays.
 func TestDeniedApprovalKeepsArchivedCategory(t *testing.T) {
+	t.Parallel()
 	en := newEnv(t, hello())
 	bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 	var rr runResponse
@@ -82,6 +84,7 @@ var sandboxLineRe = regexp.MustCompile(`<p class="muted sandbox">Sandbox: ([^<]*
 // rc2 F2: before a part has run, the sandbox line of the approval view says
 // what the script executor enforces on this host, for example that Landlock
 // is unavailable.
+// Not parallel: sets environment variables of the process.
 func TestSandboxLineShowsEnforcedIsolationBeforeRun(t *testing.T) {
 	for _, tc := range []struct {
 		abi  string
@@ -118,6 +121,7 @@ func TestSandboxLineShowsEnforcedIsolationBeforeRun(t *testing.T) {
 // rc2 F3: on narrow screens the logo link in the header is a touch target of
 // at least 44 px (2.75rem), without changing the 2rem logo.
 func TestLogoLinkIsTouchTargetOnNarrowScreens(t *testing.T) {
+	t.Parallel()
 	css := readFile(t, "static/style.css")
 	narrow := regexp.MustCompile(`(?s)@media \(max-width: 40rem\) \{(.*?)\n\}`).FindAllStringSubmatch(css, -1)
 	found := false
@@ -136,6 +140,7 @@ func TestLogoLinkIsTouchTargetOnNarrowScreens(t *testing.T) {
 
 // A refusal of the sandbox stands in the sandbox line before the approval, on
 // the approval and on the run page.
+// Not parallel: sets environment variables of the process.
 func TestApprovalShowsSandboxRefusal(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -154,7 +159,8 @@ func TestApprovalShowsSandboxRefusal(t *testing.T) {
 				sandbox.RequireLandlockABI(t, tc.abi)
 			}
 			t.Setenv(sandbox.TestABIEnv, strconv.Itoa(tc.abi))
-			extraExecutors = func(t *testing.T, cfg *config.Config) map[string]executor.Executor {
+			var opts envOptions
+			opts.extraExecutors = func(t *testing.T, cfg *config.Config) map[string]executor.Executor {
 				t.Helper()
 				c := cfg.Executors["local"]
 				c.Network = tc.network
@@ -165,8 +171,7 @@ func TestApprovalShowsSandboxRefusal(t *testing.T) {
 				}
 				return map[string]executor.Executor{"local": ex}
 			}
-			t.Cleanup(func() { extraExecutors = nil })
-			en := newEnv(t, hello())
+			en := newEnvWith(t, opts, hello())
 			bot := en.bearer(en.client("bot", store.Permissions{Actions: []string{"*"}}))
 			var rr runResponse
 			bot.do("POST", "/api/v1/actions/hello/runs", map[string]any{}, &rr)
