@@ -62,6 +62,26 @@ async function openNav(page, selector) {
   if (panel) await page.click(`[aria-controls="${panel}"]`);
 }
 
+// The right end of the narrow header: the menu button (signed out: the theme
+// button) ends where the content of the header ends, and the inbox badge, if
+// there is one, stands directly left of the menu button.
+async function headerEnd(page, tag, guest = false) {
+  const h = await page.evaluate((selector) => {
+    const bar = document.querySelector(".topbar");
+    const style = getComputedStyle(bar);
+    const r = document.querySelector(selector).getBoundingClientRect();
+    return {
+      end: bar.getBoundingClientRect().right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth),
+      left: r.left,
+      right: r.right,
+      badge: document.querySelector(".topbar .inbox-badge")?.getBoundingClientRect().right ?? null,
+      gap: parseFloat(style.columnGap) || 0,
+    };
+  }, guest ? "#theme-toggle" : "#menu-toggle");
+  check(Math.abs(h.right - h.end) <= 1, `${tag} the ${guest ? "theme" : "menu"} button is at the right end of the header (${h.right} vs ${h.end})`);
+  if (h.badge !== null) check(Math.abs(h.left - h.badge - h.gap) <= 1, `${tag} the inbox badge is directly left of the menu button (${h.badge} + ${h.gap} vs ${h.left})`);
+}
+
 // The compact rows of the lists: no sideways scrolling, 44 px targets, axe
 // finds nothing and the keyboard reaches every row and filter; with and
 // without JavaScript. Arguments: the paths of the lists, then of an action
@@ -145,6 +165,7 @@ async function themeSuite() {
     await page.goto(base + (guest ? "/" : "/admin"), { waitUntil: "load" });
 
     if (!guest) check(!(await themeState(page)).visible, `${tag} the theme entry is inside the closed menu`);
+    if (width < 500) await headerEnd(page, tag, guest);
     await open(page);
     let s = await themeState(page);
     check(!s.select, `${tag} no theme dropdown`);
@@ -1306,6 +1327,7 @@ async function navSuite() {
           check(order.join() === all.join(), `${tag} Tab order ${order.join(", ")}`);
         } else if (narrow) {
           check((await shown()).length === 0, `${tag} the menu is closed at first`);
+          await headerEnd(page, tag);
           await page.focus("#menu-toggle");
           await page.keyboard.press("Enter");
           const got = (await shown()).map(name);

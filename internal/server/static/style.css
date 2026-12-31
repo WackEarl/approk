@@ -335,9 +335,8 @@ nav.tabs a[aria-current="page"] { color: var(--fg); background: none; border-bot
 @media (max-width: 40rem) {
   html.js .menu-toggle { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; margin-left: auto; padding: .4rem; }
   html.js .inbox-badge { display: inline-flex; }
-  /* Signed out there is only the theme switch: keep it in the row, no menu. */
+  /* Signed out there is only the theme switch: it stays in the row, no menu. */
   html.js .topbar.guest .menu-toggle { display: none; }
-  html.js .topbar.guest .site-menu { display: flex; flex: none; margin-left: auto; padding-top: 0; border-top: 0; }
   .menu-toggle .menu-icon-close { display: none; }
   .menu-toggle[aria-expanded="true"] .menu-icon { display: none; }
   .menu-toggle[aria-expanded="true"] .menu-icon-close { display: block; }
@@ -352,12 +351,12 @@ nav.tabs a[aria-current="page"] { color: var(--fg); background: none; border-bot
   html.js .site-menu .grp-main { border-top: 0; }
   html.js .site-menu .lbl { padding: .35rem .25rem 0; }
   html.js .site-menu .lbl.signed { display: none; }
-  /* The theme toggle stays in the top row, left of the menu button. */
+  /* The theme toggle of the sign-in page stays in the top row, at the right. */
   html.js .topbar .theme-toggle { order: 1; margin-left: auto; }
+  /* The menu button stands at the right end. With an inbox badge the badge takes the free space and the button follows it. */
   html.js .topbar .inbox-badge { margin-left: auto; }
-  /* With an inbox badge the badge takes the free space, the toggle follows it. */
-  html.js .topbar:has(.inbox-badge) .theme-toggle { margin-left: 0; }
-  html.js .topbar .menu-toggle { order: 2; margin-left: 0; }
+  html.js .topbar .menu-toggle { order: 2; margin-left: auto; }
+  html.js .topbar .inbox-badge + .menu-toggle { margin-left: 0; }
   html.js .topbar .site-menu { order: 3; }
 }
 
