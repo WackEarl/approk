@@ -267,19 +267,19 @@ html.js .theme-toggle { display: inline-flex; }
   :root:not([data-theme="light"]) .theme-toggle .theme-icon-moon { display: none; }
 }
 
-/* Site header. Wide screens: logo, navigation and theme switch in one row.
+/* Site header. Wide screens: logo and navigation in one row (signed out: the theme switch).
    Narrow screens with JavaScript: one row with logo, inbox badge and a menu
-   button; navigation and theme switch open below it (see app.js). Without
+   button; the navigation opens below it (see app.js). Without
    JavaScript the narrow header keeps the wrapped layout. */
 .site-menu { display: flex; flex: 1; flex-wrap: wrap; align-items: center; gap: .5rem 1rem; }
 /* The navigation in groups. Without JavaScript all groups are shown and wrap. With it, wide screens fold "System" and the user into a
    drop-down and narrow screens show all groups inside the one menu. */
 .site-menu > nav { flex: 1; min-width: 0; gap: .25rem .5rem; }
 .grp, .dd-panel { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; min-width: 0; max-width: 100%; }
-.site-menu nav a, .site-menu nav button.link, .site-menu nav .nav-theme { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; min-width: 2.75rem; }
-.nav-theme, .dd-btn { border: 0; background: none; color: var(--muted); font: inherit; font-weight: 500; padding: .4rem .7rem; border-radius: var(--radius); }
-.nav-theme:hover, .dd-btn:hover { background: var(--surface-2); color: var(--fg); }
-.dd-btn, html:not(.js) .site-menu nav .nav-theme { display: none; }
+.site-menu nav a, .site-menu nav button.link { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.75rem; min-width: 2.75rem; }
+.dd-btn { border: 0; background: none; color: var(--muted); font: inherit; font-weight: 500; padding: .4rem .7rem; border-radius: var(--radius); }
+.dd-btn:hover { background: var(--surface-2); color: var(--fg); }
+.dd-btn { display: none; }
 .lbl { color: var(--muted); font-size: .8rem; font-weight: 600; padding: 0 .25rem; }
 .lbl.signed { display: none; }
 .who { display: flex; align-items: center; gap: .65rem; min-width: 0; max-width: 100%; padding: .25rem; }
@@ -304,10 +304,10 @@ html.js .theme-toggle { display: inline-flex; }
   html.js .dd-system .lbl, html.js .dd-user .who { display: none; }
   html.js .lbl.signed { display: block; padding: .35rem .5rem; }
   html.js .dd-panel form.inline { display: block; }
-  html.js .site-menu nav .dd-panel button.link, html.js .site-menu nav .dd-panel .nav-theme { display: flex; width: 100%; text-align: left; }
+  html.js .site-menu nav .dd-panel button.link { display: flex; width: 100%; text-align: left; }
   /* The entries of a drop-down, in the text colour. */
-  html.js .site-menu nav .dd-panel a, html.js .site-menu nav .dd-panel button.link, html.js .site-menu nav .dd-panel .nav-theme { padding: .3rem .5rem; }
-  html.js .site-menu nav .dd-panel a:not([aria-current="page"]), html.js .site-menu nav .dd-panel button.link, html.js .site-menu nav .dd-panel .nav-theme { color: var(--fg); }
+  html.js .site-menu nav .dd-panel a, html.js .site-menu nav .dd-panel button.link { padding: .3rem .5rem; }
+  html.js .site-menu nav .dd-panel a:not([aria-current="page"]), html.js .site-menu nav .dd-panel button.link { color: var(--fg); }
 }
 /* The account page: the name with its mark, then one card per subject. */
 .account-head { display: flex; flex-wrap: wrap; align-items: center; gap: .7rem; }
@@ -316,6 +316,8 @@ html.js .theme-toggle { display: inline-flex; }
 .account > :last-child { margin-bottom: 0; }
 .secstate { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .75rem; }
 .state[hidden] { display: none; }
+/* Without JavaScript the theme button would do nothing. */
+html:not(.js) .account #theme-toggle { display: none; }
 .account button { min-height: 2.75rem; min-width: 2.75rem; }
 .account input:not([type=checkbox]):not([type=hidden]) { min-height: 2.75rem; }
 .account form.card, .account #push { background: none; border: 0; padding: 0; margin: .75rem 0; box-shadow: none; }
@@ -335,29 +337,28 @@ nav.tabs a[aria-current="page"] { color: var(--fg); background: none; border-bot
 @media (max-width: 40rem) {
   html.js .menu-toggle { display: inline-flex; align-items: center; justify-content: center; min-width: 2.75rem; min-height: 2.75rem; margin-left: auto; padding: .4rem; }
   html.js .inbox-badge { display: inline-flex; }
-  /* Signed out there is only the theme switch: keep it in the row, no menu. */
+  /* Signed out there is only the theme switch: it stays in the row, no menu. */
   html.js .topbar.guest .menu-toggle { display: none; }
-  html.js .topbar.guest .site-menu { display: flex; flex: none; margin-left: auto; padding-top: 0; border-top: 0; }
   .menu-toggle .menu-icon-close { display: none; }
   .menu-toggle[aria-expanded="true"] .menu-icon { display: none; }
   .menu-toggle[aria-expanded="true"] .menu-icon-close { display: block; }
   html.js .site-menu { display: none; flex: 1 0 100%; flex-direction: column; align-items: stretch; gap: 0; padding-top: .25rem; border-top: 1px solid var(--line); }
   html.js .site-menu.is-open { display: flex; }
   html.js .site-menu nav { flex-direction: column; align-items: stretch; gap: 0; }
-  html.js .site-menu nav a, html.js .site-menu nav button.link, html.js .site-menu nav .nav-theme { display: flex; align-items: center; gap: .4rem; width: 100%; min-height: 2.75rem; padding: .3rem .5rem; text-align: left; }
-  html.js .site-menu nav a:not([aria-current="page"]), html.js .site-menu nav button.link, html.js .site-menu nav .nav-theme { color: var(--fg); }
+  html.js .site-menu nav a, html.js .site-menu nav button.link { display: flex; align-items: center; gap: .4rem; width: 100%; min-height: 2.75rem; padding: .3rem .5rem; text-align: left; }
+  html.js .site-menu nav a:not([aria-current="page"]), html.js .site-menu nav button.link { color: var(--fg); }
   html.js .site-menu nav form.inline { display: block; }
   html.js .site-menu .grp, html.js .site-menu .dd-panel { flex-direction: column; align-items: stretch; flex-wrap: nowrap; gap: 0; }
   html.js .site-menu .grp { padding: .35rem 0; border-top: 1px solid var(--line); }
   html.js .site-menu .grp-main { border-top: 0; }
   html.js .site-menu .lbl { padding: .35rem .25rem 0; }
   html.js .site-menu .lbl.signed { display: none; }
-  /* The theme toggle stays in the top row, left of the menu button. */
+  /* The theme toggle of the sign-in page stays in the top row, at the right. */
   html.js .topbar .theme-toggle { order: 1; margin-left: auto; }
+  /* The menu button stands at the right end. With an inbox badge the badge takes the free space and the button follows it. */
   html.js .topbar .inbox-badge { margin-left: auto; }
-  /* With an inbox badge the badge takes the free space, the toggle follows it. */
-  html.js .topbar:has(.inbox-badge) .theme-toggle { margin-left: 0; }
-  html.js .topbar .menu-toggle { order: 2; margin-left: 0; }
+  html.js .topbar .menu-toggle { order: 2; margin-left: auto; }
+  html.js .topbar .inbox-badge + .menu-toggle { margin-left: 0; }
   html.js .topbar .site-menu { order: 3; }
 }
 
@@ -368,16 +369,23 @@ h2.section { font-size: 1.05rem; margin: 1.4rem 0 .2rem; color: var(--muted); te
 .summary dl.kv { margin: .5rem 0; }
 /* Each piece stays together, so a narrow screen wraps before the part count
    instead of leaving a separator dot at the start of the next line. */
-/* What the reviews say, under the title and above the buttons: the whole line
-   is a link to the reviews, in the tint of its state. */
-.reviewbox { display: flow-root; margin: .5rem 0; padding: 0 .7rem; border: 1px solid; border-radius: var(--radius); }
-.reviewbox.failed { background: var(--cat-irreversible-bg); border-color: var(--cat-irreversible); }
-.reviewbox.queued { background: var(--info-bg); border-color: var(--info); }
-.reviewbox.stale { background: var(--cat-reversible-bg); border-color: var(--cat-reversible); }
-.reviewbox.succeeded { background: var(--cat-safe-bg); border-color: var(--cat-safe); }
+/* What the reviews say: in the summary a card like a warning, with a top row in
+   the colour of its state; above the buttons one line that is a link to the
+   reviews, in the tint of its state. :where keeps .reviewlink in charge of the
+   layout of that line. */
+div.reviewbox { --k: var(--info); margin: .75rem 0; padding: 0 .9rem .2rem; overflow: hidden; background: var(--card); border: 1px solid var(--line); border-radius: var(--radius-lg); }
+div.reviewbox.succeeded { --k: var(--cat-safe); }
+div.reviewbox.failed { --k: var(--cat-irreversible); }
+div.reviewbox.stale { --k: var(--cat-reversible); }
+.reviewby { margin: 0 0 .3rem; overflow-wrap: anywhere; }
+div.reviewbox .reviewlink .go { margin-left: 0; }
+:where(a).reviewbox { display: flow-root; margin: .5rem 0; padding: 0 .7rem; border: 1px solid; border-radius: var(--radius); }
+:where(a).reviewbox.failed { background: var(--cat-irreversible-bg); border-color: var(--cat-irreversible); }
+:where(a).reviewbox.queued { background: var(--info-bg); border-color: var(--info); }
+:where(a).reviewbox.stale { background: var(--cat-reversible-bg); border-color: var(--cat-reversible); }
+:where(a).reviewbox.succeeded { background: var(--cat-safe-bg); border-color: var(--cat-safe); }
 .reviewlink { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .6rem; min-height: 2.75rem; padding-top: .35rem; padding-bottom: .35rem; color: var(--fg); text-decoration: none; }
 .reviewlink .state { padding-left: 0; padding-right: 0; font-size: .95rem; }
-.reviewlink .muted { min-width: 0; overflow-wrap: anywhere; }
 .reviewlink .go { margin-left: auto; text-decoration: underline; }
 .reviewcomment { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; margin: 0 0 .5rem; font-size: .9rem; overflow-wrap: anywhere; }
 #reviews { scroll-margin-top: .75rem; }

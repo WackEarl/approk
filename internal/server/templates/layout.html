@@ -42,24 +42,23 @@
       <a href="/"{{if eq .Section "inbox"}} aria-current="page"{{end}}>Inbox{{if .Inbox}} <span class="count">{{.Inbox}}<span class="sr-only"> waiting for you</span></span>{{end}}</a>
       <a href="/actions"{{if eq .Section "actions"}} aria-current="page"{{end}}>Actions</a>
       <a href="/runs"{{if eq .Section "runs"}} aria-current="page"{{end}}>Runs</a>
-      <a href="/decisions"{{if or (eq .Section "decisions") (eq .Section "documents")}} aria-current="page"{{end}}>Archive</a>
+      <a href="/decisions"{{if or (eq .Section "decisions") (eq .Section "documents")}} aria-current="page"{{end}}>Decisions</a>
     </div>
     <div class="grp dd dd-system">
-      <button type="button" class="dd-btn{{if or (eq .Section "status") (eq .Section "audit") (eq .Section "admin")}} current{{end}}" aria-expanded="false" aria-controls="nav-system">System<span class="caret" aria-hidden="true"></span></button>
+      <button type="button" class="dd-btn{{if or (eq .Section "status") (eq .Section "audit")}} current{{end}}" aria-expanded="false" aria-controls="nav-system">System<span class="caret" aria-hidden="true"></span></button>
       <div class="dd-panel" id="nav-system">
         <span class="lbl">System</span>
         <a href="/status"{{if eq .Section "status"}} aria-current="page"{{end}}>Status</a>
         <a href="/audit"{{if eq .Section "audit"}} aria-current="page"{{end}}>Audit</a>
-        {{if .Admin}}<a href="/admin"{{if eq .Section "admin"}} aria-current="page"{{end}}>Admin</a>{{end}}
       </div>
     </div>
     <div class="grp dd dd-user">
-      <button type="button" class="dd-btn userbtn{{if eq .Section "account"}} current{{end}}" aria-expanded="false" aria-controls="nav-user"><span class="ava" aria-hidden="true">{{initial .User.Username}}</span><span class="uname">{{vis .User.Username}}</span><span class="caret" aria-hidden="true"></span></button>
+      <button type="button" class="dd-btn userbtn{{if or (eq .Section "account") (eq .Section "admin")}} current{{end}}" aria-expanded="false" aria-controls="nav-user"><span class="ava" aria-hidden="true">{{initial .User.Username}}</span><span class="uname">{{vis .User.Username}}</span><span class="caret" aria-hidden="true"></span></button>
       <div class="dd-panel" id="nav-user">
         <div class="who"><span class="ava" aria-hidden="true">{{initial .User.Username}}</span><span class="whoname"><span class="uname">{{vis .User.Username}}</span> <span class="chip">{{.User.Role}}</span></span></div>
         <span class="lbl signed">Signed in as <span class="uname">{{vis .User.Username}}</span> <span class="chip">{{.User.Role}}</span></span>
         <a href="/account"{{if eq .Section "account"}} aria-current="page"{{end}}>Account</a>
-        <button type="button" class="nav-theme" id="theme-toggle">Dark theme</button>
+        {{if .Admin}}<a href="/admin"{{if eq .Section "admin"}} aria-current="page"{{end}}>Admin</a>{{end}}
         <form method="post" action="/logout" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="link">Sign out</button></form>
       </div>
     </div>
@@ -98,9 +97,9 @@
 {{define "listsearch"}}<form method="get" role="search">{{range $k, $v := .Hidden}}<input type="hidden" name="{{$k}}" value="{{index $v 0}}">{{end}}<input type="search" class="search" name="q" value="{{.Search}}" aria-label="{{.Label}}" placeholder="{{.Label}}"></form>{{end}}
 {{define "quickfilters"}}<div class="quickf">{{range .}}<a href="{{.Href}}"{{if .Current}} aria-current="true"{{end}}>{{.Label}}</a>{{end}}</div>{{end}}
 {{define "listcut"}}<p class="muted">Only the newest {{.}} are listed. Search to find older ones.</p>{{end}}
-{{/* The head of the two lists of the Archive: the heading and the tabs. Data: the view. */}}
-{{define "archivetabs"}}<h1>Archive</h1>
-<nav aria-label="Archive" class="tabs"><a href="/decisions"{{if eq .Section "decisions"}} aria-current="page"{{end}}>Decisions{{if .Decisions}} <span class="count">{{.Decisions}}<span class="sr-only"> open</span></span>{{end}}</a><a href="/documents"{{if eq .Section "documents"}} aria-current="page"{{end}}>Documents</a></nav>{{end}}
+{{/* The head of the two lists of "Decisions": the heading and the tabs. Data: the view. */}}
+{{define "decisiontabs"}}<h1>Decisions</h1>
+<nav aria-label="Decisions" class="tabs"><a href="/decisions"{{if eq .Section "decisions"}} aria-current="page"{{end}}>Decisions{{if .Decisions}} <span class="count">{{.Decisions}}<span class="sr-only"> open</span></span>{{end}}</a><a href="/documents"{{if eq .Section "documents"}} aria-current="page"{{end}}>Documents</a></nav>{{end}}
 {{define "again"}}<div class="again">
   <form method="post" action="/runs/{{.ID}}/request-again" class="inline"><input type="hidden" name="csrf" value="{{.CSRF}}"><button class="primary again-button">Request again</button></form>
   <p class="muted">Creates a new request for the same action and parameters under the current configuration. It needs a new approval.</p>

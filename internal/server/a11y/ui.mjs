@@ -62,6 +62,26 @@ async function openNav(page, selector) {
   if (panel) await page.click(`[aria-controls="${panel}"]`);
 }
 
+// The right end of the narrow header: the menu button (signed out: the theme
+// button) ends where the content of the header ends, and the inbox badge, if
+// there is one, stands directly left of the menu button.
+async function headerEnd(page, tag, guest = false) {
+  const h = await page.evaluate((selector) => {
+    const bar = document.querySelector(".topbar");
+    const style = getComputedStyle(bar);
+    const r = document.querySelector(selector).getBoundingClientRect();
+    return {
+      end: bar.getBoundingClientRect().right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth),
+      left: r.left,
+      right: r.right,
+      badge: document.querySelector(".topbar .inbox-badge")?.getBoundingClientRect().right ?? null,
+      gap: parseFloat(style.columnGap) || 0,
+    };
+  }, guest ? "#theme-toggle" : "#menu-toggle");
+  check(Math.abs(h.right - h.end) <= 1, `${tag} the ${guest ? "theme" : "menu"} button is at the right end of the header (${h.right} vs ${h.end})`);
+  if (h.badge !== null) check(Math.abs(h.left - h.badge - h.gap) <= 1, `${tag} the inbox badge is directly left of the menu button (${h.badge} + ${h.gap} vs ${h.left})`);
+}
+
 // The compact rows of the lists: no sideways scrolling, 44 px targets, axe
 // finds nothing and the keyboard reaches every row and filter; with and
 // without JavaScript. Arguments: the paths of the lists, then of an action
@@ -132,23 +152,25 @@ async function themeState(page) {
 }
 
 async function themeSuite() {
-  // Signed out the header has the icon button, signed in the user menu has the
-  // entry: both are checked.
+  // Signed out the header has the icon button, signed in the account page has
+  // the button: both are checked.
   const cases = [false, true].flatMap((guest) => [["light", 1280], ["dark", 1280], ["light", 390], ["dark", 390]].map(([s, w]) => [s, w, guest]));
   for (const [scheme, width, guest] of cases) {
     const tag = `[${scheme} system, ${width}px${guest ? ", signed out" : ""}]`;
     const options = { colorScheme: scheme, viewport: { width, height: width < 500 ? 844 : 800 } };
     const ctx = guest ? await browser.newContext(options) : await newContext(browser, base, options);
     const labelFor = (to) => guest ? `Switch to ${to} theme` : `${to[0].toUpperCase()}${to.slice(1)} theme`;
-    const open = async (p) => { if (!guest) await openNav(p, "#theme-toggle"); };
     const page = await ctx.newPage();
     await page.goto(base + (guest ? "/" : "/admin"), { waitUntil: "load" });
 
-    if (!guest) check(!(await themeState(page)).visible, `${tag} the theme entry is inside the closed menu`);
-    await open(page);
+    if (width < 500) await headerEnd(page, tag, guest);
+    if (!guest) {
+      check(await page.locator("#theme-toggle").count() === 0, `${tag} only the account page has the theme button`);
+      await page.goto(base + "/account", { waitUntil: "load" });
+    }
     let s = await themeState(page);
     check(!s.select, `${tag} no theme dropdown`);
-    check(s.visible, `${tag} theme toggle visible ${guest ? "without opening a menu" : "in the open menu"}`);
+    check(s.visible, `${tag} theme toggle visible ${guest ? "without opening a menu" : "on the account page"}`);
     check(s.stored === null && s.dataTheme === "", `${tag} first visit follows the browser (stored ${s.stored}, data-theme "${s.dataTheme}")`);
     const firstBg = s.bg;
     const next = scheme === "light" ? "dark" : "light";
@@ -163,7 +185,6 @@ async function themeSuite() {
     check(s.stored === other && s.dataTheme === other, `${tag} click switches to ${other} (stored ${s.stored}, data-theme "${s.dataTheme}")`);
     check(s.bg !== firstBg, `${tag} click changes the colours (${firstBg} -> ${s.bg})`);
     check(s.label === labelFor(scheme), `${tag} label after click "${s.label}"`);
-    if (!guest) check(s.visible, `${tag} switching the theme leaves the menu open`);
     await shot(page, `theme-${scheme}-${width}-after`);
 
     // Keyboard: focus the toggle and press Enter, then Space.
@@ -174,7 +195,7 @@ async function themeSuite() {
       document.body.focus();
       document.body.removeAttribute("tabindex");
     });
-    for (let i = 0; i < 30; i++) {
+    for (let i = 0; i < 60; i++) {
       if (await page.evaluate(() => document.activeElement?.id === "theme-toggle")) break;
       await page.keyboard.press("Tab");
     }
@@ -192,7 +213,6 @@ async function themeSuite() {
 
     // Reload keeps the choice.
     await page.reload({ waitUntil: "load" });
-    await open(page);
     s = await themeState(page);
     check(s.dataTheme === other, `${tag} reload keeps ${other} (data-theme "${s.dataTheme}")`);
     await ctx.close();
@@ -203,8 +223,7 @@ async function themeSuite() {
     const ctx = await newContext(browser, base, { colorScheme: scheme, viewport: { width: 1280, height: 800 } });
     await ctx.addInitScript(() => localStorage.setItem("approk-theme", "system"));
     const page = await ctx.newPage();
-    await page.goto(base + "/admin", { waitUntil: "load" });
-    await openNav(page, "#theme-toggle");
+    await page.goto(base + "/account", { waitUntil: "load" });
     let s = await themeState(page);
     check(s.dataTheme === "", `[stored system, ${scheme} system] follows the browser (data-theme "${s.dataTheme}")`);
     const want = scheme === "light" ? "dark" : "light";
@@ -220,9 +239,8 @@ async function themeSuite() {
     const ctx = await newContext(browser, base, { colorScheme: "light", viewport: { width: 1280, height: 800 } });
     const a = await ctx.newPage();
     const b = await ctx.newPage();
-    await a.goto(base + "/admin", { waitUntil: "load" });
-    await b.goto(base + "/admin", { waitUntil: "load" });
-    await openNav(b, "#theme-toggle");
+    await a.goto(base + "/account", { waitUntil: "load" });
+    await b.goto(base + "/account", { waitUntil: "load" });
     await click(b, "#theme-toggle", "[two tabs]");
     await a.waitForFunction(() => document.documentElement.dataset.theme === "dark", null, { timeout: 3000 }).catch(() => {});
     const s = await themeState(a);
@@ -916,6 +934,12 @@ async function reviewStatusSuite() {
         return {
           upper: box(document.querySelector(".summary .reviewbox")),
           upperClass: document.querySelector(".summary .reviewbox")?.className,
+          warning: box(document.querySelector(".summary .warnbox")),
+          content: (() => {
+            const s = document.querySelector(".summary");
+            const st = getComputedStyle(s);
+            return s.clientWidth - parseFloat(st.paddingLeft) - parseFloat(st.paddingRight);
+          })(),
           upperLink: box(document.querySelector(".summary .reviewlink")),
           lower: box(document.querySelector(".actionbar .reviewlink")),
           upperRoom: room(document.querySelector(".summary .reviewbox")),
@@ -929,15 +953,15 @@ async function reviewStatusSuite() {
         };
       });
       const inView = (b) => !!b && b.top >= 0 && b.bottom <= m.height && b.left >= 0 && b.right <= m.inner;
-      check(inView(m.upper) && m.upperClass === `reviewbox ${state}`, `${tag} the line under the title is in view (${JSON.stringify(m.upper)}, ${m.upperClass})`);
+      check(!!m.upper && !!m.warning && m.upper.top >= m.warning.bottom && Math.abs(m.upper.w - m.content) <= 1 && m.upperClass === `reviewbox ${state}`, `${tag} the review card follows the warning over the full width (${JSON.stringify(m.upper)}, ${JSON.stringify(m.warning)}, ${m.content}, ${m.upperClass})`);
       check(!!m.upperLink && m.upperLink.h >= 44, `${tag} its link is at least 44 px high (${m.upperLink?.h})`);
       const roomy = (r) => !!r && r.top >= 4 && r.bottom >= 4;
-      check(roomy(m.upperRoom), `${tag} the text under the title is at least 4 px from the edges (${JSON.stringify(m.upperRoom)})`);
+      check(roomy(m.upperRoom), `${tag} the text of the review card is at least 4 px from the edges (${JSON.stringify(m.upperRoom)})`);
       if (state !== "succeeded") check(roomy(m.lowerRoom), `${tag} the text at the buttons is at least 4 px from the edges (${JSON.stringify(m.lowerRoom)})`);
       if (state === "succeeded") {
         check(m.lower === null, `${tag} no line at the buttons`);
       } else {
-        check(!!m.lower && m.lower.h >= 44, `${tag} the link at the buttons is at least 44 px high (${m.lower?.h})`);
+        check(!!m.lower && m.lower.h >= 44 && m.lower.h <= 47, `${tag} the line at the buttons keeps its height of one 44 px row (${m.lower?.h})`);
         check(!!m.lower && m.lower.bottom <= m.deny.top, `${tag} it is above the buttons`);
         if (phone) check(inView(m.lower), `${tag} the line at the buttons is in view (${JSON.stringify(m.lower)})`);
       }
@@ -1254,8 +1278,8 @@ const rowColors = (page) => page.evaluate(() => [...document.querySelectorAll(".
 // focus back on its button.
 async function navSuite() {
   process.env.APPROK_UI_USER = suitePath;
-  const entries = ["Inbox", "Actions", "Runs", "Archive"];
-  const system = ["Status", "Audit", "Admin"];
+  const entries = ["Inbox", "Actions", "Runs", "Decisions"];
+  const system = ["Status", "Audit"];
   const name = (s) => s.replace(/\s*\d.*$/, "").trim();
   for (const scheme of ["light", "dark"]) {
     for (const width of [390, 641, 768, 1280]) {
@@ -1296,8 +1320,7 @@ async function navSuite() {
 
         await look("closed");
         await shot(page, `nav-${scheme}-${width}-${js ? "js" : "plain"}-closed`);
-        const theme = `${scheme === "light" ? "Dark" : "Light"} theme`;
-        const all = [...entries, ...system, "Account", ...(js ? [theme] : []), "Sign out"];
+        const all = [...entries, ...system, "Account", "Admin", "Sign out"];
         if (!js) {
           const got = (await shown()).map(name);
           check(got.join() === all.join(), `${tag} all groups are shown (${got.join(", ")})`);
@@ -1306,6 +1329,7 @@ async function navSuite() {
           check(order.join() === all.join(), `${tag} Tab order ${order.join(", ")}`);
         } else if (narrow) {
           check((await shown()).length === 0, `${tag} the menu is closed at first`);
+          await headerEnd(page, tag);
           await page.focus("#menu-toggle");
           await page.keyboard.press("Enter");
           const got = (await shown()).map(name);
@@ -1314,9 +1338,6 @@ async function navSuite() {
           check(order.join() === all.join(), `${tag} Tab order ${order.join(", ")}`);
           await look("open menu");
           await shot(page, `nav-${scheme}-${width}-open`);
-          await page.click("#theme-toggle");
-          check((await expanded()) === "site-menu", `${tag} switching the theme leaves the menu open`);
-          await page.click("#theme-toggle");
           await page.keyboard.press("Escape");
           check((await expanded()) === "" && (await focused()) === "site-menu", `${tag} Escape closes the menu and gives its button the focus`);
         } else {
@@ -1325,7 +1346,7 @@ async function navSuite() {
           await fromStart();
           const order = await tabbed(6);
           check(order.slice(0, 5).join() === [...entries, "System"].join(), `${tag} Tab order ${order.join(", ")}`);
-          for (const [id, inside] of [["nav-system", system], ["nav-user", ["Account", theme, "Sign out"]]]) {
+          for (const [id, inside] of [["nav-system", system], ["nav-user", ["Account", "Admin", "Sign out"]]]) {
             const button = `[aria-controls="${id}"]`;
             await page.focus(button);
             await page.keyboard.press("Enter");
@@ -1341,9 +1362,6 @@ async function navSuite() {
           // The open panel may lie over the other button when the header wraps.
           await page.locator('[aria-controls="nav-user"]').dispatchEvent("click");
           check((await expanded()) === "nav-user", `${tag} at most one group is open (${await expanded()})`);
-          await page.click("#theme-toggle");
-          check((await expanded()) === "nav-user", `${tag} switching the theme leaves the group open`);
-          await page.click("#theme-toggle");
           await page.mouse.click(5, 790);
           check((await expanded()) === "", `${tag} a click beside the group closes it`);
         }
@@ -1351,8 +1369,8 @@ async function navSuite() {
         await look("Account");
         await shot(page, `nav-${scheme}-${width}-${js ? "js" : "plain"}-account`);
         await page.goto(base + "/decisions", { waitUntil: "load" });
-        await look("Archive");
-        await shot(page, `nav-${scheme}-${width}-${js ? "js" : "plain"}-archive`);
+        await look("Decisions");
+        await shot(page, `nav-${scheme}-${width}-${js ? "js" : "plain"}-decisions`);
         await ctx.close();
       }
     }

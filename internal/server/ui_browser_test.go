@@ -366,6 +366,8 @@ func TestReviewStatusBrowser(t *testing.T) {
 			var rr runResponse
 			run := deploy(i+1, c.name)
 			run["title"] = "Update the shop to 2.4.1 in production, " + c.name
+			part := run["parts"].([]any)[0].(map[string]any)
+			part["code"] = part["code"].(string) + "rm -rf ./old\n" // a warning, above the reviews
 			if st := bot.do("POST", "/api/v1/runs", run, &rr); st != 201 {
 				t.Fatalf("ad-hoc run %s: %d", c.name, st)
 			}

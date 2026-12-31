@@ -349,7 +349,7 @@ func checkSimilarTag(t *testing.T, page, text string) {
 	t.Helper()
 	tag := similarTag(t, page)
 	contains(t, tag, `<span class="chip">`+text)
-	inOrder(t, page, `<section class="summary`, `<h1>`, `<a class="similarlink"`, `<dl class="kv">`, `</section>`, `<h2 class="section">Parts</h2>`, `<h2 class="section" id="similar">`)
+	inOrder(t, page, `<section class="summary`, `<h1>`, `<dl class="kv">`, `<a class="similarlink"`, `</section>`, `<h2 class="section">Parts</h2>`, `<h2 class="section" id="similar">`)
 	lacks(t, strings.ToLower(tag), "safe", "reversible", "ok", "approved", "known", "trusted", "identical", "succeeded", "<svg")
 }
 

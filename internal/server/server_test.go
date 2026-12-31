@@ -853,8 +853,13 @@ func TestThemeSwitchControl(t *testing.T) {
 			`class="theme-icon theme-icon-moon"`,
 			`class="theme-icon theme-icon-sun"`,
 		}
-		if who == admin { // signed in: an entry of the user menu
-			wants = []string{`<script src="/static/theme.js"></script>`, `<button type="button" class="nav-theme" id="theme-toggle">Dark theme</button>`}
+		if who == admin { // signed in: the switch is on the account page only
+			wants = []string{`<script src="/static/theme.js"></script>`}
+			if strings.Contains(body, `id="theme-toggle"`) {
+				t.Error("a signed-in page other than the account page has a theme switch")
+			}
+			_, account := who.page("/account")
+			contains(t, account, `<h2 id="appearance">Appearance</h2>`, `<button type="button" id="theme-toggle">Dark theme</button>`)
 		}
 		for _, want := range wants {
 			if !strings.Contains(body, want) {

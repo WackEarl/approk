@@ -1,5 +1,5 @@
 {{define "content"}}
-{{template "archivetabs" .}}
+{{template "decisiontabs" .}}
 <p class="muted">Questions that clients ask a person. Open ones come first.</p>
 {{template "listsearch" (dict "Search" .Data.Search "Hidden" .Data.Hidden "Label" "Search by question")}}
 {{template "listgroups" .Data.Groups}}
